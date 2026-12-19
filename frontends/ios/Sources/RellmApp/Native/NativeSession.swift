@@ -259,8 +259,15 @@ final class NativeSession: ObservableObject {
         await reload()
     }
 
+    /// Counts `reload()` calls: of two that overlap, only the later one publishes, so an older snapshot of the account book that
+    /// resumes last can't put a name, picture or session the book has since changed back.
+    private var reloadTicket = 0
+
     func reload() async {
+        reloadTicket += 1
+        let ticket = reloadTicket
         let latest = await accounts.book
+        guard ticket == reloadTicket else { return }
         let accountsChanged = latest.feedContext != book.feedContext
         // A new session under an account that is otherwise unchanged (signed in again): push registrations belong to the session that made
         // them, so they are made again, whatever else did or didn't change.

@@ -576,7 +576,8 @@ struct UserPickerSheet: View {
     }
 }
 
-/// Picks (and uploads) media from one account's library to attach.
+/// Picks (and uploads) media from one account's library: to attach to a post, or -- with `choice` and `onChoose` -- the one
+/// image a profile picture, a logo or a navigation tab's icon is (`MediaChooserSheet`, the Elm app's `MyMediaPanel` chooser).
 struct MediaAttachSheet: View {
     let account: RellmAccount
     @Binding var selected: [MediaItem]
@@ -584,6 +585,12 @@ struct MediaAttachSheet: View {
     /// Whether the draft still belongs to `account` (the writer may have switched servers while an upload was running, which
     /// clears the attachments: what finishes afterwards is for the old server and must not be added back).
     var isStillCurrent: () -> Bool = { true }
+    /// Choose mode: what may be picked. Tapping an item (or uploading one) hands it to `onChoose` and closes the sheet; there is
+    /// no multi-selection and no Done button.
+    var choice: MediaChoice?
+    /// The media the thing being edited has now (the current picture), highlighted in the grid.
+    var currentMediaId: String?
+    var onChoose: ((MediaItem) -> Void)?
     @EnvironmentObject private var session: NativeSession
     @Environment(\.dismiss) private var dismiss
     @StateObject private var holder = Holder()
@@ -591,53 +598,83 @@ struct MediaAttachSheet: View {
     @State private var staging = false
 
     var body: some View {
-        let model = holder.model(session: session, account: account)
+        let model = holder.model(session: session, account: account, kind: choice?.kind)
         let uploader = holder.uploader(session: session)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    PhotosPicker(selection: $picks, maxSelectionCount: 10, matching: .any(of: [.images, .videos])) {
-                        Label("Upload from Photos", systemImage: "photo.on.rectangle.angled")
+                    PhotosPicker(
+                        selection: $picks, maxSelectionCount: isChoosing ? 1 : 10,
+                        matching: choice?.kind == .image ? .images : .any(of: [.images, .videos])
+                    ) {
+                        Label(isChoosing ? "Upload a New Image" : "Upload from Photos", systemImage: "photo.on.rectangle.angled")
                     }
                     .buttonStyle(.bordered)
                     .disabled(staging || isUploading(uploader.state))
                     UploadStatusView(uploader: uploader)
                     if model.items.isEmpty && model.hasLoaded {
-                        Text("Nothing in your media yet.").foregroundStyle(.secondary)
+                        Text(choice?.kind == .image ? "No images in your media yet." : "Nothing in your media yet.").foregroundStyle(.secondary)
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], spacing: 8) {
                         ForEach(model.items) { item in
-                            let isSelected = selected.contains { $0.id == item.id }
+                            let refusal = choice?.refusal(for: item)
+                            let isSelected = isChoosing ? (item.mediaId == currentMediaId) : selected.contains(where: { $0.id == item.id })
                             Button {
-                                toggle(item)
+                                tap(item)
                             } label: {
                                 MediaThumbnail(item: item)
                                     .aspectRatio(1, contentMode: .fill)
                                     .frame(minHeight: 96)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    .opacity(refusal == nil ? 1 : 0.35)
                                     .overlay(alignment: .topTrailing) {
-                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(isSelected ? Color.accentColor : .white)
-                                            .shadow(radius: 2)
-                                            .padding(6)
+                                        if refusal != nil {
+                                            Image(systemName: "eye.slash.circle.fill")
+                                                .foregroundStyle(.white, .black.opacity(0.6))
+                                                .padding(6)
+                                        } else if !isChoosing || isSelected {
+                                            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                                .foregroundStyle(isSelected ? Color.accentColor : .white)
+                                                .shadow(radius: 2)
+                                                .padding(6)
+                                        }
                                     }
                                     .overlay {
                                         if isSelected { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 3) }
                                     }
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(item.title)
+                            .disabled(refusal != nil)
+                            .accessibilityLabel(refusal == .notPublic ? "\(item.title), not visible to everyone" : item.title)
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .task { await model.loadMoreIfNeeded(after: item) }
                         }
                     }
+                    if let footer = choice?.footer {
+                        Text(footer).font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 .padding(12)
             }
-            .navigationTitle("Add media")
+            .environment(\.mediaAuthorizer, session.mediaAuthorizer(for: account))
+            .navigationTitle(choice?.title ?? "Add media")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                if isChoosing {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                } else {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+            }
             .task { await model.loadIfNeeded() }
+            .onAppear { holder.closed = false }
+            .onDisappear { holder.closed = true }
+            .task(id: account.id) {
+                // A server's non-active account has no shared media token: this account's own is kept fresh while the chooser is up.
+                session.pinMediaAccount(account.id)
+                try? await Task.sleep(for: .seconds(60 * 60 * 24 * 365))
+                session.unpinMediaAccount(account.id)
+            }
             .onChange(of: picks) { _, items in
                 guard !items.isEmpty, !staging else { return }
                 staging = true
@@ -653,11 +690,28 @@ struct MediaAttachSheet: View {
                         guard isStillCurrent() else { return }
                         // What was just uploaded (by its IDs, not "whatever is new") is attached straight away.
                         let fresh = model.items.filter { ids.contains($0.mediaId) }
+                        if isChoosing {
+                            if let item = fresh.first(where: { choice?.accepts($0) ?? true }) { choose(item) }
+                            return
+                        }
                         for item in fresh where !selected.contains(where: { $0.id == item.id }) { toggle(item) }
                     }
                 }
             }
         }
+    }
+
+    private var isChoosing: Bool { onChoose != nil }
+
+    private func tap(_ item: MediaItem) {
+        if isChoosing { choose(item) } else { toggle(item) }
+    }
+
+    private func choose(_ item: MediaItem) {
+        // A picture whose upload finished after the sheet was cancelled (or otherwise closed) is not a choice anyone made.
+        guard !holder.closed, choice?.accepts(item) ?? true else { return }
+        onChoose?(item)
+        dismiss()
     }
 
     private func toggle(_ item: MediaItem) {
@@ -677,11 +731,13 @@ struct MediaAttachSheet: View {
 
     @MainActor
     final class Holder: ObservableObject {
+        /// The sheet has gone away: an upload still finishing must not call `onChoose` (a logo would be saved, a draft changed).
+        var closed = false
         private var media: MediaModel?
         private var uploading: MediaUploader?
-        func model(session: NativeSession, account: RellmAccount) -> MediaModel {
+        func model(session: NativeSession, account: RellmAccount, kind: MediaKind? = nil) -> MediaModel {
             if let media { return media }
-            let made = MediaModel(session: session, kind: nil, owner: .init(host: account.host, userId: account.userId, accountId: account.id))
+            let made = MediaModel(session: session, kind: kind, owner: .init(host: account.host, userId: account.userId, accountId: account.id))
             media = made
             return made
         }

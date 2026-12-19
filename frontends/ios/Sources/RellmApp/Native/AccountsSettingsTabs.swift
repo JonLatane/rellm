@@ -188,7 +188,7 @@ private struct DebugTab: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                Text("iPhone Duo only. On (the default): the navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off: it always leaves room for two. Check: room for two, as Off, with guide lines across the page -- red where the system says the status area ends, orange where On would start the tabs, blue where they start now. With a Live Activity showing, a red line above its lower edge means the reading leaves Live Activities out, and On would overlap them. Kept on this device.")
+                Text("iPhone Duo only. On: the navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off: it always leaves room for two. Check (the default for now): room for two, as Off, with guide lines across the page -- red where the system says the status area ends, orange where On would start the tabs, blue where they start now. With a Live Activity showing, a red line above its lower edge means the reading leaves Live Activities out, and On would overlap them. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text(readout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Text(placementReadout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)

@@ -7,6 +7,9 @@ enum NavBarMetrics {
     static let gap: CGFloat = 8
     static let horizontalPadding: CGFloat = 12
     static let accountsWidth: CGFloat = 76
+    /// The Accounts button in the control strip is just the avatars (no label), so it is shorter than a row; as wide as ever, to
+    /// stay an easy target.
+    static let stripAccountsHeight: CGFloat = 44
     /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
     static let sidebarWidth: CGFloat = 248
@@ -195,6 +198,9 @@ struct NativeSideNavigationBar: View {
     /// False while something modal is over the app (the Accounts card): the tabs then neither take touches nor show to VoiceOver,
     /// and only the Accounts button, which closes the card, stays live.
     var tabsEnabled = true
+    /// Pages pushed over the selected tab (`StripBack`): while there are any, a round back button sits above the tabs, which
+    /// shift down to make room for it.
+    @ObservedObject var back: StripBack
 
     private var width: CGFloat { max(0, min(NavBarMetrics.accountsWidth, stripWidth - 8)) }
     private static let tabHeight = NavBarMetrics.rowHeight - 6
@@ -206,14 +212,23 @@ struct NativeSideNavigationBar: View {
         let count = CGFloat(items.count)
         return count * Self.tabHeight + max(count - 1, 0) * Self.tabSpacing + 2 * Self.columnPadding
     }
-    /// The column's own height: its content, or what is left of `maxHeight` below it for the Accounts button.
+    private var showsBack: Bool { back.canGoBack(tab: selection) }
+    /// The back button is a circle as wide as the column.
+    private var backDiameter: CGFloat { width }
+    /// The column's own height: its content, or what is left of `maxHeight` below it for the back button (while it shows) and the
+    /// Accounts button.
     private var columnHeight: CGFloat {
-        min(contentHeight, max(0, maxHeight - NavBarMetrics.rowHeight - NavBarMetrics.gap))
+        let backRoom = showsBack ? backDiameter + NavBarMetrics.gap : 0
+        return min(contentHeight, max(0, maxHeight - NavBarMetrics.stripAccountsHeight - NavBarMetrics.gap - backRoom))
     }
 
     var body: some View {
         GlassGroup(spacing: NavBarMetrics.gap) {
             VStack(spacing: NavBarMetrics.gap) {
+                if showsBack {
+                    backButton
+                        .transition(.scale(scale: 0.5, anchor: .top).combined(with: .opacity))
+                }
                 ScrollViewReader { reader in
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: Self.tabSpacing) {
@@ -237,12 +252,40 @@ struct NativeSideNavigationBar: View {
                     .onChange(of: items.map(\.id)) { _, _ in
                         reader.scrollTo(selection, anchor: .center)
                     }
+                    // And the back button coming or going, which makes the column shorter or taller under the selected tab
+                    // (after the new height has been laid out).
+                    .onChange(of: showsBack) { _, _ in
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(60))
+                            withAnimation(.smooth) { reader.scrollTo(selection, anchor: .center) }
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
-                AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
+                AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width, compact: true)
             }
+            // (The tabs slide down as the button comes in, and back up as it goes.)
+            .animation(Motion.smooth, value: showsBack)
         }
         .frame(width: width, height: maxHeight, alignment: .top)
+    }
+
+    /// Goes back one page of the selected tab, through however many were pushed.
+    private var backButton: some View {
+        Button {
+            back.goBack(tab: selection)
+        } label: {
+            Image(systemName: "chevron.backward")
+                .font(.system(size: 20, weight: .semibold))
+                .frame(width: backDiameter, height: backDiameter)
+                .foregroundStyle(Color.primary)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassSurface(in: Circle(), interactive: true)
+        .disabled(!tabsEnabled)
+        .accessibilityHidden(!tabsEnabled)
+        .accessibilityLabel("Back")
     }
 
     private func tabButton(_ item: AppTabItem) -> some View {
@@ -357,14 +400,32 @@ struct TabIconImage: View {
 }
 
 /// Opens and closes the Accounts panel. Reads "Login" until someone is signed in, then "Accounts".
+///
+/// `compact` (the Duo's control strip): no label, just the avatars (or the person placeholder), a shorter button as wide as
+/// before, and no bubble behind it until it is pressed, hovered, or its panel is open.
 private struct AccountsButton: View {
     let open: Bool
     let signedIn: Bool
     let toggle: () -> Void
     let palette: BrandPalette
     var width: CGFloat = NavBarMetrics.accountsWidth
+    var compact = false
+    @State private var hovering = false
 
+    @ViewBuilder
     var body: some View {
+        if compact {
+            button
+                .buttonStyle(BubbleOnPressStyle(shown: hovering || open))
+                .onHover { hovering = $0 }
+        } else {
+            button
+                .buttonStyle(.plain)
+                .glassSurface(in: Capsule(), interactive: true)
+        }
+    }
+
+    private var button: some View {
         Button {
             toggle()
         } label: {
@@ -372,21 +433,38 @@ private struct AccountsButton: View {
                 // The avatars of the accounts in use (a plain person icon until there are any).
                 AccountsMenuIcon(signedIn: signedIn, symbolSize: 22, avatarSize: 22, singleSize: 30, maxShown: 4)
                     .frame(height: 30)
-                Text(signedIn ? "Accounts" : "Login")
-                    .font(.caption2)
-                    .lineLimit(1)
+                if !compact {
+                    Text(signedIn ? "Accounts" : "Login")
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
             }
-            .frame(width: width, height: NavBarMetrics.rowHeight)
+            .frame(width: width, height: compact ? NavBarMetrics.stripAccountsHeight : NavBarMetrics.rowHeight)
             .background {
-                if open { Capsule().fill(palette.tint.color.opacity(0.18)).padding(5) }
+                if open { Capsule().fill(palette.tint.color.opacity(0.18)).padding(compact ? 3 : 5) }
             }
             .foregroundStyle(open ? palette.tint.color : Color.primary)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .glassSurface(in: Capsule(), interactive: true)
         .accessibilityLabel(signedIn ? "Accounts" : "Login")
         .accessibilityAddTraits(open ? .isSelected : [])
+    }
+}
+
+/// The control strip's Accounts button: the glass bubble behind it shows only while it is pressed, hovered over (`shown`, which
+/// the caller also sets while its panel is open), fading in and out -- at rest it is just the avatars.
+private struct BubbleOnPressStyle: ButtonStyle {
+    let shown: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let visible = shown || configuration.isPressed
+        configuration.label
+            .background {
+                Capsule().fill(Color.clear)
+                    .glassSurface(in: Capsule())
+                    .opacity(visible ? 1 : 0)
+            }
+            .animation(.easeOut(duration: 0.15), value: visible)
     }
 }
 
