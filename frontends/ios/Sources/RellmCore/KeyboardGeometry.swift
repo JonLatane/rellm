@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics // CGRect's members (on Apple platforms Foundation alone doesn't bring them in)
+#endif
 
 /// How much of a window's bottom the on-screen keyboard covers. Pure geometry, so the rules for what counts as "covering" are
 /// tested on Linux; the app feeds it the keyboard's end frame from UIKit's notification (screen coordinates).
