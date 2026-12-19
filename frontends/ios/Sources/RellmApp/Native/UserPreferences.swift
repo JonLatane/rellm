@@ -10,6 +10,7 @@ final class UserPreferences: ObservableObject {
     private static let calendarKey = "rellm.prefs.prefersCalendar.v1"
     private static let embedsKey = "rellm.prefs.disabledEmbeds.v1"
     private static let pushKey = "rellm.prefs.pushNotifications.v1"
+    private static let groupEventsKey = "rellm.prefs.groupCrowdedEvents.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -22,6 +23,11 @@ final class UserPreferences: ObservableObject {
     /// "Push Notifications": whether this device is registered with the servers of the accounts that are switched on (starts true; the
     /// system still asks permission the first time).
     @Published private(set) var pushEnabled: Bool
+
+    /// "Group Crowded Events": in the calendar's week and day, many events at about the same time are one block that opens into a
+    /// row of their cards, and a crowded all-day strip shows its first few with a "+N" that opens the rest (starts true). Off, every
+    /// event is its own block, side by side however many there are.
+    @Published private(set) var groupsCrowdedEvents: Bool
 
     /// Debug: show the posts a server features through its own tabs, Home and pins (hidden from its feed by default).
     @Published private(set) var showCustomNavPosts = false
@@ -37,6 +43,13 @@ final class UserPreferences: ObservableObject {
         let saved = (defaults.stringArray(forKey: Self.embedsKey) ?? []).compactMap(EmbedNetwork.init(rawValue:))
         disabledEmbeds = Set(saved)
         pushEnabled = defaults.object(forKey: Self.pushKey) as? Bool ?? true
+        groupsCrowdedEvents = defaults.object(forKey: Self.groupEventsKey) as? Bool ?? true
+    }
+
+    func setGroupsCrowdedEvents(_ on: Bool) {
+        guard on != groupsCrowdedEvents else { return }
+        groupsCrowdedEvents = on
+        defaults.set(on, forKey: Self.groupEventsKey)
     }
 
     func setPushEnabled(_ on: Bool) {

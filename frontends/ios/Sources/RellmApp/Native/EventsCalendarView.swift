@@ -10,13 +10,15 @@ struct EventsCalendarView: View {
     @EnvironmentObject private var session: NativeSession
 
     var body: some View {
-        Content(model: model, strip: strip, brandings: session.serverBrandings)
+        Content(model: model, strip: strip, brandings: session.serverBrandings, preferences: session.preferences)
     }
 
     private struct Content: View {
         @ObservedObject var model: EventsModel
         let strip: Bool
         @ObservedObject var brandings: ServerBrandingStore
+        /// The "Group Crowded Events" setting.
+        @ObservedObject var preferences: UserPreferences
         @EnvironmentObject private var session: NativeSession
         @EnvironmentObject private var app: AppModel
         @Environment(\.appTheme) private var theme
@@ -32,8 +34,15 @@ struct EventsCalendarView: View {
                 // after: the month by whole months, the week by days (up to a week), the day by days.
                 switch model.span {
                 case .month: MonthGrid(model: model, pager: pager, strip: strip, palette: palette, open: open)
-                case .week: TimeGridSection(model: model, pager: pager, strip: strip, days: model.panDays, visibleStart: 7, visibleCount: 7, palette: palette, open: open, showDay: { if pager.tapsAllowed { model.showDay($0) } })
-                case .day: TimeGridSection(model: model, pager: pager, strip: strip, days: model.panDays, visibleStart: 1, visibleCount: 1, palette: palette, open: open, showDay: nil)
+                case .week:
+                    TimeGridSection(
+                        model: model, pager: pager, strip: strip, grids: model.panGrids(groupingAbove: groupingLanes), groups: preferences.groupsCrowdedEvents,
+                        visibleStart: 7, visibleCount: 7, palette: palette, open: open, openGroup: openGroup,
+                        showDay: { if pager.tapsAllowed { model.showDay($0) } })
+                case .day:
+                    TimeGridSection(
+                        model: model, pager: pager, strip: strip, grids: model.panGrids(groupingAbove: groupingLanes), groups: preferences.groupsCrowdedEvents,
+                        visibleStart: 1, visibleCount: 1, palette: palette, open: open, openGroup: openGroup, showDay: nil)
                 }
                 if !model.failedHosts.isEmpty {
                     Label("Couldn't load events from \(model.failedHosts.joined(separator: ", "))", systemImage: "exclamationmark.circle")
@@ -112,6 +121,13 @@ struct EventsCalendarView: View {
             }
         }
 
+        /// How many events may sit side by side in a day's column before the ones at about the same time are grouped into one block
+        /// (nil: never, the setting is off): a week's columns are narrow, a day's are not.
+        private var groupingLanes: Int? {
+            guard preferences.groupsCrowdedEvents else { return nil }
+            return model.span == .day ? 4 : 2
+        }
+
         private var spanName: String {
             switch model.span {
             case .month: return "month"
@@ -139,7 +155,7 @@ struct EventsCalendarView: View {
         /// Each event is drawn in its server's colors (primary, with its contrasting text), as the web app's `border-color-primary` chips.
         private func makePalette() -> EventPalette {
             var colors: [FeedSource: (fill: Color, text: Color)] = [:]
-            for source in Set(model.events.map(\.source)) {
+            for source in model.eventSources {
                 if source.kind == .rellm {
                     let branding = source.host == session.mainHost ? app.branding : (brandings.branding(for: source.host) ?? .fallback)
                     let look = AppTheme(branding: branding, dark: scheme == .dark)
@@ -158,6 +174,15 @@ struct EventsCalendarView: View {
             guard !window.isEmpty else { return }
             withAnimation(Motion.smooth) {
                 session.eventPreview = EventPreview(events: window, selectedId: event.id, calendar: model.calendar, unverifiedAuthors: unverifiedAuthors)
+            }
+        }
+
+        /// A group of events (a block standing for many at about the same time, an all-day strip's "+N more") opens into the
+        /// preview's row of cards: all of them, the first in the middle.
+        private func openGroup(_ events: [FeedEvent], selecting id: String?) {
+            guard !pager.swallowsTap, !TabSwipeGuard.swallowsTap, let first = events.first else { return }
+            withAnimation(Motion.smooth) {
+                session.eventPreview = EventPreview(events: events, selectedId: id ?? first.id, calendar: model.calendar, unverifiedAuthors: unverifiedAuthors)
             }
         }
     }
@@ -327,12 +352,17 @@ private struct TimeGridSection: View {
     @ObservedObject var model: EventsModel
     @ObservedObject var pager: CalendarPager
     let strip: Bool
-    /// Every day drawn: the visible ones (`visibleCount` from `visibleStart`) and the days either side of them (a page each way).
-    let days: [CalendarDay]
+    /// Every day drawn, laid out (`EventsModel.panGrids`): the visible ones (`visibleCount` from `visibleStart`) and the days
+    /// either side of them (a page each way).
+    let grids: [TimeGridDay]
+    /// "Group Crowded Events": crowded blocks are groups, and a crowded all-day strip shows only its first few events.
+    let groups: Bool
     let visibleStart: Int
     let visibleCount: Int
     let palette: EventPalette
     let open: (FeedEvent) -> Void
+    /// Opens a group of events as a row of cards, the second argument being the one in the middle (nil: the first).
+    let openGroup: ([FeedEvent], String?) -> Void
     let showDay: ((Date) -> Void)?
     @Environment(\.appTheme) private var theme
     /// Whether the drag in progress is a sideways one (nil: not decided). A horizontal drag pans the days, following the
@@ -340,6 +370,8 @@ private struct TimeGridSection: View {
     @State private var panIsSideways: Bool?
     @State private var width: CGFloat = 0
 
+    /// How many all-day events a day's strip lists before "+N more" (with grouping on).
+    private static let allDayLimit = 3
     private let gutter: CGFloat = 40
     private let hourHeight: CGFloat = 48
     private static let bottomRoom: CGFloat = 20
@@ -356,7 +388,6 @@ private struct TimeGridSection: View {
     private var panLimit: CGFloat { columnWidth * CGFloat(visibleStart) }
 
     var body: some View {
-        let grids = days.map { model.calendar.timeGridDay($0.date, events: $0.events) }
         let now = Date()
         // What the all-day strip and the hours' start are about: the days on screen.
         let visible = Array(grids.dropFirst(visibleStart).prefix(visibleCount))
@@ -463,8 +494,11 @@ private struct TimeGridSection: View {
             Text("all-day").font(.system(size: 9)).foregroundStyle(.secondary).frame(width: gutter).padding(.top, 3)
             strip {
                 ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
+                    // With grouping on, a crowded day lists its first few and "+N more", which opens the rest as a row of cards (a
+                    // hundred all-day events would otherwise be a hundred chips, and a strip as tall as the screen).
+                    let limit = groups && grid.allDay.count > Self.allDayLimit + 1 ? Self.allDayLimit : grid.allDay.count
                     VStack(spacing: 2) {
-                        ForEach(grid.allDay) { event in
+                        ForEach(grid.allDay.prefix(limit)) { event in
                             let colors = palette(event.source)
                             Button { open(event) } label: {
                                 Text(event.title)
@@ -476,6 +510,18 @@ private struct TimeGridSection: View {
                                     .foregroundStyle(colors.text)
                             }
                             .buttonStyle(.plain)
+                        }
+                        if limit < grid.allDay.count {
+                            Button { openGroup(grid.allDay, grid.allDay[limit].id) } label: {
+                                Text("+\(grid.allDay.count - limit) more")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(grid.allDay.count - limit) more all-day events")
+                            .accessibilityHint("Opens them")
                         }
                     }
                     .padding(.horizontal, 1)
@@ -520,7 +566,7 @@ private struct TimeGridSection: View {
                         Color.clear.frame(width: gutter)
                         strip {
                             ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
-                                column(grid, now: now).windowed(inWindow(index))
+                                column(grid, now: now, interactive: inWindow(index)).windowed(inWindow(index))
                             }
                         }
                     }
@@ -539,25 +585,31 @@ private struct TimeGridSection: View {
         }
     }
 
-    private func column(_ grid: TimeGridDay, now: Date) -> some View {
-        let today = model.calendar.calendar.isDate(grid.date, inSameDayAs: now)
+    /// One day's column. `interactive` is false for the days only drawn to slide in: their blocks are plain shapes (no buttons,
+    /// no accessibility elements) and they have no clock line, so the week either side costs little until it arrives.
+    private func column(_ grid: TimeGridDay, now: Date, interactive: Bool) -> some View {
+        let calendar = model.calendar.calendar
+        // The line for now lives in today's column; the days next to it get one too, for the turn of midnight.
+        let nearToday = abs(calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: grid.date).day ?? 99) <= 1
         return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 ForEach(grid.timed) { item in
                     let lane = geo.size.width / CGFloat(item.lanes)
                     let height = max(16, CGFloat((item.endMinute - item.startMinute) / 60) * hourHeight - 1)
                     // Never wider than its lane, so a crowded day can't spill over into the next one.
-                    block(item, height: height)
+                    block(item, height: height, interactive: interactive)
                         .frame(width: max(1, lane - 2), height: height)
                         .offset(x: CGFloat(item.lane) * lane + 1, y: CGFloat(item.startMinute / 60) * hourHeight)
                 }
                 // Its own timeline, so the line moves with the clock (and into the next day's column at midnight) without
                 // rebuilding the day's blocks.
-                TimelineView(.everyMinute) { context in
-                    if model.calendar.calendar.isDate(grid.date, inSameDayAs: context.date) {
-                        let minutes = Self.minutes(of: context.date, in: model.calendar.calendar)
-                        Rectangle().fill(Color.red).frame(height: 1.5).offset(y: CGFloat(minutes / 60) * hourHeight)
-                            .accessibilityHidden(true)
+                if nearToday {
+                    TimelineView(.everyMinute) { context in
+                        if model.calendar.calendar.isDate(grid.date, inSameDayAs: context.date) {
+                            let minutes = Self.minutes(of: context.date, in: model.calendar.calendar)
+                            Rectangle().fill(Color.red).frame(height: 1.5).offset(y: CGFloat(minutes / 60) * hourHeight)
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
             }
@@ -567,25 +619,66 @@ private struct TimeGridSection: View {
         .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5) }
     }
 
-    private func block(_ item: TimeGridItem, height: CGFloat) -> some View {
-        let colors = palette(item.event.source)
-        return Button { open(item.event) } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(item.event.title).font(.system(size: 10, weight: .bold)).lineLimit(height > 36 ? 2 : 1)
-                if height >= 34 {
-                    Text(model.calendar.timeRange(item.event)).font(.system(size: 9)).lineLimit(1).opacity(0.9)
-                }
+    @ViewBuilder
+    private func block(_ item: TimeGridItem, height: CGFloat, interactive: Bool) -> some View {
+        if interactive {
+            if item.isStack {
+                Button { openGroup(item.stack, nil) } label: { stackLabel(item) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(item.stack.count) events, from \(model.calendar.timeRange(item.event))")
+                    .accessibilityHint("Opens them")
+            } else {
+                Button { open(item.event) } label: { eventLabel(item, height: height) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(item.event.title), \(model.calendar.timeRange(item.event))")
+                    .accessibilityHint("Opens the event")
             }
-            .padding(.horizontal, 3).padding(.vertical, 1)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(colors.fill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5))
-            .foregroundStyle(colors.text)
-            .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+        } else if item.isStack {
+            stackLabel(item)
+        } else {
+            eventLabel(item, height: height)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(item.event.title), \(model.calendar.timeRange(item.event))")
-        .accessibilityHint("Opens the event")
+    }
+
+    private func eventLabel(_ item: TimeGridItem, height: CGFloat) -> some View {
+        let colors = palette(item.event.source)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(item.event.title).font(.system(size: 10, weight: .bold)).lineLimit(height > 36 ? 2 : 1)
+            if height >= 34 {
+                Text(model.calendar.timeRange(item.event)).font(.system(size: 9)).lineLimit(1).opacity(0.9)
+            }
+        }
+        .padding(.horizontal, 3).padding(.vertical, 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(colors.fill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5))
+        .foregroundStyle(colors.text)
+        .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+    }
+
+    /// Many events at about the same time as one block: how many, in the colors of their server (the app's when they are from
+    /// several), with a second card edge behind it. Tapping it opens them as a row of cards.
+    private func stackLabel(_ item: TimeGridItem) -> some View {
+        let sources = Set(item.stack.map(\.source))
+        let colors = sources.count == 1 ? palette(item.event.source) : palette.fallback
+        let count = item.stack.count
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 3) {
+                Image(systemName: "rectangle.stack.fill").font(.system(size: 9))
+                Text("\(count) events").font(.system(size: 10, weight: .bold)).lineLimit(1)
+            }
+            HStack(spacing: 2) {
+                Image(systemName: "rectangle.stack.fill").font(.system(size: 9))
+                Text("\(count)").font(.system(size: 10, weight: .bold)).lineLimit(1)
+            }
+            Text("\(count)").font(.system(size: 10, weight: .bold)).lineLimit(1).minimumScaleFactor(0.5)
+        }
+        .padding(.horizontal, 3).padding(.vertical, 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background(colors.fill, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.55), lineWidth: 1))
+        .foregroundStyle(colors.text)
+        .contentShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
     }
 
     private func label(forHour hour: Int) -> String {

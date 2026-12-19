@@ -96,7 +96,12 @@ struct EventCalendar: Sendable {
 
     /// The days of a week or a day (a month is `weeks`), each with its events.
     func days(of anchor: Date, span: CalendarSpan, events: [FeedEvent], now: Date) -> [CalendarDay] {
-        let byDay = eventsByDay(events)
+        days(of: anchor, span: span, byDay: eventsByDay(events), now: now)
+    }
+
+    /// `days(of:span:events:now:)` from `eventsByDay` already worked out (a page that draws several spans of the same events
+    /// sorts and spreads them across the days once, not once per span).
+    func days(of anchor: Date, span: CalendarSpan, byDay: [Date: [FeedEvent]], now: Date) -> [CalendarDay] {
         let today = calendar.startOfDay(for: now)
         let range = self.range(of: anchor, span: span)
         var result: [CalendarDay] = []
@@ -112,9 +117,13 @@ struct EventCalendar: Sendable {
 
     /// The month as weeks of seven days.
     func weeks(of month: Date, events: [FeedEvent], now: Date) -> [[CalendarDay]] {
+        weeks(of: month, byDay: eventsByDay(events), now: now)
+    }
+
+    /// `weeks(of:events:now:)` from `eventsByDay` already worked out.
+    func weeks(of month: Date, byDay: [Date: [FeedEvent]], now: Date) -> [[CalendarDay]] {
         let monthStart = startOfMonth(containing: month)
         let range = gridRange(for: month)
-        let byDay = eventsByDay(events)
         let today = calendar.startOfDay(for: now)
         var days: [CalendarDay] = []
         var day = calendar.startOfDay(for: range.lowerBound)
