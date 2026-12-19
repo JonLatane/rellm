@@ -915,6 +915,32 @@
   background: var(--slider-accent, var(--fg));
 }
 
+/* "Group Crowded Events" (`Components.Pages.EventsPage.CalendarGrouping`): the week and day views' "N events" block, which
+   opens everything it stands for. Its color is its server's like any event's (`calendarStackEncoder` gives it the
+   `background-color-primary` classes); the second card edge behind it and the bolder title tell it from a single event. */
+.events-calendar .fc .calendar-event-stack {
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  box-shadow: 2px 2px 0 0 rgba(0, 0, 0, 0.3);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.events-calendar .fc .calendar-event-stack .fc-event-title {
+  font-weight: 700;
+}
+
+/* ...whose time is not any one member's. */
+.events-calendar .fc .calendar-event-stack .fc-event-time {
+  display: none;
+}
+
+/* A group opens with its first card at the strip's left edge (`scrollToCalendarPreviewCard`'s `leading`), so the strip
+   keeps room after its last card for that card to get there too: one card's width and a gap short of the strip's own. */
+.calendar-preview-strip-leading::after {
+  content: "";
+  flex: 0 0 max(0px, calc(100% - min(60vw, 420px) - 0.8rem));
+}
+
 /* Mirrors `.events-strip` (below) -- horizontally-scrolling, smoothly (see
    `scrollToCalendarPreviewCard`'s own doc for why the actual scroll is a
    port call rather than `Browser.Dom.setViewportOf`, same reasoning as
