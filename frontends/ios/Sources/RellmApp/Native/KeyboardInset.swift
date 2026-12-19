@@ -1,4 +1,7 @@
+// (The Xcode project compiles RellmCore's sources into the app's own module, so there is nothing to import there.)
+#if canImport(RellmCore)
 import RellmCore
+#endif
 import SwiftUI
 import UIKit
 
