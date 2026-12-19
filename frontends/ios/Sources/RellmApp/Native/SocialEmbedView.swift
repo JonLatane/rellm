@@ -19,7 +19,7 @@ struct SocialEmbedView: View {
             // Always there: the wrapper page finishing doesn't mean the network drew the post (it may refuse to be framed, or answer
             // with an error page inside it), so the way to the original never depends on the embed having worked.
             BrowserLink(url: embed.link) {
-                Text(embed.linkText).font(.footnote).foregroundStyle(theme.accent)
+                Text(embed.linkText).font(.footnote).foregroundStyle(theme.anchor)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

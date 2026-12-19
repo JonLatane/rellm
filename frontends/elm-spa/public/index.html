@@ -1532,16 +1532,47 @@
     // own analogous issue for `Components.Pages.EventsPage`'s FLIP
     // measurements).
     var rellmCalendars = {};
+
+    // Which events a FullCalendar view shows. With "Group Crowded Events" on, Elm sends the week and day views lists of
+    // their own (`payload.grouping`: crowded events folded into "N events" blocks, whole-day events marked `allDay`; see
+    // `Components.Pages.EventsPage.groupedCalendarEvents`); every other view, and every view with it off, shows `events`.
+    function rellmCalendarEventsFor(payload, viewType) {
+      var grouping = payload.grouping;
+      if (grouping && viewType === "timeGridWeek") { return grouping.week; }
+      if (grouping && viewType === "timeGridDay") { return grouping.day; }
+      return payload.events;
+    }
+
+    // Puts `entry.payload`'s events for the calendar's current view on screen, and the options that go with grouping: the
+    // week/day columns lay events out strictly side by side (the lane counts grouping decided on assume so, where
+    // FullCalendar's default would overlap them) and a day's all-day strip folds into "+N more" past
+    // `payload.grouping.allDayRows` rows. A no-op while the view and the payload are what it last showed.
+    function rellmShowCalendarEvents(entry) {
+      var calendar = entry.calendar;
+      var view = calendar.view.type;
+      if (entry.shownView === view && entry.shownPayload === entry.payload) { return; }
+      var grouped = !!entry.payload.grouping && (view === "timeGridWeek" || view === "timeGridDay");
+      entry.shownView = view;
+      entry.shownPayload = entry.payload;
+      calendar.batchRendering(function () {
+        calendar.setOption("slotEventOverlap", !grouped);
+        calendar.setOption("dayMaxEventRows", grouped ? entry.payload.grouping.allDayRows : false);
+        calendar.removeAllEventSources();
+        calendar.addEventSource(rellmCalendarEventsFor(entry.payload, view));
+      });
+    }
+
     app.ports.renderCalendar.subscribe(function (payload) {
       requestAnimationFrame(function () {
         var el = document.getElementById(payload.id);
         if (!el) { return; }
         var existing = rellmCalendars[payload.id];
         if (existing && existing.el === el) {
-          existing.calendar.removeAllEventSources();
-          existing.calendar.addEventSource(payload.events);
+          existing.payload = payload;
+          rellmShowCalendarEvents(existing);
           return;
         }
+        var entry = { el: el, calendar: null, payload: payload, shownView: null, shownPayload: null };
         var calendar = new FullCalendar.Calendar(el, {
           initialView: payload.initialView || "timeGridWeek",
           headerToolbar: { left: "prev,next today", center: "title", right: "multiMonthYear,dayGridMonth,timeGridWeek,timeGridDay" },
@@ -1556,18 +1587,39 @@
           // (from its `classNames`, see Ports.elm's renderCalendar doc) has
           // nothing to visibly paint in month view.
           eventDisplay: "block",
-          events: payload.events,
+          events: rellmCalendarEventsFor(payload, payload.initialView || "timeGridWeek"),
           // See Ports.elm's calendarEventClicked doc comment -- our own
           // events never set a `url`, so there's nothing for a default click
           // to navigate to anyway, but preventDefault stays cheap insurance
           // against FullCalendar ever changing that default.
           eventClick: function (info) {
             info.jsEvent.preventDefault();
+            // An "N events" block (see `rellmShowCalendarEvents`) opens everything it stands for.
+            var stackKeys = info.event.extendedProps && info.event.extendedProps.stackKeys;
+            if (stackKeys) {
+              app.ports.calendarGroupClicked.send({ keys: stackKeys, selected: null });
+              return;
+            }
             app.ports.calendarEventClicked.send(info.event.id);
-          }
+          },
+          // A crowded all-day strip's "+N more" opens all of that day's events, on the first one it hid.
+          moreLinkClick: function (arg) {
+            if (!entry.payload.grouping) { return "popover"; }
+            var keys = [];
+            arg.allSegs.forEach(function (seg) { if (keys.indexOf(seg.event.id) < 0) { keys.push(seg.event.id); } });
+            var hidden = arg.hiddenSegs.length ? arg.hiddenSegs[0].event.id : null;
+            app.ports.calendarGroupClicked.send({ keys: keys, selected: hidden });
+            // Anything truthy but not a string stops FullCalendar's own action: it opens its popover for any falsy value
+            // (so not `false`/`undefined`) and navigates for a view-name string.
+            return true;
+          },
+          // Switching between month, week and day swaps in that view's list of events.
+          datesSet: function () { if (entry.calendar) { rellmShowCalendarEvents(entry); } }
         });
+        entry.calendar = calendar;
         calendar.render();
-        rellmCalendars[payload.id] = { el: el, calendar: calendar };
+        rellmShowCalendarEvents(entry);
+        rellmCalendars[payload.id] = entry;
       });
     });
 

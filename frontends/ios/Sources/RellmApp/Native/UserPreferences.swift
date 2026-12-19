@@ -17,11 +17,11 @@ enum DuoOpenLayout: String, CaseIterable, Identifiable {
 
 /// How the Duo's side strip finds how much room the system's status area (and any Live Activities in it) takes at the top.
 enum LiveActivityMode: String, CaseIterable, Identifiable {
-    /// Follow the status area the system reports (the default): room for Live Activities only while they show.
+    /// Follow the status area the system reports: room for Live Activities only while they show.
     case measured
     /// Ignore it: always leave room for two.
     case fixed
-    /// Leave room for two, as `fixed` does, but draw guide lines (`StatusGuides`) showing what the system reports and what `measured`
+    /// Leave room for two, as `fixed` does (the default, until the reading has been checked on a Duo), but draw guide lines (`StatusGuides`) showing what the system reports and what `measured`
     /// would do with it, to check on the device whether the reading includes Live Activities before trusting it to shrink the room.
     case check
     var id: String { rawValue }
@@ -49,6 +49,7 @@ final class UserPreferences: ObservableObject {
     private static let liveActivityModeKey = "rellm.prefs.liveActivityMode.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
+    private static let liftAccountsKey = "rellm.prefs.liftAccountsAboveKeyboard.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -67,11 +68,17 @@ final class UserPreferences: ObservableObject {
     /// event is its own block, side by side however many there are.
     @Published private(set) var groupsCrowdedEvents: Bool
 
-    /// Debug "Detect Live Activities", iPhone Duo only (starts `.measured`): size the side strip's navigation column from the status area
+    /// Debug "Detect Live Activities", iPhone Duo only (starts `.check`): size the side strip's navigation column from the status area
     /// the system reports, so it leaves room for Live Activities only while they are showing; `.fixed` always leaves room for two;
     /// `.check` does that and draws guides to verify the reading. Kept on the device like the other settings, and not reset when the
     /// admin goes: it is a working default, not a switch to leave on.
     @Published private(set) var liveActivityMode: LiveActivityMode
+
+    /// Debug "Lift Accounts Panel Above Keyboard" (starts true): while the keyboard is up the Accounts card sits right above it and may
+    /// reach past the top of the screen -- never shorter than its header, tabs and the add-account form -- so the form's fields are
+    /// always in view. Off: the old layout, which squeezes the card into the room above the keyboard. Kept on the device, a working
+    /// default like `liveActivityMode`.
+    @Published private(set) var liftsAccountsAboveKeyboard: Bool
 
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
@@ -98,7 +105,9 @@ final class UserPreferences: ObservableObject {
         groupsCrowdedEvents = defaults.object(forKey: Self.groupEventsKey) as? Bool ?? true
         // (An earlier build kept this as an on/off switch.)
         liveActivityMode = defaults.string(forKey: Self.liveActivityModeKey).flatMap(LiveActivityMode.init(rawValue:))
-            ?? ((defaults.object(forKey: Self.liveActivitiesKey) as? Bool ?? true) ? .measured : .fixed)
+            ?? (defaults.object(forKey: Self.liveActivitiesKey) as? Bool).map { $0 ? LiveActivityMode.measured : LiveActivityMode.fixed }
+            ?? .check
+        liftsAccountsAboveKeyboard = defaults.object(forKey: Self.liftAccountsKey) as? Bool ?? true
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
     }
@@ -114,6 +123,12 @@ final class UserPreferences: ObservableObject {
         guard width >= NavBarMetrics.sideStripMinInset, abs(width - (duoStripWidth ?? 0)) > 0.5 else { return }
         duoStripWidth = width
         defaults.set(Double(width), forKey: Self.duoStripKey)
+    }
+
+    func setLiftsAccountsAboveKeyboard(_ on: Bool) {
+        guard on != liftsAccountsAboveKeyboard else { return }
+        liftsAccountsAboveKeyboard = on
+        defaults.set(on, forKey: Self.liftAccountsKey)
     }
 
     func setLiveActivityMode(_ mode: LiveActivityMode) {

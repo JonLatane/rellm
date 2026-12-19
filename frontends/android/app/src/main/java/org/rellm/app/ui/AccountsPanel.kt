@@ -861,6 +861,13 @@ private fun SettingsTab() {
                 ToggleRow("Open Events as a calendar", prefs.prefersCalendar) { prefs.choosePrefersCalendar(it) }
             }
         }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Calendar", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                ToggleRow("Group Crowded Events", prefs.groupsCrowdedEvents) { prefs.chooseGroupsCrowdedEvents(it) }
+                Text("In the calendar's week and day, events at about the same time (starting within minutes of each other, ending within half an hour) become one block that opens all of them. Off, each is its own block, side by side.", fontSize = 12.sp, color = theme.muted)
+            }
+        }
     }
 }
 

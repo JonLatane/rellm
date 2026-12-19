@@ -85,7 +85,7 @@ private struct SettingsTab: View {
                                 push.preferenceChanged()
                             })
                     )
-                    .tint(theme.accent)
+                    .tint(theme.anchor)
                     .font(.subheadline)
                     Text("New messages and subscription updates on the accounts that are switched on, even while the app is closed.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -104,7 +104,7 @@ private struct SettingsTab: View {
                         ForEach(FeedMode.allCases) { mode in Text(mode.postsTitle).tag(mode) }
                     }
                     .pickerStyle(.menu)
-                    .tint(theme.accent)
+                    .tint(theme.anchor)
                     .labelsHidden()
                     Text("Which feed Posts and Home start on. Until you choose, it follows \(app.branding.shortDisplayName(fallback: "the server")).")
                         .font(.caption).foregroundStyle(.secondary)
@@ -119,7 +119,7 @@ private struct SettingsTab: View {
                         "Group Crowded Events",
                         isOn: Binding(get: { preferences.groupsCrowdedEvents }, set: { preferences.setGroupsCrowdedEvents($0) })
                     )
-                    .tint(theme.accent)
+                    .tint(theme.anchor)
                     .font(.subheadline)
                     Text("In the calendar's week and day, events at about the same time (starting within minutes of each other, ending within half an hour) become one block that opens all of them. Off, each is its own block, side by side.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -133,7 +133,7 @@ private struct SettingsTab: View {
                             "Embed \(network.title) Links",
                             isOn: Binding(get: { preferences.embedsEnabled(network) }, set: { preferences.setEmbeds(network, enabled: $0) })
                         )
-                        .tint(theme.accent)
+                        .tint(theme.anchor)
                         .font(.subheadline)
                     }
                 }
@@ -148,7 +148,7 @@ private struct SettingsTab: View {
                             ForEach(DuoOpenLayout.allCases) { layout in Text(layout.title).tag(layout) }
                         }
                         .pickerStyle(.menu)
-                        .tint(theme.accent)
+                        .tint(theme.anchor)
                         .labelsHidden()
                         Text("Where the tabs go when one app has the whole open display. Split between two apps, each half always has the control strip, on the outer edge. Applies at once.")
                             .font(.caption).foregroundStyle(.secondary)
@@ -188,12 +188,16 @@ private struct DebugTab: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                Text("iPhone Duo only. On (the default): the navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off: it always leaves room for two. Check: room for two, as Off, with guide lines across the page -- red where the system says the status area ends, orange where On would start the tabs, blue where they start now. With a Live Activity showing, a red line above its lower edge means the reading leaves Live Activities out, and On would overlap them. Kept on this device.")
+                Text("iPhone Duo only. On: the navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off: it always leaves room for two. Check (the default for now): room for two, as Off, with guide lines across the page -- red where the system says the status area ends, orange where On would start the tabs, blue where they start now. With a Live Activity showing, a red line above its lower edge means the reading leaves Live Activities out, and On would overlap them. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("Lift Accounts Panel Above Keyboard", isOn: Binding(get: { preferences.liftsAccountsAboveKeyboard }, set: preferences.setLiftsAccountsAboveKeyboard))
+                Text("While you type in the Accounts panel's add-account form, the card sits right above the keyboard and may reach past the top of the screen, so its fields are never under the keyboard. Off: the card is squeezed into the room above the keyboard instead. Kept on this device.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(KeyboardObserver.lastReport).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Text(readout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Text(placementReadout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            .tint(theme.accent)
+            .tint(theme.anchor)
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)

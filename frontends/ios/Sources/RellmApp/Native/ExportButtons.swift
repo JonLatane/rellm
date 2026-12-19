@@ -36,10 +36,10 @@ struct FilterIconButton: View {
     var glyph: some View {
         Image(systemName: symbol)
             .font(.system(size: size * 0.44, weight: .semibold))
-            .foregroundStyle(active ? theme.navAccent : Color.primary)
+            .foregroundStyle(active ? theme.navAnchor : Color.primary)
             .frame(width: size, height: size)
-            .background(Circle().fill(active ? theme.navAccent.opacity(0.18) : Color.secondary.opacity(0.14)))
-            .overlay(Circle().strokeBorder(theme.navAccent.opacity(active ? 0.6 : 0.25), lineWidth: 1))
+            .background(Circle().fill(active ? theme.navAnchor.opacity(0.18) : Color.secondary.opacity(0.14)))
+            .overlay(Circle().strokeBorder(theme.navAnchor.opacity(active ? 0.6 : 0.25), lineWidth: 1))
             .contentShape(Circle())
     }
 }
@@ -91,8 +91,7 @@ struct ExportLinkRow: View {
                     Label(copied ? "\(title) Copied!" : "Copy \(title) Link", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.footnote.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(theme.accent)
+                .brandProminent()
                 .controlSize(.small)
                 ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
                     .buttonStyle(.bordered)

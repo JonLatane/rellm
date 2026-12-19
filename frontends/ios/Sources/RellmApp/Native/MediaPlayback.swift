@@ -294,7 +294,7 @@ struct MediaThumbnail: View {
     }
 
     private var glyph: some View {
-        Image(systemName: Self.symbol(item.kind)).font(.title2).foregroundStyle(theme.accent.opacity(0.7))
+        Image(systemName: Self.symbol(item.kind)).font(.title2).foregroundStyle(theme.anchor.opacity(0.7))
     }
 
     static func symbol(_ kind: MediaKind) -> String {
@@ -345,7 +345,7 @@ struct AudioMiniPlayer: View {
                 if playback.duration > 0 {
                     ProgressView(value: min(playback.position, playback.duration), total: playback.duration)
                         .progressViewStyle(.linear)
-                        .tint(theme.accent)
+                        .tint(theme.anchor)
                         .padding(.horizontal, 18)
                         .offset(y: 1)
                 }
@@ -438,7 +438,7 @@ struct AudioPlayerSheet: View {
                 .accessibilityLabel("Next")
         }
         .buttonStyle(.plain)
-        .foregroundStyle(theme.accent)
+        .foregroundStyle(theme.anchor)
     }
 
     private func creditsView(_ item: MediaItem) -> some View {
@@ -463,7 +463,7 @@ struct AudioPlayerSheet: View {
                 } label: {
                     HStack {
                         Image(systemName: index == playback.index ? "speaker.wave.2.fill" : "music.note").frame(width: 24)
-                            .foregroundStyle(index == playback.index ? theme.accent : .secondary)
+                            .foregroundStyle(index == playback.index ? theme.anchor : .secondary)
                         VStack(alignment: .leading) {
                             Text(item.title).lineLimit(1)
                             if let byline = item.byline { Text(byline).font(.caption).foregroundStyle(.secondary).lineLimit(1) }

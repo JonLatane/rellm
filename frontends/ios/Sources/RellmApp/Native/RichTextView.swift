@@ -118,7 +118,7 @@ struct RichInlineText: View {
         case .mention(let label, let profile):
             return Text(attributed(label, style: [.bold], link: profile.url))
         case .hashtag(let tag):
-            return Text(attributed("#" + tag, style: [], link: nil)).foregroundColor(theme.accent)
+            return Text(attributed("#" + tag, style: [], link: nil)).foregroundColor(theme.anchor)
         case .emoji(let shortcode, let url):
             if let url = URL(string: url), let image = emoji.image(for: url) {
                 return Text(Image(uiImage: image))
@@ -170,7 +170,7 @@ struct RichBlocksView: View {
                 .font(level <= 1 ? .title2 : level == 2 ? .title3 : .headline)
         case .quote(let inner):
             HStack(alignment: .top, spacing: 10) {
-                RoundedRectangle(cornerRadius: 1.5).fill(theme.accent.opacity(0.5)).frame(width: 3)
+                RoundedRectangle(cornerRadius: 1.5).fill(theme.anchor.opacity(0.5)).frame(width: 3)
                 RichBlocksView(blocks: inner, compact: true).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -432,7 +432,7 @@ struct RichTableView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(cell?.isHeader == true ? theme.accent.opacity(0.14) : striped ? Color.secondary.opacity(0.07) : Color.clear)
+        .background(cell?.isHeader == true ? theme.anchor.opacity(0.14) : striped ? Color.secondary.opacity(0.07) : Color.clear)
         .overlay(Rectangle().stroke(Color.secondary.opacity(0.25), lineWidth: 0.5))
     }
 }

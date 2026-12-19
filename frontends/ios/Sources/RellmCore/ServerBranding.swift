@@ -78,6 +78,14 @@ struct ServerBranding: Codable, Equatable, Sendable {
     var primary: RGBColor { RGBColor(argb: primaryColor ?? Self.defaultPrimaryColor) }
     var navigation: RGBColor { RGBColor(argb: navigationColor ?? Self.defaultNavigationColor) }
 
+    /// The Elm app's `UI.ServerTheme.fromColorMetas` for this server's colors in one appearance: the single place the app turns
+    /// branding into colors, so links, tints and fills follow the web app's rules (anchor, contrast, accent...) and nothing derives its own.
+    func serverTheme(dark: Bool) -> ServerTheme {
+        ServerTheme(
+            primary: ColorMeta(argb: primaryColor ?? Self.defaultPrimaryColor),
+            nav: ColorMeta(argb: navigationColor ?? Self.defaultNavigationColor), darkMode: dark)
+    }
+
     /// The square logo's media ID for the given appearance, falling back to the other appearance's.
     func squareLogoMediaId(dark: Bool) -> String? {
         let preferred = dark ? logo.squareMediaIdDark : logo.squareMediaId

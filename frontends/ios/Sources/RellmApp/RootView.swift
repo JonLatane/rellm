@@ -62,9 +62,15 @@ private struct MainTabs: View {
     @StateObject private var keyboard = KeyboardObserver()
     /// How far down the Duo's side strip the system's status area reaches (Live Activities make it longer), for the column's top room.
     @StateObject private var statusArea = StatusAreaProbe()
+    /// The Duo strip's back button: which tabs have pages pushed, and how to go back. Plain `@State`, not observed here (a push or
+    /// pop must not rebuild every page); the views that read it observe it.
+    @State private var stripBack = StripBack()
     /// The bottom safe-area inset (home indicator) as last seen without the keyboard up.
     @State private var restingSafeBottom: CGFloat = 0
     private static let restingInsetLimit: CGFloat = 60
+    /// The bottom safe-area inset as a probe behind the whole app reads it (that view, unlike the content, doesn't ignore the keyboard's
+    /// safe area), when it is more than any home indicator's: the keyboard's height, or 0.
+    @State private var probedKeyboard: CGFloat = 0
 
     @State private var selection = "home"
     /// A tab chosen that was never built, selected a moment after it is (see `choose`); nil once decided or overtaken.
@@ -96,7 +102,10 @@ private struct MainTabs: View {
             // everything laid out from `safeBottom` -- the bar's room, the popovers' heights -- count the keyboard a second time
             // (the Messages popover collapsed to nothing while typing a reply). So the home indicator's inset is the last one
             // seen without a keyboard; no real home-indicator inset is anywhere near `restingInsetLimit`.
-            let safeBottom = keyboard.height > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
+            // (And the keyboard's safe-area inset, read by a probe that doesn't ignore it -- `keyboardProbe` -- is a second reading, for a
+            // device where the notification's frame wasn't taken for a docked keyboard: the larger of the two is used.)
+            let keyboardHeight = max(keyboard.height, probedKeyboard)
+            let safeBottom = keyboardHeight > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
             // The iPhone Duo keeps a strip at one side edge for the system's status -- the right in portrait, the right or the
             // left in landscape, by which way it is turned: the tabs go there (`NativeSideNavigationBar`), clear of the pages, on
             // the closed screen and on the open one in landscape (which gets no sidebar). The open Duo held upright keeps its
@@ -120,7 +129,7 @@ private struct MainTabs: View {
                     ? NavBarMetrics.splitStripRoom(safeBottom: safeBottom)
                     : NavBarMetrics.sideStripRoom(screen: screen, side: $0, safeBottom: safeBottom, statusExtent: statusArea.extent)
             }
-            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, stripSide: stripSide, syntheticStrip: nav.syntheticWidth, forcesSidebar: nav.forcesSidebar)
+            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, keyboardHeight: keyboardHeight, stripSide: stripSide, syntheticStrip: nav.syntheticWidth, forcesSidebar: nav.forcesSidebar)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
                 // (This overlay is the container's frame -- the safe area -- not the full-bleed one the content above is laid out
@@ -138,7 +147,8 @@ private struct MainTabs: View {
                             maxHeight: max(0, screen.height - room.top - room.bottom),
                             // Over the Accounts card only its button stays live (it closes the card); under the Messages/Starred
                             // popover and an event preview nothing in the strip is touched, or read by VoiceOver.
-                            tabsEnabled: !session.accountsOpen
+                            tabsEnabled: !session.accountsOpen,
+                            back: stripBack
                         )
                         .padding(onLeading ? .leading : .trailing, 4)
                         .offset(x: nav.syntheticWidth > 0 ? 0 : (onLeading ? -strip : strip), y: safeBottom - room.bottom)
@@ -149,7 +159,7 @@ private struct MainTabs: View {
                 // Debug "Detect Live Activities: Check": where the system says the status area ends, where "On" would put the column
                 // and where it is now (the fixed room) -- from the screen's top, which is `safeTop` above this overlay's own.
                 .overlay {
-                    if statusArea.mode == .check, let room, let stripSide, nav.syntheticWidth == 0 {
+                    if statusArea.showsGuides, let room, let stripSide, nav.syntheticWidth == 0 {
                         let reported = statusArea.reported
                         let measured = reported.height > 0
                             ? NavBarMetrics.sideStripRoom(screen: screen, side: stripSide, safeBottom: safeBottom, statusExtent: reported.maxY).top
@@ -158,6 +168,8 @@ private struct MainTabs: View {
                             reported: reported, fixedTop: room.top, measuredTop: measured, safeTop: container.safeAreaInsets.top))
                     }
                 }
+                // The strip draws the back button of pages pushed over a tab; without it they draw their own.
+                .onChange(of: stripSide != nil, initial: true) { _, inStrip in stripBack.inStrip = inStrip }
                 // The window changed size or place (a split screen's divider moved, the apps swapped sides): read where it is now.
                 .onChange(of: container.size) { _, _ in statusArea.refresh() }
                 // Seeing the strip's inset is how the app learns it is on a Duo (and how wide the strip is).
@@ -169,8 +181,12 @@ private struct MainTabs: View {
                 }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
+        // (The content above ignores the keyboard so a card is moved for it once, by hand; this view behind it doesn't, and just reads
+        // how much of the bottom the system says the keyboard takes.)
+        .background(keyboardProbe)
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
+        .environment(\.stripBack, stripBack)
         .environmentObject(playback)
         .environmentObject(video)
         // Anything that starts playing an audio track ends the video (as opening a video ends the audio).
@@ -284,9 +300,18 @@ private struct MainTabs: View {
             })
     }
 
+    private var keyboardProbe: some View {
+        GeometryReader { probe in
+            Color.clear
+                .onChange(of: probe.safeAreaInsets.bottom, initial: true) { _, inset in
+                    probedKeyboard = inset > Self.restingInsetLimit ? inset : 0
+                }
+        }
+    }
+
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
     /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
-    private func content(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat, forcesSidebar: Bool) -> some View {
+    private func content(safeTop: CGFloat, safeBottom: CGFloat, keyboardHeight: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat, forcesSidebar: Bool) -> some View {
         GeometryReader { proxy in
             let sideBar = stripSide != nil
             // (The Duo's side strip stands in for the sidebar at any width, so it is never "wide".)
@@ -331,7 +356,10 @@ private struct MainTabs: View {
                     HStack {
                         if !cardLeading { Spacer(minLength: 0) }
                         AccountsPanel(
-                            maxHeight: max(0, proxy.size.height - (keyboard.height > 0 ? keyboard.height + 8 : (bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
+                            maxHeight: max(0, proxy.size.height - (keyboardHeight > 0 ? keyboardHeight + 8 : (bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
+                            // With the keyboard up (and "Lift Accounts Panel Above Keyboard" on, the default): the room between the
+                            // status bar and the keyboard -- the card may need more (see `LiftedCardLayout`) and reach past the top.
+                            keyboardRoom: keyboardHeight > 0 ? max(0, proxy.size.height - keyboardHeight - 8 - safeTop - 12) : nil,
                             isOpen: accountsOpen
                         ) {
                             withAnimation(Motion.panel) { session.accountsOpen = false }
@@ -340,8 +368,8 @@ private struct MainTabs: View {
                     }
                     .padding(.horizontal, wide ? 8 : NavBarMetrics.horizontalPadding)
                     // (The keyboard covers the bar; the card -- its fields and buttons are pinned at the bottom -- rides above it.)
-                    .padding(.bottom, keyboard.height > 0 ? keyboard.height + 8 : lift)
-                    .animation(.smooth(duration: 0.25), value: keyboard.height)
+                    .padding(.bottom, keyboardHeight > 0 ? keyboardHeight + 8 : lift)
+                    .animation(.smooth(duration: 0.25), value: keyboardHeight)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .scaleEffect(accountsOpen ? 1 : 0.85, anchor: cardLeading ? .bottomLeading : .bottomTrailing)
                     .allowsHitTesting(accountsOpen)
@@ -367,13 +395,13 @@ private struct MainTabs: View {
                         let chrome = (bottomClear ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
                         // With the keyboard up it covers that chrome, so the card just stops above the keyboard -- unless the keyboard
                         // (or its accessory bar) is too short to cover it all, when the card stops above what is left showing.
-                        let bottom = keyboard.height > 0 ? max(8, chrome + 8 - keyboard.height) : chrome + PanelMargins.bottom
+                        let bottom = keyboardHeight > 0 ? max(8, chrome + 8 - keyboardHeight) : chrome + PanelMargins.bottom
                         // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
                         // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
                         // usable minimum.
-                        let room = proxy.size.height - top - bottom - keyboard.height
+                        let room = proxy.size.height - top - bottom - keyboardHeight
                         TopPanelCard(
-                            kind: panel, content: panelContent, isOpen: panelOpen, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
+                            kind: panel, content: panelContent, isOpen: panelOpen, maxHeight: keyboardHeight > 0 ? max(100, room) : max(220, room),
                             close: { withAnimation(Motion.panel) { session.panel = nil } },
                             maximize: {
                                 session.pendingRoute = panel == .messages ? .messages : .starred
@@ -403,7 +431,7 @@ private struct MainTabs: View {
                             }
                         )
                         // (It grows and shrinks with the keyboard instead of jumping.)
-                        .animation(Motion.smooth(duration: 0.25), value: keyboard.height)
+                        .animation(Motion.smooth(duration: 0.25), value: keyboardHeight)
                         .padding(.top, top)
                         .padding(.leading, PanelMargins.leading)
                         .padding(.trailing, 12)
@@ -481,6 +509,7 @@ private struct MainTabs: View {
                             if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
                         })
                         .environment(\.tabIsSelected, item.id == selection)
+                        .environment(\.stripTabItem, item)
                         .environment(\.tabIsFront, item.id == selection && !covered)
                         .mediaScope("tab:\(item.id)")
                     } else {
