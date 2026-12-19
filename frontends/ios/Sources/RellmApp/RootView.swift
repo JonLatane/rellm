@@ -477,7 +477,7 @@ private struct MainTabs: View {
     @ViewBuilder
     private func eventPreviewOverlay(safeTop: CGFloat, safeBottom: CGFloat) -> some View {
         if let preview = session.eventPreview {
-            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, close: { withAnimation(.smooth) { session.eventPreview = nil } })
+            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, recoversStuck: session.preferences.recoversStuckPreview, close: { withAnimation(.smooth) { session.eventPreview = nil } })
                 .environment(
                     \.openRoute,
                     { route in

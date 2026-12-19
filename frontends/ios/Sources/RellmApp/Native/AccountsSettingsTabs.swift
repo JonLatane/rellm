@@ -193,6 +193,9 @@ private struct DebugTab: View {
                 }
                 Text("iPhone Duo only. On: the navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off: it always leaves room for two. Check (the default for now): room for two, as Off, with guide lines across the page -- red where the system says the status area ends, orange where On would start the tabs, blue where they start now. With a Live Activity showing, a red line above its lower edge means the reading leaves Live Activities out, and On would overlap them. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("Recover Stuck Event Preview", isOn: Binding(get: { preferences.recoversStuckPreview }, set: preferences.setRecoversStuckPreview))
+                Text("Swiping down to dismiss a calendar event's preview could leave it faded out but still open. On (the default): a pull that never reports its end springs back, a close that doesn't take is asked again, a tap anywhere closes a faded preview, and a touch the system takes away puts it back. Off: the earlier behavior. Kept on this device.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Lift Accounts Panel Above Keyboard", isOn: Binding(get: { preferences.liftsAccountsAboveKeyboard }, set: preferences.setLiftsAccountsAboveKeyboard))
                 Text("While you type in the Accounts panel's add-account form, the card sits right above the keyboard and may reach past the top of the screen, so its fields are never under the keyboard. Off: the card is squeezed into the room above the keyboard instead. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)

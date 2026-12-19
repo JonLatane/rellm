@@ -50,6 +50,7 @@ final class UserPreferences: ObservableObject {
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
+    private static let recoverPreviewKey = "rellm.prefs.recoversStuckPreview.v1"
     private static let liftAccountsKey = "rellm.prefs.liftAccountsAboveKeyboard.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
@@ -80,6 +81,10 @@ final class UserPreferences: ObservableObject {
     /// misbehaves. Kept on the device like `liveActivityMode`, and not reset when the admin goes.
     @Published private(set) var scrubsTabs: Bool
 
+    /// Debug "Recover Stuck Event Preview" (starts true): the Events calendar's preview, pulled down to dismiss, can end up faded out and
+    /// still open; with this on its pull-down has safety nets (see `EventPreviewOverlay.settlePull`). Off: the earlier behavior. Kept on
+    /// the device, a working default like `liveActivityMode`.
+    @Published private(set) var recoversStuckPreview: Bool
     /// Debug "Lift Accounts Panel Above Keyboard" (starts true): while the keyboard is up the Accounts card sits right above it and may
     /// reach past the top of the screen -- never shorter than its header, tabs and the add-account form -- so the form's fields are
     /// always in view. Off: the old layout, which squeezes the card into the room above the keyboard. Kept on the device, a working
@@ -113,6 +118,7 @@ final class UserPreferences: ObservableObject {
         liveActivityMode = defaults.string(forKey: Self.liveActivityModeKey).flatMap(LiveActivityMode.init(rawValue:))
             ?? (defaults.object(forKey: Self.liveActivitiesKey) as? Bool).map { $0 ? LiveActivityMode.measured : LiveActivityMode.fixed }
             ?? .check
+        recoversStuckPreview = defaults.object(forKey: Self.recoverPreviewKey) as? Bool ?? true
         liftsAccountsAboveKeyboard = defaults.object(forKey: Self.liftAccountsKey) as? Bool ?? true
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
@@ -130,6 +136,12 @@ final class UserPreferences: ObservableObject {
         guard width >= NavBarMetrics.sideStripMinInset, abs(width - (duoStripWidth ?? 0)) > 0.5 else { return }
         duoStripWidth = width
         defaults.set(Double(width), forKey: Self.duoStripKey)
+    }
+
+    func setRecoversStuckPreview(_ on: Bool) {
+        guard on != recoversStuckPreview else { return }
+        recoversStuckPreview = on
+        defaults.set(on, forKey: Self.recoverPreviewKey)
     }
 
     func setLiftsAccountsAboveKeyboard(_ on: Bool) {
