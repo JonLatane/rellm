@@ -1,14 +1,13 @@
 import Foundation
 import SwiftProtobuf
 
-// What anyone -- signed in or not, admin or not -- may read about a server: the web app's Server Information page shows an
-// anonymous visitor its About, Theme, Settings, Federation and CDN tabs read-only, and the server also sends the public halves
-// of its sign-in, Market and push settings (the secrets come back blank or are left out). `ServerInfoSummary` turns one
-// `GetServerConfiguration` answer (+ `GetServiceVersion` + the admins) into plain sections of rows, so the native pages for
-// every kind of reader draw the same facts and the logic stays testable on Linux.
-//
-// Order is deliberate: what a person most needs to know about *connecting* to a server (its version, its CDN, its navigation, its
-// public keys and app IDs) comes first; the settings an admin can change follow, in the web app's tab order.
+// What anyone -- signed in or not, admin or not -- may read about a server: exactly what the web app's Server Information page
+// shows an anonymous visitor, no more. That page has five read-only tabs for such a reader -- About, Theme, Settings, Federation
+// and CDN -- and `ServerInfoSummary` turns one `GetServerConfiguration` answer (+ `GetServiceVersion` + the admins) into those
+// tabs' sections of rows with the web app's own headings and labels, so the native pages for every kind of reader draw the same
+// facts and the logic stays testable on Linux. (The web app hides its Sign In & Contact, Market and Cluster tabs from non-admins,
+// and so does this: nothing here says anything the web page doesn't. Left out of the Theme tab: the "Calculated Color Meta"
+// breakdown and the custom CSS demo; left out of the CDN tab: its generated DNS setup steps.)
 
 struct ServerInfoSummary: Equatable, Sendable {
     struct Row: Equatable, Sendable, Identifiable {
@@ -21,266 +20,252 @@ struct ServerInfoSummary: Equatable, Sendable {
 
     struct Section: Equatable, Sendable, Identifiable {
         var id: String
+        /// The web page's tab the section belongs to ("About", "Theme", "Settings", "Federation", "CDN").
+        var tab: String
+        /// The section's heading; empty for the description, which the web page shows without one.
         var title: String
-        /// A sentence about what the section is for (or a hint when it is empty).
-        var footer: String?
         var rows: [Row]
+        /// The server's own Markdown (description, policies), drawn instead of rows.
+        var markdown: String?
+        /// A square logo's media ID (the Theme tab's "Server Image"), for the page to draw.
+        var imageMediaId: String?
+
+        init(id: String, tab: String, title: String, rows: [Row] = [], markdown: String? = nil, imageMediaId: String? = nil) {
+            self.id = id
+            self.tab = tab
+            self.title = title
+            self.rows = rows
+            self.markdown = markdown
+            self.imageMediaId = imageMediaId
+        }
     }
 
-    /// Markdown shown under the sections: the server's own words.
-    var description: String?
-    var privacyPolicy: String?
-    var mediaPolicy: String?
     /// The server's version (`GetServiceVersion`), nil when it could not be read.
     var version: String?
     var sections: [Section]
 
-    init(configuration: Rellm_ServerConfiguration, host: String, version: String?, admins: [String] = []) {
+    static let tabs = ["About", "Theme", "Settings", "Federation", "CDN"]
+
+    /// `admins` is the people the About tab lists as admins (nil: they could not be read).
+    init(configuration: Rellm_ServerConfiguration, host: String, version: String?, admins: [String]?) {
         let info = configuration.serverInfo
         self.version = version.flatMap { $0.isEmpty ? nil : $0 }
-        description = info.hasDescription_p && !info.description_p.isEmpty ? info.description_p : nil
-        privacyPolicy = info.hasPrivacyPolicy && !info.privacyPolicy.isEmpty ? info.privacyPolicy : nil
-        mediaPolicy = info.hasMediaPolicy && !info.mediaPolicy.isEmpty ? info.mediaPolicy : nil
         var sections: [Section] = []
 
-        // Server: name, version, host.
-        var server: [Row] = [Row(label: "Name", value: info.hasName && !info.name.isEmpty ? info.name : host)]
-        if info.hasShortName, !info.shortName.isEmpty { server.append(Row(label: "Short name", value: info.shortName)) }
-        server.append(Row(label: "Version", value: self.version.map { "v" + $0 } ?? "Unavailable", isCode: self.version != nil))
-        server.append(Row(label: "Server", value: host, isCode: true))
-        sections.append(Section(id: "server", title: "Server", footer: nil, rows: server))
-
-        sections.append(Self.connection(configuration, host: host))
-        sections.append(Self.navigation(configuration))
-        sections.append(Self.publicKeys(configuration))
-        sections.append(Self.signIn(configuration))
-        sections.append(Self.market(configuration))
-        if !admins.isEmpty {
-            sections.append(Section(id: "admins", title: "Admins", footer: nil, rows: admins.map { Row(label: $0, value: "") }))
+        // About: name, short name, version, description, policies, admins.
+        var about = [Row(label: "Name", value: info.hasName && !info.name.isEmpty ? info.name : host)]
+        if info.hasShortName, !info.shortName.isEmpty { about.append(Row(label: "Short Name", value: info.shortName)) }
+        if let version = self.version { about.append(Row(label: "Version", value: "v" + version, isCode: true)) }
+        sections.append(Section(id: "about", tab: "About", title: "About", rows: about))
+        if info.hasDescription_p, !info.description_p.isEmpty {
+            sections.append(Section(id: "description", tab: "About", title: "", markdown: info.description_p))
         }
-        for kind in FeatureKind.allCases { sections.append(Self.feature(kind, configuration)) }
-        sections.append(Self.search(configuration))
-        for set in PermissionSet.allCases { sections.append(Self.permissions(set, configuration)) }
-        sections.append(Self.federation(configuration))
-        sections.append(Self.theme(configuration))
+        if info.hasPrivacyPolicy, !info.privacyPolicy.isEmpty {
+            sections.append(Section(id: "privacy-policy", tab: "About", title: "Privacy Policy", markdown: info.privacyPolicy))
+        }
+        if info.hasMediaPolicy, !info.mediaPolicy.isEmpty {
+            sections.append(Section(id: "media-policy", tab: "About", title: "Media Policy", markdown: info.mediaPolicy))
+        }
+        let adminRows: [Row]
+        if let admins {
+            adminRows = admins.isEmpty ? [Row(label: "No admins found.", value: "")] : admins.map { Row(label: $0, value: "") }
+        } else {
+            adminRows = [Row(label: "Couldn't load admins.", value: "")]
+        }
+        sections.append(Section(id: "admins", tab: "About", title: "Admins", rows: adminRows))
+
+        sections += Self.theme(configuration)
+        sections += Self.settings(configuration)
+        sections += Self.federation(configuration)
+        sections.append(Self.cdn(configuration))
         self.sections = sections
     }
 
     func section(_ id: String) -> Section? { sections.first { $0.id == id } }
 
-    // MARK: Connection and CDN
+    // MARK: Theme
 
-    private static func connection(_ configuration: Rellm_ServerConfiguration, host: String) -> Section {
-        guard configuration.hasExternalCdnConfig,
-              !configuration.externalCdnConfig.frontendHost.isEmpty || !configuration.externalCdnConfig.backendHost.isEmpty
-        else {
-            return Section(id: "cdn", title: "Connection and CDN",
-                           footer: "This server isn't behind a CDN: apps and browsers talk to \(host) directly.",
-                           rows: [Row(label: "CDN", value: "Not used")])
-        }
-        let cdn = CdnDraft(configuration)
-        var rows = [
-            Row(label: "CDN", value: "In front of this server"),
-            Row(label: "Frontend host", value: cdn.frontendHost.isEmpty ? "—" : cdn.frontendHost, isCode: !cdn.frontendHost.isEmpty),
-            Row(label: "Backend host", value: cdn.backendHost.isEmpty ? "—" : cdn.backendHost, isCode: !cdn.backendHost.isEmpty),
-            Row(label: "gRPC through the CDN", value: yesNo(cdn.cdnGrpc)),
-            Row(label: "Secure media", value: yesNo(cdn.secureMedia)),
+    private static func theme(_ configuration: Rellm_ServerConfiguration) -> [Section] {
+        let info = configuration.serverInfo
+        let primaryArgb = ServerColorField.primary.argb(in: info.colors)
+        let navArgb = ServerColorField.navigation.argb(in: info.colors)
+        let primary = primaryArgb.map { ColorMeta(argb: $0) } ?? .neutral
+        let nav = navArgb.map { ColorMeta(argb: $0) } ?? .neutral
+        let accent = ServerTheme(primary: primary, nav: nav, darkMode: false).accentColor
+
+        let square = LogoSlot.square.mediaId(in: info.logo)
+        var sections = [
+            Section(id: "theme-image", tab: "Theme", title: "Server Image",
+                    rows: square == nil ? [Row(label: "No server image set.", value: "")] : [], imageMediaId: square),
+            Section(id: "theme-colors", tab: "Theme", title: "Colors", rows: [
+                Row(label: "Primary Color", value: primaryArgb.map(ServerColorValue.hex(fromArgb:)) ?? primary.color, isCode: true),
+                Row(label: "Navigation Color", value: navArgb.map(ServerColorValue.hex(fromArgb:)) ?? nav.color, isCode: true),
+                Row(label: "Calculated Accent Color", value: accent, isCode: true),
+            ]),
         ]
-        if !cdn.mediaIPv4Allowlist.isEmpty { rows.append(Row(label: "Media allowed from (IPv4)", value: cdn.mediaIPv4Allowlist, isCode: true)) }
-        if !cdn.mediaIPv6Allowlist.isEmpty { rows.append(Row(label: "Media allowed from (IPv6)", value: cdn.mediaIPv6Allowlist, isCode: true)) }
-        return Section(id: "cdn", title: "Connection and CDN",
-                       footer: "The frontend host is the address people visit; the backend host is where the server really runs. Apps ask the frontend host at /backend_host which backend to use.",
-                       rows: rows)
-    }
 
-    // MARK: Navigation
-
-    private static func navigation(_ configuration: Rellm_ServerConfiguration) -> Section {
-        let nav = NavigationDraft(configuration)
-        var rows = [Row(label: "Tab style", value: nav.style.label)]
-        switch nav.homeTarget {
-        case .home: rows.append(Row(label: "Home page", value: "Home feed"))
-        case .page(let page): rows.append(Row(label: "Home page", value: page.label))
-        case .post: rows.append(Row(label: "Home page", value: "A post", isCode: false))
-        }
-        for tab in nav.tabs {
-            let name: String
-            let destination: String
+        // Navigation Tabs: Home, then each tab's icon and title (the server's own, else the page's name), then the tab style.
+        let draft = NavigationDraft(configuration)
+        var tabs = [Row(label: "Home", value: "")]
+        for tab in draft.tabs {
+            let title: String
             switch tab.target {
-            case .page(let page):
-                name = tab.title.isEmpty ? page.label : tab.title
-                destination = tab.path.isEmpty ? page.defaultPath : tab.path
-            case .post(let id):
-                name = tab.title.isEmpty ? "A post" : tab.title
-                destination = tab.path.isEmpty ? "post " + id : tab.path
-            case .profile:
-                name = tab.title.isEmpty ? "Profile" : tab.title
-                destination = tab.path
+            case .page(let page): title = tab.title.isEmpty ? page.label : tab.title
+            case .post: title = tab.title.isEmpty ? "Post" : tab.title
+            case .profile: title = tab.title.isEmpty ? "Profile" : tab.title
             }
             let icon = tab.usesImage ? "🖼" : tab.emoji
-            rows.append(Row(label: icon.isEmpty ? name : icon + " " + name, value: destination.isEmpty ? "" : "/" + destination.trimmingCharacters(in: CharacterSet(charactersIn: "/")), isCode: true))
+            tabs.append(Row(label: icon.isEmpty ? title : icon + " " + title, value: ""))
         }
-        return Section(id: "navigation", title: "Navigation",
-                       footer: nav.isCustomized ? "This server has its own set of tabs." : "This server shows the default tabs.",
-                       rows: rows)
+        tabs.append(Row(label: "Tab Style", value: tabStyleText(draft.style)))
+        sections.append(Section(id: "theme-tabs", tab: "Theme", title: "Navigation Tabs", rows: tabs))
+        sections.append(Section(id: "theme-countabilibar", tab: "Theme", title: "Countabilibar", rows: [
+            Row(label: "Enable Countabilibar", value: yesNo(!(info.hasDisableCountabilibar && info.disableCountabilibar))),
+        ]))
+        return sections
     }
 
-    // MARK: Public keys and app IDs
+    // MARK: Settings
 
-    private static func publicKeys(_ configuration: Rellm_ServerConfiguration) -> Section {
-        var rows: [Row] = []
-        if configuration.hasWebPushConfig, !configuration.webPushConfig.publicVapidKey.isEmpty {
-            rows.append(Row(label: "Web Push public key (VAPID)", value: configuration.webPushConfig.publicVapidKey, isCode: true))
+    private static func settings(_ configuration: Rellm_ServerConfiguration) -> [Section] {
+        var sections: [Section] = []
+        for set in PermissionSet.allCases {
+            let list = set.permissions(in: configuration)
+            sections.append(Section(id: "permissions-" + set.rawValue, tab: "Settings", title: Self.permissionTitle(set),
+                                    rows: list.isEmpty ? [Row(label: "None.", value: "")] : list.map { Row(label: $0.label, value: "") }))
         }
-        let federation = configuration.federationInfo
-        if federation.hasFacebookAuthConfig, !federation.facebookAuthConfig.appID.isEmpty {
-            rows.append(Row(label: "Facebook app ID", value: federation.facebookAuthConfig.appID, isCode: true))
+
+        // Search: the switch, the model and the notes the web page prints under them.
+        let search = configuration.searchSettings
+        let hasSearch = configuration.hasSearchSettings
+        let enabled = hasSearch ? search.semanticSearchEnabled : true
+        let selected = search.availableModels.first { $0.id == search.embeddingModel }
+        let modelName = selected?.name ?? (search.embeddingModel.isEmpty ? "—" : search.embeddingModel)
+        var searchRows = [Row(label: "Semantic Search", value: yesNo(enabled)), Row(label: "Embedding Model", value: modelName)]
+        if let selected {
+            searchRows.append(Row(label: "\(selected.description_p) (\(selected.downloadMegabytes) MB download, ~\(selected.memoryMegabytes) MB RAM, \(selected.multilingual ? "multilingual" : "English only").)", value: ""))
         }
-        if federation.hasXTwitterAuthConfig, !federation.xTwitterAuthConfig.clientID.isEmpty {
-            rows.append(Row(label: "X (Twitter) client ID", value: federation.xTwitterAuthConfig.clientID, isCode: true))
-        }
-        for mastodon in federation.mastodonServers where !mastodon.appID.isEmpty {
-            rows.append(Row(label: "Mastodon app ID · \(mastodon.domain)", value: mastodon.appID, isCode: true))
-        }
-        let market = configuration.marketSettings
-        if market.hasAppleConfig, !market.appleConfig.appleBundleID.isEmpty {
-            rows.append(Row(label: "App Store bundle ID", value: market.appleConfig.appleBundleID, isCode: true))
-        }
-        return Section(id: "public-keys", title: "Public keys and app IDs",
-                       footer: rows.isEmpty
-                           ? "This server publishes no public keys or app IDs."
-                           : "Identifiers that are meant to be public. The matching secrets and private keys never leave the server.",
-                       rows: rows)
+        searchRows.append(Row(label: search.embeddingServiceAvailable
+            ? "The model is run by this cluster's embedding service, one model for every server in the cluster, so it can't be chosen here."
+            : "No embedding service is configured for this server, so search is plain full-text until the embeddings service is deployed.", value: ""))
+        sections.append(Section(id: "search", tab: "Settings", title: "Search", rows: searchRows))
+
+        for kind in [FeatureKind.people, .media, .posts, .events, .groups] { sections.append(feature(kind, configuration)) }
+        return sections
     }
-
-    // MARK: Sign-in and contact (the public half)
-
-    private static func signIn(_ configuration: Rellm_ServerConfiguration) -> Section {
-        var rows: [Row] = []
-        let features = configuration.authenticationFeatures
-        for feature in Rellm_AuthenticationFeature.choosable where features.contains(feature) {
-            rows.append(Row(label: feature.label, value: "On"))
-        }
-        if features.isEmpty { rows.append(Row(label: "Sign-in", value: "Password")) }
-        rows.append(Row(label: "Private accounts", value: configuration.privateUserStrategy.label))
-        let protocols = configuration.supportedContactProtocols
-        rows.append(Row(label: "Text messages (SMS)", value: yesNo(protocols.contains(.tel))))
-        rows.append(Row(label: "Email", value: yesNo(protocols.contains(.mailto))))
-        if !configuration.availableVerificationApis.isEmpty {
-            rows.append(Row(label: "Phone verification", value: configuration.availableVerificationApis.map(\.label).joined(separator: ", ")))
-        }
-        if !configuration.availableEmailApis.isEmpty {
-            rows.append(Row(label: "Email delivery", value: configuration.availableEmailApis.map(\.label).joined(separator: ", ")))
-        }
-        return Section(id: "sign-in", title: "Sign-in and contact",
-                       footer: "How people can create accounts and sign in here.", rows: rows)
-    }
-
-    // MARK: Market
-
-    private static func market(_ configuration: Rellm_ServerConfiguration) -> Section {
-        let market = configuration.marketSettings
-        return Section(id: "market", title: "Market", footer: nil, rows: [
-            Row(label: "Market", value: market.enabled ? "Open" : "Closed"),
-            Row(label: "Card payments (Stripe)", value: market.stripeConfigured ? "Available" : "Not set up"),
-            Row(label: "App Store purchases", value: market.appleConfigured ? "Available" : "Not set up"),
-        ])
-    }
-
-    // MARK: Features
 
     private static func feature(_ kind: FeatureKind, _ configuration: Rellm_ServerConfiguration) -> Section {
         let draft = FeatureDraft(configuration, kind: kind)
         var rows = [
-            Row(label: "Shown in the app", value: yesNo(draft.visible)),
-            Row(label: "New content: moderation", value: moderationText(draft.defaultModeration)),
-            Row(label: "New content: visibility", value: visibilityText(draft.defaultVisibility)),
+            Row(label: "Moderation", value: moderationText(draft.defaultModeration)),
+            Row(label: "Visibility", value: visibilityText(draft.defaultVisibility)),
         ]
         if kind != .media {
-            rows.append(Row(label: "Name (singular)", value: draft.aliasSingular.isEmpty ? "—" : draft.aliasSingular))
-            rows.append(Row(label: "Name (plural)", value: draft.aliasPlural.isEmpty ? "—" : draft.aliasPlural))
+            rows.append(Row(label: "Alias (Singular)", value: draft.aliasSingular.isEmpty ? "—" : draft.aliasSingular))
+            rows.append(Row(label: "Alias (Plural)", value: draft.aliasPlural.isEmpty ? "—" : draft.aliasPlural))
         }
-        if kind == .posts || kind == .events { rows.append(Row(label: "Replies", value: yesNo(draft.enableReplies))) }
-        if kind == .posts { rows.append(Row(label: "Default feed", value: sortText(draft.defaultSort))) }
+        if kind == .posts || kind == .events { rows.append(Row(label: "Enable Replies", value: yesNo(draft.enableReplies))) }
+        if kind == .posts { rows.append(Row(label: "Default Feed", value: sortText(draft.defaultSort))) }
         if kind == .events {
-            rows.append(Row(label: "Calendar lookback (days)", value: draft.calendarLookbackDays.isEmpty ? "—" : draft.calendarLookbackDays))
-            rows.append(Row(label: "Default calendar view", value: calendarText(draft.calendarDisplayMode)))
-            rows.append(Row(label: "Started/long events shown by default", value: yesNo(draft.showStartedOrLongEventsByDefault)))
+            rows.append(Row(label: "Calendar Lookback (Days)", value: draft.calendarLookbackDays.isEmpty ? "—" : draft.calendarLookbackDays))
+            rows.append(Row(label: "Default Calendar Display Mode", value: calendarText(draft.calendarDisplayMode)))
+            rows.append(Row(label: "Show Started/Long Events by Default", value: yesNo(draft.showStartedOrLongEventsByDefault)))
         }
         if kind == .media {
-            rows.append(Row(label: "Storage per user", value: bytesText(draft.defaultUserAllocationBytes)))
-            rows.append(Row(label: "Storage for the server", value: bytesText(draft.serverAllocationBytes)))
             let media = configuration.mediaSettings
-            rows.append(Row(label: "Media in use", value: bytesText(media.serverMediaUsageBytes)))
-            rows.append(Row(label: "Object storage in use", value: bytesText(media.serverObjectStorageUsageBytes)))
-            rows.append(Row(label: "HLS video streaming", value: yesNo(draft.hlsStreamingEnabled)))
-            rows.append(Row(label: "Licensed media visible to everyone", value: yesNo(draft.licensedMediaVisibleGlobally)))
-            rows.append(Row(label: "Anonymous cross-origin media blocked", value: yesNo(draft.blockCorsAnonymousMediaAccess)))
-            rows.append(Row(label: "Link preview images", value: yesNo(!draft.disableLinkPreviewImages)))
-            rows.append(Row(label: "Prefer a page's own preview image", value: yesNo(draft.preferMetadataForLinkPreviewImages)))
+            rows.append(Row(label: "Licensed Media Visible Globally", value: yesNo(draft.licensedMediaVisibleGlobally)))
+            rows.append(Row(label: "Block CORS Anonymous Media Access", value: yesNo(draft.blockCorsAnonymousMediaAccess)))
+            rows.append(Row(label: "HLS Video Streaming", value: yesNo(draft.hlsStreamingEnabled)))
+            rows.append(Row(label: "Generate Link Preview Images", value: yesNo(!draft.disableLinkPreviewImages)))
+            rows.append(Row(label: "Prefer Metadata for Link Preview Images", value: yesNo(draft.preferMetadataForLinkPreviewImages)))
+            rows.append(Row(label: "Default User Media Allocation", value: bytesText(draft.defaultUserAllocationBytes)))
+            rows.append(Row(label: "Server Media Allocation", value: bytesText(draft.serverAllocationBytes)))
+            rows.append(Row(label: "Server Media Usage", value: bytesText(media.serverMediaUsageBytes)))
+            rows.append(Row(label: "Server Media Usage Calculated At",
+                            value: media.hasServerMediaUsageCalculatedAt ? momentText(media.serverMediaUsageCalculatedAt.seconds) : "—"))
+            rows.append(Row(label: "Server Object Storage Usage", value: bytesText(media.serverObjectStorageUsageBytes)))
+            rows.append(Row(label: "Server Object Storage Usage Calculated At",
+                            value: media.hasServerObjectStorageUsageCalculatedAt ? momentText(media.serverObjectStorageUsageCalculatedAt.seconds) : "—"))
         }
-        return Section(id: "feature-" + kind.rawValue, title: kind.label, footer: nil, rows: rows)
-    }
-
-    private static func search(_ configuration: Rellm_ServerConfiguration) -> Section {
-        let search = configuration.searchSettings
-        var rows = [Row(label: "Semantic search", value: search.semanticSearchEnabled ? (search.embeddingServiceAvailable ? "On" : "On, but no embedding service is running") : "Off")]
-        if !search.embeddingModel.isEmpty {
-            let name = search.availableModels.first { $0.id == search.embeddingModel }?.name ?? search.embeddingModel
-            rows.append(Row(label: "Embedding model", value: name))
-        }
-        return Section(id: "search", title: "Search", footer: nil, rows: rows)
-    }
-
-    private static func permissions(_ set: PermissionSet, _ configuration: Rellm_ServerConfiguration) -> Section {
-        let list = set.permissions(in: configuration)
-        return Section(id: "permissions-" + set.rawValue, title: set.label, footer: nil,
-                       rows: list.isEmpty ? [Row(label: "None", value: "")] : list.map { Row(label: $0.label, value: "") })
+        return Section(id: "feature-" + kind.rawValue, tab: "Settings", title: kind.label, rows: rows)
     }
 
     // MARK: Federation
 
-    private static func federation(_ configuration: Rellm_ServerConfiguration) -> Section {
+    private static func federation(_ configuration: Rellm_ServerConfiguration) -> [Section] {
         let draft = FederationDraft(configuration)
-        func flags(_ host: FederatedHostDraft) -> String {
-            [host.configuredByDefault ? "added by default" : nil, host.pinnedByDefault ? "enabled by default" : nil]
-                .compactMap { $0 }.joined(separator: ", ")
+        func flags(_ host: FederatedHostDraft) -> [String] {
+            [host.configuredByDefault ? "Added by Default" : nil, host.pinnedByDefault ? "Enabled by Default" : nil].compactMap { $0 }
         }
-        var rows: [Row] = []
-        for host in draft.servers { rows.append(Row(label: "Rellm · " + host.host, value: flags(host), isCode: false)) }
-        for host in draft.mastodon { rows.append(Row(label: "Mastodon · " + host.host, value: flags(host))) }
-        for host in draft.bluesky { rows.append(Row(label: "Bluesky · " + host.host, value: flags(host))) }
-        rows.append(Row(label: "Federated sign-in to http://localhost", value: yesNo(draft.allowLocalhostAuth)))
-        return Section(id: "federation", title: "Federation",
-                       footer: "Servers this one federates with, and which of them apps add or switch on by default.", rows: rows)
+        let servers = draft.servers.isEmpty
+            ? [Row(label: "This server doesn't federate with any other servers.", value: "")]
+            : draft.servers.map { Row(label: $0.host, value: flags($0).isEmpty ? "—" : flags($0).joined(separator: ", "), isCode: false) }
+        let mastodon = draft.mastodon.isEmpty
+            ? [Row(label: "No Mastodon instances are configured.", value: "")]
+            : draft.mastodon.map { host in
+                Row(label: host.host, value: ([host.appId.isEmpty ? "App ID not set" : "App ID: " + host.appId] + flags(host)).joined(separator: ", "))
+            }
+        let bluesky = draft.bluesky.isEmpty
+            ? [Row(label: "No Bluesky servers are configured.", value: "")]
+            : draft.bluesky.map { Row(label: $0.host, value: flags($0).isEmpty ? "—" : flags($0).joined(separator: ", ")) }
+        return [
+            Section(id: "federation-servers", tab: "Federation", title: "Federated Servers", rows: servers),
+            Section(id: "federation-developer", tab: "Federation", title: "Developer Access", rows: [
+                Row(label: "Allow federated sign-in to http://localhost", value: yesNo(draft.allowLocalhostAuth)),
+            ]),
+            Section(id: "federation-mastodon", tab: "Federation", title: "Mastodon Servers", rows: mastodon),
+            Section(id: "federation-bluesky", tab: "Federation", title: "Bluesky Servers", rows: bluesky),
+            Section(id: "federation-facebook", tab: "Federation", title: "Facebook Authentication Configuration", rows: [
+                Row(label: "App ID", value: draft.facebookAppId.isEmpty ? "Not set." : draft.facebookAppId, isCode: !draft.facebookAppId.isEmpty),
+            ]),
+            Section(id: "federation-x", tab: "Federation", title: "X (Twitter) Authentication Configuration", rows: [
+                Row(label: "Client ID", value: draft.xClientId.isEmpty ? "Not set." : draft.xClientId, isCode: !draft.xClientId.isEmpty),
+            ]),
+        ]
     }
 
-    // MARK: Theme
+    // MARK: CDN
 
-    private static func theme(_ configuration: Rellm_ServerConfiguration) -> Section {
-        let info = configuration.serverInfo
-        var rows: [Row] = []
-        for field in ServerColorField.allCases {
-            if let argb = field.argb(in: info.colors) { rows.append(Row(label: field.label + " color", value: ServerColorValue.hex(fromArgb: argb), isCode: true)) }
-        }
-        for slot in LogoSlot.allCases where slot.mediaId(in: info.logo) != nil {
-            rows.append(Row(label: slot.label + " logo", value: "Set"))
-        }
-        rows.append(Row(label: "Countabilibar", value: yesNo(!(info.hasDisableCountabilibar && info.disableCountabilibar))))
-        return Section(id: "theme", title: "Theme", footer: nil, rows: rows)
+    private static func cdn(_ configuration: Rellm_ServerConfiguration) -> Section {
+        let hasCdn = configuration.hasExternalCdnConfig
+        let cdn = CdnDraft(configuration)
+        return Section(id: "cdn", tab: "CDN", title: "CDN", rows: [
+            Row(label: "External CDN HTTP Support", value: yesNo(hasCdn)),
+            Row(label: "Frontend Host", value: hasCdn && !cdn.frontendHost.isEmpty ? cdn.frontendHost : "—", isCode: hasCdn && !cdn.frontendHost.isEmpty),
+            Row(label: "Backend Host", value: hasCdn && !cdn.backendHost.isEmpty ? cdn.backendHost : "—", isCode: hasCdn && !cdn.backendHost.isEmpty),
+            Row(label: "External CDN gRPC Support", value: yesNo(hasCdn && cdn.cdnGrpc)),
+        ])
     }
 
     // MARK: Words
 
     static func yesNo(_ value: Bool) -> String { value ? "Yes" : "No" }
 
+    static func permissionTitle(_ set: PermissionSet) -> String {
+        switch set {
+        case .anonymous: "Anonymous User Permissions"
+        case .standard: "Default User Permissions"
+        case .basic: "Basic User Permissions"
+        }
+    }
+
+    /// The Theme tab's wording for the tab style.
+    static func tabStyleText(_ style: Rellm_NavigationTabStyle) -> String {
+        switch style {
+        case .navigationTabTextOnly: "Text Only"
+        case .navigationTabIconAndTextBelow: "Icon + Text (Below)"
+        case .navigationTabIconAndTextRight: "Icon + Text (Right)"
+        default: "Icon Only"
+        }
+    }
+
     static func moderationText(_ moderation: Rellm_Moderation) -> String {
         switch moderation {
         case .unmoderated: "Unmoderated"
-        case .pending: "Held for approval"
+        case .pending: "Pending"
         case .approved: "Approved"
         case .rejected: "Rejected"
-        default: "Unmoderated"
+        default: "Unknown"
         }
     }
 
@@ -288,17 +273,18 @@ struct ServerInfoSummary: Equatable, Sendable {
         switch visibility {
         case .private: "Private"
         case .limited: "Limited"
-        case .serverPublic: "Server public"
-        case .globalPublic: "Global public"
-        default: "Server public"
+        case .serverPublic: "Server Public"
+        case .globalPublic: "Global Public"
+        case .direct: "Direct"
+        default: "Server Public"
         }
     }
 
     static func sortText(_ sort: Rellm_DefaultPostsSort) -> String {
         switch sort {
-        case .popular: "Popular"
-        case .following: "Following"
-        default: "Recent"
+        case .popular: "Recently Popular Posts"
+        case .following: "Following Posts"
+        default: "Recent Posts"
         }
     }
 
@@ -313,6 +299,14 @@ struct ServerInfoSummary: Equatable, Sendable {
     static func bytesText(_ bytes: UInt64) -> String {
         let shown = ByteUnit.display(bytes)
         return "\(shown.text) \(shown.unit.rawValue)"
+    }
+
+    /// "2026-12-19 14:03 UTC" -- UTC, so the same facts read the same everywhere (the web page prints the reader's local time).
+    static func momentText(_ seconds: Int64) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: Date(timeIntervalSince1970: TimeInterval(seconds)))
+        return String(format: "%04ld-%02ld-%02ld %02ld:%02ld UTC", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0)
     }
 }
 

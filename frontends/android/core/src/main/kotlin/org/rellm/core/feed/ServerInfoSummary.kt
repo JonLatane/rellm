@@ -3,28 +3,27 @@ package org.rellm.core.feed
 import com.google.protobuf.Empty
 import rellm.Federation
 import rellm.Permissions
-import rellm.ServerConfigurationOuterClass.ContactProtocol
+import rellm.ServerConfigurationOuterClass.CalendarDisplayMode
 import rellm.ServerConfigurationOuterClass.DefaultPostsSort
+import rellm.ServerConfigurationOuterClass.NavigationTabStyle
 import rellm.ServerConfigurationOuterClass.ServerConfiguration
 import rellm.Users
 import rellm.VisibilityModeration.Moderation
 import rellm.VisibilityModeration.Visibility
+import org.rellm.core.ColorMeta
+import org.rellm.core.ServerTheme
+import java.time.Instant
+import java.time.ZoneOffset
 
 /**
- * What anyone -- signed in or not, admin or not -- may read about a server: the web app's Server Information page shows an anonymous
- * visitor its About, Theme, Settings, Federation and CDN tabs read-only, and the server also sends the public halves of its sign-in,
- * Market and push settings (secrets come back blank or are left out). This turns one `GetServerConfiguration` answer (+ `GetServiceVersion`
- * + the admins) into plain sections of rows, so every native page draws the same facts (and the iOS `ServerInfoSummary` is its twin: keep
- * them in step).
- *
- * The order is deliberate: what a person connecting to a server most needs -- its version, its CDN, its navigation, its public keys and app IDs --
- * comes first; the settings an admin can change follow, in the web app's tab order.
+ * What anyone -- signed in or not, admin or not -- may read about a server: exactly what the web app's Server Information page shows an
+ * anonymous visitor, no more. That page has five read-only tabs for such a reader -- About, Theme, Settings, Federation and CDN -- and this turns
+ * one `GetServerConfiguration` answer (+ `GetServiceVersion` + the admins) into those tabs' sections of rows with the web app's own headings and
+ * labels, so every native page draws the same facts (and the iOS `ServerInfoSummary` is its twin: keep them in step). The web app hides its
+ * Sign In & Contact, Market and Cluster tabs from non-admins, and so does this: nothing here says anything the web page doesn't. Left out of the
+ * Theme tab: the "Calculated Color Meta" breakdown and the custom CSS demo; left out of the CDN tab: its generated DNS setup steps.
  */
 data class ServerInfoSummary(
-    /** Markdown shown with the sections: the server's own words. */
-    val description: String?,
-    val privacyPolicy: String?,
-    val mediaPolicy: String?,
     /** The server's version (`GetServiceVersion`), null when it could not be read. */
     val version: String?,
     val sections: List<Section>,
@@ -36,224 +35,247 @@ data class ServerInfoSummary(
     )
 
     data class Section(
-        val id: String, val title: String,
-        /** A sentence about what the section is for (or a hint when it is empty). */
-        val footer: String?, val rows: List<Row>,
+        val id: String,
+        /** The web page's tab the section belongs to ("About", "Theme", "Settings", "Federation", "CDN"). */
+        val tab: String,
+        /** The section's heading; empty for the description, which the web page shows without one. */
+        val title: String,
+        val rows: List<Row> = emptyList(),
+        /** The server's own Markdown (description, policies), drawn instead of rows. */
+        val markdown: String? = null,
+        /** A square logo's media ID (the Theme tab's "Server Image"), for the page to draw. */
+        val imageMediaId: String? = null,
     )
 
     fun section(id: String): Section? = sections.firstOrNull { it.id == id }
 
     companion object {
-        fun of(configuration: ServerConfiguration, host: String, version: String?, admins: List<String> = emptyList()): ServerInfoSummary {
+        val tabs = listOf("About", "Theme", "Settings", "Federation", "CDN")
+
+        /** `admins` is the people the About tab lists as admins (null: they could not be read). */
+        fun of(configuration: ServerConfiguration, host: String, version: String?, admins: List<String>?): ServerInfoSummary {
             val info = configuration.serverInfo
             val shownVersion = version?.takeIf { it.isNotEmpty() }
             val sections = mutableListOf<Section>()
 
-            val server = mutableListOf(Row("Name", if (info.hasName() && info.name.isNotEmpty()) info.name else host))
-            if (info.hasShortName() && info.shortName.isNotEmpty()) server += Row("Short name", info.shortName)
-            server += Row("Version", shownVersion?.let { "v$it" } ?: "Unavailable", isCode = shownVersion != null)
-            server += Row("Server", host, isCode = true)
-            sections += Section("server", "Server", null, server)
+            // About: name, short name, version, description, policies, admins.
+            val about = mutableListOf(Row("Name", if (info.hasName() && info.name.isNotEmpty()) info.name else host))
+            if (info.hasShortName() && info.shortName.isNotEmpty()) about += Row("Short Name", info.shortName)
+            if (shownVersion != null) about += Row("Version", "v$shownVersion", isCode = true)
+            sections += Section("about", "About", "About", about)
+            if (info.hasDescription() && info.description.isNotEmpty()) sections += Section("description", "About", "", markdown = info.description)
+            if (info.hasPrivacyPolicy() && info.privacyPolicy.isNotEmpty()) sections += Section("privacy-policy", "About", "Privacy Policy", markdown = info.privacyPolicy)
+            if (info.hasMediaPolicy() && info.mediaPolicy.isNotEmpty()) sections += Section("media-policy", "About", "Media Policy", markdown = info.mediaPolicy)
+            sections += Section(
+                "admins", "About", "Admins",
+                when {
+                    admins == null -> listOf(Row("Couldn't load admins.", ""))
+                    admins.isEmpty() -> listOf(Row("No admins found.", ""))
+                    else -> admins.map { Row(it, "") }
+                },
+            )
 
-            sections += connection(configuration, host)
-            sections += navigation(configuration)
-            sections += publicKeys(configuration)
-            sections += signIn(configuration)
-            sections += market(configuration)
-            if (admins.isNotEmpty()) sections += Section("admins", "Admins", null, admins.map { Row(it, "") })
-            for (kind in FeatureKind.entries) sections += feature(kind, configuration)
-            sections += search(configuration)
-            for (set in PermissionSet.entries) sections += permissions(set, configuration)
-            sections += federation(configuration)
             sections += theme(configuration)
-
-            return ServerInfoSummary(
-                description = if (info.hasDescription() && info.description.isNotEmpty()) info.description else null,
-                privacyPolicy = if (info.hasPrivacyPolicy() && info.privacyPolicy.isNotEmpty()) info.privacyPolicy else null,
-                mediaPolicy = if (info.hasMediaPolicy() && info.mediaPolicy.isNotEmpty()) info.mediaPolicy else null,
-                version = shownVersion,
-                sections = sections,
-            )
+            sections += settings(configuration)
+            sections += federation(configuration)
+            sections += cdn(configuration)
+            return ServerInfoSummary(shownVersion, sections)
         }
 
-        private fun connection(configuration: ServerConfiguration, host: String): Section {
-            val cdn = CdnDraft.of(configuration)
-            if (cdn.frontendHost.isEmpty() && cdn.backendHost.isEmpty()) {
-                return Section("cdn", "Connection and CDN", "This server isn't behind a CDN: apps and browsers talk to $host directly.", listOf(Row("CDN", "Not used")))
-            }
-            val rows = mutableListOf(
-                Row("CDN", "In front of this server"),
-                Row("Frontend host", cdn.frontendHost.ifEmpty { "—" }, isCode = cdn.frontendHost.isNotEmpty()),
-                Row("Backend host", cdn.backendHost.ifEmpty { "—" }, isCode = cdn.backendHost.isNotEmpty()),
-                Row("gRPC through the CDN", yesNo(cdn.cdnGrpc)),
-                Row("Secure media", yesNo(cdn.secureMedia)),
-            )
-            if (cdn.mediaIPv4Allowlist.isNotEmpty()) rows += Row("Media allowed from (IPv4)", cdn.mediaIPv4Allowlist, isCode = true)
-            if (cdn.mediaIPv6Allowlist.isNotEmpty()) rows += Row("Media allowed from (IPv6)", cdn.mediaIPv6Allowlist, isCode = true)
-            return Section(
-                "cdn", "Connection and CDN",
-                "The frontend host is the address people visit; the backend host is where the server really runs. Apps ask the frontend host at /backend_host which backend to use.",
-                rows,
-            )
-        }
+        private fun theme(configuration: ServerConfiguration): List<Section> {
+            val info = configuration.serverInfo
+            val primaryArgb = ServerColorField.PRIMARY.argb(info.colors)
+            val navArgb = ServerColorField.NAVIGATION.argb(info.colors)
+            val primary = primaryArgb?.let { ColorMeta.fromArgb(it.toLong()) } ?: ColorMeta.NEUTRAL
+            val nav = navArgb?.let { ColorMeta.fromArgb(it.toLong()) } ?: ColorMeta.NEUTRAL
+            val accent = ServerTheme(primary, nav, darkMode = false).accentColor
 
-        private fun navigation(configuration: ServerConfiguration): Section {
-            val nav = NavigationDraft.of(configuration)
-            val rows = mutableListOf(Row("Tab style", NavigationPages.styleLabel(nav.style)))
-            rows += when (val home = nav.homeTarget) {
-                NavigationDraft.HomeTarget.Home -> Row("Home page", "Home feed")
-                is NavigationDraft.HomeTarget.Page -> Row("Home page", NavigationPages.label(home.page))
-                NavigationDraft.HomeTarget.Post -> Row("Home page", "A post")
-            }
-            for (tab in nav.tabs) {
-                val name = tab.title.ifEmpty { tab.targetName }
-                val destination = tab.path.ifEmpty {
-                    when (val target = tab.target) {
-                        is NavigationTabDraft.Target.Page -> NavigationPages.defaultPath(target.page)
-                        is NavigationTabDraft.Target.Post -> "post ${target.postId}"
-                        NavigationTabDraft.Target.Profile -> ""
+            val square = LogoSlot.SQUARE.mediaId(info.logo)
+            val sections = mutableListOf(
+                Section("theme-image", "Theme", "Server Image", if (square == null) listOf(Row("No server image set.", "")) else emptyList(), imageMediaId = square),
+                Section(
+                    "theme-colors", "Theme", "Colors",
+                    listOf(
+                        Row("Primary Color", primaryArgb?.let { ServerColorValue.hex(it) } ?: primary.color, isCode = true),
+                        Row("Navigation Color", navArgb?.let { ServerColorValue.hex(it) } ?: nav.color, isCode = true),
+                        Row("Calculated Accent Color", accent, isCode = true),
+                    ),
+                ),
+            )
+
+            // Navigation Tabs: Home, then each tab's icon and title (the server's own, else the page's name), then the tab style.
+            val draft = NavigationDraft.of(configuration)
+            val tabRows = mutableListOf(Row("Home", ""))
+            for (tab in draft.tabs) {
+                val title = tab.title.ifEmpty {
+                    when (tab.target) {
+                        is NavigationTabDraft.Target.Page -> NavigationPages.label(tab.target.page)
+                        is NavigationTabDraft.Target.Post -> "Post"
+                        NavigationTabDraft.Target.Profile -> "Profile"
                     }
                 }
                 val icon = if (tab.emoji.isBlank() && tab.iconMediaId != null) "🖼" else tab.emoji
-                rows += Row(if (icon.isEmpty()) name else "$icon $name", if (destination.isEmpty()) "" else "/" + destination.trim('/'), isCode = true)
+                tabRows += Row(if (icon.isEmpty()) title else "$icon $title", "")
             }
-            return Section("navigation", "Navigation", if (nav.isCustomized) "This server has its own set of tabs." else "This server shows the default tabs.", rows)
+            tabRows += Row("Tab Style", tabStyleText(draft.style))
+            sections += Section("theme-tabs", "Theme", "Navigation Tabs", tabRows)
+            sections += Section(
+                "theme-countabilibar", "Theme", "Countabilibar",
+                listOf(Row("Enable Countabilibar", yesNo(!(info.hasDisableCountabilibar() && info.disableCountabilibar)))),
+            )
+            return sections
         }
 
-        private fun publicKeys(configuration: ServerConfiguration): Section {
-            val rows = mutableListOf<Row>()
-            if (configuration.hasWebPushConfig() && configuration.webPushConfig.publicVapidKey.isNotEmpty()) {
-                rows += Row("Web Push public key (VAPID)", configuration.webPushConfig.publicVapidKey, isCode = true)
+        private fun settings(configuration: ServerConfiguration): List<Section> {
+            val sections = mutableListOf<Section>()
+            for (set in PermissionSet.entries) {
+                val list = set.permissions(configuration)
+                sections += Section(
+                    "permissions-" + set.name.lowercase(), "Settings", permissionTitle(set),
+                    if (list.isEmpty()) listOf(Row("None.", "")) else list.map { Row(PermissionSet.label(it), "") },
+                )
             }
-            val federation = configuration.federationInfo
-            if (federation.hasFacebookAuthConfig() && federation.facebookAuthConfig.appId.isNotEmpty()) rows += Row("Facebook app ID", federation.facebookAuthConfig.appId, isCode = true)
-            if (federation.hasXTwitterAuthConfig() && federation.xTwitterAuthConfig.clientId.isNotEmpty()) rows += Row("X (Twitter) client ID", federation.xTwitterAuthConfig.clientId, isCode = true)
-            for (mastodon in federation.mastodonServersList) if (mastodon.appId.isNotEmpty()) rows += Row("Mastodon app ID · ${mastodon.domain}", mastodon.appId, isCode = true)
-            val market = configuration.marketSettings
-            if (market.hasAppleConfig() && market.appleConfig.appleBundleId.isNotEmpty()) rows += Row("App Store bundle ID", market.appleConfig.appleBundleId, isCode = true)
-            return Section(
-                "public-keys", "Public keys and app IDs",
-                if (rows.isEmpty()) "This server publishes no public keys or app IDs." else "Identifiers that are meant to be public. The matching secrets and private keys never leave the server.",
-                rows,
-            )
-        }
 
-        private fun signIn(configuration: ServerConfiguration): Section {
-            val rows = mutableListOf<Row>()
-            val features = configuration.authenticationFeaturesList
-            for (feature in SignInChoices.features) if (feature in features) rows += Row(SignInChoices.label(feature), "On")
-            if (features.isEmpty()) rows += Row("Sign-in", "Password")
-            rows += Row("Private accounts", SignInChoices.label(configuration.privateUserStrategy))
-            val protocols = configuration.supportedContactProtocolsList
-            rows += Row("Text messages (SMS)", yesNo(ContactProtocol.CONTACT_PROTOCOL_TEL in protocols))
-            rows += Row("Email", yesNo(ContactProtocol.CONTACT_PROTOCOL_MAILTO in protocols))
-            if (configuration.availableVerificationApisList.isNotEmpty()) rows += Row("Phone verification", configuration.availableVerificationApisList.joinToString(", ") { SignInChoices.label(it) })
-            if (configuration.availableEmailApisList.isNotEmpty()) rows += Row("Email delivery", configuration.availableEmailApisList.joinToString(", ") { SignInChoices.label(it) })
-            return Section("sign-in", "Sign-in and contact", "How people can create accounts and sign in here.", rows)
-        }
-
-        private fun market(configuration: ServerConfiguration): Section {
-            val market = configuration.marketSettings
-            return Section(
-                "market", "Market", null,
-                listOf(
-                    Row("Market", if (market.enabled) "Open" else "Closed"),
-                    Row("Card payments (Stripe)", if (market.stripeConfigured) "Available" else "Not set up"),
-                    Row("App Store purchases", if (market.appleConfigured) "Available" else "Not set up"),
-                ),
+            // Search: the switch, the model and the notes the web page prints under them.
+            val search = configuration.searchSettings
+            val enabled = if (configuration.hasSearchSettings()) search.semanticSearchEnabled else true
+            val selected = search.availableModelsList.firstOrNull { it.id == search.embeddingModel }
+            val modelName = selected?.name ?: search.embeddingModel.ifEmpty { "—" }
+            val rows = mutableListOf(Row("Semantic Search", yesNo(enabled)), Row("Embedding Model", modelName))
+            if (selected != null) {
+                rows += Row("${selected.description} (${selected.downloadMegabytes} MB download, ~${selected.memoryMegabytes} MB RAM, ${if (selected.multilingual) "multilingual" else "English only"}.)", "")
+            }
+            rows += Row(
+                if (search.embeddingServiceAvailable) {
+                    "The model is run by this cluster's embedding service, one model for every server in the cluster, so it can't be chosen here."
+                } else {
+                    "No embedding service is configured for this server, so search is plain full-text until the embeddings service is deployed."
+                },
+                "",
             )
+            sections += Section("search", "Settings", "Search", rows)
+
+            for (kind in listOf(FeatureKind.PEOPLE, FeatureKind.MEDIA, FeatureKind.POSTS, FeatureKind.EVENTS, FeatureKind.GROUPS)) sections += feature(kind, configuration)
+            return sections
         }
 
         private fun feature(kind: FeatureKind, configuration: ServerConfiguration): Section {
             val draft = FeatureDraft.of(configuration, kind)
-            val rows = mutableListOf(
-                Row("Shown in the app", yesNo(draft.visible)),
-                Row("New content: moderation", moderationText(draft.defaultModeration)),
-                Row("New content: visibility", visibilityText(draft.defaultVisibility)),
-            )
+            val rows = mutableListOf(Row("Moderation", moderationText(draft.defaultModeration)), Row("Visibility", visibilityText(draft.defaultVisibility)))
             if (kind != FeatureKind.MEDIA) {
-                rows += Row("Name (singular)", draft.aliasSingular.ifEmpty { "—" })
-                rows += Row("Name (plural)", draft.aliasPlural.ifEmpty { "—" })
+                rows += Row("Alias (Singular)", draft.aliasSingular.ifEmpty { "—" })
+                rows += Row("Alias (Plural)", draft.aliasPlural.ifEmpty { "—" })
             }
-            if (kind == FeatureKind.POSTS || kind == FeatureKind.EVENTS) rows += Row("Replies", yesNo(draft.enableReplies))
-            if (kind == FeatureKind.POSTS) rows += Row("Default feed", sortText(draft.defaultSort))
+            if (kind == FeatureKind.POSTS || kind == FeatureKind.EVENTS) rows += Row("Enable Replies", yesNo(draft.enableReplies))
+            if (kind == FeatureKind.POSTS) rows += Row("Default Feed", sortText(draft.defaultSort))
             if (kind == FeatureKind.EVENTS) {
-                rows += Row("Calendar lookback (days)", draft.calendarLookbackDays.ifEmpty { "—" })
-                rows += Row("Default calendar view", NavigationPages.calendarLabel(draft.calendarDisplayMode))
-                rows += Row("Started/long events shown by default", yesNo(draft.showStartedOrLongEventsByDefault))
+                rows += Row("Calendar Lookback (Days)", draft.calendarLookbackDays.ifEmpty { "—" })
+                rows += Row("Default Calendar Display Mode", NavigationPages.calendarLabel(draft.calendarDisplayMode))
+                rows += Row("Show Started/Long Events by Default", yesNo(draft.showStartedOrLongEventsByDefault))
             }
             if (kind == FeatureKind.MEDIA) {
                 val media = configuration.mediaSettings
-                rows += Row("Storage per user", bytesText(draft.defaultUserAllocationBytes))
-                rows += Row("Storage for the server", bytesText(draft.serverAllocationBytes))
-                rows += Row("Media in use", bytesText(media.serverMediaUsageBytes))
-                rows += Row("Object storage in use", bytesText(media.serverObjectStorageUsageBytes))
-                rows += Row("HLS video streaming", yesNo(draft.hlsStreamingEnabled))
-                rows += Row("Licensed media visible to everyone", yesNo(draft.licensedMediaVisibleGlobally))
-                rows += Row("Anonymous cross-origin media blocked", yesNo(draft.blockCorsAnonymousMediaAccess))
-                rows += Row("Link preview images", yesNo(!draft.disableLinkPreviewImages))
-                rows += Row("Prefer a page's own preview image", yesNo(draft.preferMetadataForLinkPreviewImages))
+                rows += Row("Licensed Media Visible Globally", yesNo(draft.licensedMediaVisibleGlobally))
+                rows += Row("Block CORS Anonymous Media Access", yesNo(draft.blockCorsAnonymousMediaAccess))
+                rows += Row("HLS Video Streaming", yesNo(draft.hlsStreamingEnabled))
+                rows += Row("Generate Link Preview Images", yesNo(!draft.disableLinkPreviewImages))
+                rows += Row("Prefer Metadata for Link Preview Images", yesNo(draft.preferMetadataForLinkPreviewImages))
+                rows += Row("Default User Media Allocation", bytesText(draft.defaultUserAllocationBytes))
+                rows += Row("Server Media Allocation", bytesText(draft.serverAllocationBytes))
+                rows += Row("Server Media Usage", bytesText(media.serverMediaUsageBytes))
+                rows += Row("Server Media Usage Calculated At", if (media.hasServerMediaUsageCalculatedAt()) momentText(media.serverMediaUsageCalculatedAt.seconds) else "—")
+                rows += Row("Server Object Storage Usage", bytesText(media.serverObjectStorageUsageBytes))
+                rows += Row("Server Object Storage Usage Calculated At", if (media.hasServerObjectStorageUsageCalculatedAt()) momentText(media.serverObjectStorageUsageCalculatedAt.seconds) else "—")
             }
-            return Section("feature-" + kind.name.lowercase(), kind.label, null, rows)
+            return Section("feature-" + kind.name.lowercase(), "Settings", kind.label, rows)
         }
 
-        private fun search(configuration: ServerConfiguration): Section {
-            val search = configuration.searchSettings
-            val rows = mutableListOf(
-                Row("Semantic search", if (!search.semanticSearchEnabled) "Off" else if (search.embeddingServiceAvailable) "On" else "On, but no embedding service is running"),
-            )
-            if (search.embeddingModel.isNotEmpty()) rows += Row("Embedding model", search.availableModelsList.firstOrNull { it.id == search.embeddingModel }?.name ?: search.embeddingModel)
-            return Section("search", "Search", null, rows)
-        }
-
-        private fun permissions(set: PermissionSet, configuration: ServerConfiguration): Section {
-            val list = set.permissions(configuration)
-            return Section("permissions-" + set.name.lowercase(), set.label, null, if (list.isEmpty()) listOf(Row("None", "")) else list.map { Row(PermissionSet.label(it), "") })
-        }
-
-        private fun federation(configuration: ServerConfiguration): Section {
+        private fun federation(configuration: ServerConfiguration): List<Section> {
             val draft = FederationDraft.of(configuration)
-            fun flags(host: FederatedHostDraft) = listOfNotNull(if (host.configuredByDefault) "added by default" else null, if (host.pinnedByDefault) "enabled by default" else null).joinToString(", ")
-            val rows = mutableListOf<Row>()
-            for (host in draft.servers) rows += Row("Rellm · ${host.host}", flags(host))
-            for (host in draft.mastodon) rows += Row("Mastodon · ${host.host}", flags(host))
-            for (host in draft.bluesky) rows += Row("Bluesky · ${host.host}", flags(host))
-            rows += Row("Federated sign-in to http://localhost", yesNo(draft.allowLocalhostAuth))
-            return Section("federation", "Federation", "Servers this one federates with, and which of them apps add or switch on by default.", rows)
+            fun flags(host: FederatedHostDraft) = listOfNotNull(if (host.configuredByDefault) "Added by Default" else null, if (host.pinnedByDefault) "Enabled by Default" else null)
+            val servers = if (draft.servers.isEmpty()) listOf(Row("This server doesn't federate with any other servers.", ""))
+            else draft.servers.map { Row(it.host, flags(it).joinToString(", ").ifEmpty { "—" }) }
+            val mastodon = if (draft.mastodon.isEmpty()) listOf(Row("No Mastodon instances are configured.", ""))
+            else draft.mastodon.map { Row(it.host, (listOf(if (it.appId.isEmpty()) "App ID not set" else "App ID: ${it.appId}") + flags(it)).joinToString(", ")) }
+            val bluesky = if (draft.bluesky.isEmpty()) listOf(Row("No Bluesky servers are configured.", ""))
+            else draft.bluesky.map { Row(it.host, flags(it).joinToString(", ").ifEmpty { "—" }) }
+            return listOf(
+                Section("federation-servers", "Federation", "Federated Servers", servers),
+                Section("federation-developer", "Federation", "Developer Access", listOf(Row("Allow federated sign-in to http://localhost", yesNo(draft.allowLocalhostAuth)))),
+                Section("federation-mastodon", "Federation", "Mastodon Servers", mastodon),
+                Section("federation-bluesky", "Federation", "Bluesky Servers", bluesky),
+                Section(
+                    "federation-facebook", "Federation", "Facebook Authentication Configuration",
+                    listOf(Row("App ID", draft.facebookAppId.ifEmpty { "Not set." }, isCode = draft.facebookAppId.isNotEmpty())),
+                ),
+                Section(
+                    "federation-x", "Federation", "X (Twitter) Authentication Configuration",
+                    listOf(Row("Client ID", draft.xClientId.ifEmpty { "Not set." }, isCode = draft.xClientId.isNotEmpty())),
+                ),
+            )
         }
 
-        private fun theme(configuration: ServerConfiguration): Section {
-            val info = configuration.serverInfo
-            val rows = mutableListOf<Row>()
-            for (field in ServerColorField.entries) field.argb(info.colors)?.let { rows += Row(field.label + " color", ServerColorValue.hex(it), isCode = true) }
-            for (slot in LogoSlot.entries) if (slot.mediaId(info.logo) != null) rows += Row(slot.label + " logo", "Set")
-            rows += Row("Countabilibar", yesNo(!(info.hasDisableCountabilibar() && info.disableCountabilibar)))
-            return Section("theme", "Theme", null, rows)
+        private fun cdn(configuration: ServerConfiguration): Section {
+            val hasCdn = configuration.hasExternalCdnConfig()
+            val cdn = CdnDraft.of(configuration)
+            val frontend = if (hasCdn && cdn.frontendHost.isNotEmpty()) cdn.frontendHost else null
+            val backend = if (hasCdn && cdn.backendHost.isNotEmpty()) cdn.backendHost else null
+            return Section(
+                "cdn", "CDN", "CDN",
+                listOf(
+                    Row("External CDN HTTP Support", yesNo(hasCdn)),
+                    Row("Frontend Host", frontend ?: "—", isCode = frontend != null),
+                    Row("Backend Host", backend ?: "—", isCode = backend != null),
+                    Row("External CDN gRPC Support", yesNo(hasCdn && cdn.cdnGrpc)),
+                ),
+            )
         }
 
         fun yesNo(value: Boolean): String = if (value) "Yes" else "No"
 
+        fun permissionTitle(set: PermissionSet): String = when (set) {
+            PermissionSet.ANONYMOUS -> "Anonymous User Permissions"
+            PermissionSet.STANDARD -> "Default User Permissions"
+            PermissionSet.BASIC -> "Basic User Permissions"
+        }
+
+        /** The Theme tab's wording for the tab style. */
+        fun tabStyleText(style: NavigationTabStyle): String = when (style) {
+            NavigationTabStyle.NAVIGATION_TAB_TEXT_ONLY -> "Text Only"
+            NavigationTabStyle.NAVIGATION_TAB_ICON_AND_TEXT_BELOW -> "Icon + Text (Below)"
+            NavigationTabStyle.NAVIGATION_TAB_ICON_AND_TEXT_RIGHT -> "Icon + Text (Right)"
+            else -> "Icon Only"
+        }
+
         fun moderationText(moderation: Moderation): String = when (moderation) {
-            Moderation.PENDING -> "Held for approval"
+            Moderation.UNMODERATED -> "Unmoderated"
+            Moderation.PENDING -> "Pending"
             Moderation.APPROVED -> "Approved"
             Moderation.REJECTED -> "Rejected"
-            else -> "Unmoderated"
+            else -> "Unknown"
         }
 
         fun visibilityText(visibility: Visibility): String = when (visibility) {
             Visibility.PRIVATE -> "Private"
             Visibility.LIMITED -> "Limited"
-            Visibility.GLOBAL_PUBLIC -> "Global public"
-            else -> "Server public"
+            Visibility.GLOBAL_PUBLIC -> "Global Public"
+            Visibility.DIRECT -> "Direct"
+            else -> "Server Public"
         }
 
         fun sortText(sort: DefaultPostsSort): String = when (sort) {
-            DefaultPostsSort.DEFAULT_POSTS_SORT_POPULAR -> "Popular"
-            DefaultPostsSort.DEFAULT_POSTS_SORT_FOLLOWING -> "Following"
-            else -> "Recent"
+            DefaultPostsSort.DEFAULT_POSTS_SORT_POPULAR -> "Recently Popular Posts"
+            DefaultPostsSort.DEFAULT_POSTS_SORT_FOLLOWING -> "Following Posts"
+            else -> "Recent Posts"
         }
 
         fun bytesText(bytes: Long): String = ByteUnit.display(bytes).let { "${it.first} ${it.second.label}" }
+
+        /** "2026-12-19 14:03 UTC" -- UTC, so the same facts read the same everywhere (the web page prints the reader's local time). */
+        fun momentText(seconds: Long): String {
+            val moment = Instant.ofEpochSecond(seconds).atOffset(ZoneOffset.UTC)
+            return String.format(java.util.Locale.ROOT, "%04d-%02d-%02d %02d:%02d UTC", moment.year, moment.monthValue, moment.dayOfMonth, moment.hour, moment.minute)
+        }
     }
 }
 

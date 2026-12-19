@@ -2,122 +2,188 @@ import XCTest
 
 @testable import RellmCore
 
+/// `ServerInfoSummary` shows a non-admin exactly what the web app's Server Information page does: its About, Theme, Settings,
+/// Federation and CDN tabs, with the web page's headings and labels.
 final class ServerInfoSummaryTests: XCTestCase {
+    private func summary(_ config: Rellm_ServerConfiguration = Rellm_ServerConfiguration(), version: String? = "1", admins: [String]? = []) -> ServerInfoSummary {
+        ServerInfoSummary(configuration: config, host: "h.example", version: version, admins: admins)
+    }
+
     private func values(_ section: ServerInfoSummary.Section?) -> [String: String] {
         Dictionary((section?.rows ?? []).map { ($0.label, $0.value) }, uniquingKeysWith: { first, _ in first })
     }
 
-    func testVersionAndHostAreFirst() {
+    func testSectionsFollowTheWebPagesTabs() {
+        let tabs = summary().sections.map(\.tab)
+        XCTAssertEqual(tabs, tabs.sorted { ServerInfoSummary.tabs.firstIndex(of: $0)! < ServerInfoSummary.tabs.firstIndex(of: $1)! })
+        XCTAssertEqual(Set(tabs), Set(ServerInfoSummary.tabs))
+        XCTAssertEqual(summary().sections.first?.id, "about")
+    }
+
+    func testAboutShowsNameShortNameAndVersion() {
         var config = Rellm_ServerConfiguration()
         config.serverInfo.name = "Oak City"
-        let summary = ServerInfoSummary(configuration: config, host: "oak.example", version: "0.9.4-abc")
-        XCTAssertEqual(summary.sections.first?.id, "server")
-        let server = values(summary.section("server"))
-        XCTAssertEqual(server["Name"], "Oak City")
-        XCTAssertEqual(server["Version"], "v0.9.4-abc")
-        XCTAssertEqual(server["Server"], "oak.example")
-        XCTAssertEqual(summary.version, "0.9.4-abc")
+        config.serverInfo.shortName = "Oak"
+        let about = values(summary(config, version: "0.9.4-abc").section("about"))
+        XCTAssertEqual(about["Name"], "Oak City")
+        XCTAssertEqual(about["Short Name"], "Oak")
+        XCTAssertEqual(about["Version"], "v0.9.4-abc")
+        XCTAssertEqual(summary(config, version: "0.9.4-abc").version, "0.9.4-abc")
     }
 
-    func testUnreadableVersionIsSaidNotHidden() {
-        let summary = ServerInfoSummary(configuration: Rellm_ServerConfiguration(), host: "h.example", version: nil)
-        XCTAssertNil(summary.version)
-        XCTAssertEqual(values(summary.section("server"))["Version"], "Unavailable")
-        XCTAssertEqual(values(summary.section("server"))["Name"], "h.example")
+    func testAnUnreadableVersionIsLeftOutAsOnTheWebPage() {
+        let built = summary(version: nil)
+        XCTAssertNil(built.version)
+        XCTAssertNil(values(built.section("about"))["Version"])
+        XCTAssertEqual(values(built.section("about"))["Name"], "h.example")
     }
 
-    func testCdnComesRightAfterTheServerAndSaysWhenThereIsNone() {
-        let none = ServerInfoSummary(configuration: Rellm_ServerConfiguration(), host: "h.example", version: "1")
-        XCTAssertEqual(none.sections[1].id, "cdn")
-        XCTAssertEqual(values(none.section("cdn"))["CDN"], "Not used")
-
+    func testDescriptionAndPoliciesAreOnlyShownWhenSet() {
         var config = Rellm_ServerConfiguration()
-        config.externalCdnConfig.frontendHost = "rellm.org"
-        config.externalCdnConfig.backendHost = "backend.rellm.org"
-        config.externalCdnConfig.cdnGrpc = true
-        let cdn = values(ServerInfoSummary(configuration: config, host: "backend.rellm.org", version: "1").section("cdn"))
-        XCTAssertEqual(cdn["Frontend host"], "rellm.org")
-        XCTAssertEqual(cdn["Backend host"], "backend.rellm.org")
-        XCTAssertEqual(cdn["gRPC through the CDN"], "Yes")
-        XCTAssertEqual(cdn["Secure media"], "No")
+        config.serverInfo.description_p = "About us"
+        config.serverInfo.privacyPolicy = "Privacy"
+        let built = summary(config)
+        XCTAssertEqual(built.section("description")?.markdown, "About us")
+        XCTAssertEqual(built.section("description")?.title, "")
+        XCTAssertEqual(built.section("privacy-policy")?.markdown, "Privacy")
+        XCTAssertNil(built.section("media-policy"))
+        XCTAssertNil(summary().section("description"))
     }
 
-    func testDefaultNavigationIsListedAndSaysItIsTheDefault() {
-        let navigation = ServerInfoSummary(configuration: Rellm_ServerConfiguration(), host: "h", version: "1").section("navigation")
-        XCTAssertEqual(navigation?.footer, "This server shows the default tabs.")
-        XCTAssertTrue(navigation?.rows.contains { $0.label.hasSuffix("Events") && $0.value == "/events" } ?? false)
+    func testAdminsCanBeListedEmptyOrUnreadable() {
+        XCTAssertEqual(summary(admins: ["Jon (@jon)"]).section("admins")?.rows.map(\.label), ["Jon (@jon)"])
+        XCTAssertEqual(summary(admins: []).section("admins")?.rows.map(\.label), ["No admins found."])
+        XCTAssertEqual(summary(admins: nil).section("admins")?.rows.map(\.label), ["Couldn't load admins."])
     }
 
-    func testCustomNavigationShowsTitlesAndPaths() {
+    func testThemeShowsColorsAccentImageAndTabs() {
         var config = Rellm_ServerConfiguration()
+        config.serverInfo.colors.primary = 0xFF1B_5E20
+        config.serverInfo.colors.navigation = 0xFF42_4242
+        config.serverInfo.logo.squareMediaID = "logo-1"
         var tab = Rellm_CustomNavigationTab()
         tab.tab = .postsTab
         tab.emojiIcon = "📰"
         tab.title = "News"
-        tab.path = "news"
         config.customTabs.tabs = [tab]
-        let navigation = ServerInfoSummary(configuration: config, host: "h", version: "1").section("navigation")
-        XCTAssertEqual(navigation?.footer, "This server has its own set of tabs.")
-        XCTAssertTrue(navigation?.rows.contains { $0.label == "📰 News" && $0.value == "/news" } ?? false)
+        config.customTabs.tabStyle = .navigationTabIconAndTextRight
+        let built = summary(config)
+        let colors = values(built.section("theme-colors"))
+        XCTAssertEqual(colors["Primary Color"], "#1b5e20")
+        XCTAssertEqual(colors["Navigation Color"], "#424242")
+        XCTAssertNotNil(colors["Calculated Accent Color"])
+        XCTAssertEqual(built.section("theme-image")?.imageMediaId, "logo-1")
+        let tabs = values(built.section("theme-tabs"))
+        XCTAssertNotNil(tabs["Home"])
+        XCTAssertNotNil(tabs["📰 News"])
+        XCTAssertEqual(tabs["Tab Style"], "Icon + Text (Right)")
+        XCTAssertEqual(values(built.section("theme-countabilibar"))["Enable Countabilibar"], "Yes")
     }
 
-    func testPublicKeysAndAppIdsAreShownButNotSecrets() {
+    func testThemeFallsBackToNeutralColorsDefaultTabsAndNoImage() {
+        let built = summary()
+        XCTAssertEqual(values(built.section("theme-colors"))["Primary Color"], "#424242")
+        XCTAssertEqual(built.section("theme-image")?.rows.map(\.label), ["No server image set."])
+        XCTAssertNil(built.section("theme-image")?.imageMediaId)
+        let tabs = built.section("theme-tabs")?.rows.map(\.label) ?? []
+        XCTAssertTrue(tabs.contains { $0.hasSuffix("Events") })
+        XCTAssertEqual(values(built.section("theme-tabs"))["Tab Style"], "Icon + Text (Below)")
+    }
+
+    func testSettingsHavePermissionsSearchAndEveryFeatureInTheWebOrder() {
         var config = Rellm_ServerConfiguration()
-        config.webPushConfig.publicVapidKey = "BPublicKey"
-        config.federationInfo.facebookAuthConfig.appID = "fb-123"
-        config.federationInfo.facebookAuthConfig.appSecret = "must-not-show"
-        config.federationInfo.xTwitterAuthConfig.clientID = "x-456"
+        config.anonymousUserPermissions = [.viewPosts]
+        let built = summary(config)
+        XCTAssertEqual(built.section("permissions-anonymous")?.title, "Anonymous User Permissions")
+        XCTAssertEqual(built.section("permissions-anonymous")?.rows.map(\.label), ["View Posts"])
+        XCTAssertEqual(built.section("permissions-basic")?.rows.map(\.label), ["None."])
+        XCTAssertEqual(values(built.section("search"))["Semantic Search"], "Yes")
+        let featureTitles = built.sections.filter { $0.id.hasPrefix("feature-") }.map(\.title)
+        XCTAssertEqual(featureTitles, ["People", "Media", "Posts", "Events", "Groups"])
+    }
+
+    func testFeatureRowsAreTheWebPagesFieldsForEachSet() {
+        var config = Rellm_ServerConfiguration()
+        config.postSettings.enableReplies = true
+        config.postSettings.defaultSort = .popular
+        config.eventSettings.calendarLookbackDays = 14
+        config.eventSettings.defaultCalendarDisplayMode = .calendarDisplayMonth
+        config.mediaSettings.hlsStreamingEnabled = true
+        config.mediaSettings.serverMediaUsageCalculatedAt.seconds = 1_766_153_000
+        let built = summary(config)
+        let posts = values(built.section("feature-posts"))
+        XCTAssertEqual(posts["Enable Replies"], "Yes")
+        XCTAssertEqual(posts["Default Feed"], "Recently Popular Posts")
+        XCTAssertEqual(posts["Alias (Singular)"], "—")
+        XCTAssertNil(posts["Visible"])
+        let events = values(built.section("feature-events"))
+        XCTAssertEqual(events["Calendar Lookback (Days)"], "14")
+        XCTAssertEqual(events["Default Calendar Display Mode"], "Month")
+        XCTAssertNotNil(events["Show Started/Long Events by Default"])
+        let media = values(built.section("feature-media"))
+        XCTAssertEqual(media["HLS Video Streaming"], "Yes")
+        XCTAssertEqual(media["Generate Link Preview Images"], "Yes")
+        XCTAssertEqual(media["Server Media Usage Calculated At"], "2025-12-19 14:03 UTC")
+        XCTAssertEqual(media["Server Object Storage Usage Calculated At"], "—")
+        XCTAssertNil(media["Alias (Singular)"])
+        XCTAssertNil(values(built.section("feature-people"))["Enable Replies"])
+    }
+
+    func testFederationListsServersFlagsAndAppIdsButNoSecrets() {
+        var config = Rellm_ServerConfiguration()
+        var federated = Rellm_FederatedServer()
+        federated.host = "bull.example"
+        federated.pinnedByDefault = true
+        federated.configuredByDefault = true
+        config.federationInfo.servers = [federated]
         var mastodon = Rellm_MastodonServer()
         mastodon.domain = "mastodon.social"
         mastodon.appID = "mast-789"
         mastodon.appSecret = "also-secret"
         config.federationInfo.mastodonServers = [mastodon]
-        config.marketSettings.appleConfig.appleBundleID = "org.rellm.app"
-        let summary = ServerInfoSummary(configuration: config, host: "h", version: "1")
-        let keys = values(summary.section("public-keys"))
-        XCTAssertEqual(keys["Web Push public key (VAPID)"], "BPublicKey")
-        XCTAssertEqual(keys["Facebook app ID"], "fb-123")
-        XCTAssertEqual(keys["X (Twitter) client ID"], "x-456")
-        XCTAssertEqual(keys["Mastodon app ID · mastodon.social"], "mast-789")
-        XCTAssertEqual(keys["App Store bundle ID"], "org.rellm.app")
-        let everything = summary.sections.flatMap(\.rows).map(\.value).joined(separator: "|")
+        config.federationInfo.facebookAuthConfig.appID = "fb-123"
+        config.federationInfo.facebookAuthConfig.appSecret = "must-not-show"
+        let built = summary(config)
+        XCTAssertEqual(values(built.section("federation-servers"))["bull.example"], "Added by Default, Enabled by Default")
+        XCTAssertEqual(values(built.section("federation-mastodon"))["mastodon.social"], "App ID: mast-789")
+        XCTAssertEqual(values(built.section("federation-facebook"))["App ID"], "fb-123")
+        XCTAssertEqual(values(built.section("federation-x"))["Client ID"], "Not set.")
+        XCTAssertEqual(built.section("federation-bluesky")?.rows.map(\.label), ["No Bluesky servers are configured."])
+        let everything = built.sections.flatMap(\.rows).map { $0.label + $0.value }.joined(separator: "|")
         XCTAssertFalse(everything.contains("must-not-show"))
         XCTAssertFalse(everything.contains("also-secret"))
     }
 
-    func testNoKeysSaysSo() {
-        let keys = ServerInfoSummary(configuration: Rellm_ServerConfiguration(), host: "h", version: "1").section("public-keys")
-        XCTAssertEqual(keys?.rows.count, 0)
-        XCTAssertEqual(keys?.footer, "This server publishes no public keys or app IDs.")
+    func testCdnIsTheFourRowsTheWebTabShows() {
+        let none = values(summary().section("cdn"))
+        XCTAssertEqual(none["External CDN HTTP Support"], "No")
+        XCTAssertEqual(none["Frontend Host"], "—")
+        var config = Rellm_ServerConfiguration()
+        config.externalCdnConfig.frontendHost = "rellm.org"
+        config.externalCdnConfig.backendHost = "backend.rellm.org"
+        config.externalCdnConfig.cdnGrpc = true
+        config.externalCdnConfig.secureMedia = true
+        let built = summary(config).section("cdn")
+        let cdn = values(built)
+        XCTAssertEqual(cdn["External CDN HTTP Support"], "Yes")
+        XCTAssertEqual(cdn["Frontend Host"], "rellm.org")
+        XCTAssertEqual(cdn["Backend Host"], "backend.rellm.org")
+        XCTAssertEqual(cdn["External CDN gRPC Support"], "Yes")
+        XCTAssertEqual(built?.rows.count, 4)
     }
 
-    func testSettingsPermissionsAndFederationAreAllThere() {
+    func testNothingTheWebPageHidesFromNonAdminsIsShown() {
         var config = Rellm_ServerConfiguration()
-        config.postSettings.enableReplies = false
-        config.anonymousUserPermissions = [.viewPosts]
-        var federated = Rellm_FederatedServer()
-        federated.host = "bull.example"
-        federated.pinnedByDefault = true
-        config.federationInfo.servers = [federated]
+        config.webPushConfig.publicVapidKey = "BPublicKey"
         config.marketSettings.enabled = true
-        let summary = ServerInfoSummary(configuration: config, host: "h", version: "1")
-        XCTAssertEqual(values(summary.section("feature-posts"))["Replies"], "No")
-        XCTAssertNotNil(summary.section("feature-media"))
-        XCTAssertNotNil(summary.section("search"))
-        XCTAssertEqual(summary.section("permissions-anonymous")?.rows.map(\.label), ["View Posts"])
-        XCTAssertEqual(values(summary.section("federation"))["Rellm · bull.example"], "enabled by default")
-        XCTAssertEqual(values(summary.section("market"))["Market"], "Open")
-    }
-
-    func testAdminsAndPoliciesCarryThrough() {
-        var config = Rellm_ServerConfiguration()
-        config.serverInfo.description_p = "About us"
-        config.serverInfo.privacyPolicy = "Privacy"
-        let summary = ServerInfoSummary(configuration: config, host: "h", version: "1", admins: ["Jon (@jon)"])
-        XCTAssertEqual(summary.description, "About us")
-        XCTAssertEqual(summary.privacyPolicy, "Privacy")
-        XCTAssertNil(summary.mediaPolicy)
-        XCTAssertEqual(summary.section("admins")?.rows.map(\.label), ["Jon (@jon)"])
-        XCTAssertNil(ServerInfoSummary(configuration: config, host: "h", version: "1").section("admins"))
+        config.marketSettings.appleConfig.appleBundleID = "org.rellm.app"
+        config.externalCdnConfig.secureMedia = true
+        config.externalCdnConfig.mediaIpv4Allowlist = "10.0.0.0/8"
+        let built = summary(config)
+        let everything = built.sections.flatMap(\.rows).map { $0.label + $0.value }.joined(separator: "|")
+        for hidden in ["BPublicKey", "org.rellm.app", "10.0.0.0/8", "VAPID", "Secure"] { XCTAssertFalse(everything.contains(hidden), hidden) }
+        XCTAssertNil(built.section("market"))
+        XCTAssertNil(built.section("sign-in"))
+        XCTAssertNil(built.section("public-keys"))
     }
 }

@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import coil3.compose.AsyncImage
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -33,10 +37,9 @@ import org.rellm.core.feed.serverAdminNames
 import org.rellm.core.feed.serviceVersion
 
 /**
- * A server's public information -- everything anyone may read about it, in the order a person connecting to it wants it: its version, its CDN
- * (frontend/backend hosts), its navigation tabs, its public keys and app IDs, then the settings the web app's Server Information page shows an
- * anonymous visitor (features, search, default permissions, federation, theme) and the server's own words (description, privacy and media
- * policies). Every server chip in the Accounts panel opens it, and an account that isn't an admin gets it in place of the settings editor.
+ * A server's public information: exactly what the web app's Server Information page shows an anonymous visitor -- its About, Theme, Settings,
+ * Federation and CDN tabs, read-only, with that page's headings (`ServerInfoSummary` decides what is shown, so this stays in step with the web
+ * page). Every server chip in the Accounts panel opens it, and an account that isn't an admin gets it in place of the settings editor.
  */
 @Composable
 fun ServerInfoPage(host: String, note: String? = null) {
@@ -54,7 +57,7 @@ fun ServerInfoPage(host: String, note: String? = null) {
             val configuration = data.serverConfiguration()
             // The version and the admins are best-effort: a server that doesn't answer them still shows its settings.
             val version = try { data.serviceVersion() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
-            val admins = try { data.serverAdminNames() } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+            val admins = try { data.serverAdminNames() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
             summary = ServerInfoSummary.of(configuration, host, version, admins)
         } catch (e: CancellationException) {
             throw e
@@ -71,13 +74,21 @@ fun ServerInfoPage(host: String, note: String? = null) {
         val loaded = summary
         when {
             loaded != null -> {
-                for (section in loaded.sections) {
-                    SectionCard(section)
-                    // The server's own description follows its name and version.
-                    if (section.id == "server" && loaded.description != null) TextCard("Description") { RichText(markdown(loaded.description!!), actions) }
+                for (tab in ServerInfoSummary.tabs) {
+                    Text(tab, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    for (section in loaded.sections.filter { it.tab == tab }) {
+                        when {
+                            section.markdown != null -> TextCard(section.title) { RichText(markdown(section.markdown!!), actions) }
+                            section.imageMediaId != null -> TextCard(section.title) {
+                                AsyncImage(
+                                    org.rellm.core.ServerEndpoint(host)?.mediaUrl(section.imageMediaId!!, "medium"), "Server image",
+                                    Modifier.size(160.dp).clip(RoundedCornerShape(12.dp)),
+                                )
+                            }
+                            else -> SectionCard(section)
+                        }
+                    }
                 }
-                loaded.privacyPolicy?.let { policy -> TextCard("Privacy policy") { RichText(markdown(policy), actions) } }
-                loaded.mediaPolicy?.let { policy -> TextCard("Media policy") { RichText(markdown(policy), actions) } }
             }
             failure != null -> ErrorLine("Couldn't load $host's information. $failure", onRetry = { attempt++ })
             else -> Loading()
@@ -109,15 +120,17 @@ private fun SectionCard(section: ServerInfoSummary.Section) {
                 }
             }
         }
-        section.footer?.let { Text(it, color = theme.muted, fontSize = 12.sp) }
     }
 }
 
 @Composable
 private fun TextCard(title: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        HorizontalDivider()
+        // The description has no heading on the web page.
+        if (title.isNotEmpty()) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            HorizontalDivider()
+        }
         content()
     }
 }

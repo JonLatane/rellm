@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// A server's public information -- everything anyone may read about it, in the order a person connecting to it wants it: its
-/// version, its CDN (frontend/backend hosts), its navigation tabs, its public keys and app IDs, then the settings the web app's
-/// Server Information page shows an anonymous visitor (features, search, default permissions, federation, theme) and the server's
-/// own words (description, privacy and media policies). It is what a server's "info" button shows when the reader can't change that
-/// server's settings (no signed-in account there, or not an admin), under a note saying what would let them.
+/// A server's public information: exactly what the web app's Server Information page shows an anonymous visitor -- its About,
+/// Theme, Settings, Federation and CDN tabs, read-only, with that page's headings. It is what a server's "info" button shows when
+/// the reader can't change that server's settings (no signed-in account there, or not an admin), under a note saying what would
+/// let them. (`ServerInfoSummary` decides what is shown, so this stays in step with the web page.)
 struct ServerInfoView: View {
     let host: String
     /// Why there are no settings here, shown above the information.
@@ -20,21 +19,29 @@ struct ServerInfoView: View {
                 Label(note, systemImage: "lock").font(.footnote).foregroundStyle(.secondary)
             }
             if let summary {
-                ForEach(summary.sections) { section in
-                    Section {
-                        ForEach(Array(section.rows.enumerated()), id: \.offset) { _, row in rowView(row) }
-                    } header: {
-                        Text(section.title)
-                    } footer: {
-                        if let footer = section.footer { Text(footer) }
-                    }
-                    // The server's own description follows its name and version; its policies come last.
-                    if section.id == "server", let description = summary.description {
-                        Section("Description") { markdown(description) }
+                ForEach(ServerInfoSummary.tabs, id: \.self) { tab in
+                    let sections = summary.sections.filter { $0.tab == tab }
+                    ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
+                        Section {
+                            if let markdown = section.markdown {
+                                self.markdown(markdown)
+                            } else if let mediaId = section.imageMediaId {
+                                MediaIdImage(host: host, mediaId: mediaId, size: "medium", contentMode: .fit)
+                                    .frame(maxWidth: 160, maxHeight: 160)
+                                    .frame(maxWidth: .infinity)
+                                    .accessibilityLabel("Server image")
+                            } else {
+                                ForEach(Array(section.rows.enumerated()), id: \.offset) { _, row in rowView(row) }
+                            }
+                        } header: {
+                            // Each tab's first section carries the tab's name above its own heading.
+                            VStack(alignment: .leading, spacing: 4) {
+                                if index == 0 { Text(tab).font(.title3.bold()).foregroundStyle(.primary).textCase(nil) }
+                                if !section.title.isEmpty { Text(section.title) }
+                            }
+                        }
                     }
                 }
-                if let policy = summary.privacyPolicy { Section("Privacy policy") { markdown(policy) } }
-                if let policy = summary.mediaPolicy { Section("Media policy") { markdown(policy) } }
             } else if let failure {
                 Section {
                     ErrorLine(message: failure)
@@ -78,7 +85,7 @@ struct ServerInfoView: View {
             let configuration = try await data.serverConfiguration()
             // The version and the admins are best-effort: a server that doesn't answer them still shows its settings.
             let version = try? await data.serviceVersion()
-            let admins = (try? await data.serverAdminNames()) ?? []
+            let admins = try? await data.serverAdminNames()
             summary = ServerInfoSummary(configuration: configuration, host: host, version: version, admins: admins)
         } catch {
             if summary == nil { failure = WriteFailure.message(for: error) }
