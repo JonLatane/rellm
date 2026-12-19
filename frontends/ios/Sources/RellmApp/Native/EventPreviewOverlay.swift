@@ -5,13 +5,18 @@ struct EventPreview {
     var events: [FeedEvent]
     var selectedId: String
     var calendar: EventCalendar
+    /// A group of events (the calendar's "N events" block) opens with its first card at the left edge and the rest to the right,
+    /// instead of one event in the middle of its neighbors.
+    var startsAtLeading = false
     /// `\.unverifiedAuthors` of the page the calendar is on (a profile's), which the root overlay is outside of.
     var unverifiedAuthors: Set<String> = []
 }
 
 /// The overlay a tap on a calendar event opens, as the web app's `calendarPreviewModalView`: the event's card in the middle of a
 /// row of its neighbors' cards -- the events before it to the left, after it to the right -- with previous / next buttons and a
-/// slider along the top to move through them, and a close button. Tapping outside closes it.
+/// slider along the top to move through them, and a close button. Tapping outside closes it. The cards are Liquid Glass (iOS 26+,
+/// with its edge lensing; a frosted material before that), so what is behind them shows through blurred. A group of events opens
+/// the same way but starts at the left (`EventPreview.startsAtLeading`).
 struct EventPreviewOverlay: View {
     let preview: EventPreview
     /// The status bar / camera island and home indicator rooms, which the overlay (full-screen) keeps the cards out of.
@@ -57,7 +62,10 @@ struct EventPreviewOverlay: View {
                             ForEach(events) { event in
                                 // A card taller than the overlay scrolls inside it.
                                 ScrollView(.vertical, showsIndicators: true) {
-                                    EventCard(event: event, calendar: preview.calendar).mediaScope("event-preview")
+                                    // (The card's own fill is clear: the glass behind it is the fill.)
+                                    EventCard(event: event, calendar: preview.calendar, translucent: true)
+                                        .glassCard(cornerRadius: 16)
+                                        .mediaScope("event-preview")
                                 }
                                 .scrollBounceBehavior(.basedOnSize)
                                 .frame(width: cardWidth, height: cardHeight)
@@ -68,8 +76,11 @@ struct EventPreviewOverlay: View {
                         .scrollTargetLayout()
                     }
                     .scrollTargetBehavior(.viewAligned)
-                    .scrollPosition(id: $viewed, anchor: .center)
-                    .contentMargins(.horizontal, max(0, (proxy.size.width - cardWidth) / 2), for: .scrollContent)
+                    .scrollPosition(id: $viewed, anchor: preview.startsAtLeading ? .leading : .center)
+                    // In the middle: the same margin on both sides. At the left: a small one there, and room after the last card
+                    // for it to come to the left edge too.
+                    .contentMargins(.leading, preview.startsAtLeading ? 16 : max(0, (proxy.size.width - cardWidth) / 2), for: .scrollContent)
+                    .contentMargins(.trailing, preview.startsAtLeading ? max(16, proxy.size.width - cardWidth - 16) : max(0, (proxy.size.width - cardWidth) / 2), for: .scrollContent)
                     .frame(height: cardHeight)
                     .animation(Motion.smooth, value: viewed)
                 }

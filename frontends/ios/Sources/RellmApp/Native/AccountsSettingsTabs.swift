@@ -121,7 +121,7 @@ private struct SettingsTab: View {
                     )
                     .tint(theme.accent)
                     .font(.subheadline)
-                    Text("In the calendar's week and day, many events at about the same time become one block that opens into a row of their cards. Off, each is its own block, side by side.")
+                    Text("In the calendar's week and day, events at about the same time (starting within minutes of each other, ending within half an hour) become one block that opens all of them. Off, each is its own block, side by side.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 4) {

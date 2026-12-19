@@ -177,12 +177,13 @@ struct EventsCalendarView: View {
             }
         }
 
-        /// A group of events (a block standing for many at about the same time, an all-day strip's "+N more") opens into the
-        /// preview's row of cards: all of them, the first in the middle.
+        /// A group of events (a block standing for many at about the same time, an all-day strip's "+N more") opens in the
+        /// preview overlay -- the same one a single event opens -- with all of them, the first at the left.
         private func openGroup(_ events: [FeedEvent], selecting id: String?) {
             guard !pager.swallowsTap, !TabSwipeGuard.swallowsTap, let first = events.first else { return }
             withAnimation(Motion.smooth) {
-                session.eventPreview = EventPreview(events: events, selectedId: id ?? first.id, calendar: model.calendar, unverifiedAuthors: unverifiedAuthors)
+                session.eventPreview = EventPreview(
+                    events: events, selectedId: id ?? first.id, calendar: model.calendar, startsAtLeading: true, unverifiedAuthors: unverifiedAuthors)
             }
         }
     }

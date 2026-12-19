@@ -524,8 +524,8 @@ final class TimeGridTests: XCTestCase {
         XCTAssertEqual(group.event.id, "e00")
         XCTAssertEqual(group.id, "stack:e00")
         XCTAssertEqual(group.startMinute, 540)
-        // As short as any block: what it holds is in the row it opens into.
-        XCTAssertEqual(group.endMinute - group.startMinute, EventCalendar.minimumBlockMinutes)
+        // It lasts as long as what it holds.
+        XCTAssertEqual(group.endMinute, 600)
         XCTAssertEqual(group.lanes, 1)
     }
 
@@ -538,11 +538,54 @@ final class TimeGridTests: XCTestCase {
         }
     }
 
-    func testACrowdThatFitsTheLanesIsNotGrouped() {
-        let events = (0..<3).map { event("e\($0)", "2026-06-10T09:00:00Z", "2026-06-10T10:00:00Z") }
+    func testEventsThatOnlyOverlapAndFitTheLanesAreNotGrouped() {
+        // Starting half an hour apart is not "at the same time", and three lanes fit in three.
+        let events = [
+            event("a", "2026-06-10T09:00:00Z", "2026-06-10T11:00:00Z"),
+            event("b", "2026-06-10T09:30:00Z", "2026-06-10T11:30:00Z"),
+            event("c", "2026-06-10T10:00:00Z", "2026-06-10T12:00:00Z"),
+        ]
         let day = calendar().timeGridDay(date(tenthOfJune), events: events, groupingAbove: 3)
         XCTAssertEqual(day.timed.count, 3)
         XCTAssertTrue(day.timed.allSatisfy { !$0.isStack && $0.lanes == 3 })
+    }
+
+    func testTwoEventsAtTheSameTimeBecomeOneGroupEvenWhenTheEndsDifferByHalfAnHour() {
+        // 7pm for an hour and 7pm for an hour and a half: "2 events".
+        let events = [event("short", "2026-06-10T19:00:00Z", "2026-06-10T20:00:00Z"), event("long", "2026-06-10T19:00:00Z", "2026-06-10T20:30:00Z")]
+        let day = calendar().timeGridDay(date(tenthOfJune), events: events, groupingAbove: 4)
+        XCTAssertEqual(day.timed.count, 1)
+        XCTAssertEqual(day.timed[0].stack.map(\.id), ["long", "short"])
+        XCTAssertEqual(day.timed[0].startMinute, 19 * 60)
+        // It runs to the later end.
+        XCTAssertEqual(day.timed[0].endMinute, 20 * 60 + 30)
+    }
+
+    func testTheToleranceIsHalfAnHourOnTheEndAndAFewMinutesOnTheStart() {
+        let cal = calendar()
+        let day = date(tenthOfJune)
+        // Ends 31 minutes apart: two blocks, side by side.
+        var events = [event("a", "2026-06-10T19:00:00Z", "2026-06-10T20:00:00Z"), event("b", "2026-06-10T19:00:00Z", "2026-06-10T20:31:00Z")]
+        XCTAssertEqual(cal.timeGridDay(day, events: events, groupingAbove: 4).timed.map(\.isStack), [false, false])
+        // Starts ten minutes apart: one group; eleven: two blocks.
+        events = [event("a", "2026-06-10T19:00:00Z", "2026-06-10T20:00:00Z"), event("b", "2026-06-10T19:10:00Z", "2026-06-10T20:00:00Z")]
+        XCTAssertEqual(cal.timeGridDay(day, events: events, groupingAbove: 4).timed.map(\.isStack), [true])
+        events = [event("a", "2026-06-10T19:00:00Z", "2026-06-10T20:00:00Z"), event("b", "2026-06-10T19:11:00Z", "2026-06-10T20:00:00Z")]
+        XCTAssertEqual(cal.timeGridDay(day, events: events, groupingAbove: 4).timed.map(\.isStack), [false, false])
+        // Grouping off: never.
+        XCTAssertEqual(cal.timeGridDay(day, events: [events[0], event("c", "2026-06-10T19:00:00Z", "2026-06-10T20:00:00Z")], groupingAbove: nil).timed.map(\.isStack), [false, false])
+    }
+
+    func testEventsAtDifferentTimesAreNotPulledIntoAGroup() {
+        let events = [
+            event("early", "2026-06-10T09:00:00Z", "2026-06-10T10:00:00Z"),
+            event("a", "2026-06-10T19:00:00Z", "2026-06-10T20:00:00Z"),
+            event("b", "2026-06-10T19:05:00Z", "2026-06-10T20:10:00Z"),
+        ]
+        let day = calendar().timeGridDay(date(tenthOfJune), events: events, groupingAbove: 4)
+        XCTAssertEqual(day.timed.count, 2)
+        XCTAssertEqual(day.timed.first { !$0.isStack }?.id, "early")
+        XCTAssertEqual(day.timed.first { $0.isStack }?.stack.count, 2)
     }
 
     func testAQuietPartOfTheDayKeepsItsBlocksWhileTheCrowdIsGrouped() {

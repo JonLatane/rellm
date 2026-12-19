@@ -198,6 +198,8 @@ struct EventTile: View {
 struct EventCard: View {
     let event: FeedEvent
     let calendar: EventCalendar
+    /// No fill of its own, only the server's faint tint and outline: the card is drawn over glass (the calendar's preview).
+    var translucent = false
     @Environment(\.openRoute) private var openRoute
 
     var body: some View {
@@ -238,7 +240,7 @@ struct EventCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sourceCard(style, radius: 16)
+        .sourceCard(style, base: translucent ? Color.clear : Color(.secondarySystemBackground), radius: 16)
         .unverifiedWarning(for: event.author)
         .contentShape(RoundedRectangle(cornerRadius: 16))
         .onTapGesture { if !TabSwipeGuard.swallowsTap, event.source.kind == .rellm { openRoute(.event(host: event.source.host, id: event.eventId)) } }
