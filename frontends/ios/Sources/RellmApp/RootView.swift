@@ -99,7 +99,11 @@ private struct MainTabs: View {
             // everything laid out from `safeBottom` -- the bar's room, the popovers' heights -- count the keyboard a second time
             // (the Messages popover collapsed to nothing while typing a reply). So the home indicator's inset is the last one
             // seen without a keyboard; no real home-indicator inset is anywhere near `restingInsetLimit`.
-            let safeBottom = keyboard.height > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
+            // (And that same inset is a second reading of the keyboard, for a device where its notification's frame wasn't taken for a
+            // docked keyboard: the larger of the two is used.)
+            let insetKeyboard = container.safeAreaInsets.bottom > Self.restingInsetLimit ? container.safeAreaInsets.bottom : 0
+            let keyboardHeight = max(keyboard.height, insetKeyboard)
+            let safeBottom = keyboardHeight > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
             // The iPhone Duo keeps a strip at one side edge for the system's status -- the right in portrait, the right or the
             // left in landscape, by which way it is turned: the tabs go there (`NativeSideNavigationBar`), clear of the pages, on
             // the closed screen and on the open one in landscape (which gets no sidebar). The open Duo held upright keeps its
@@ -123,7 +127,7 @@ private struct MainTabs: View {
                     ? NavBarMetrics.splitStripRoom(safeBottom: safeBottom)
                     : NavBarMetrics.sideStripRoom(screen: screen, side: $0, safeBottom: safeBottom, statusExtent: statusArea.extent)
             }
-            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, stripSide: stripSide, syntheticStrip: nav.syntheticWidth, forcesSidebar: nav.forcesSidebar)
+            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, keyboardHeight: keyboardHeight, stripSide: stripSide, syntheticStrip: nav.syntheticWidth, forcesSidebar: nav.forcesSidebar)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
                 // (This overlay is the container's frame -- the safe area -- not the full-bleed one the content above is laid out
@@ -293,7 +297,7 @@ private struct MainTabs: View {
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
     /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
-    private func content(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat, forcesSidebar: Bool) -> some View {
+    private func content(safeTop: CGFloat, safeBottom: CGFloat, keyboardHeight: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat, forcesSidebar: Bool) -> some View {
         GeometryReader { proxy in
             let sideBar = stripSide != nil
             // (The Duo's side strip stands in for the sidebar at any width, so it is never "wide".)
@@ -338,7 +342,10 @@ private struct MainTabs: View {
                     HStack {
                         if !cardLeading { Spacer(minLength: 0) }
                         AccountsPanel(
-                            maxHeight: max(0, proxy.size.height - (keyboard.height > 0 ? keyboard.height + 8 : (bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
+                            maxHeight: max(0, proxy.size.height - (keyboardHeight > 0 ? keyboardHeight + 8 : (bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
+                            // With the keyboard up (and "Lift Accounts Panel Above Keyboard" on, the default): the room between the
+                            // status bar and the keyboard -- the card may need more (see `LiftedCardLayout`) and reach past the top.
+                            keyboardRoom: keyboardHeight > 0 ? max(0, proxy.size.height - keyboardHeight - 8 - safeTop - 12) : nil,
                             isOpen: accountsOpen
                         ) {
                             withAnimation(Motion.panel) { session.accountsOpen = false }
@@ -347,8 +354,8 @@ private struct MainTabs: View {
                     }
                     .padding(.horizontal, wide ? 8 : NavBarMetrics.horizontalPadding)
                     // (The keyboard covers the bar; the card -- its fields and buttons are pinned at the bottom -- rides above it.)
-                    .padding(.bottom, keyboard.height > 0 ? keyboard.height + 8 : lift)
-                    .animation(.smooth(duration: 0.25), value: keyboard.height)
+                    .padding(.bottom, keyboardHeight > 0 ? keyboardHeight + 8 : lift)
+                    .animation(.smooth(duration: 0.25), value: keyboardHeight)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .scaleEffect(accountsOpen ? 1 : 0.85, anchor: cardLeading ? .bottomLeading : .bottomTrailing)
                     .allowsHitTesting(accountsOpen)
@@ -374,13 +381,13 @@ private struct MainTabs: View {
                         let chrome = (bottomClear ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
                         // With the keyboard up it covers that chrome, so the card just stops above the keyboard -- unless the keyboard
                         // (or its accessory bar) is too short to cover it all, when the card stops above what is left showing.
-                        let bottom = keyboard.height > 0 ? max(8, chrome + 8 - keyboard.height) : chrome + PanelMargins.bottom
+                        let bottom = keyboardHeight > 0 ? max(8, chrome + 8 - keyboardHeight) : chrome + PanelMargins.bottom
                         // Never taller than the room above the keyboard: its reply box (which doesn't make room itself, see
                         // `clearsKeyboard`) would otherwise sit behind it in a short window. Without a keyboard the card keeps a
                         // usable minimum.
-                        let room = proxy.size.height - top - bottom - keyboard.height
+                        let room = proxy.size.height - top - bottom - keyboardHeight
                         TopPanelCard(
-                            kind: panel, content: panelContent, isOpen: panelOpen, maxHeight: keyboard.height > 0 ? max(100, room) : max(220, room),
+                            kind: panel, content: panelContent, isOpen: panelOpen, maxHeight: keyboardHeight > 0 ? max(100, room) : max(220, room),
                             close: { withAnimation(Motion.panel) { session.panel = nil } },
                             maximize: {
                                 session.pendingRoute = panel == .messages ? .messages : .starred
@@ -410,7 +417,7 @@ private struct MainTabs: View {
                             }
                         )
                         // (It grows and shrinks with the keyboard instead of jumping.)
-                        .animation(Motion.smooth(duration: 0.25), value: keyboard.height)
+                        .animation(Motion.smooth(duration: 0.25), value: keyboardHeight)
                         .padding(.top, top)
                         .padding(.leading, PanelMargins.leading)
                         .padding(.trailing, 12)
