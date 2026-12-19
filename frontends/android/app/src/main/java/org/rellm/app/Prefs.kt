@@ -15,6 +15,13 @@ class Prefs(context: Context) {
     var prefersCalendar by mutableStateOf(prefs.getBoolean("prefersCalendar", true))
         private set
 
+    /**
+     * "Group Crowded Events" (starts on): the calendar's week and day views fold events at about the same time -- and, on a crowded day,
+     * those starting in the same stretch -- into one "N events" block that opens all of them (`timeGridDay(groupingAbove = ...)`).
+     */
+    var groupsCrowdedEvents by mutableStateOf(prefs.getBoolean("groupsCrowdedEvents", true))
+        private set
+
     /** The reader's own default for the Posts feed, over the server's (null: follow the server). */
     var defaultFeed by mutableStateOf(prefs.getString("defaultFeed", null)?.let { name -> FeedMode.entries.firstOrNull { it.name == name } })
         private set
@@ -43,6 +50,8 @@ class Prefs(context: Context) {
     fun chooseSidebarExpanded(value: Boolean) { sidebarExpanded = value; prefs.edit().putBoolean("sidebarExpanded", value).apply() }
 
     fun chooseHomePinnedCollapsed(value: Boolean) { homePinnedCollapsed = value; prefs.edit().putBoolean("homePinnedCollapsed", value).apply() }
+
+    fun chooseGroupsCrowdedEvents(value: Boolean) { groupsCrowdedEvents = value; prefs.edit().putBoolean("groupsCrowdedEvents", value).apply() }
 
     fun choosePrefersCalendar(value: Boolean) { prefersCalendar = value; prefs.edit().putBoolean("prefersCalendar", value).apply() }
 

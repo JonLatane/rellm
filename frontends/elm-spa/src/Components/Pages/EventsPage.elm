@@ -47,6 +47,7 @@ import Browser.Navigation
 import Components.EventExport as EventExport
 import Components.Events as Events
 import Components.FederatedAuthors as FederatedAuthors exposing (FederatedAuthor)
+import Components.Pages.EventsPage.CalendarGrouping as Grouping
 import Components.MediaRenderer as MediaRenderer
 import Components.Posts as Posts
 import Components.Rsvps as Rsvps
@@ -57,7 +58,7 @@ import Effect exposing (Effect)
 import Grpc
 import Html exposing (Html, a, button, div, h2, h3, input, p, span, text)
 import Html.Attributes exposing (attribute, class, disabled, href, id, placeholder, style, target, title, type_, value)
-import Html.Events exposing (onClick, onInput, onMouseDown, preventDefaultOn)
+import Html.Events exposing (on, onClick, onInput, onMouseDown, preventDefaultOn)
 import Html.Keyed
 import Json.Decode as Decode
 import Json.Encode as Encode
@@ -133,6 +134,19 @@ type alias Model =
     -- itself (which stays the event originally tapped, as `?calendar_preview=`). `Nothing`
     -- means "still at `calendarPreview`". Seeded from that same fragment at `init`.
     , calendarPreviewViewed : Maybe String
+
+    -- A *group* of events opened together (a week/day "N events" block, or a day's all-day "+N more" -- see
+    -- `Components.Pages.EventsPage.CalendarGrouping`): the `eventAnimationKey`s of everything in it. While `Just`, the modal
+    -- shows exactly those events (in time order) instead of the tapped one's neighbors, with the first at the left edge
+    -- (`calendarPreview` is the one it opened on). Not persisted: a reload keeps `?calendar_preview=` only and opens that
+    -- event among its neighbors.
+    , calendarPreviewGroup : Maybe (List String)
+
+    -- What the calendar's grouping was last rendered under -- "Group Crowded Events"
+    -- (`Shared.UserPreferences.groupsCrowdedEvents`) and the browser's time zone name (a day's events are read on its
+    -- wall clock, and the zone is learned a moment after startup) -- so `calendarRenderEffect` renders again when either
+    -- changes. Refreshed from `Shared` at the top of every `update`.
+    , groupingInputs : ( Bool, String )
 
     -- A `calendarPreviewCardView` key waiting for `calendarPreviewEvents` to
     -- actually contain it before `scrollToCalendarPreviewCard` can do
@@ -467,6 +481,9 @@ type Msg
       -- *different* event (just updates which one, see `Model.calendarPreview`'s
       -- own doc).
     | CalendarEventClicked String
+      -- `Ports.calendarGroupClicked`: a week/day "N events" block or a day's all-day "+N more" -- opens the same modal on
+      -- exactly those events (the keys), starting on the given one (else the first), the first card at the left edge.
+    | CalendarGroupClicked (List String) (Maybe String)
       -- Closes `calendarPreviewModalView`'s modal -- its own close button or
       -- backdrop click.
     | CalendarPreviewClosed
@@ -748,6 +765,8 @@ init shared author navKey path query fragment embeddedPage syncsCalendarPreferen
             , calendarAnimations = Dict.empty
             , calendarPreview = calendarPreview
             , calendarPreviewViewed = calendarPreviewKeyFromFragment fragment
+            , calendarPreviewGroup = Nothing
+            , groupingInputs = groupingInputsOf shared
             , pendingCalendarPreviewScroll = pendingCalendarPreviewScroll
             , mode = Dict.get "display" query |> Maybe.andThen displayModeFromParam |> Maybe.withDefault computedDefaultDisplayMode
             , defaultDisplayMode = computedDefaultDisplayMode
@@ -863,6 +882,7 @@ subscriptions model =
         , UI.Flip.subscription Animate (List.map .flip (Dict.values model.eventAnimations) ++ List.map .flip (Dict.values model.calendarAnimations))
         , UI.Flip.moveSubscription AnimateMove (List.map .move (Dict.values model.eventAnimations))
         , Ports.calendarEventClicked CalendarEventClicked
+        , Ports.calendarGroupClicked (\group -> CalendarGroupClicked group.keys group.selected)
 
         -- Esc closes `calendarPreviewModalView`'s modal, left/right step through its events --
         -- only while it's actually open.
@@ -1023,7 +1043,7 @@ update shared msg model =
         Nothing ->
             let
                 ( hiddenModel, hiddenEffect ) =
-                    applyHidden shared model
+                    applyHidden shared { model | groupingInputs = groupingInputsOf shared }
 
                 ( newModel, effect ) =
                     updateInner shared msg hiddenModel
@@ -1763,9 +1783,22 @@ updateInner shared msg model =
             let
                 newModel : Model
                 newModel =
-                    { model | calendarPreview = Just key, calendarPreviewViewed = Nothing, pendingCalendarPreviewScroll = Nothing }
+                    { model | calendarPreview = Just key, calendarPreviewViewed = Nothing, calendarPreviewGroup = Nothing, pendingCalendarPreviewScroll = Nothing }
             in
-            ( newModel, Effect.batch [ scrollToCalendarPreviewCard 60 key, pushUrl newModel ] )
+            ( newModel, Effect.batch [ scrollToCalendarPreviewCard 60 False key, pushUrl newModel ] )
+
+        CalendarGroupClicked keys selected ->
+            case selected |> Maybe.withDefault (keys |> List.head |> Maybe.withDefault "") of
+                "" ->
+                    ( model, Effect.none )
+
+                key ->
+                    let
+                        newModel : Model
+                        newModel =
+                            { model | calendarPreview = Just key, calendarPreviewViewed = Nothing, calendarPreviewGroup = Just keys, pendingCalendarPreviewScroll = Nothing }
+                    in
+                    ( newModel, Effect.batch [ scrollToCalendarPreviewCard 60 True key, pushUrl newModel ] )
 
         CalendarPreviewStepped delta ->
             viewCalendarPreviewKey model (calendarPreviewSteppedKey model delta)
@@ -1782,7 +1815,7 @@ updateInner shared msg model =
             let
                 newModel : Model
                 newModel =
-                    { model | calendarPreview = Nothing, calendarPreviewViewed = Nothing, pendingCalendarPreviewScroll = Nothing }
+                    { model | calendarPreview = Nothing, calendarPreviewViewed = Nothing, calendarPreviewGroup = Nothing, pendingCalendarPreviewScroll = Nothing }
             in
             ( newModel, pushUrl newModel )
 
@@ -2999,7 +3032,15 @@ wouldn't paint.
 
 -}
 calendarEventEncoder : Model -> ( String, Event, Occasion ) -> Encode.Value
-calendarEventEncoder model ( host, event, occasion ) =
+calendarEventEncoder =
+    calendarEventEncoderAs False
+
+
+{-| `calendarEventEncoder`, with `allDay` marking the event as one that fills whole days (FullCalendar then draws it in
+the week/day views' all-day strip rather than as a column-high block -- see `groupedCalendarEvents`).
+-}
+calendarEventEncoderAs : Bool -> Model -> ( String, Event, Occasion ) -> Encode.Value
+calendarEventEncoderAs allDay model ( host, event, occasion ) =
     let
         title : String
         title =
@@ -3024,8 +3065,125 @@ calendarEventEncoder model ( host, event, occasion ) =
          , ( "title", Encode.string title )
          , ( "classNames", Encode.list Encode.string [ hostnameToCSSClass host, "background-color-primary" ] )
          ]
+            ++ (if allDay then
+                    [ ( "allDay", Encode.bool True ) ]
+
+                else
+                    []
+               )
             ++ timeFields
         )
+
+
+{-| What `groupingInputs` is: "Group Crowded Events" and the browser's time zone name.
+-}
+groupingInputsOf : Shared.Model -> ( Bool, String )
+groupingInputsOf shared =
+    ( shared.userPreferences.groupsCrowdedEvents, shared.time.browserTimeZone.name )
+
+
+{-| An occasion's start and end as milliseconds, an instant when only one is set -- `Nothing` with neither.
+-}
+occasionSpanMs : Occasion -> Maybe ( Int, Int )
+occasionSpanMs occasion =
+    let
+        ms : Timestamp -> Int
+        ms =
+            Conversions.timestampToPosix >> Time.posixToMillis
+    in
+    case ( occasion.startsAt |> Maybe.map ms, occasion.endsAt |> Maybe.map ms ) of
+        ( Just start, Just end ) ->
+            Just ( start, end )
+
+        ( Just start, Nothing ) ->
+            Just ( start, start )
+
+        ( Nothing, Just end ) ->
+            Just ( end, end )
+
+        ( Nothing, Nothing ) ->
+            Nothing
+
+
+{-| "Group Crowded Events": what FullCalendar's week (`Grouping.Week`) or day (`Grouping.Day`) view is given in place of
+`calendarEvents`. Events at about the same time become one "N events" block each (`CalendarGrouping.stacks`, which
+holds the rules the iOS and Android apps follow too) and every other event is as `calendarEventEncoder` makes it --
+except that one filling whole days is marked `allDay`, which puts it in the strip above the hours, where a crowded day
+folds into "+N more" (`Grouping.allDayVisibleCount`). Clicking a block or the link opens the modal on those events
+(`CalendarGroupClicked`).
+-}
+groupedCalendarEvents : Shared.Model -> Time.Zone -> Grouping.Span -> Model -> List Encode.Value
+groupedCalendarEvents shared zone span model =
+    let
+        events : List ( String, Event, Occasion )
+        events =
+            calendarEvents model
+
+        keyOf : ( String, Event, Occasion ) -> String
+        keyOf ( host, _, occasion ) =
+            eventAnimationKey host occasion
+
+        allDayOf : ( String, Event, Occasion ) -> Bool
+        allDayOf ( _, _, occasion ) =
+            case occasionSpanMs occasion of
+                Just ( start, end ) ->
+                    Grouping.isAllDay zone { startMs = start, endMs = end }
+
+                Nothing ->
+                    False
+
+        items : List Grouping.Item
+        items =
+            events
+                |> List.filterMap
+                    (\(( host, _, occasion ) as entry) ->
+                        if allDayOf entry then
+                            Nothing
+
+                        else
+                            occasionSpanMs occasion
+                                |> Maybe.map (\( start, end ) -> { key = keyOf entry, source = host, startMs = start, endMs = end })
+                    )
+
+        stacks : List Grouping.Stack
+        stacks =
+            Grouping.stacks zone span items
+
+        stacked : Set String
+        stacked =
+            stacks |> List.concatMap .keys |> Set.fromList
+    in
+    (events
+        |> List.filter (\entry -> not (Set.member (keyOf entry) stacked))
+        |> List.map (\entry -> calendarEventEncoderAs (allDayOf entry) model entry)
+    )
+        ++ List.map (calendarStackEncoder shared) stacks
+
+
+{-| One `CalendarGrouping.Stack` as a FullCalendar event: titled "N events", in its server's color when they all come from
+one (else the main server's), `stackKeys` listing what it opens -- `public/index.html`'s `eventClick` raises
+`Ports.calendarGroupClicked` for an event that has them.
+-}
+calendarStackEncoder : Shared.Model -> Grouping.Stack -> Encode.Value
+calendarStackEncoder shared stack =
+    let
+        host : String
+        host =
+            case stack.sources of
+                [ only ] ->
+                    only
+
+                _ ->
+                    shared.accounts.mainFrontendHost
+    in
+    Encode.object
+        [ ( "id", Encode.string stack.id )
+        , ( "title", Encode.string (String.fromInt (List.length stack.keys) ++ " events") )
+        , ( "classNames", Encode.list Encode.string [ hostnameToCSSClass host, "background-color-primary", "calendar-event-stack" ] )
+        , ( "start", Encode.string (Conversions.isoUtcString (Time.millisToPosix stack.startMs)) )
+        , ( "end", Encode.string (Conversions.isoUtcString (Time.millisToPosix stack.endMs)) )
+        , ( "extendedProps", Encode.object [ ( "stackKeys", Encode.list Encode.string stack.keys ) ] )
+        ]
 
 
 {-| `shared.accounts`' main server's `event_settings.default_calendar_display_mode`
@@ -3101,12 +3259,26 @@ calendarRenderEffect shared oldModel newModel =
     if
         newModel.mode
             == Calendar
-            && (oldModel.mode /= Calendar || loadedEvents oldModel /= loadedEvents newModel || oldModel.federatedAuthors /= newModel.federatedAuthors || oldModel.hideStartedOrLongEvents /= newModel.hideStartedOrLongEvents || oldModel.hidden /= newModel.hidden)
+            && (oldModel.mode /= Calendar || loadedEvents oldModel /= loadedEvents newModel || oldModel.federatedAuthors /= newModel.federatedAuthors || oldModel.hideStartedOrLongEvents /= newModel.hideStartedOrLongEvents || oldModel.hidden /= newModel.hidden || oldModel.groupingInputs /= newModel.groupingInputs)
     then
         Ports.renderCalendar
             (Encode.object
                 [ ( "id", Encode.string calendarContainerId )
                 , ( "events", Encode.list (calendarEventEncoder newModel) (calendarEvents newModel) )
+
+                -- With "Group Crowded Events" on, the week and day views get their own lists (`groupedCalendarEvents`), which
+                -- `public/index.html` swaps in as the view changes; `null` everywhere else (off: every view shows `events`).
+                , ( "grouping"
+                  , if shared.userPreferences.groupsCrowdedEvents then
+                        Encode.object
+                            [ ( "week", Encode.list identity (groupedCalendarEvents shared shared.time.browserTimeZone.zone Grouping.Week newModel) )
+                            , ( "day", Encode.list identity (groupedCalendarEvents shared shared.time.browserTimeZone.zone Grouping.Day newModel) )
+                            , ( "allDayRows", Encode.int Grouping.allDayVisibleCount )
+                            ]
+
+                    else
+                        Encode.null
+                  )
                 , ( "initialView"
                   , Encode.string
                         (fullCalendarInitialView
@@ -3150,7 +3322,7 @@ pendingCalendarPreviewScrollEffect oldModel newModel =
                 Effect.none
 
             else if List.any (\( host, _, occasion ) -> eventAnimationKey host occasion == key) (calendarPreviewEvents newModel) then
-                scrollToCalendarPreviewCard 60 key
+                scrollToCalendarPreviewCard 60 (newModel.calendarPreviewGroup /= Nothing) key
 
             else
                 Effect.none
@@ -3206,13 +3378,36 @@ calendarPreviewStripDomId =
     "calendar-preview-strip"
 
 
+calendarPreviewModalDomId : String
+calendarPreviewModalDomId =
+    "calendar-preview-modal"
+
+
+{-| A click on the modal's own empty space -- beside, between and around the cards, not on one (which is its own
+element, as is every button) -- closes it, as the backdrop does (the iOS overlay closes the same way).
+-}
+closeOnBlankClick : Html.Attribute Msg
+closeOnBlankClick =
+    on "click"
+        (Decode.at [ "target", "id" ] Decode.string
+            |> Decode.andThen
+                (\targetId ->
+                    if targetId == calendarPreviewStripDomId || targetId == calendarPreviewModalDomId then
+                        Decode.succeed CalendarPreviewClosed
+
+                    else
+                        Decode.fail "Not blank space"
+                )
+        )
+
+
 calendarPreviewCardDomId : String -> String
 calendarPreviewCardDomId key =
     "calendar-preview-card-" ++ key
 
 
 {-| Scrolls `calendarPreviewStripDomId`'s strip horizontally so `key`'s own
-card is centered in view -- fired whenever `CalendarEventClicked` opens the
+card is centered in view (`leading`: at the strip's left edge, how a group opens) -- fired whenever `CalendarEventClicked` opens the
 modal (or re-targets it to a different event while already open). Mirrors
 `Pages.Event.PostId_.scrollToOccasion` exactly (see its own doc for why this
 measures via `Dom.getElement`/`Dom.getViewportOf` then applies the result via
@@ -3225,8 +3420,8 @@ needs to cover is the one frame between `CalendarEventClicked` landing in the
 model and the modal's own `is-open` class (and thus its non-zero layout)
 actually painting.
 -}
-scrollToCalendarPreviewCard : Float -> String -> Effect Msg
-scrollToCalendarPreviewCard delayMs key =
+scrollToCalendarPreviewCard : Float -> Bool -> String -> Effect Msg
+scrollToCalendarPreviewCard delayMs leading key =
     Process.sleep delayMs
         |> Task.andThen
             (\_ ->
@@ -3238,14 +3433,31 @@ scrollToCalendarPreviewCard delayMs key =
         |> Task.map
             (\( card, strip, viewport ) ->
                 let
+                    -- The modal is still growing in (`.calendar-preview-modal`'s `scale` transition) when this
+                    -- measures on opening, so the elements' own sizes read a little small next to the strip's
+                    -- scroll geometry (`viewport`, which is not scaled): undo the difference.
+                    scale : Float
+                    scale =
+                        if viewport.viewport.width > 0 && strip.element.width > 0 then
+                            strip.element.width / viewport.viewport.width
+
+                        else
+                            1
+
                     cardLeftWithinStrip : Float
                     cardLeftWithinStrip =
-                        card.element.x - strip.element.x
+                        (card.element.x - strip.element.x) / scale
                 in
-                viewport.viewport.x
-                    + cardLeftWithinStrip
-                    - (viewport.viewport.width / 2)
-                    + (card.element.width / 2)
+                if leading then
+                    -- A group starts with its card at the left edge (`.calendar-preview-strip-leading`
+                    -- leaves room after the last one for it to get there too).
+                    viewport.viewport.x + cardLeftWithinStrip
+
+                else
+                    viewport.viewport.x
+                        + cardLeftWithinStrip
+                        - (viewport.viewport.width / 2)
+                        + (card.element.width / scale / 2)
             )
         |> Task.attempt GotCalendarPreviewScrollTarget
         |> Effect.fromCmd
@@ -3300,7 +3512,7 @@ calendarPreviewModalView shared model =
     in
     div []
         [ UI.Modal.backdrop isOpen CalendarPreviewClosed
-        , div [ classes [ "calendar-preview-modal", openClosedClass isOpen ] ]
+        , div [ id calendarPreviewModalDomId, classes [ "calendar-preview-modal", openClosedClass isOpen ], closeOnBlankClick ]
             [ div [ class "calendar-preview-nav-bar" ]
                 [ button
                     [ class "calendar-preview-nav"
@@ -3335,7 +3547,19 @@ calendarPreviewModalView shared model =
                 , type_ "button"
                 ]
                 [ text "╳" ]
-            , div [ id calendarPreviewStripDomId, class "calendar-preview-strip" ]
+            , div
+                [ id calendarPreviewStripDomId
+                , classes
+                    ("calendar-preview-strip"
+                        :: (if model.calendarPreviewGroup /= Nothing then
+                                [ "calendar-preview-strip-leading" ]
+
+                            else
+                                []
+                           )
+                    )
+                , closeOnBlankClick
+                ]
                 (List.map (calendarPreviewCardView shared model) (calendarPreviewEvents model))
             ]
         ]
@@ -3384,7 +3608,7 @@ viewCalendarPreviewKey model maybeKey =
                 newModel =
                     { model | calendarPreviewViewed = Just key, pendingCalendarPreviewScroll = Nothing }
             in
-            ( newModel, Effect.batch [ scrollToCalendarPreviewCard 60 key, pushCalendarPreviewHash newModel key ] )
+            ( newModel, Effect.batch [ scrollToCalendarPreviewCard 60 (newModel.calendarPreviewGroup /= Nothing) key, pushCalendarPreviewHash newModel key ] )
 
         Nothing ->
             ( model, Effect.none )
@@ -3449,6 +3673,11 @@ calendarPreviewEvents model =
                 sorted =
                     calendarPreviewSorted model
 
+                -- A group is shown whole (the tapped one is only where it starts); anything else, the tapped one among its neighbors.
+                groupKeys : Maybe (Set String)
+                groupKeys =
+                    model.calendarPreviewGroup |> Maybe.map Set.fromList
+
                 targetIndex : Maybe Int
                 targetIndex =
                     sorted
@@ -3457,11 +3686,14 @@ calendarPreviewEvents model =
                         |> List.head
                         |> Maybe.map Tuple.first
             in
-            case targetIndex of
-                Nothing ->
+            case ( groupKeys, targetIndex ) of
+                ( Just keys, _ ) ->
+                    List.filter (\( host, _, occasion ) -> Set.member (eventAnimationKey host occasion) keys) sorted
+
+                ( Nothing, Nothing ) ->
                     []
 
-                Just idx ->
+                ( Nothing, Just idx ) ->
                     sorted
                         |> List.indexedMap Tuple.pair
                         |> List.filter (\( i, _ ) -> i >= idx - calendarPreviewWindowRadius && i <= idx + calendarPreviewWindowRadius)
