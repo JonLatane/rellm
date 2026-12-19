@@ -181,10 +181,14 @@ private struct DebugTab: View {
                     isOn: Binding(get: { preferences.showSensitiveMediaPosts }, set: preferences.setShowSensitiveMediaPosts))
                 Text("Posts Mastodon flags \"sensitive\", or Bluesky puts any content label on (porn, sexual, nudity, graphic-media, ...), are hidden from feeds by default. Shown, they carry a notice and a tap to view the media.")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle(
-                    "Detect Live Activities",
-                    isOn: Binding(get: { preferences.detectsLiveActivities }, set: { preferences.setDetectsLiveActivities($0) }))
-                Text("iPhone Duo only. The navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off, it always leaves room for two. On by default; kept on this device.")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Detect Live Activities")
+                    Picker("Detect Live Activities", selection: Binding(get: { preferences.liveActivityMode }, set: { preferences.setLiveActivityMode($0) })) {
+                        ForEach(LiveActivityMode.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Text("iPhone Duo only. On (the default): the navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off: it always leaves room for two. Check: room for two, as Off, with guide lines across the page -- red where the system says the status area ends, orange where On would start the tabs, blue where they start now. With a Live Activity showing, a red line above its lower edge means the reading leaves Live Activities out, and On would overlap them. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text(readout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Text(placementReadout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)

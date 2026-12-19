@@ -15,6 +15,25 @@ enum DuoOpenLayout: String, CaseIterable, Identifiable {
     }
 }
 
+/// How the Duo's side strip finds how much room the system's status area (and any Live Activities in it) takes at the top.
+enum LiveActivityMode: String, CaseIterable, Identifiable {
+    /// Follow the status area the system reports (the default): room for Live Activities only while they show.
+    case measured
+    /// Ignore it: always leave room for two.
+    case fixed
+    /// Leave room for two, as `fixed` does, but draw guide lines (`StatusGuides`) showing what the system reports and what `measured`
+    /// would do with it, to check on the device whether the reading includes Live Activities before trusting it to shrink the room.
+    case check
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .measured: return "On"
+        case .fixed: return "Off"
+        case .check: return "Check"
+        }
+    }
+}
+
 /// The reader's own settings, the Accounts panel's Settings and Debug tabs (the web app's `Shared.UserPreferences` and `DebugTab`).
 ///
 /// Settings are kept on the device. The Debug switches are for this run of the app only and start off, as on the web.
@@ -27,6 +46,7 @@ final class UserPreferences: ObservableObject {
     private static let pushKey = "rellm.prefs.pushNotifications.v1"
     private static let groupEventsKey = "rellm.prefs.groupCrowdedEvents.v1"
     private static let liveActivitiesKey = "rellm.prefs.detectLiveActivities.v1"
+    private static let liveActivityModeKey = "rellm.prefs.liveActivityMode.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
 
@@ -47,10 +67,11 @@ final class UserPreferences: ObservableObject {
     /// event is its own block, side by side however many there are.
     @Published private(set) var groupsCrowdedEvents: Bool
 
-    /// Debug Settings (admins), iPhone Duo only: size the side strip's navigation column from the status area the system reports, so it
-    /// leaves room for Live Activities only while they are showing (starts true). Off, the column always leaves room for two. Kept
-    /// on the device like the other settings, and not reset when the admin goes: it is a working default, not a switch to leave on.
-    @Published private(set) var detectsLiveActivities: Bool
+    /// Debug "Detect Live Activities", iPhone Duo only (starts `.measured`): size the side strip's navigation column from the status area
+    /// the system reports, so it leaves room for Live Activities only while they are showing; `.fixed` always leaves room for two;
+    /// `.check` does that and draws guides to verify the reading. Kept on the device like the other settings, and not reset when the
+    /// admin goes: it is a working default, not a switch to leave on.
+    @Published private(set) var liveActivityMode: LiveActivityMode
 
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
@@ -75,7 +96,9 @@ final class UserPreferences: ObservableObject {
         disabledEmbeds = Set(saved)
         pushEnabled = defaults.object(forKey: Self.pushKey) as? Bool ?? true
         groupsCrowdedEvents = defaults.object(forKey: Self.groupEventsKey) as? Bool ?? true
-        detectsLiveActivities = defaults.object(forKey: Self.liveActivitiesKey) as? Bool ?? true
+        // (An earlier build kept this as an on/off switch.)
+        liveActivityMode = defaults.string(forKey: Self.liveActivityModeKey).flatMap(LiveActivityMode.init(rawValue:))
+            ?? ((defaults.object(forKey: Self.liveActivitiesKey) as? Bool ?? true) ? .measured : .fixed)
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
     }
@@ -93,10 +116,10 @@ final class UserPreferences: ObservableObject {
         defaults.set(Double(width), forKey: Self.duoStripKey)
     }
 
-    func setDetectsLiveActivities(_ on: Bool) {
-        guard on != detectsLiveActivities else { return }
-        detectsLiveActivities = on
-        defaults.set(on, forKey: Self.liveActivitiesKey)
+    func setLiveActivityMode(_ mode: LiveActivityMode) {
+        guard mode != liveActivityMode else { return }
+        liveActivityMode = mode
+        defaults.set(mode.rawValue, forKey: Self.liveActivityModeKey)
     }
 
     func setGroupsCrowdedEvents(_ on: Bool) {
