@@ -35,6 +35,22 @@ sealed interface RichBlock {
     }
 }
 
+/**
+ * The blocks with every image (and custom emoji) replaced by its alt text: for text a server wrote about itself, shown to someone who may not
+ * have signed in or approved it, where fetching an image would tell a host the server chose that they looked. (The iOS twin is `withoutImages`.)
+ */
+fun List<RichBlock>.withoutImages(): List<RichBlock> = mapNotNull { block ->
+    when (block) {
+        is RichBlock.Image -> if (block.alt.isEmpty()) null else RichBlock.Paragraph(listOf(RichInline.Text(block.alt)))
+        is RichBlock.Paragraph -> RichBlock.Paragraph(RichInline.withoutImages(block.inlines))
+        is RichBlock.Heading -> RichBlock.Heading(block.level, RichInline.withoutImages(block.inlines))
+        is RichBlock.Quote -> RichBlock.Quote(block.blocks.withoutImages())
+        is RichBlock.ListBlock -> RichBlock.ListBlock(block.ordered, block.start, block.items.map { it.withoutImages() })
+        is RichBlock.Table -> RichBlock.Table(block.rows.map { row -> row.map { it.copy(content = RichInline.withoutImages(it.content)) } })
+        is RichBlock.Code, RichBlock.Rule -> block
+    }
+}
+
 object RichTableLimits {
     const val MAX_COLUMNS = 20
     const val MAX_ROWS = 200
@@ -80,6 +96,15 @@ sealed interface RichInline {
     }
 
     companion object {
+        fun withoutImages(inlines: List<RichInline>): List<RichInline> = inlines.map {
+            when (it) {
+                is Image -> Text(it.alt)
+                is Emoji -> Text(":${it.shortcode}:")
+                is Link -> Link(withoutImages(it.children), it.url)
+                else -> it
+            }
+        }
+
         /** [inlines] cut at its top-level line breaks (a README's badges, one to a line): each line without the break itself. */
         fun lines(inlines: List<RichInline>): List<List<RichInline>> {
             val result = mutableListOf(mutableListOf<RichInline>())

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
@@ -479,6 +480,7 @@ private fun AccountsAndServers() {
                                 }
                             },
                             onOpenExternal = { nav.externalLink = it },
+                            onInfo = host?.let { h -> { nav.closePanel(); nav.push(Route.ServerInfo(h)) } },
                             reorder = serverReorder, onDrop = { dragged, onto -> controller.moveServerOnto(dragged, onto) },
                             modifier = Modifier.animateItem(),
                         )
@@ -528,7 +530,7 @@ private fun AccountsAndServers() {
 @Composable
 private fun ServerChipView(
     look: ServerLook, dragKey: String, enabled: Boolean, setEnabled: (Boolean) -> Unit, canMoveLeft: Boolean, canMoveRight: Boolean, move: (Int) -> Unit, fixed: Boolean,
-    externalUrl: String?, onRemove: (() -> Unit)?, disconnected: Boolean, reconnect: (() -> Unit)?, select: () -> Unit, onOpenExternal: (String) -> Unit,
+    externalUrl: String?, onRemove: (() -> Unit)?, disconnected: Boolean, reconnect: (() -> Unit)?, select: () -> Unit, onOpenExternal: (String) -> Unit, onInfo: (() -> Unit)?,
     reorder: ReorderState, onDrop: (String, String) -> Unit, modifier: Modifier = Modifier,
 ) {
     Column(
@@ -553,6 +555,7 @@ private fun ServerChipView(
                 colors = SwitchDefaults.colors(checkedTrackColor = if (look.primary == look.nav) Color(0xFF34C759) else look.primary, checkedThumbColor = look.onPrimary, uncheckedTrackColor = look.onNav.copy(alpha = 0.25f), uncheckedThumbColor = look.onNav, uncheckedBorderColor = look.onNav.copy(alpha = 0.4f)),
             )
             Box(Modifier.weight(1f))
+            if (onInfo != null) IconButton(onInfo, Modifier.size(32.dp)) { Icon(Icons.Filled.Info, "Server info for ${look.name}", tint = look.onNav, modifier = Modifier.size(18.dp)) }
             if (disconnected && reconnect != null) IconButton(reconnect, Modifier.size(32.dp)) { Icon(Icons.Filled.Refresh, "Reconnect", tint = look.onNav, modifier = Modifier.size(18.dp)) }
             else if (externalUrl != null) IconButton({ onOpenExternal(externalUrl) }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open ${look.host}", tint = look.onNav, modifier = Modifier.size(18.dp)) }
             if (onRemove != null) IconButton(onRemove, Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "Remove ${look.name}", tint = look.onNav, modifier = Modifier.size(18.dp)) }
