@@ -61,7 +61,7 @@ connected) that opens the Accounts panel. The bar sits close to the bottom edge 
 the screen's corner as the system's tab bar does). Pages are created when their tab is first shown and then kept, so
 switching tabs never loses your place; switching slides them left or right.
 
-On an **iPhone Duo**, closed or open, the tabs and the Login/Accounts button are a column in the strip at the screen's right edge (`NativeSideNavigationBar`, chosen by the trailing safe-area inset alone), never the sidebar.
+On an **iPhone Duo** -- closed, or open in landscape -- the tabs and the Login/Accounts button are a column in the strip at the screen's right edge (`NativeSideNavigationBar`, chosen by the trailing safe-area inset), never the sidebar; the open Duo in portrait keeps the bottom bar.
 
 In a **wide window** (700 pt or more: a Mac window, an iPad, a phone on its side; `NavBarMetrics.sidebarMinWidth`) the
 bar becomes a floating glass **sidebar** on the left (`NativeSidebar`): the tabs from the top (⌘1...⌘9), the

@@ -93,10 +93,14 @@ private struct MainTabs: View {
             // (the Messages popover collapsed to nothing while typing a reply). So the home indicator's inset is the last one
             // seen without a keyboard; no real home-indicator inset is anywhere near `restingInsetLimit`.
             let safeBottom = keyboard.height > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
-            // The iPhone Duo keeps a strip at its right edge for the system's status, closed or open: the tabs go there
-            // (`NativeSideNavigationBar`), clear of the pages, whatever the window's width -- the open Duo gets no sidebar.
+            // The iPhone Duo keeps a strip at its right edge for the system's status: the tabs go there
+            // (`NativeSideNavigationBar`), clear of the pages -- on the closed screen and on the open one in landscape, which
+            // gets no sidebar. The open Duo held upright keeps its bottom bar.
             let strip = container.safeAreaInsets.trailing
-            let sideBar = NavBarMetrics.usesSideStrip(trailingInset: strip)
+            let sideBar = NavBarMetrics.usesSideStrip(
+                windowWidth: container.size.width,
+                leadingInset: container.safeAreaInsets.leading,
+                trailingInset: strip)
             content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, sideBar: sideBar)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
