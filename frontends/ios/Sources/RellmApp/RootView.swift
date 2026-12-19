@@ -153,7 +153,7 @@ private struct MainTabs: View {
                 // Debug "Detect Live Activities: Check": where the system says the status area ends, where "On" would put the column
                 // and where it is now (the fixed room) -- from the screen's top, which is `safeTop` above this overlay's own.
                 .overlay {
-                    if statusArea.mode == .check, let room, let stripSide, nav.syntheticWidth == 0 {
+                    if statusArea.showsGuides, let room, let stripSide, nav.syntheticWidth == 0 {
                         let reported = statusArea.reported
                         let measured = reported.height > 0
                             ? NavBarMetrics.sideStripRoom(screen: screen, side: stripSide, safeBottom: safeBottom, statusExtent: reported.maxY).top

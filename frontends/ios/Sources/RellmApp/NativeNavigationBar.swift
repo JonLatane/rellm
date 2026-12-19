@@ -252,6 +252,14 @@ struct NativeSideNavigationBar: View {
                     .onChange(of: items.map(\.id)) { _, _ in
                         reader.scrollTo(selection, anchor: .center)
                     }
+                    // And the back button coming or going, which makes the column shorter or taller under the selected tab
+                    // (after the new height has been laid out).
+                    .onChange(of: showsBack) { _, _ in
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(60))
+                            withAnimation(.smooth) { reader.scrollTo(selection, anchor: .center) }
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
                 AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width, compact: true)

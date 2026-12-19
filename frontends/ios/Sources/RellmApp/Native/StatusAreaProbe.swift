@@ -31,6 +31,10 @@ final class StatusAreaProbe: ObservableObject {
     @Published private(set) var knownStrip: CGFloat?
     /// `UserPreferences.liveActivityMode`, mirrored.
     @Published private(set) var mode: LiveActivityMode = .check
+    /// Whether the Check guides are drawn: in Check mode, and only for an admin (who has the Debug tab to change it; Check is the
+    /// default, so anyone else would otherwise see developer lines).
+    @Published private(set) var showsGuides = false
+    private var isAdmin = false
 
     /// Reads until cancelled (a `.task` of the tab container, so only while the app shows it).
     func run(preferences: UserPreferences) async {
@@ -40,7 +44,14 @@ final class StatusAreaProbe: ObservableObject {
             preferences.$liveActivityMode.sink { [weak self] value in
                 MainActor.assumeIsolated {
                     self?.mode = value
+                    self?.showsGuides = value == .check && self?.isAdmin == true
                     self?.sample()
+                }
+            },
+            preferences.$hasAdminAccount.sink { [weak self] value in
+                MainActor.assumeIsolated {
+                    self?.isAdmin = value
+                    self?.showsGuides = self?.mode == .check && value
                 }
             },
         ]
