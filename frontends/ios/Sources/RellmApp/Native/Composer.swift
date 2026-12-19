@@ -667,6 +667,8 @@ struct MediaAttachSheet: View {
                 }
             }
             .task { await model.loadIfNeeded() }
+            .onAppear { holder.closed = false }
+            .onDisappear { holder.closed = true }
             .task(id: account.id) {
                 // A server's non-active account has no shared media token: this account's own is kept fresh while the chooser is up.
                 session.pinMediaAccount(account.id)
@@ -706,7 +708,8 @@ struct MediaAttachSheet: View {
     }
 
     private func choose(_ item: MediaItem) {
-        guard choice?.accepts(item) ?? true else { return }
+        // A picture whose upload finished after the sheet was cancelled (or otherwise closed) is not a choice anyone made.
+        guard !holder.closed, choice?.accepts(item) ?? true else { return }
         onChoose?(item)
         dismiss()
     }
@@ -728,6 +731,8 @@ struct MediaAttachSheet: View {
 
     @MainActor
     final class Holder: ObservableObject {
+        /// The sheet has gone away: an upload still finishing must not call `onChoose` (a logo would be saved, a draft changed).
+        var closed = false
         private var media: MediaModel?
         private var uploading: MediaUploader?
         func model(session: NativeSession, account: RellmAccount, kind: MediaKind? = nil) -> MediaModel {

@@ -528,12 +528,15 @@ final class EditProfileModel: ObservableObject {
         saving = true
         error = nil
         defer { saving = false }
+        // The session this save is made under: a sign-in that replaces it meanwhile keeps its own stored name and picture.
+        let startedUnder = await session.accounts.refreshToken(for: account.id)
         do {
             let saved = try await data.updateProfile(change)
             apply(saved)
             // The Accounts button and panel draw the stored account: its name and picture follow the saved profile at once.
             await session.accounts.updateIdentity(
-                accountId: account.id, username: saved.username, displayName: saved.realName, avatarMediaId: saved.avatarMediaId)
+                accountId: account.id, session: startedUnder, username: saved.username, displayName: saved.realName,
+                avatarMediaId: saved.avatarMediaId)
             await session.reload()
             _ = await session.viewer(host: account.host, refresh: true)
             return true
