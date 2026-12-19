@@ -1,3 +1,4 @@
+import RellmCore
 import SwiftUI
 import UIKit
 
@@ -21,10 +22,21 @@ final class KeyboardObserver: ObservableObject {
 
     deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
 
+    /// What the last keyboard notification said and what was made of it, for the admin Debug tab: a layout that doesn't follow the keyboard
+    /// on some device is a measurement that went wrong, and a screenshot of this says which.
+    private(set) static var lastReport = "Keyboard: none seen yet"
+
     private func update(_ frame: CGRect) {
-        let screen = UIScreen.main.bounds
-        // Only a keyboard docked to the bottom covers the page; a floating or split one (iPad) doesn't.
-        height = frame.maxY >= screen.maxY - 1 ? max(0, screen.maxY - frame.minY) : 0
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)
+        let screen = (window?.windowScene?.screen ?? UIScreen.main)
+        // The window's place on the screen: a windowed iPad app (Stage Manager) is covered only where the keyboard overlaps it.
+        let windowFrame = window.map { screen.coordinateSpace.convert($0.bounds, from: $0) } ?? screen.bounds
+        height = KeyboardGeometry.coverage(keyboard: frame, window: windowFrame, screen: screen.bounds)
+        Self.lastReport = "Keyboard: frame \(Self.text(frame)); window \(Self.text(windowFrame)); screen \(Self.text(screen.bounds)); covers \(Int(height.rounded())) pt"
+    }
+
+    private static func text(_ r: CGRect) -> String {
+        "\(Int(r.minX.rounded())),\(Int(r.minY.rounded())) \(Int(r.width.rounded())) x \(Int(r.height.rounded()))"
     }
 }
 
