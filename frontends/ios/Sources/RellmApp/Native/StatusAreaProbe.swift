@@ -34,11 +34,13 @@ final class StatusAreaProbe: ObservableObject {
     /// Reads until cancelled (a `.task` of the tab container, so only while the app shows it).
     func run(preferences: UserPreferences) async {
         let watching = [
-            preferences.$duoOpenLayout.sink { [weak self] in self?.openLayout = $0 },
-            preferences.$duoStripWidth.sink { [weak self] in self?.knownStrip = $0 },
-            preferences.$detectsLiveActivities.sink { [weak self] in
-                self?.detecting = $0
-                self?.sample()
+            preferences.$duoOpenLayout.sink { [weak self] value in MainActor.assumeIsolated { self?.openLayout = value } },
+            preferences.$duoStripWidth.sink { [weak self] value in MainActor.assumeIsolated { self?.knownStrip = value } },
+            preferences.$detectsLiveActivities.sink { [weak self] value in
+                MainActor.assumeIsolated {
+                    self?.detecting = value
+                    self?.sample()
+                }
             },
         ]
         defer { watching.forEach { $0.cancel() } }
