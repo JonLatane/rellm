@@ -162,10 +162,17 @@ struct ServerTheme: Equatable, Sendable {
     // The primary color
     var primaryColor: String { primary.color }
     var primaryTextColor: String { primary.textColor }
+    var primaryDarkColor: String { primary.darkColor }
+    var primaryLightColor: String { primary.lightColor }
+    var primaryLuma: Double { primary.luma }
+    var primarySaturation: Double { primary.saturation }
     var primaryBgColor: String { darkMode ? primary.darkColor : primary.lightColor }
-    /// A variant of the color that reads as link/accent text on the page background.
+    /// The color of every link (Elm: `a { color: primaryAnchorColor }`), switch and starred heart: the variant of the primary color
+    /// that reads as text on the page background -- the *lighter* one in dark mode, the *darker* one in light mode. A saturated
+    /// primary is *not* kept as it is here (see `primaryContrastColor`): Bull City's navy would be unreadable on the dark page.
     var primaryAnchorColor: String { darkMode ? primary.lightColor : primary.darkColor }
-    /// The raw color when it is saturated enough to read as itself, else the anchor variant.
+    /// The raw color when it is saturated enough to read as itself, else the anchor variant. A *fill* (Elm's
+    /// `background-color-nav-contrast`, with the page background as its text), not text on the page: use the anchor for that.
     var primaryContrastColor: String { primary.saturation > 0.5 ? primary.color : primaryAnchorColor }
 
     /// How the web app paints a card of this server's: a border in the anchor color at 50% (`border-color-primary-anchor-50`,
@@ -174,9 +181,18 @@ struct ServerTheme: Equatable, Sendable {
     static let cardBorderAlpha = Double(0x80) / 255
     static let cardWashAlpha = Double(0x05) / 255
 
+    /// The color of a link sitting *on* a `primaryColor` fill (Elm: `.background-color-primary:not(.navbar, .account-row) a`), where
+    /// the primary's own anchor -- derived from that same fill -- wouldn't stand out: the nav color's dark variant on a light fill
+    /// (`primaryLuma > 0.55`), its light variant otherwise.
+    var linkOnPrimaryColor: String { primary.luma > 0.55 ? nav.darkColor : nav.lightColor }
+
     // The navigation color
     var navColor: String { nav.color }
     var navTextColor: String { nav.textColor }
+    var navDarkColor: String { nav.darkColor }
+    var navLightColor: String { nav.lightColor }
+    var navLuma: Double { nav.luma }
+    var navSaturation: Double { nav.saturation }
     var navBgColor: String { darkMode ? nav.lightColor : nav.darkColor }
     var navAnchorColor: String { darkMode ? nav.lightColor : nav.darkColor }
     var navContrastColor: String { nav.saturation > 0.5 ? nav.color : navAnchorColor }
@@ -184,6 +200,10 @@ struct ServerTheme: Equatable, Sendable {
     // The accent color (whichever of primary/nav is more vibrant)
     var accentColor: String { accent.color }
     var accentTextColor: String { accent.textColor }
+    var accentDarkColor: String { accent.darkColor }
+    var accentLightColor: String { accent.lightColor }
+    var accentLuma: Double { accent.luma }
+    var accentSaturation: Double { accent.saturation }
     /// Elm: a primary accent is (dark ? darkColor : lightColor); a nav accent is (dark ? lightColor : darkColor).
     var accentBgColor: String {
         accentIsPrimary
@@ -192,4 +212,9 @@ struct ServerTheme: Equatable, Sendable {
     }
     var accentAnchorColor: String { darkMode ? accent.lightColor : accent.darkColor }
     var accentContrastColor: String { accent.saturation > 0.5 ? accent.color : accentAnchorColor }
+
+    // Translucent washes (CSS `#rrggbbaa`/`#rgba`, as Elm emits them)
+    var transparentBackgroundColor: String { darkMode ? "#000A" : "#FFFA" }
+    var transparentPrimaryColor: String { primary.color + "F0" }
+    var barelyTransparentBackgroundColor: String { darkMode ? "#000D" : "#FFFD" }
 }

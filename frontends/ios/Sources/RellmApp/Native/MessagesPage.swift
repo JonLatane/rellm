@@ -650,7 +650,7 @@ private struct MessagesTabChip: View {
                     Text("\(count)")
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(selected ? theme.onBar.opacity(0.25) : theme.accent.opacity(0.2), in: Capsule())
+                        .background(selected ? theme.onBar.opacity(0.25) : theme.anchor.opacity(0.2), in: Capsule())
                 }
             }
             .font(.subheadline.weight(.semibold))
@@ -1146,7 +1146,7 @@ private struct MessageBubble: View {
                 if !mine, let sender = message.sender {
                     HStack(spacing: 6) {
                         if unread {
-                            Circle().fill(theme.accent).frame(width: 8, height: 8)
+                            Circle().fill(theme.accentAnchor).frame(width: 8, height: 8)
                                 .transition(.scale.combined(with: .opacity))
                                 .accessibilityHidden(true)
                         }
@@ -1158,15 +1158,15 @@ private struct MessageBubble: View {
                     RichBlocksView(blocks: message.body).environment(\.loadsRemoteImages, false)
                 }
                 .padding(10)
-                .background(mine ? theme.accent.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                .background(mine ? theme.anchor.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                 // The unread message's bubble has an outline in the accent color as well, so it reads at a glance.
                 .overlay {
-                    if unread { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.accent.opacity(0.7), lineWidth: 1.5) }
+                    if unread { RoundedRectangle(cornerRadius: 14).strokeBorder(theme.anchor.opacity(0.7), lineWidth: 1.5) }
                 }
                 HStack(spacing: 5) {
                     // (The sender's own name isn't shown on their bubble, so their unread dot sits by the time instead.)
                     if mine && unread {
-                        Circle().fill(theme.accent).frame(width: 8, height: 8)
+                        Circle().fill(theme.accentAnchor).frame(width: 8, height: 8)
                             .transition(.scale.combined(with: .opacity))
                             .accessibilityHidden(true)
                     }
@@ -1217,7 +1217,7 @@ private struct SwipeReveal: View {
         if !unread && dragX < -8 {
             Label("Mark unread", systemImage: "envelope.badge")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(dragX <= -trigger ? theme.accent : Color.secondary)
+                .foregroundStyle(dragX <= -trigger ? theme.anchor : Color.secondary)
                 .opacity(min(1, Double(-dragX) / Double(trigger)))
                 .padding(.trailing, 4)
         }

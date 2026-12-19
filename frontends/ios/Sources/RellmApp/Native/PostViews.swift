@@ -528,7 +528,7 @@ struct LinkCardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(card.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                     if !card.summary.isEmpty { Text(card.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
-                    Text(card.url.host ?? "").font(.caption2).foregroundStyle(theme.accent)
+                    Text(card.url.host ?? "").font(.caption2).foregroundStyle(theme.anchor)
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)

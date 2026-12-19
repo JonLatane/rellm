@@ -323,7 +323,7 @@ private struct NoteBubble: View {
                     if showStatus { Text(statusText).font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
                 }
                 .padding(10)
-                .background(mine ? theme.accent.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                .background(mine ? theme.anchor.opacity(0.18) : Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                 if let created = note.createdAt {
                     Text(created, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.caption2).foregroundStyle(.secondary)
                 }

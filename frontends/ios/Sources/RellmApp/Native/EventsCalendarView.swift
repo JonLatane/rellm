@@ -326,9 +326,9 @@ private struct MonthGrid: View {
             Button { if pager.tapsAllowed { model.showDay(day.date) } } label: {
                 Text("\(model.calendar.calendar.component(.day, from: day.date))")
                     .font(.caption.weight(day.isToday ? .bold : .regular))
-                    .foregroundStyle(day.isToday ? theme.onBar : (day.inMonth ? Color.primary : Color.secondary.opacity(0.6)))
+                    .foregroundStyle(day.isToday ? theme.background : (day.inMonth ? Color.primary : Color.secondary.opacity(0.6)))
                     .frame(minWidth: 22, minHeight: 22)
-                    .background { if day.isToday { Circle().fill(theme.accent) } }
+                    .background { if day.isToday { Circle().fill(theme.accentAnchor) } }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(day.date, format: .dateTime.weekday(.wide).month().day()))
@@ -344,7 +344,7 @@ private struct MonthGrid: View {
         }
         .padding(.horizontal, 1)
         .frame(maxWidth: .infinity, minHeight: cellHeight, maxHeight: cellHeight, alignment: .top)
-        .background(day.isToday ? theme.accent.opacity(0.08) : Color.clear)
+        .background(day.isToday ? theme.anchor.opacity(0.08) : Color.clear)
         .overlay(Rectangle().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5))
         .opacity(day.inMonth ? 1 : 0.65)
     }
@@ -522,9 +522,9 @@ private struct TimeGridSection: View {
                 Text(grid.date, format: .dateTime.weekday(.abbreviated)).font(.caption2).foregroundStyle(.secondary)
                 Text(grid.date, format: .dateTime.day())
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(today ? theme.onBar : Color.primary)
+                    .foregroundStyle(today ? theme.background : Color.primary)
                     .frame(minWidth: 26, minHeight: 26)
-                    .background { if today { Circle().fill(theme.accent) } }
+                    .background { if today { Circle().fill(theme.accentAnchor) } }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)

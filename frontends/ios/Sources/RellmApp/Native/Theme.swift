@@ -8,36 +8,42 @@ extension Color {
     }
 }
 
-/// The server's colors, run through the same contrast rules as the web app (`ServerTheme`, a port of Elm's
-/// `ColorMeta`/`UI.ServerTheme`), so text is readable on the primary color and links on the page whatever the admin picked.
+/// The server's colors, run through the same rules as the web app (`ServerTheme`, a port of Elm's `ColorMeta`/`UI.ServerTheme`),
+/// so text is readable on the primary color and links on the page whatever the admin picked. Every color here is one Elm
+/// identifier under the name Elm gives it -- they differ on purpose, so pick by what the color is *for*:
+///
+/// - **anchor** colors are *text/icons/outlines on the page*: lighter than the server's color in dark mode, darker in light mode,
+///   so they read on the page background (Elm: links, switches, the starred heart, unread dots).
+/// - **contrast** colors keep a saturated color as it is: they are *fills* (with the page background as their text), never text on
+///   the page -- a navy primary is navy in `primaryContrastColor` on a dark page, which is the wrong color for a link.
+/// - **fill + text** pairs (`primaryColor`/`primaryTextColor`, ...) are a solid area and what is written on it.
 struct AppTheme: Equatable {
     let theme: ServerTheme
     /// The top bar and headers: the server's primary color, with the text color that contrasts with it.
     let bar: Color
     let onBar: Color
-    /// Links, buttons, selection: the primary color where it stands out from the page, else a shade of it that does.
-    let accent: Color
-    /// The accent color's *anchor* variant (`ServerTheme.accentAnchorColor`: whichever of primary/navigation is more vibrant, in the
-    /// shade that contrasts with the page): always readable on it, which `accent` -- a saturated color kept as it is -- is not on
-    /// a dark page (Bull City's blue on dark glass).
+    /// Links, buttons, switches, selection: `primaryAnchorColor` (Elm's `a { color }`) -- the primary color in the shade that reads
+    /// on the page. Also installed as the system `.tint`, which is what links inside `Text` and `Toggle`s use.
+    let anchor: Color
+    /// `accentAnchorColor` (whichever of primary/navigation is more vibrant, in the page-readable shade): small solid indicators --
+    /// the unread dot, "today" in a calendar, a selected chip -- drawn with `background` as the text on top (Elm's
+    /// `background-color-accent-anchor`).
     let accentAnchor: Color
-    /// The same for the navigation color (the bottom bar's selection, secondary chips).
-    let navAccent: Color
+    /// `navAnchorColor`: the navigation color in the page-readable shade (secondary controls, chips).
+    let navAnchor: Color
     let background: Color
     let text: Color
     /// A faint wash of the primary color for cards and chips.
     let wash: Color
 
     init(branding: ServerBranding, dark: Bool) {
-        let theme = ServerTheme(
-            primary: ColorMeta(argb: branding.primaryColor ?? ServerBranding.defaultPrimaryColor),
-            nav: ColorMeta(argb: branding.navigationColor ?? ServerBranding.defaultNavigationColor), darkMode: dark)
+        let theme = branding.serverTheme(dark: dark)
         self.theme = theme
         bar = Color(hex: theme.primaryColor)
         onBar = Color(hex: theme.primaryTextColor)
-        accent = Color(hex: theme.primaryContrastColor)
+        anchor = Color(hex: theme.primaryAnchorColor)
         accentAnchor = Color(hex: theme.accentAnchorColor)
-        navAccent = Color(hex: theme.navContrastColor)
+        navAnchor = Color(hex: theme.navAnchorColor)
         background = Color(hex: theme.backgroundColor)
         text = Color(hex: theme.textColor)
         wash = Color(hex: theme.primaryBgColor)

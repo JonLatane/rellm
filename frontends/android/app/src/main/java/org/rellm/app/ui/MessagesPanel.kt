@@ -413,7 +413,7 @@ private fun MessageBubble(message: MessageItem, mine: Boolean, unread: Boolean, 
             Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (!mine) message.sender?.let { sender ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        AnimatedVisibility(unread, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) { Box(Modifier.size(8.dp).clip(CircleShape).background(theme.tint)) }
+                        AnimatedVisibility(unread, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) { Box(Modifier.size(8.dp).clip(CircleShape).background(theme.accentAnchor)) }
                         Text(sender.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = theme.muted)
                     }
                 }
@@ -429,7 +429,7 @@ private fun MessageBubble(message: MessageItem, mine: Boolean, unread: Boolean, 
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     // (The sender's own name isn't shown on their bubble, so their unread dot sits by the time instead.)
-                    if (mine) AnimatedVisibility(unread, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) { Box(Modifier.size(8.dp).clip(CircleShape).background(theme.tint)) }
+                    if (mine) AnimatedVisibility(unread, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) { Box(Modifier.size(8.dp).clip(CircleShape).background(theme.accentAnchor)) }
                     Text(formatDateTime(message.createdAt), fontSize = 10.sp, color = theme.muted)
                 }
             }

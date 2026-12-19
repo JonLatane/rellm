@@ -424,7 +424,7 @@ struct StorageMeter: View {
                 if loading && details == nil { ProgressView() }
             }
             if let fraction = details?.storageFraction {
-                ProgressView(value: fraction).tint(fraction > 0.9 ? .red : theme.accent)
+                ProgressView(value: fraction).tint(fraction > 0.9 ? .red : theme.anchor)
             }
             if let text = details?.storageText {
                 Text(text).font(.footnote).foregroundStyle(.secondary)

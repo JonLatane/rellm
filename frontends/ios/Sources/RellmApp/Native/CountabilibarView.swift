@@ -109,7 +109,7 @@ struct CountabilibarView: View {
                 Button { toggleAuthor(entry.author) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: entry.isHidden ? "square" : "checkmark.square.fill")
-                            .foregroundStyle(entry.isHidden ? Color.secondary : theme.accent)
+                            .foregroundStyle(entry.isHidden ? Color.secondary : theme.anchor)
                         AvatarView(url: entry.author.avatarURL, name: entry.author.name, size: 22)
                         Text(entry.author.name).lineLimit(1).foregroundStyle(Color.primary)
                         Spacer()

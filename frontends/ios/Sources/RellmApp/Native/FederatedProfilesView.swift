@@ -133,7 +133,7 @@ struct FederatedProfilesSection: View {
                     Toggle(isOn: Binding(get: { model.profiles.isEnabled }, set: { model.setIncluded($0) })) {
                         Text("Include events and posts from federated profiles").font(.subheadline)
                     }
-                    .tint(theme.accent)
+                    .tint(theme.anchor)
                     if model.profiles.isEnabled && model.profiles.hasUnverified {
                         Label("Profiles that don't link back are marked with a warning on their posts and events.", systemImage: "exclamationmark.triangle")
                             .font(.caption).foregroundStyle(.secondary)

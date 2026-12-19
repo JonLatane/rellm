@@ -365,8 +365,8 @@ private struct EventDetailContent: View {
                             Text(occasion.startsAt, format: .dateTime.month(.abbreviated).day().hour().minute())
                                 .font(.subheadline)
                                 .padding(.horizontal, 12).padding(.vertical, 7)
-                                .background(selected ? theme.accent : theme.wash, in: Capsule())
-                                .foregroundStyle(selected ? theme.onBar : Color.primary)
+                                .background(selected ? theme.accentAnchor : theme.wash, in: Capsule())
+                                .foregroundStyle(selected ? theme.background : Color.primary)
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -464,8 +464,8 @@ private struct RsvpSection: View {
                             Task { await model.rsvp(choice, guests: guests, note: note) }
                         } label: {
                             Text(choice.label).font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 8)
-                                .background(selected ? theme.accent : theme.wash, in: RoundedRectangle(cornerRadius: 10))
-                                .foregroundStyle(selected ? theme.onBar : Color.primary)
+                                .background(selected ? theme.accentAnchor : theme.wash, in: RoundedRectangle(cornerRadius: 10))
+                                .foregroundStyle(selected ? theme.background : Color.primary)
                         }
                         .buttonStyle(.plain)
                         .disabled(model.busy)
