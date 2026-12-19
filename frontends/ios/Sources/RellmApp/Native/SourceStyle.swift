@@ -104,7 +104,7 @@ struct SourceCardBackground: ViewModifier {
             .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(style.border, lineWidth: lineWidth))
             .environment(\.appTheme, style.theme)
             // The system's own links, buttons and switches follow the item's server too, not the server being viewed.
-            .tint(style.theme.accent)
+            .tint(style.theme.anchor)
     }
 }
 
@@ -185,7 +185,7 @@ private struct SourceThemedPage: ViewModifier {
         SourceStyled(source: source) { style in
             content
                 .environment(\.appTheme, style.theme)
-                .tint(style.theme.accent)
+                .tint(style.theme.anchor)
         }
     }
 }

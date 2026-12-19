@@ -48,6 +48,9 @@ type alias ColorMeta =
 fields, which are Elm-only: `*ContrastColor` is the raw `*Color` when it's
 saturated enough to read as itself against the background, falling back to
 `*AnchorColor` (the darkened/lightened variant) when it's too washed out.
+`linkOnPrimaryColor` is the color of a link sitting *on* a `primaryColor` fill
+(where `primaryAnchorColor` -- derived from that same fill -- wouldn't stand
+out): the nav color's dark variant on a light fill, its light variant on a dark one.
 -}
 type alias ServerTheme =
     { primaryColor : String
@@ -59,6 +62,7 @@ type alias ServerTheme =
     , primaryLuma : Float
     , primarySaturation : Float
     , primaryContrastColor : String
+    , linkOnPrimaryColor : String
     , navColor : String
     , navTextColor : String
     , navDarkColor : String
@@ -227,6 +231,12 @@ fromColorMetas darkMode primary nav =
 
         else
             primaryAnchorColor
+    , linkOnPrimaryColor =
+        if primary.luma > 0.55 then
+            nav.darkColor
+
+        else
+            nav.lightColor
     , navColor = nav.color
     , navTextColor = nav.textColor
     , navDarkColor = nav.darkColor

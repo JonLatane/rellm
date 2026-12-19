@@ -29,7 +29,7 @@ struct PageSearchField: View {
         }
         .padding(10)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(focused ? theme.accent.opacity(0.7) : .clear, lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(focused ? theme.anchor.opacity(0.7) : .clear, lineWidth: 1.5))
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
     }

@@ -42,9 +42,18 @@ class AppTheme(val branding: ServerBranding, val dark: Boolean) {
 
     val primary: Color = palette.primary.compose()
     val onPrimary: Color = palette.onPrimary.compose()
-    /** A readable accent for links and buttons on the page background. */
+    /**
+     * Links, buttons, switches, selection: `primaryAnchorColor` (Elm's `a { color }`) -- the primary color in the shade that reads
+     * on the page (lighter in dark mode, darker in light mode). Never the raw primary or `primaryContrastColor`: those keep a saturated
+     * color as it is, which is a *fill*, and a navy link is unreadable on the dark page.
+     */
     val tint: Color = palette.tint.compose()
-    val onTint: Color = if (palette.tint.contrast(RGBColor.WHITE) >= palette.tint.contrast(RGBColor.BLACK)) Color.White else Color.Black
+    /** What is written on a `tint` fill: the page background (Elm's pairing) where that reads, else black/white (`ServerTheme.onPrimaryAnchorColor`). */
+    val onTint: Color = hexColor(server.onPrimaryAnchorColor)
+    /** `accentAnchorColor` (whichever of primary/navigation is more vibrant, page-readable): solid indicators and count badges. */
+    val accentAnchor: Color = hexColor(server.accentAnchorColor)
+    /** What is written on an `accentAnchor` fill. */
+    val onAccentAnchor: Color = hexColor(server.onAccentAnchorColor)
 
     val background: Color = hexColor(server.backgroundColor)
     val text: Color = hexColor(server.textColor)

@@ -353,7 +353,7 @@ struct MediaRow: View {
                         }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            .foregroundStyle(playback.current?.id == item.id ? theme.accent : Color.primary)
+                            .foregroundStyle(playback.current?.id == item.id ? theme.anchor : Color.primary)
                         if let byline = item.byline { Text(byline).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                         Text("\(item.kind == .other ? "File" : item.kind.rawValue.capitalized) · \(ByteFormat.string(item.originalBytes))")
                             .font(.caption2).foregroundStyle(.secondary)

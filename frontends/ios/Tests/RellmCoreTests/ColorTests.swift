@@ -60,18 +60,34 @@ final class ColorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(dark.tint.contrast(with: .darkBackground), BrandPalette.minimumContrast)
     }
 
-    func testTintIsAdjustedWhenNeitherColorStandsOut() {
+    func testTintIsThePrimaryAnchorColorNotTheRawPrimary() {
+        // A pale yellow: dark enough to read on white only in its darkened variant, but fine as it is on the dark page.
         var branding = ServerBranding()
-        branding.primaryColor = 0xFFF3B0  // pale yellow
+        branding.primaryColor = 0xFFF3B0
         branding.navigationColor = 0xFFFFFF
-        let tint = BrandPalette(branding: branding, dark: false).tint
-        XCTAssertGreaterThanOrEqual(tint.contrast(with: .white), BrandPalette.minimumContrast)
-        XCTAssertNotEqual(tint, RGBColor(argb: 0xFFF3B0))
+        let light = BrandPalette(branding: branding, dark: false).tint
+        XCTAssertEqual(light.hex, "#827c5a")
+        XCTAssertGreaterThanOrEqual(light.contrast(with: .white), BrandPalette.minimumContrast)
+        XCTAssertEqual(BrandPalette(branding: branding, dark: true).tint.hex, "#fff3b0")
     }
 
-    func testSaturatedPrimaryIsUsedAsIs() {
+    func testSaturatedDarkPrimaryIsLightenedOnTheDarkPage() {
+        // Bull City-style navy: a saturated color that ColorMeta's `primaryContrastColor` keeps as it is (a *fill*), which is
+        // unreadable as a link on the dark page (contrast 1.6:1). Links wear the anchor: the lighter variant in dark mode.
         var branding = ServerBranding()
-        branding.primaryColor = 0x0A4FA8
-        XCTAssertEqual(BrandPalette(branding: branding, dark: false).tint.hex, "#0a4fa8")
+        branding.primaryColor = 0x1E3D66
+        branding.navigationColor = 0xF5C542
+        let light = BrandPalette(branding: branding, dark: false).tint
+        let dark = BrandPalette(branding: branding, dark: true).tint
+        XCTAssertEqual(light.hex, "#1e3d66")
+        XCTAssertEqual(dark.hex, "#4a98fc")
+        XCTAssertGreaterThanOrEqual(dark.contrast(with: .darkBackground), BrandPalette.minimumContrast)
+        XCTAssertEqual(branding.serverTheme(dark: true).primaryContrastColor, "#1e3d66")
+        XCTAssertEqual(branding.serverTheme(dark: true).primaryAnchorColor, dark.hex)
+    }
+
+    func testRGBColorFromHex() {
+        XCTAssertEqual(RGBColor(hex: "#4a98fc").hex, "#4a98fc")
+        XCTAssertEqual(RGBColor(hex: "#000000"), .black)
     }
 }

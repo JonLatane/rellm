@@ -605,7 +605,7 @@ private struct StarredContent: View {
                 Text(count)
                     .font(.caption2.weight(.bold))
                     .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(selected ? theme.onBar.opacity(0.25) : theme.accent.opacity(0.2), in: Capsule())
+                    .background(selected ? theme.onBar.opacity(0.25) : theme.anchor.opacity(0.2), in: Capsule())
             }
             .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 12).padding(.vertical, 7)
@@ -691,8 +691,8 @@ private struct AccountHeading: View {
                     .rotationEffect(.degrees(collapsed ? -90 : 0))
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.accent.opacity(0.35)))
+            .background(theme.anchor.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(theme.anchor.opacity(0.35)))
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
