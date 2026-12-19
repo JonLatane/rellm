@@ -394,7 +394,7 @@ private struct UploadSection: View {
                 PhotosPicker(selection: $picks, maxSelectionCount: 10, matching: .any(of: [.images, .videos])) {
                     Label("Photos & Videos", systemImage: "photo.on.rectangle.angled")
                 }
-                .buttonStyle(.borderedProminent)
+                .brandProminent()
                 Button { importing = true } label: { Label("Files", systemImage: "folder") }
                     .buttonStyle(.bordered)
             }
@@ -424,7 +424,7 @@ struct StorageMeter: View {
                 if loading && details == nil { ProgressView() }
             }
             if let fraction = details?.storageFraction {
-                ProgressView(value: fraction).tint(fraction > 0.9 ? .red : theme.accent)
+                ProgressView(value: fraction).tint(fraction > 0.9 ? .red : theme.anchor)
             }
             if let text = details?.storageText {
                 Text(text).font(.footnote).foregroundStyle(.secondary)

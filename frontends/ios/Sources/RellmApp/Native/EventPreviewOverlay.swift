@@ -327,7 +327,7 @@ struct EventPreviewOverlay: View {
                 .accessibilityLabel("Close")
         }
         .font(.body.weight(.semibold))
-        .tint(theme.accent)
+        .tint(theme.anchor)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .background(.regularMaterial, in: Capsule())

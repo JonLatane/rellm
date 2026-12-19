@@ -1,5 +1,7 @@
 import Foundation
 #if canImport(CoreGraphics)
+// On Apple platforms `CGRect`'s members (`height`, `maxY`, ...) come from CoreGraphics; Foundation alone no longer exposes them to
+// a Swift package build. On Linux, Foundation provides them.
 import CoreGraphics
 #endif
 

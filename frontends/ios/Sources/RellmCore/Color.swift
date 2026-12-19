@@ -22,6 +22,12 @@ struct RGBColor: Equatable, Sendable, Codable {
         )
     }
 
+    /// From `#rrggbb` (what `ServerTheme` produces).
+    init(hex: String) {
+        let rgb = HexRGB(hex: hex)
+        self.init(red: Double(rgb.r) / 255, green: Double(rgb.g) / 255, blue: Double(rgb.b) / 255)
+    }
+
     static let white = RGBColor(red: 1, green: 1, blue: 1)
     static let black = RGBColor(red: 0, green: 0, blue: 0)
     /// The Elm SPA's dark-mode page background (`theme-color` in its `index.html`).
@@ -72,9 +78,9 @@ struct BrandPalette: Equatable, Sendable {
     /// Text/icons drawn over `primary` (the splash screen's name and spinner): always black or white, as `ColorMeta`
     /// (the web app's rule) picks for `primary` -- never the server's navigation color, which can be any hue.
     var onPrimary: RGBColor
-    /// The selected-tab tint of the native tab bar, which sits on a translucent glass material over the page
-    /// (white in light mode, near-black in dark mode), not over `primary`: the server color that is readable
-    /// there, nudged toward black/white if neither quite is.
+    /// The tint of everything drawn *on the page* -- links, the Accounts button, switches, the native tab bar's glass over the
+    /// page (white in light mode, near-black in dark mode): the Elm app's `primaryAnchorColor`, the variant of the primary color
+    /// that reads there (lighter in dark mode, darker in light mode). Never the raw primary: a saturated navy stays navy on a dark page.
     var tint: RGBColor
 
     /// Minimum contrast for text/icons (WCAG's 3:1 for large text/graphics).
@@ -82,26 +88,12 @@ struct BrandPalette: Equatable, Sendable {
 
     init(branding: ServerBranding, dark: Bool) {
         let primary = branding.primary
-        let navigation = branding.navigation
         self.primary = primary
         // The server's own rule (ColorMeta, as the web app's navbar text): a light color (luma > 0.5) takes black, else white.
         // Unless that leaves it hard to read (a vivid green takes white at under 3:1): then whichever of black/white reads better.
         let preferred: RGBColor = ColorMeta(hex: primary.hex).textColor == "#000000" ? .black : .white
         self.onPrimary = primary.contrast(with: preferred) >= Self.minimumContrast ? preferred : primary.readableForeground
 
-        let surface: RGBColor = dark ? .darkBackground : .white
-        let candidates = [primary, navigation]
-        if let readable = candidates.first(where: { $0.contrast(with: surface) >= Self.minimumContrast }) {
-            self.tint = readable
-        } else {
-            // Neither server color stands out from the surface: darken (light mode) or lighten (dark mode) the
-            // primary until it does, so the selected tab is always findable and stays recognizably the brand.
-            let target: RGBColor = dark ? .white : .black
-            var adjusted = primary
-            for step in 1...10 where adjusted.contrast(with: surface) < Self.minimumContrast {
-                adjusted = primary.mixed(with: target, amount: Double(step) / 10)
-            }
-            self.tint = adjusted
-        }
+        self.tint = RGBColor(hex: branding.serverTheme(dark: dark).primaryAnchorColor)
     }
 }

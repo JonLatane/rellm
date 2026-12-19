@@ -53,6 +53,14 @@ data class ServerBranding(
     val primary: RGBColor get() = RGBColor(primaryColor ?: DEFAULT_PRIMARY_COLOR)
     val navigation: RGBColor get() = RGBColor(navigationColor ?: DEFAULT_NAVIGATION_COLOR)
 
+    /**
+     * The Elm app's `UI.ServerTheme.fromColorMetas` for this server's colors in one appearance: the single place the app turns branding
+     * into colors, so links, tints and fills follow the web app's rules (anchor, contrast, accent...) and nothing derives its own.
+     */
+    fun serverTheme(dark: Boolean) = ServerTheme(
+        ColorMeta.fromArgb(primaryColor ?: DEFAULT_PRIMARY_COLOR), ColorMeta.fromArgb(navigationColor ?: DEFAULT_NAVIGATION_COLOR), dark,
+    )
+
     /** The square logo's media ID for the given appearance, falling back to the other appearance's. */
     fun squareLogoMediaId(dark: Boolean): String? {
         val preferred = if (dark) logo.squareMediaIdDark else logo.squareMediaId

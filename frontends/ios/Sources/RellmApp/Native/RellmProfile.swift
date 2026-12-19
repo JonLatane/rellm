@@ -175,7 +175,7 @@ private struct RellmProfileContent: View {
 
     private func editButton(_ account: RellmAccount) -> some View {
         Button { openRoute(.editProfile(accountId: account.id)) } label: { Label("Edit Profile", systemImage: "pencil") }
-            .buttonStyle(.borderedProminent)
+            .brandProminent()
     }
 
     private func counts(_ detail: ProfileDetail) -> some View {
@@ -217,7 +217,7 @@ private struct RellmProfileContent: View {
                 }
             case .none, .followedBy:
                 Button { Task { await model.follow() } } label: { BusyLabel(title: detail.follow == .followedBy ? "Follow Back" : "Follow", systemImage: "person.badge.plus", busy: model.busy) }
-                    .buttonStyle(.borderedProminent)
+                    .brandProminent()
                     .disabled(model.busy)
                 messageButton(detail)
             case .requested:
@@ -367,7 +367,7 @@ struct UserListPage: View {
                     if kind == .followRequests {
                         HStack {
                             Button { Task { error = await model.answer(user, approve: true) } } label: { Label("Approve", systemImage: "checkmark") }
-                                .buttonStyle(.borderedProminent)
+                                .brandProminent()
                             Button(role: .destructive) { Task { error = await model.answer(user, approve: false) } } label: { Label("Reject", systemImage: "xmark") }
                                 .buttonStyle(.bordered)
                         }
