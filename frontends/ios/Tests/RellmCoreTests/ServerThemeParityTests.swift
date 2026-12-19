@@ -91,4 +91,29 @@ final class ServerThemeParityTests: XCTestCase {
         XCTAssertEqual([dark.transparentBackgroundColor, dark.barelyTransparentBackgroundColor], ["#000A", "#000D"])
         XCTAssertEqual([light.transparentBackgroundColor, light.barelyTransparentBackgroundColor], ["#FFFA", "#FFFD"])
     }
+
+    func testTextOnAnchorFillsReadsEvenWhereTheBackgroundDoesNot() {
+        // Light-mode vivid green: Elm's anchor is the green itself (2.85:1 against the white page), so the page background is a poor
+        // label on a filled control. Black reads; the pairing falls back to it.
+        let green = ServerTheme(primary: ColorMeta(hex: "#00b200"), nav: ColorMeta(hex: "#424242"), darkMode: false)
+        XCTAssertEqual(green.primaryAnchorColor, "#00b200")
+        XCTAssertEqual(green.onPrimaryAnchorColor, "#000000")
+        XCTAssertGreaterThanOrEqual(RGBColor(hex: green.primaryAnchorColor).contrast(with: RGBColor(hex: green.onPrimaryAnchorColor)), BrandPalette.minimumContrast)
+        // Where the page background reads, it stays Elm's pairing (navy's dark-mode anchor on the dark page).
+        let navy = ServerTheme(primary: ColorMeta(hex: "#1e3d66"), nav: ColorMeta(hex: "#f5c542"), darkMode: true)
+        XCTAssertEqual(navy.onPrimaryAnchorColor, navy.backgroundColor)
+    }
+
+    func testCountBadgesUseTheAccentNotThePrimaryTint() {
+        // A pale primary beside a saturated navigation color: Elm's accent is the navigation color, so a fill of `accentAnchorColor`
+        // follows it while the primary anchor (links) stays the primary's. Either fill gets a label that reads on it.
+        for dark in [false, true] {
+            let theme = ServerTheme(primary: ColorMeta(hex: "#fff3b0"), nav: ColorMeta(hex: "#1e3d66"), darkMode: dark)
+            XCTAssertFalse(theme.accentIsPrimary)
+            XCTAssertNotEqual(theme.accentAnchorColor, theme.primaryAnchorColor)
+            for (fill, label) in [(theme.accentAnchorColor, theme.onAccentAnchorColor), (theme.primaryAnchorColor, theme.onPrimaryAnchorColor)] {
+                XCTAssertGreaterThanOrEqual(RGBColor(hex: fill).contrast(with: RGBColor(hex: label)), BrandPalette.minimumContrast, "\(fill) / \(label) dark=\(dark)")
+            }
+        }
+    }
 }

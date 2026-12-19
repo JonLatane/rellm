@@ -48,10 +48,12 @@ class AppTheme(val branding: ServerBranding, val dark: Boolean) {
      * color as it is, which is a *fill*, and a navy link is unreadable on the dark page.
      */
     val tint: Color = palette.tint.compose()
-    /** What is written on a `tint` fill: the page background (Elm's `background-color-*-anchor` pairs fill + `backgroundColor`). */
-    val onTint: Color = hexColor(server.backgroundColor)
-    /** `accentAnchorColor` (whichever of primary/navigation is more vibrant, page-readable): small solid indicators such as the unread dot. */
+    /** What is written on a `tint` fill: the page background (Elm's pairing) where that reads, else black/white (`ServerTheme.onPrimaryAnchorColor`). */
+    val onTint: Color = hexColor(server.onPrimaryAnchorColor)
+    /** `accentAnchorColor` (whichever of primary/navigation is more vibrant, page-readable): solid indicators and count badges. */
     val accentAnchor: Color = hexColor(server.accentAnchorColor)
+    /** What is written on an `accentAnchor` fill. */
+    val onAccentAnchor: Color = hexColor(server.onAccentAnchorColor)
 
     val background: Color = hexColor(server.backgroundColor)
     val text: Color = hexColor(server.textColor)

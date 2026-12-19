@@ -29,6 +29,10 @@ struct AppTheme: Equatable {
     /// the unread dot, "today" in a calendar, a selected chip -- drawn with `background` as the text on top (Elm's
     /// `background-color-accent-anchor`).
     let accentAnchor: Color
+    /// What is written on an `accentAnchor` fill (the page background where that reads, else black/white: `ServerTheme.onAccentAnchorColor`).
+    let onAccentAnchor: Color
+    /// What is written on an `anchor` fill -- a prominent button (`View.brandProminent()`).
+    let onAnchor: Color
     /// `navAnchorColor`: the navigation color in the page-readable shade (secondary controls, chips).
     let navAnchor: Color
     let background: Color
@@ -43,6 +47,8 @@ struct AppTheme: Equatable {
         onBar = Color(hex: theme.primaryTextColor)
         anchor = Color(hex: theme.primaryAnchorColor)
         accentAnchor = Color(hex: theme.accentAnchorColor)
+        onAccentAnchor = Color(hex: theme.onAccentAnchorColor)
+        onAnchor = Color(hex: theme.onPrimaryAnchorColor)
         navAnchor = Color(hex: theme.navAnchorColor)
         background = Color(hex: theme.backgroundColor)
         text = Color(hex: theme.textColor)
@@ -111,4 +117,23 @@ private struct PanelMaximize: ViewModifier {
             }
         }
     }
+}
+
+/// A prominent (filled) button in the server's page-readable anchor color, with the label colored for *that fill*. SwiftUI's
+/// `.borderedProminent` always writes its label in white, which on a light anchor -- the lighter dark-mode shade of a navy primary
+/// (`#4a98fc`, 2.9:1 against white), a pale primary -- is unreadable; `onAnchor` is the page background where it reads and black/white
+/// where it doesn't (`ServerTheme.onPrimaryAnchorColor`).
+private struct BrandProminentStyle: ViewModifier {
+    @Environment(\.appTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.borderedProminent)
+            .tint(theme.anchor)
+            .foregroundStyle(theme.onAnchor)
+    }
+}
+
+extension View {
+    func brandProminent() -> some View { modifier(BrandProminentStyle()) }
 }

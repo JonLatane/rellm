@@ -1250,7 +1250,7 @@ private struct TagRow: View {
             }
             if tag.isPending && tag.taggedUser.id == account.userId {
                 HStack {
-                    Button { Task { await answer(true) } } label: { Label("Approve", systemImage: "checkmark") }.buttonStyle(.borderedProminent)
+                    Button { Task { await answer(true) } } label: { Label("Approve", systemImage: "checkmark") }.brandProminent()
                     Button(role: .destructive) { Task { await answer(false) } } label: { Label("Reject", systemImage: "xmark") }.buttonStyle(.bordered)
                     if busy { ProgressView() }
                 }

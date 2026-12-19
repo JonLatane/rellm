@@ -427,7 +427,7 @@ struct ProductCard: View {
             Button(action: buy) {
                 if buying { ProgressView() } else { Text(resumable == nil ? "Buy" : "Resume") }
             }
-            .buttonStyle(.borderedProminent)
+            .brandProminent()
             .disabled(buying || !canBuy)
         }
     }

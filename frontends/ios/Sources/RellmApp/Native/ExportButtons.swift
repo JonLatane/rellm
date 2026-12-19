@@ -91,8 +91,7 @@ struct ExportLinkRow: View {
                     Label(copied ? "\(title) Copied!" : "Copy \(title) Link", systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.footnote.weight(.semibold))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(theme.anchor)
+                .brandProminent()
                 .controlSize(.small)
                 ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
                     .buttonStyle(.bordered)

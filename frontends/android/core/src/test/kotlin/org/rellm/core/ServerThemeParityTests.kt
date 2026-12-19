@@ -378,4 +378,32 @@ class ServerThemeParityTests {
         assertEquals("#1e3d66", branding.serverTheme(true).primaryContrastColor)
         assertTrue(dark.contrast(RGBColor.DARK_BACKGROUND) >= BrandPalette.MINIMUM_CONTRAST)
     }
+
+    @Test
+    fun textOnAnchorFillsReadsEvenWhereTheBackgroundDoesNot() {
+        // Light-mode vivid green: Elm's anchor is the green itself (2.85:1 against the white page), so the page background is a poor
+        // label on a filled control. Black reads; the pairing falls back to it.
+        val green = ServerBranding(primaryColor = 0xFF00B200L, navigationColor = 0xFF424242L).serverTheme(dark = false)
+        assertEquals("#00b200", green.primaryAnchorColor)
+        assertEquals("#000000", green.onPrimaryAnchorColor)
+        assertTrue(RGBColor.fromHex(green.primaryAnchorColor).contrast(RGBColor.fromHex(green.onPrimaryAnchorColor)) >= BrandPalette.MINIMUM_CONTRAST)
+        // Where the page background reads, it stays Elm's pairing (navy's dark-mode anchor on the dark page).
+        val navy = ServerBranding(primaryColor = 0xFF1E3D66L, navigationColor = 0xFFF5C542L).serverTheme(dark = true)
+        assertEquals(navy.backgroundColor, navy.onPrimaryAnchorColor)
+    }
+
+    @Test
+    fun countBadgesUseTheAccentNotThePrimaryTint() {
+        // A pale primary beside a saturated navigation color: Elm's accent is the navigation color (`accentIsPrimary` is false), so a
+        // badge filled with `accentAnchorColor` follows it while the primary tint (links) stays the primary's anchor.
+        val branding = ServerBranding(primaryColor = 0xFFFFF3B0L, navigationColor = 0xFF1E3D66L)
+        for (dark in listOf(false, true)) {
+            val theme = branding.serverTheme(dark)
+            assertTrue(!theme.accentIsPrimary)
+            assertTrue(theme.accentAnchorColor != theme.primaryAnchorColor)
+            for (fill in listOf(theme.accentAnchorColor to theme.onAccentAnchorColor, theme.primaryAnchorColor to theme.onPrimaryAnchorColor)) {
+                assertTrue(RGBColor.fromHex(fill.first).contrast(RGBColor.fromHex(fill.second)) >= BrandPalette.MINIMUM_CONTRAST)
+            }
+        }
+    }
 }

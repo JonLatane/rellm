@@ -216,7 +216,7 @@ struct FederatedProfilesSection: View {
                             Task { await model.link(account) }
                         }
                     }
-                    .buttonStyle(.borderedProminent)
+                    .brandProminent()
                     .disabled(model.busy)
                 }
             }

@@ -289,7 +289,7 @@ private fun ThreadRow(thread: MessageThread, viewerId: String, onClick: () -> Un
             thread.subject?.let { Text(it, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Text(thread.last.rawBody, fontSize = 14.sp, color = if (unread) theme.text else theme.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (unread) Text("${thread.unreadCount}", color = theme.onTint, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(theme.tint).padding(horizontal = 7.dp, vertical = 3.dp).semantics { contentDescription = "${thread.unreadCount} unread" })
+        if (unread) Text("${thread.unreadCount}", color = theme.onAccentAnchor, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clip(CircleShape).background(theme.accentAnchor).padding(horizontal = 7.dp, vertical = 3.dp).semantics { contentDescription = "${thread.unreadCount} unread" })
     }
 }
 

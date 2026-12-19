@@ -366,7 +366,7 @@ private struct EventDetailContent: View {
                                 .font(.subheadline)
                                 .padding(.horizontal, 12).padding(.vertical, 7)
                                 .background(selected ? theme.accentAnchor : theme.wash, in: Capsule())
-                                .foregroundStyle(selected ? theme.background : Color.primary)
+                                .foregroundStyle(selected ? theme.onAccentAnchor : Color.primary)
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -465,7 +465,7 @@ private struct RsvpSection: View {
                         } label: {
                             Text(choice.label).font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 8)
                                 .background(selected ? theme.accentAnchor : theme.wash, in: RoundedRectangle(cornerRadius: 10))
-                                .foregroundStyle(selected ? theme.background : Color.primary)
+                                .foregroundStyle(selected ? theme.onAccentAnchor : Color.primary)
                         }
                         .buttonStyle(.plain)
                         .disabled(model.busy)

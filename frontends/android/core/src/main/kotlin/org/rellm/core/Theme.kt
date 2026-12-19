@@ -179,6 +179,22 @@ data class ServerTheme(val primary: ColorMeta, val nav: ColorMeta, val darkMode:
      */
     val linkOnPrimaryColor get() = if (primary.luma > 0.55) nav.darkColor else nav.lightColor
 
+    /**
+     * Native addition (Elm has no such identifier): the text on a solid *anchor* fill -- a button, a count badge, a selected chip.
+     * Elm pairs an anchor fill with `backgroundColor`, which reads on every anchor except where the anchor is itself near the page
+     * color's lightness (a vivid green `#00b200` stays its own anchor in light mode, 2.85:1 against white), so this keeps the
+     * background when it reads at [BrandPalette.MINIMUM_CONTRAST] and otherwise takes black or white, whichever reads better.
+     */
+    val onPrimaryAnchorColor get() = legibleOn(primaryAnchorColor)
+    /** [onPrimaryAnchorColor] for an `accentAnchorColor` fill. */
+    val onAccentAnchorColor get() = legibleOn(accentAnchorColor)
+
+    private fun legibleOn(fill: String): String {
+        val fillColor = RGBColor.fromHex(fill)
+        val preferred = RGBColor.fromHex(backgroundColor)
+        return (if (fillColor.contrast(preferred) >= BrandPalette.MINIMUM_CONTRAST) preferred else fillColor.readableForeground).hex
+    }
+
     val navColor get() = nav.color
     val navTextColor get() = nav.textColor
     val navDarkColor get() = nav.darkColor

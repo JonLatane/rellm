@@ -186,6 +186,21 @@ struct ServerTheme: Equatable, Sendable {
     /// (`primaryLuma > 0.55`), its light variant otherwise.
     var linkOnPrimaryColor: String { primary.luma > 0.55 ? nav.darkColor : nav.lightColor }
 
+    /// Native addition (Elm has no such identifier): the text on a solid *anchor* fill -- a prominent button, a count badge, a selected
+    /// chip. Elm pairs an anchor fill with `backgroundColor`, which reads on every anchor except where the anchor is itself near the
+    /// page color's lightness (a vivid green `#00b200` stays its own anchor in light mode, 2.85:1 against white; the dark-mode navy
+    /// anchor `#4a98fc` is 2.9:1 against SwiftUI's default white label), so this keeps the background when it reads at
+    /// `BrandPalette.minimumContrast` and otherwise takes black or white, whichever reads better.
+    var onPrimaryAnchorColor: String { legibleOn(primaryAnchorColor) }
+    /// `onPrimaryAnchorColor` for an `accentAnchorColor` fill.
+    var onAccentAnchorColor: String { legibleOn(accentAnchorColor) }
+
+    private func legibleOn(_ fill: String) -> String {
+        let fillColor = RGBColor(hex: fill)
+        let preferred = RGBColor(hex: backgroundColor)
+        return (fillColor.contrast(with: preferred) >= BrandPalette.minimumContrast ? preferred : fillColor.readableForeground).hex
+    }
+
     // The navigation color
     var navColor: String { nav.color }
     var navTextColor: String { nav.textColor }

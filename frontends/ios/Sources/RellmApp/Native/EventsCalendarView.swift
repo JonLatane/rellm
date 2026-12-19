@@ -326,7 +326,7 @@ private struct MonthGrid: View {
             Button { if pager.tapsAllowed { model.showDay(day.date) } } label: {
                 Text("\(model.calendar.calendar.component(.day, from: day.date))")
                     .font(.caption.weight(day.isToday ? .bold : .regular))
-                    .foregroundStyle(day.isToday ? theme.background : (day.inMonth ? Color.primary : Color.secondary.opacity(0.6)))
+                    .foregroundStyle(day.isToday ? theme.onAccentAnchor : (day.inMonth ? Color.primary : Color.secondary.opacity(0.6)))
                     .frame(minWidth: 22, minHeight: 22)
                     .background { if day.isToday { Circle().fill(theme.accentAnchor) } }
             }
@@ -522,7 +522,7 @@ private struct TimeGridSection: View {
                 Text(grid.date, format: .dateTime.weekday(.abbreviated)).font(.caption2).foregroundStyle(.secondary)
                 Text(grid.date, format: .dateTime.day())
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(today ? theme.background : Color.primary)
+                    .foregroundStyle(today ? theme.onAccentAnchor : Color.primary)
                     .frame(minWidth: 26, minHeight: 26)
                     .background { if today { Circle().fill(theme.accentAnchor) } }
             }
