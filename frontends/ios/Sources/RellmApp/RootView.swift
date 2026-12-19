@@ -101,18 +101,26 @@ private struct MainTabs: View {
             // left in landscape, by which way it is turned: the tabs go there (`NativeSideNavigationBar`), clear of the pages, on
             // the closed screen and on the open one in landscape (which gets no sidebar). The open Duo held upright keeps its
             // bottom bar.
-            let stripSide = NavBarMetrics.sideStrip(
+            let nav = NavBarMetrics.navigation(
                 windowSize: container.size,
                 leadingInset: container.safeAreaInsets.leading,
-                trailingInset: container.safeAreaInsets.trailing)
+                trailingInset: container.safeAreaInsets.trailing,
+                placement: statusArea.placement, knownStrip: statusArea.knownStrip, openLayout: statusArea.openLayout)
+            let stripSide = nav.stripSide
             let onLeading = stripSide == .leading
-            let strip = onLeading ? container.safeAreaInsets.leading : container.safeAreaInsets.trailing
+            // A strip the system draws is the window's own side inset, outside the container; in a split screen's other half there is
+            // none, and the column takes `syntheticWidth` out of the window instead.
+            let strip = nav.syntheticWidth > 0 ? nav.syntheticWidth : (onLeading ? container.safeAreaInsets.leading : container.safeAreaInsets.trailing)
             // The whole screen, safe areas and all, and the room the column leaves at its top and bottom edges.
             let screen = CGSize(
                 width: container.size.width + container.safeAreaInsets.leading + container.safeAreaInsets.trailing,
                 height: container.size.height + container.safeAreaInsets.top + safeBottom)
-            let room = stripSide.map { NavBarMetrics.sideStripRoom(screen: screen, side: $0, safeBottom: safeBottom, statusExtent: statusArea.extent) }
-            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, stripSide: stripSide)
+            let room = stripSide.map {
+                nav.syntheticWidth > 0
+                    ? NavBarMetrics.splitStripRoom(safeBottom: safeBottom)
+                    : NavBarMetrics.sideStripRoom(screen: screen, side: $0, safeBottom: safeBottom, statusExtent: statusArea.extent)
+            }
+            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, stripSide: stripSide, syntheticStrip: nav.syntheticWidth, forcesSidebar: nav.forcesSidebar)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
                 // (This overlay is the container's frame -- the safe area -- not the full-bleed one the content above is laid out
@@ -133,10 +141,16 @@ private struct MainTabs: View {
                             tabsEnabled: !session.accountsOpen
                         )
                         .padding(onLeading ? .leading : .trailing, 4)
-                        .offset(x: onLeading ? -strip : strip, y: safeBottom - room.bottom)
+                        .offset(x: nav.syntheticWidth > 0 ? 0 : (onLeading ? -strip : strip), y: safeBottom - room.bottom)
                         .disabled(session.eventPreview != nil || session.panel != nil)
                         .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
                     }
+                }
+                // The window changed size or place (a split screen's divider moved, the apps swapped sides): read where it is now.
+                .onChange(of: container.size) { _, _ in statusArea.refresh() }
+                // Seeing the strip's inset is how the app learns it is on a Duo (and how wide the strip is).
+                .onChange(of: max(container.safeAreaInsets.leading, container.safeAreaInsets.trailing), initial: true) { _, inset in
+                    session.preferences.rememberDuoStrip(width: inset)
                 }
                 .onChange(of: container.safeAreaInsets.bottom, initial: true) { _, inset in
                     if keyboard.height == 0 && inset <= Self.restingInsetLimit { restingSafeBottom = inset }
@@ -260,18 +274,18 @@ private struct MainTabs: View {
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
     /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
-    private func content(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?) -> some View {
+    private func content(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat, forcesSidebar: Bool) -> some View {
         GeometryReader { proxy in
             let sideBar = stripSide != nil
             // (The Duo's side strip stands in for the sidebar at any width, so it is never "wide".)
-            let wide = proxy.size.width >= NavBarMetrics.sidebarMinWidth && !sideBar
+            let wide = forcesSidebar || (proxy.size.width >= NavBarMetrics.sidebarMinWidth && !sideBar)
             // The Accounts card sits beside the Accounts button: at the left with the sidebar's or a left-hand strip's, else the right.
             let cardLeading = wide || stripSide == .leading
             // With no bar along the bottom (the sidebar, or the Duo's side bar) only the home indicator's room is left under the pages.
             let bottomClear = wide || sideBar
             let sidebarShown = wide && sidebar.isExpanded
             let column: CGFloat = sidebarShown ? NavBarMetrics.sidebarWidth + 16 : 0
-            let pageSize = CGSize(width: proxy.size.width - column, height: proxy.size.height)
+            let pageSize = CGSize(width: proxy.size.width - column - syntheticStrip, height: proxy.size.height)
             // What the bottom of a scrolling page leaves free: the floating bar (narrow) or just the home indicator.
             let inset = bottomClear ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
             let lift = bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom) + 8
@@ -404,6 +418,8 @@ private struct MainTabs: View {
                 }
                 .frame(width: pageSize.width, height: pageSize.height)
             }
+            // (Room for the column of a split screen's strip-less half: the column itself is drawn over it, in the overlay.)
+            .padding(stripSide == .leading ? .leading : .trailing, syntheticStrip)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
             .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom) }

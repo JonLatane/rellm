@@ -1,5 +1,20 @@
 import SwiftUI
 
+/// What the open iPhone Duo (both halves of the screen, not split between two apps) uses for its navigation tabs.
+enum DuoOpenLayout: String, CaseIterable, Identifiable {
+    /// The bottom bar held upright, the side strip in landscape (how the Duo has always been).
+    case bottomAndStrip
+    /// The sidebar of an iPad or a Mac window, held either way.
+    case sidebar
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .bottomAndStrip: return "Bottom Nav Portrait, Control Strip Landscape"
+        case .sidebar: return "Sidebar Navigation"
+        }
+    }
+}
+
 /// The reader's own settings, the Accounts panel's Settings and Debug tabs (the web app's `Shared.UserPreferences` and `DebugTab`).
 ///
 /// Settings are kept on the device. The Debug switches are for this run of the app only and start off, as on the web.
@@ -12,6 +27,8 @@ final class UserPreferences: ObservableObject {
     private static let pushKey = "rellm.prefs.pushNotifications.v1"
     private static let groupEventsKey = "rellm.prefs.groupCrowdedEvents.v1"
     private static let liveActivitiesKey = "rellm.prefs.detectLiveActivities.v1"
+    private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
+    private static let duoStripKey = "rellm.duo.stripWidth.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -35,6 +52,14 @@ final class UserPreferences: ObservableObject {
     /// on the device like the other settings, and not reset when the admin goes: it is a working default, not a switch to leave on.
     @Published private(set) var detectsLiveActivities: Bool
 
+    /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
+    /// always gets the strip). Takes effect at once.
+    @Published private(set) var duoOpenLayout: DuoOpenLayout
+    /// How wide the Duo's side strip is, as last seen (an inset of at least `NavBarMetrics.sideStripMinInset`): nil until the app has
+    /// run on a Duo with the strip showing. It is how the app knows it is on a Duo when it has no strip of its own to see -- the half of a
+    /// split screen away from the system's strip has no inset -- and how wide a strip to draw there.
+    @Published private(set) var duoStripWidth: CGFloat?
+
     /// Debug: show the posts a server features through its own tabs, Home and pins (hidden from its feed by default).
     @Published private(set) var showCustomNavPosts = false
     /// Debug: show Mastodon/Bluesky posts flagged sensitive that carry media (hidden from feeds by default).
@@ -51,6 +76,21 @@ final class UserPreferences: ObservableObject {
         pushEnabled = defaults.object(forKey: Self.pushKey) as? Bool ?? true
         groupsCrowdedEvents = defaults.object(forKey: Self.groupEventsKey) as? Bool ?? true
         detectsLiveActivities = defaults.object(forKey: Self.liveActivitiesKey) as? Bool ?? true
+        duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
+        duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
+    }
+
+    func setDuoOpenLayout(_ layout: DuoOpenLayout) {
+        guard layout != duoOpenLayout else { return }
+        duoOpenLayout = layout
+        defaults.set(layout.rawValue, forKey: Self.duoLayoutKey)
+    }
+
+    /// The window had a side strip this wide (see `duoStripWidth`).
+    func rememberDuoStrip(width: CGFloat) {
+        guard width >= NavBarMetrics.sideStripMinInset, abs(width - (duoStripWidth ?? 0)) > 0.5 else { return }
+        duoStripWidth = width
+        defaults.set(Double(width), forKey: Self.duoStripKey)
     }
 
     func setDetectsLiveActivities(_ on: Bool) {

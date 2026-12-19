@@ -1,32 +1,68 @@
+import Combine
 import SwiftUI
 import UIKit
 
-/// How far down the system's status area reaches on the iPhone Duo's side strip, read from the status bar's frame once a second --
-/// the only way the app has of noticing Live Activities (ActivityKit lists only the app's own, not other apps'), and a guess that the
-/// frame grows with them. Nothing here has run on a Duo: the Debug Settings readout shows what the system reports so it can be checked.
+/// Where the app's window is on the screen, in the screen's own coordinates (the screen as it is turned now).
+struct WindowPlacement: Equatable {
+    var screen: CGSize
+    var window: CGRect
+}
+
+/// What the iPhone Duo's layout needs to know that SwiftUI doesn't say, read once a second (and on demand) while the app shows:
+/// how far down the strip the system's status area reaches (the only way the app has of noticing Live Activities -- ActivityKit
+/// lists only the app's own -- and a guess that the status bar's frame grows with them), and where the window sits on the screen
+/// (the open Duo's split screen gives each app half of it, and only the half at the strip's edge has the strip's inset).
+/// Nothing here has run on a Duo: the Debug tab's readout shows what the system reports so it can be checked.
 ///
 /// `extent` is what the strip's column is sized from (`NavBarMetrics.sideStripRoom`): nil while "Detect Live Activities" is off or
 /// the system reports no status bar (the closed Duo on its side), which keeps the fixed worst-case reserve.
+///
+/// It also mirrors the preferences the layout depends on, so changing one re-lays-out at once without a restart.
 @MainActor
 final class StatusAreaProbe: ObservableObject {
     /// The status area's lower edge in points from the top of the screen; nil = not measured (setting off or nothing reported).
     @Published private(set) var extent: CGFloat?
-    /// The raw reading, for the Debug Settings readout, whatever the setting says.
+    /// The raw reading, for the Debug tab's readout, whatever the setting says.
     @Published private(set) var reported: CGRect = .zero
+    /// The window's place on the screen; nil when the system won't say (the layout then acts as if the window fills the screen).
+    @Published private(set) var placement: WindowPlacement?
+    /// `UserPreferences.duoOpenLayout`, `.duoStripWidth` and `.detectsLiveActivities`, mirrored.
+    @Published private(set) var openLayout: DuoOpenLayout = .bottomAndStrip
+    @Published private(set) var knownStrip: CGFloat?
+    private var detecting = true
 
     /// Reads until cancelled (a `.task` of the tab container, so only while the app shows it).
     func run(preferences: UserPreferences) async {
+        let watching = [
+            preferences.$duoOpenLayout.sink { [weak self] in self?.openLayout = $0 },
+            preferences.$duoStripWidth.sink { [weak self] in self?.knownStrip = $0 },
+            preferences.$detectsLiveActivities.sink { [weak self] in
+                self?.detecting = $0
+                self?.sample()
+            },
+        ]
+        defer { watching.forEach { $0.cancel() } }
         while !Task.isCancelled {
-            sample(detecting: preferences.detectsLiveActivities)
+            sample()
             try? await Task.sleep(for: .seconds(1))
         }
     }
 
-    private func sample(detecting: Bool) {
+    /// Reads now (the window was resized or moved), instead of at the next tick.
+    func refresh() { sample() }
+
+    private func sample() {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
         let frame = scene?.statusBarManager?.statusBarFrame ?? .zero
         if frame != reported { reported = frame }
         let next: CGFloat? = detecting && frame.height > 0 ? frame.maxY : nil
         if next != extent { withAnimation(Motion.smooth) { extent = next } }
+        var place: WindowPlacement?
+        if let scene, let window = scene.keyWindow ?? scene.windows.first {
+            place = WindowPlacement(
+                screen: scene.screen.bounds.size,
+                window: window.convert(window.bounds, to: scene.screen.coordinateSpace))
+        }
+        if place != placement { placement = place }
     }
 }

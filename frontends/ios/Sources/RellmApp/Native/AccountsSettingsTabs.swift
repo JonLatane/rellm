@@ -137,6 +137,23 @@ private struct SettingsTab: View {
                         .font(.subheadline)
                     }
                 }
+                // Only once the app has seen the Duo's strip (`UserPreferences.duoStripWidth`): no one else has the choice.
+                if preferences.duoStripWidth != nil {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("iPhone Duo: Open Non-Split Navigation Tabs").font(.subheadline.weight(.semibold))
+                        Picker(
+                            "iPhone Duo: Open Non-Split Navigation Tabs",
+                            selection: Binding(get: { preferences.duoOpenLayout }, set: { preferences.setDuoOpenLayout($0) })
+                        ) {
+                            ForEach(DuoOpenLayout.allCases) { layout in Text(layout.title).tag(layout) }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(theme.accent)
+                        .labelsHidden()
+                        Text("Where the tabs go when one app has the whole open display. Split between two apps, each half always has the control strip, on the outer edge. Applies at once.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
@@ -170,6 +187,7 @@ private struct DebugTab: View {
                 Text("iPhone Duo only. The navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off, it always leaves room for two. On by default; kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text(readout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(placementReadout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
             .tint(theme.accent)
             .font(.subheadline)
@@ -177,6 +195,13 @@ private struct DebugTab: View {
             .padding(16)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// Where the system says the window is, for split screen: the layout goes by it.
+    private var placementReadout: String {
+        guard let place = statusArea.placement else { return "Window: position not reported" }
+        let r = place.window
+        return "Window: \(Int(r.minX.rounded())),\(Int(r.minY.rounded())) \(Int(r.width.rounded())) x \(Int(r.height.rounded())) pt on a \(Int(place.screen.width.rounded())) x \(Int(place.screen.height.rounded())) pt screen; strip \(statusArea.knownStrip.map { "\(Int($0.rounded())) pt" } ?? "not seen yet")"
     }
 
     /// What the system reports, whatever the switch says, so a screenshot shows whether the number follows Live Activities.
