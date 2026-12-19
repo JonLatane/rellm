@@ -180,4 +180,21 @@ class ServerInfoSummaryTests {
         assertNull(summary.section("sign-in"))
         assertNull(summary.section("public-keys"))
     }
+
+    @Test fun visibilityLabelsAreTheWebPagesIncludingLicensed() {
+        assertEquals("Licensed", ServerInfoSummary.visibilityText(rellm.VisibilityModeration.Visibility.LICENSED))
+        assertEquals("Server Public", ServerInfoSummary.visibilityText(rellm.VisibilityModeration.Visibility.SERVER_PUBLIC))
+        assertEquals("Global Public", ServerInfoSummary.visibilityText(rellm.VisibilityModeration.Visibility.GLOBAL_PUBLIC))
+        assertEquals("Unknown", ServerInfoSummary.visibilityText(rellm.VisibilityModeration.Visibility.VISIBILITY_UNKNOWN))
+    }
+
+    @Test fun byteSizesFollowTheWebPagesFormat() {
+        assertEquals("0 B", ServerInfoSummary.bytesText(0))
+        assertEquals("1023 B", ServerInfoSummary.bytesText(1023))
+        assertEquals("1 KB", ServerInfoSummary.bytesText(1024))
+        assertEquals("1.5 KB", ServerInfoSummary.bytesText(1536))
+        assertEquals("488.3 KB", ServerInfoSummary.bytesText(500_000))
+        assertEquals("15 MB", ServerInfoSummary.bytesText(15L * 1024 * 1024))
+        assertEquals("1.5 GB", ServerInfoSummary.bytesText(3L shl 29))
+    }
 }

@@ -276,7 +276,8 @@ struct ServerInfoSummary: Equatable, Sendable {
         case .serverPublic: "Server Public"
         case .globalPublic: "Global Public"
         case .direct: "Direct"
-        default: "Server Public"
+        case .licensed: "Licensed"
+        default: "Unknown"
         }
     }
 
@@ -296,9 +297,14 @@ struct ServerInfoSummary: Equatable, Sendable {
         }
     }
 
+    /// The web page's `ByteFormat.formatBytes`: "512 B", "12.4 KB", "1 MB", "1.5 GB" -- binary units, one decimal, a whole number without ".0".
     static func bytesText(_ bytes: UInt64) -> String {
-        let shown = ByteUnit.display(bytes)
-        return "\(shown.text) \(shown.unit.rawValue)"
+        let units: [(name: String, size: UInt64)] = [("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)]
+        guard let unit = units.first(where: { bytes >= $0.size }) else { return "\(bytes) B" }
+        let tenths = (Double(bytes) / Double(unit.size) * 10).rounded()
+        let whole = tenths / 10
+        let text = tenths.truncatingRemainder(dividingBy: 10) == 0 ? String(Int(whole)) : String(format: "%.1f", whole)
+        return "\(text) \(unit.name)"
     }
 
     /// "2026-12-19 14:03 UTC" -- UTC, so the same facts read the same everywhere (the web page prints the reader's local time).

@@ -260,7 +260,9 @@ data class ServerInfoSummary(
             Visibility.LIMITED -> "Limited"
             Visibility.GLOBAL_PUBLIC -> "Global Public"
             Visibility.DIRECT -> "Direct"
-            else -> "Server Public"
+            Visibility.SERVER_PUBLIC -> "Server Public"
+            Visibility.LICENSED -> "Licensed"
+            else -> "Unknown"
         }
 
         fun sortText(sort: DefaultPostsSort): String = when (sort) {
@@ -269,7 +271,14 @@ data class ServerInfoSummary(
             else -> "Recent Posts"
         }
 
-        fun bytesText(bytes: Long): String = ByteUnit.display(bytes).let { "${it.first} ${it.second.label}" }
+        /** The web page's `ByteFormat.formatBytes`: "512 B", "12.4 KB", "1 MB", "1.5 GB" -- binary units, one decimal, a whole number without ".0". */
+        fun bytesText(bytes: Long): String {
+            val units = listOf("GB" to (1L shl 30), "MB" to (1L shl 20), "KB" to (1L shl 10))
+            val unit = units.firstOrNull { bytes >= it.second } ?: return "$bytes B"
+            val tenths = Math.round(bytes.toDouble() / unit.second * 10)
+            val text = if (tenths % 10 == 0L) (tenths / 10).toString() else String.format(java.util.Locale.ROOT, "%.1f", tenths / 10.0)
+            return "$text ${unit.first}"
+        }
 
         /** "2026-12-19 14:03 UTC" -- UTC, so the same facts read the same everywhere (the web page prints the reader's local time). */
         fun momentText(seconds: Long): String {

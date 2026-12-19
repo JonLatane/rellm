@@ -186,4 +186,21 @@ final class ServerInfoSummaryTests: XCTestCase {
         XCTAssertNil(built.section("sign-in"))
         XCTAssertNil(built.section("public-keys"))
     }
+
+    func testVisibilityLabelsAreTheWebPagesIncludingLicensed() {
+        XCTAssertEqual(ServerInfoSummary.visibilityText(.licensed), "Licensed")
+        XCTAssertEqual(ServerInfoSummary.visibilityText(.serverPublic), "Server Public")
+        XCTAssertEqual(ServerInfoSummary.visibilityText(.globalPublic), "Global Public")
+        XCTAssertEqual(ServerInfoSummary.visibilityText(.unknown), "Unknown")
+    }
+
+    func testByteSizesFollowTheWebPagesFormat() {
+        XCTAssertEqual(ServerInfoSummary.bytesText(0), "0 B")
+        XCTAssertEqual(ServerInfoSummary.bytesText(1023), "1023 B")
+        XCTAssertEqual(ServerInfoSummary.bytesText(1024), "1 KB")
+        XCTAssertEqual(ServerInfoSummary.bytesText(1536), "1.5 KB")
+        XCTAssertEqual(ServerInfoSummary.bytesText(500_000), "488.3 KB")
+        XCTAssertEqual(ServerInfoSummary.bytesText(15 * 1024 * 1024), "15 MB")
+        XCTAssertEqual(ServerInfoSummary.bytesText(3 << 29), "1.5 GB")
+    }
 }

@@ -67,7 +67,7 @@ fun ServerInfoPage(host: String, note: String? = null) {
     }
 
     val actions = rememberRichActions()
-    fun markdown(text: String) = MarkdownParser(model.endpoint.origin).parse(text).withoutImages()
+    fun markdown(text: String) = MarkdownParser(org.rellm.core.ServerEndpoint(host)?.origin ?: model.endpoint.origin).parse(text).withoutImages()
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (note != null) Text(note, color = theme.muted, fontSize = 13.sp)

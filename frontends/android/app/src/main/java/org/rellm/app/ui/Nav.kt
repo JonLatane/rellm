@@ -33,7 +33,7 @@ sealed interface Route {
     data class EditProfile(val accountId: String) : Route
     /** An admin's editor for one server's configuration. */
     data class ServerSettings(val host: String, val accountId: String) : Route
-    /** What anyone may read about a server: its version, CDN, navigation, public keys and settings. */
+    /** What anyone may read about a server: the web Server Information page's About, Theme, Settings, Federation and CDN tabs. */
     data class ServerInfo(val host: String) : Route
     data object Settings : Route
 }
