@@ -492,6 +492,15 @@ final class EditProfileModel: ObservableObject {
         phone = ContactFields(profile.phone)
     }
 
+    /// The picture the editor currently shows (what the chooser highlights): the picked one, none once removed, else the saved one.
+    var currentAvatarMediaId: String? {
+        switch avatar {
+        case .picked(let item): item.mediaId
+        case .removed: nil
+        case .unchanged: original?.avatarMediaId
+        }
+    }
+
     /// What differs from what was loaded.
     var change: ProfileChange {
         var change = ProfileChange()
@@ -519,9 +528,15 @@ final class EditProfileModel: ObservableObject {
         saving = true
         error = nil
         defer { saving = false }
+        // The session this save is made under: a sign-in that replaces it meanwhile keeps its own stored name and picture.
+        let startedUnder = await session.accounts.refreshToken(for: account.id)
         do {
             let saved = try await data.updateProfile(change)
             apply(saved)
+            // The Accounts button and panel draw the stored account: its name and picture follow the saved profile at once.
+            await session.accounts.updateIdentity(
+                accountId: account.id, session: startedUnder, username: saved.username, displayName: saved.realName,
+                avatarMediaId: saved.avatarMediaId)
             await session.reload()
             _ = await session.viewer(host: account.host, refresh: true)
             return true
@@ -589,7 +604,6 @@ private struct EditProfileForm: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.barInset) private var barInset
     @State private var pickingAvatar = false
-    @State private var avatarSelection: [MediaItem] = []
     @State private var changingPassword = false
     @State private var confirmingDelete = false
     @State private var emailCode = ""
@@ -674,10 +688,8 @@ private struct EditProfileForm: View {
         }
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .sheet(isPresented: $pickingAvatar) {
-            MediaAttachSheet(account: model.account, selected: $avatarSelection, allowsMultiple: false)
-        }
-        .onChange(of: avatarSelection) { _, picked in
-            if let item = picked.first { model.avatar = .picked(item) }
+            // The same chooser a logo or a tab icon uses: tapping an image (or uploading a new one) picks it and closes the sheet.
+            MediaChooserSheet(account: model.account, choice: .avatar, currentMediaId: model.currentAvatarMediaId) { model.avatar = .picked($0) }
         }
         .sheet(isPresented: $changingPassword) { PasswordSheet(account: model.account, hasPassword: model.original?.hasPassword ?? true) }
         .confirmationDialog("Delete your account?", isPresented: $confirmingDelete, titleVisibility: .visible) {

@@ -510,6 +510,17 @@ actor AccountService {
 
     // MARK: Other accounts and servers
 
+    /// The profile editor saved a new name/username/picture: the stored account follows (see `AccountBook.updateRellmIdentity`).
+    /// `session` is the refresh token the edit began under (`refreshToken(for:)`): if the account has signed in again since, the
+    /// stored record belongs to the newer session and a response to the older one is dropped.
+    func updateIdentity(accountId: String, session: String?, username: String, displayName: String?, avatarMediaId: String?) {
+        guard let current = book.rellm.first(where: { $0.id == accountId }), current.refreshToken == session else { return }
+        if book.updateRellmIdentity(accountId: accountId, username: username, displayName: displayName, avatarMediaId: avatarMediaId) { save() }
+    }
+
+    /// The refresh token of the account's current session (nil: no such account).
+    func refreshToken(for accountId: String) -> String? { book.rellm.first(where: { $0.id == accountId })?.refreshToken }
+
     func setEnabled(_ enabled: Bool, accountId: String) {
         update { $0.setEnabled(enabled, accountId: accountId) }
     }

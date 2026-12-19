@@ -559,3 +559,29 @@ final class UploadProgressTests: XCTestCase {
         XCTAssertEqual(UploadProgress.percent(-1), "0%")
     }
 }
+
+final class MediaChoiceTests: XCTestCase {
+    private func item(kind: MediaKind, visibility: Rellm_Visibility, external: Bool = false) -> MediaItem {
+        let source = FeedSource(kind: .rellm, host: "a.example")
+        return MediaItem(
+            id: "a.example/x", mediaId: "x", source: source, name: "x", description: nil, contentType: kind == .image ? "image/png" : "video/mp4", kind: kind,
+            authorId: nil, authorName: nil, createdAt: nil, totalBytes: 1, originalBytes: 1, credits: [], thumbnailURL: nil, viewURL: nil, fileURL: nil,
+            generated: false, visibility: visibility, isExternal: external)
+    }
+
+    func testEveryChooserTakesImagesOnly() {
+        for choice in [MediaChoice.avatar, .logo, .tabIcon] {
+            XCTAssertEqual(choice.refusal(for: item(kind: .video, visibility: .globalPublic)), .notAnImage)
+            XCTAssertEqual(choice.refusal(for: item(kind: .image, visibility: .globalPublic, external: true)), .notAnImage)
+            XCTAssertTrue(choice.accepts(item(kind: .image, visibility: .globalPublic)))
+        }
+    }
+
+    func testLogosAndTabIconsNeedPublicImagesButAvatarsDoNot() {
+        let hidden = item(kind: .image, visibility: .private)
+        XCTAssertTrue(MediaChoice.avatar.accepts(hidden))
+        XCTAssertEqual(MediaChoice.logo.refusal(for: hidden), .notPublic)
+        XCTAssertEqual(MediaChoice.tabIcon.refusal(for: hidden), .notPublic)
+        XCTAssertEqual(MediaChoice.tabIcon.refusal(for: item(kind: .image, visibility: .serverPublic)), .notPublic)
+    }
+}

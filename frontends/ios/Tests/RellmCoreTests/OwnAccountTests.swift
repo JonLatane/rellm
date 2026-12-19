@@ -26,4 +26,29 @@ final class OwnAccountTests: XCTestCase {
         XCTAssertNil(book.ownRellmAccount(host: "a.example", userId: "1"))
         XCTAssertNil(book.ownRellmAccount(host: "a.example", userId: "2"))
     }
+
+    func testASavedProfileUpdatesTheStoredAccountsNameAndPicture() {
+        var book = AccountBook()
+        book.rellm = [account("a.example", "1")]
+        let id = book.rellm[0].id
+        XCTAssertTrue(book.updateRellmIdentity(accountId: id, username: "new", displayName: "New Name", avatarMediaId: "m9"))
+        XCTAssertEqual(book.rellm[0].username, "new")
+        XCTAssertEqual(book.rellm[0].shownName, "New Name")
+        XCTAssertEqual(book.rellm[0].avatarMediaId, "m9")
+        XCTAssertFalse(book.updateRellmIdentity(accountId: id, username: "new", displayName: "New Name", avatarMediaId: "m9"), "nothing changed")
+        // A removed picture and a cleared name are stored as absent, not as empty strings.
+        XCTAssertTrue(book.updateRellmIdentity(accountId: id, username: "new", displayName: "", avatarMediaId: nil))
+        XCTAssertNil(book.rellm[0].displayName)
+        XCTAssertNil(book.rellm[0].avatarMediaId)
+        XCTAssertFalse(book.updateRellmIdentity(accountId: "rellm:none:0", username: "x", displayName: nil, avatarMediaId: nil))
+    }
+
+    func testAnAccountsPictureIsItsMediaOnItsOwnServer() {
+        var withPicture = account("a.example", "1")
+        XCTAssertNil(withPicture.avatarURL)
+        withPicture.avatarMediaId = "m9"
+        let url = withPicture.avatarURL?.absoluteString ?? ""
+        XCTAssertTrue(url.contains("m9"), url)
+        XCTAssertTrue(url.contains("a.example"), url)
+    }
 }

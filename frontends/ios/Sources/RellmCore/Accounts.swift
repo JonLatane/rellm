@@ -21,6 +21,9 @@ struct RellmAccount: Codable, Equatable, Identifiable, Sendable {
     static func id(host: String, userId: String) -> String { "rellm:\(host):\(userId)" }
 
     var shownName: String { displayName.flatMap { $0.isEmpty ? nil : $0 } ?? username }
+
+    /// The account's profile picture, as the small rendition every account row and the Accounts button draw.
+    var avatarURL: URL? { avatarMediaId.flatMap { ServerEndpoint(host)?.mediaURL(id: $0, size: "small") } }
 }
 
 /// A Mastodon account, connected through OAuth (`MastodonAuth`). Tokens are normally non-expiring; some instances
@@ -184,6 +187,21 @@ struct AccountBook: Codable, Equatable, Sendable {
         if let a = mastodon.first(where: { $0.id == id }) { return FeedSource(kind: .mastodon, host: a.instanceHost) }
         if bluesky.contains(where: { $0.id == id }) { return .bluesky }
         return nil
+    }
+
+    /// Brings a Rellm account's stored name and picture up to date with what the server says now (the profile editor saved a
+    /// new one): the Accounts button and panel draw the account from this record, which is otherwise written only at sign-in.
+    /// Returns whether anything changed.
+    @discardableResult
+    mutating func updateRellmIdentity(accountId: String, username: String, displayName: String?, avatarMediaId: String?) -> Bool {
+        guard let i = rellm.firstIndex(where: { $0.id == accountId }) else { return false }
+        let name = displayName.flatMap { $0.isEmpty ? nil : $0 }
+        let avatar = avatarMediaId.flatMap { $0.isEmpty ? nil : $0 }
+        guard rellm[i].username != username || rellm[i].displayName != name || rellm[i].avatarMediaId != avatar else { return false }
+        rellm[i].username = username
+        rellm[i].displayName = name
+        rellm[i].avatarMediaId = avatar
+        return true
     }
 
     /// Switches an account on or off. Switching one on also switches its server on (an account on a hidden server
