@@ -105,26 +105,33 @@ private struct MainTabs: View {
                 trailingInset: container.safeAreaInsets.trailing)
             let onLeading = stripSide == .leading
             let strip = onLeading ? container.safeAreaInsets.leading : container.safeAreaInsets.trailing
+            // The whole screen, safe areas and all, and the room the column leaves at its top and bottom edges.
+            let screen = CGSize(
+                width: container.size.width + container.safeAreaInsets.leading + container.safeAreaInsets.trailing,
+                height: container.size.height + container.safeAreaInsets.top + safeBottom)
+            let room = stripSide.map { NavBarMetrics.sideStripRoom(screen: screen, side: $0, safeBottom: safeBottom) }
             content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, stripSide: stripSide)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
+                // (This overlay is the container's frame -- the safe area -- not the full-bleed one the content above is laid out
+                // in, which `ignoresSafeArea` doesn't pass on to it: its bottom edge is `safeBottom` above the screen's, so the column
+                // is placed from the screen's edges by offsetting it, and sized from the screen's height, not the container's.)
                 .overlay(alignment: onLeading ? .bottomLeading : .bottomTrailing) {
-                    if stripSide != nil {
+                    if let room {
                         // The strip lies outside the safe area the pages respect: the column sits one strip's width past the
-                        // container's edge on its side, above the home indicator's room, below what the system draws at the top.
+                        // container's edge on its side, between what the system draws (or the camera) at the top and bottom.
                         NativeSideNavigationBar(
                             items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                             toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
                             stripWidth: strip,
-                            maxHeight: max(0, container.size.height + container.safeAreaInsets.top + safeBottom - NavBarMetrics.sideStripTopReserve(windowSize: container.size) - NavBarMetrics.bottomPadding(safeBottom: safeBottom)),
+                            maxHeight: max(0, screen.height - room.top - room.bottom),
                             // Over the Accounts card only its button stays live (it closes the card); under the Messages/Starred
                             // popover and an event preview nothing in the strip is touched, or read by VoiceOver.
                             tabsEnabled: !session.accountsOpen
                         )
-                        .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
                         .padding(onLeading ? .leading : .trailing, 4)
-                        .offset(x: onLeading ? -strip : strip)
+                        .offset(x: onLeading ? -strip : strip, y: safeBottom - room.bottom)
                         .disabled(session.eventPreview != nil || session.panel != nil)
                         .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
                     }
@@ -446,10 +453,6 @@ private struct MainTabs: View {
                         Color.clear
                     }
                 }
-                // The slide animates the page's *offset* (below), never what is inside it: a page's own layout -- its width above
-                // all -- stays put while it moves, however many events it holds. (Only the transaction of a tab change is
-                // cleared; the page's own `withAnimation`s are untouched.)
-                .transaction(value: selection) { $0.animation = nil }
                 .frame(width: size.width, height: size.height)
                 .offset(x: CGFloat(index - selected) * size.width)
                 .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
@@ -563,7 +566,7 @@ private struct TabPage: View {
                 .background(theme.background.ignoresSafeArea())
                 .navigationTitle(item.id == "home" ? model.shortName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
-                .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
+                .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0).ignoresSafeArea(.container, edges: .horizontal) }
                 // The first page of a tab has its own bar -- tinted Liquid Glass from the top of the screen -- instead of the
                 // system navigation bar; pages pushed over it use the system bar, with a back button.
                 .toolbar(.hidden, for: .navigationBar)
@@ -572,6 +575,13 @@ private struct TabPage: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty)
                 }
+                // A page that slides sideways must not change width on the way. The tab's stack is UIKit's, and UIKit works a view's safe
+                // area out from where it is *in the window*: a page dragged toward the Duo's side strip (or a notch) overlaps it more
+                // and more, which would lay its content out narrower by the amount of the overlap -- and wider again as it came back
+                // (the likeliest cause of the width changes seen while dragging; not confirmed on a device). At rest a page never
+                // overlaps one (the container it is laid out in already excludes them), so this changes nothing there; it only stops
+                // the insets following the page about.
+                .ignoresSafeArea(.container, edges: .horizontal)
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)

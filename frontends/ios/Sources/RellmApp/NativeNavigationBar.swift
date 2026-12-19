@@ -32,14 +32,41 @@ enum NavBarMetrics {
         if upright && windowSize.width + leadingInset + trailingInset >= sideStripMaxPortraitScreenWidth { return nil }
         return trailingInset >= leadingInset ? .trailing : .leading
     }
-    /// What the strip keeps clear at its top. Held upright the system draws its status there (the clock, and the connection and
-    /// battery ring, which end ~190 pt down in the closed screen), so the side bar stays below it. Turned on its side the iPhone
-    /// hides its status bar, so the bar has the strip's whole height, less a margin from the edge.
-    static func sideStripTopReserve(windowSize: CGSize) -> CGFloat {
-        windowSize.width > windowSize.height ? sideStripLandscapeTopMargin : sideStripPortraitTopReserve
+    /// The room the strip's column leaves free at the screen's top and bottom edges, in points from those edges.
+    struct StripRoom: Equatable {
+        var top: CGFloat
+        var bottom: CGFloat
+    }
+    /// Where the column sits in the strip, for the whole screen `screen` (the window plus every safe-area inset).
+    ///
+    /// - Held upright (the closed Duo) the system draws its status at the top of the strip -- the clock, and the connection and
+    ///   battery ring, which end ~190 pt down -- so the column stays below it. (As it has been placed since it shipped, which is
+    ///   what the reader approved: raised by the home indicator's inset, `safeBottom`, from where `bottomPadding` alone would put it.)
+    /// - On its side the *closed* screen hides the status bar, as an iPhone does, but the camera hole is in the strip's corner: at the
+    ///   bottom end when the strip is at the right, at the top end when it is at the left (the same corner of the same screen, turned
+    ///   half a turn), so the column stops short of it there and has the rest of the strip's height.
+    /// - On its side the *open* display always draws the status (it is an iPad's), at the top of the strip on either side, so the
+    ///   column starts below that.
+    static func sideStripRoom(screen: CGSize, side: StripSide, safeBottom: CGFloat) -> StripRoom {
+        let padding = bottomPadding(safeBottom: safeBottom)
+        if screen.height > screen.width {
+            return StripRoom(top: sideStripPortraitTopReserve - safeBottom, bottom: safeBottom + padding)
+        }
+        if min(screen.width, screen.height) >= sideStripMaxPortraitScreenWidth {
+            return StripRoom(top: sideStripOpenLandscapeTopReserve, bottom: padding)
+        }
+        switch side {
+        case .trailing: return StripRoom(top: sideStripLandscapeTopMargin, bottom: max(padding, sideStripCameraClearance))
+        case .leading: return StripRoom(top: max(sideStripLandscapeTopMargin, sideStripCameraClearance), bottom: padding)
+        }
     }
     static let sideStripPortraitTopReserve: CGFloat = 200
+    /// The open display's status (clock, connection and battery ring) ends ~110 pt down; a margin below it.
+    static let sideStripOpenLandscapeTopReserve: CGFloat = 124
     static let sideStripLandscapeTopMargin: CGFloat = 12
+    /// How far from its end of the strip the closed screen's camera hole reaches, with a margin. An estimate from screenshots of the
+    /// column overlapping it (nothing here has run on a Duo): change this one number if the column still touches it, or leaves too much room.
+    static let sideStripCameraClearance: CGFloat = 100
     /// How solid the selected tab's highlight is: the server's primary color, nearly opaque, so the tab (drawn in the color that
     /// contrasts with it) reads the same whatever the page behind the glass looks like.
     static let selectedOpacity: Double = 0.96
@@ -77,7 +104,7 @@ struct NativeNavigationBar: View {
 
 /// The bar for the iPhone Duo's side strip: the same glass tabs and Login/Accounts button as `NativeNavigationBar`, but
 /// stacked in a column in the strip at the screen's right or left edge (`NavBarMetrics.StripSide`), which the app has no other use for. The bar
-/// fills `maxHeight` (the room below the clock and battery, or all of the strip turned on its side): the tabs hang from the top of
+/// fills `maxHeight` (the room `NavBarMetrics.sideStripRoom` leaves between what the system or the camera draws at the strip's ends): the tabs hang from the top of
 /// it and the Accounts button stays at the bottom, so a short column leaves a gap between them rather than sinking onto the button.
 ///
 /// The column has an explicit height -- its tabs' own height, but never more than `maxHeight` less the Accounts button -- and
