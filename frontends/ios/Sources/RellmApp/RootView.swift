@@ -530,7 +530,8 @@ private struct MainTabs: View {
                         return
                     }
                     let id = items[index].id
-                    func land() {
+                    // (Main-actor isolated by name: a local function doesn't pick the enclosing closure's isolation up on its own.)
+                    @MainActor func land() {
                         withAnimation(Motion.smooth(duration: 0.34)) {
                             drag.set(0)
                             selection = id
@@ -544,8 +545,8 @@ private struct MainTabs: View {
                         // (A flick can carry past the tabs that were made ready: build the page first, outside the slide.)
                         var quiet = Transaction()
                         quiet.disablesAnimations = true
-                        withTransaction(quiet) { visited.insert(id) }
-                        DispatchQueue.main.async { land() }
+                        _ = withTransaction(quiet) { visited.insert(id) }
+                        DispatchQueue.main.async { MainActor.assumeIsolated { land() } }
                     }
                 })
             : nil
