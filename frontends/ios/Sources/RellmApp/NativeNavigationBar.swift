@@ -7,26 +7,30 @@ enum NavBarMetrics {
     static let gap: CGFloat = 8
     static let horizontalPadding: CGFloat = 12
     static let accountsWidth: CGFloat = 76
-    /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip in landscape) the tabs move to a sidebar on the left.
+    /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
     static let sidebarWidth: CGFloat = 248
-    /// A trailing safe-area inset this wide is the iPhone Duo's right-hand strip, which the system keeps for its own status (the
-    /// clock, the battery) and the app is not drawn in. A phone's landscape notch side is at most ~62 pt, and an iPad or a Mac
-    /// window has no trailing inset, so nothing else reaches this.
+    /// A side safe-area inset this wide is the iPhone Duo's strip, which the system keeps for its own status (the clock, the
+    /// battery) and the app is not drawn in. It is at the right edge in one landscape orientation and at the left in the other
+    /// (and at the right in portrait). A phone's landscape notch side is at most ~62 pt, and an iPad or a Mac window has no side
+    /// inset, so nothing else reaches this.
     static let sideStripMinInset: CGFloat = 72
-    /// The closed screen is 466 pt wide (1398 px at 3x) and the open, inner one 669 pt (2007 px): a window narrower than the
-    /// sidebar's breakpoint on a whole screen this wide or wider is the open Duo held upright (portrait), which keeps its bottom bar.
-    /// Measured on the whole screen -- the window plus its side insets -- not on what the pages are left with.
-    static let sideStripMaxScreenWidth: CGFloat = 600
+    /// The closed screen is 466 pt wide (1398 px at 3x) and the open, inner one 669 pt (2007 px): held upright, a screen this wide
+    /// or wider is the open Duo, which keeps its bottom bar. Measured on the whole screen -- the window plus its side insets --
+    /// not on what the pages are left with.
+    static let sideStripMaxPortraitScreenWidth: CGFloat = 600
 
-    /// Whether the tabs go in the Duo's right strip: the trailing inset is the strip, except on the open Duo in portrait (a window
-    /// too narrow for the sidebar on a screen as wide as the open display), which uses the bottom bar. The closed Duo (a narrow
-    /// screen) and the open Duo in landscape (a window wide enough for the sidebar, which the strip replaces) use the strip.
-    static func usesSideStrip(windowWidth: CGFloat, leadingInset: CGFloat, trailingInset: CGFloat) -> Bool {
-        guard trailingInset >= sideStripMinInset else { return false }
-        let openInPortrait = windowWidth < sidebarMinWidth
-            && windowWidth + leadingInset + trailingInset >= sideStripMaxScreenWidth
-        return !openInPortrait
+    /// Which edge of the screen the strip is at.
+    enum StripSide { case leading, trailing }
+
+    /// Where the tabs go in the Duo's strip, or nil for the bottom bar (or the sidebar of a wide window): the side that has the
+    /// strip's inset -- the Duo closed, in either orientation, and open in landscape -- except on the open Duo held upright (a
+    /// portrait window on a screen as wide as the open display), which keeps its bottom bar.
+    static func sideStrip(windowSize: CGSize, leadingInset: CGFloat, trailingInset: CGFloat) -> StripSide? {
+        guard max(leadingInset, trailingInset) >= sideStripMinInset else { return nil }
+        let upright = windowSize.height > windowSize.width
+        if upright && windowSize.width + leadingInset + trailingInset >= sideStripMaxPortraitScreenWidth { return nil }
+        return trailingInset >= leadingInset ? .trailing : .leading
     }
     /// What the Duo's strip keeps for the system at its top (the clock, and the connection and battery ring, which end ~190 pt
     /// down in its closed screen), which the side bar stays below.
@@ -66,8 +70,8 @@ struct NativeNavigationBar: View {
     }
 }
 
-/// The bar for the iPhone Duo's right-hand strip (closed or open): the same glass tabs and Login/Accounts button as `NativeNavigationBar`, but
-/// stacked in a column in the strip at the screen's right edge, which the app has no other use for (the clock and battery sit at
+/// The bar for the iPhone Duo's side strip: the same glass tabs and Login/Accounts button as `NativeNavigationBar`, but
+/// stacked in a column in the strip at the screen's right or left edge (`NavBarMetrics.StripSide`), which the app has no other use for (the clock and battery sit at
 /// the top of it, so the column is anchored at the bottom and never rises above them).
 ///
 /// The column has an explicit height -- its tabs' own height, but never more than `maxHeight` less the Accounts button -- and
