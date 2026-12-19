@@ -110,7 +110,7 @@ struct AccountsMenuIcon: View {
                         ? nil : AppTheme(branding: brandings.branding(for: account.host) ?? .fallback, dark: scheme == .dark).bar
                     return MenuAvatar(
                         id: id, name: account.shownName,
-                        url: account.avatarMediaId.flatMap { ServerEndpoint(account.host)?.mediaURL(id: $0, size: "small") }, border: border)
+                        url: account.avatarURL, border: border)
                 case .mastodon(let id):
                     guard let account = book.mastodon.first(where: { $0.id == id }) else { return nil }
                     return MenuAvatar(id: id, name: account.username, url: account.avatarURL.flatMap { URL(string: $0) }, border: nil)

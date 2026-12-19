@@ -510,6 +510,11 @@ actor AccountService {
 
     // MARK: Other accounts and servers
 
+    /// The profile editor saved a new name/username/picture: the stored account follows (see `AccountBook.updateRellmIdentity`).
+    func updateIdentity(accountId: String, username: String, displayName: String?, avatarMediaId: String?) {
+        if book.updateRellmIdentity(accountId: accountId, username: username, displayName: displayName, avatarMediaId: avatarMediaId) { save() }
+    }
+
     func setEnabled(_ enabled: Bool, accountId: String) {
         update { $0.setEnabled(enabled, accountId: accountId) }
     }

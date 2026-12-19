@@ -119,7 +119,7 @@ private struct AccountSessionsSection: View {
             MySessionsRows(model: model, renaming: $renaming, newName: $newName)
         } header: {
             HStack(spacing: 10) {
-                AvatarView(url: account.avatarMediaId.flatMap { ServerEndpoint(account.host)?.mediaURL(id: $0, size: "small") }, name: account.shownName, size: 32)
+                AvatarView(url: account.avatarURL, name: account.shownName, size: 32)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(account.shownName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                     Text("@\(account.username)@\(account.host)" + (account.enabled ? "" : " · switched off"))

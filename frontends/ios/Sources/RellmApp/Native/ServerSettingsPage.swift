@@ -543,7 +543,6 @@ private struct ThemeSettingsForm: View {
     @State private var colors: [ServerColorField: Color] = [:]
     @State private var savedColors: [ServerColorField: UInt32] = [:]
     @State private var logoSlot: LogoSlot?
-    @State private var picked: [MediaItem] = []
     @State private var navigation: NavigationDraft
     @State private var savedNavigation: NavigationDraft
     @State private var editingTab: NavigationTabDraft?
@@ -575,11 +574,12 @@ private struct ThemeSettingsForm: View {
         .barTitle("Theme")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $logoSlot) { slot in
-            MediaAttachSheet(account: model.account, selected: $picked, allowsMultiple: false)
-                .onDisappear { applyLogo(slot) }
+            MediaChooserSheet(account: model.account, choice: .logo, currentMediaId: slot.mediaId(in: model.current.serverInfo.logo)) { item in
+                Task { await saveLogo(slot, item.mediaId) }
+            }
         }
         .sheet(item: $editingTab) { tab in
-            NavigationTabSheet(tab: tab) { updated in
+            NavigationTabSheet(tab: tab, account: model.account) { updated in
                 if let index = navigation.tabs.firstIndex(where: { $0.id == updated.id }) {
                     navigation.tabs[index] = updated
                 } else {
@@ -642,11 +642,14 @@ private struct ThemeSettingsForm: View {
                     Text(slot.label)
                     Spacer()
                     if let id {
-                        Text(id.prefix(8) + "…").font(.caption.monospaced()).foregroundStyle(.secondary)
+                        MediaIdImage(host: model.account.host, mediaId: id, contentMode: .fit)
+                            .frame(width: slot.isWide ? 64 : 36, height: 36)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .accessibilityLabel("\(slot.label) logo")
                         Button("Remove", role: .destructive) { Task { await saveLogo(slot, nil) } }
                             .buttonStyle(.borderless).font(.footnote)
                     }
-                    Button(id == nil ? "Choose" : "Change") { picked = []; logoSlot = slot }
+                    Button(id == nil ? "Choose" : "Change") { logoSlot = slot }
                         .buttonStyle(.borderless)
                 }
             }
@@ -654,14 +657,8 @@ private struct ThemeSettingsForm: View {
         } header: {
             Text("Logo")
         } footer: {
-            Text("Pick images from your media. They must be visible to everyone to be used as a logo.")
+            Text("Pick images from your media, or upload new ones. They must be visible to everyone to be used as a logo.")
         }
-    }
-
-    private func applyLogo(_ slot: LogoSlot) {
-        guard let item = picked.first else { return }
-        picked = []
-        Task { await saveLogo(slot, item.mediaId) }
     }
 
     private func saveLogo(_ slot: LogoSlot, _ mediaId: String?) async {
@@ -688,7 +685,7 @@ private struct ThemeSettingsForm: View {
                     editingTab = tab
                 } label: {
                     HStack {
-                        Text(tab.emoji.isEmpty ? "•" : tab.emoji)
+                        TabIconPreview(tab: tab, host: model.account.host)
                         VStack(alignment: .leading) {
                             Text(tab.title.isEmpty ? Self.name(of: tab) : tab.title)
                             Text(tab.path.isEmpty ? Self.name(of: tab) : tab.path).font(.caption).foregroundStyle(.secondary)
@@ -768,11 +765,15 @@ private struct ThemeSettingsForm: View {
 
 private struct NavigationTabSheet: View {
     @State var tab: NavigationTabDraft
+    /// The admin's account on this server: whose My Media the tab's icon image is picked from.
+    let account: RellmAccount
     let done: (NavigationTabDraft) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var choosingImage = false
 
-    init(tab: NavigationTabDraft, done: @escaping (NavigationTabDraft) -> Void) {
+    init(tab: NavigationTabDraft, account: RellmAccount, done: @escaping (NavigationTabDraft) -> Void) {
         _tab = State(initialValue: tab)
+        self.account = account
         self.done = done
     }
 
@@ -798,14 +799,36 @@ private struct NavigationTabSheet: View {
                         Text("The signed-in person's profile")
                     }
                 }
+                Section {
+                    HStack(spacing: 12) {
+                        TabIconPreview(tab: tab, host: account.host, size: 40)
+                        if tab.usesImage {
+                            Text("An image from My Media").foregroundStyle(.secondary)
+                        } else {
+                            TextField("Emoji icon", text: $tab.emoji)
+                        }
+                    }
+                    Button { choosingImage = true } label: {
+                        Label(tab.usesImage ? "Change Image…" : "Choose Image…", systemImage: "photo")
+                    }
+                    if tab.usesImage {
+                        Button { tab.useEmoji() } label: { Label("Use an Emoji Instead", systemImage: "face.smiling") }
+                    }
+                } header: {
+                    Text("Icon")
+                } footer: {
+                    Text("An image from your media replaces the emoji. It is shown to everyone, so it has to be visible to everyone.")
+                }
                 Section("Look") {
-                    TextField("Emoji icon", text: $tab.emoji)
                     TextField("Title (optional)", text: $tab.title)
                     TextField("Path (e.g. /events)", text: $tab.path).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
             }
             .barTitle("Tab")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $choosingImage) {
+                MediaChooserSheet(account: account, choice: .tabIcon, currentMediaId: tab.iconMediaId) { item in tab.chooseImage(item.mediaId) }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
