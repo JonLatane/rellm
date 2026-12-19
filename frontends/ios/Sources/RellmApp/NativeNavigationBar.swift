@@ -32,9 +32,14 @@ enum NavBarMetrics {
         if upright && windowSize.width + leadingInset + trailingInset >= sideStripMaxPortraitScreenWidth { return nil }
         return trailingInset >= leadingInset ? .trailing : .leading
     }
-    /// What the Duo's strip keeps for the system at its top (the clock, and the connection and battery ring, which end ~190 pt
-    /// down in its closed screen), which the side bar stays below.
-    static let sideStripTopReserve: CGFloat = 200
+    /// What the strip keeps clear at its top. Held upright the system draws its status there (the clock, and the connection and
+    /// battery ring, which end ~190 pt down in the closed screen), so the side bar stays below it. Turned on its side the iPhone
+    /// hides its status bar, so the bar has the strip's whole height, less a margin from the edge.
+    static func sideStripTopReserve(windowSize: CGSize) -> CGFloat {
+        windowSize.width > windowSize.height ? sideStripLandscapeTopMargin : sideStripPortraitTopReserve
+    }
+    static let sideStripPortraitTopReserve: CGFloat = 200
+    static let sideStripLandscapeTopMargin: CGFloat = 12
     /// How solid the selected tab's highlight is: the server's primary color, nearly opaque, so the tab (drawn in the color that
     /// contrasts with it) reads the same whatever the page behind the glass looks like.
     static let selectedOpacity: Double = 0.96
@@ -71,8 +76,9 @@ struct NativeNavigationBar: View {
 }
 
 /// The bar for the iPhone Duo's side strip: the same glass tabs and Login/Accounts button as `NativeNavigationBar`, but
-/// stacked in a column in the strip at the screen's right or left edge (`NavBarMetrics.StripSide`), which the app has no other use for (the clock and battery sit at
-/// the top of it, so the column is anchored at the bottom and never rises above them).
+/// stacked in a column in the strip at the screen's right or left edge (`NavBarMetrics.StripSide`), which the app has no other use for. The bar
+/// fills `maxHeight` (the room below the clock and battery, or all of the strip turned on its side): the tabs hang from the top of
+/// it and the Accounts button stays at the bottom, so a short column leaves a gap between them rather than sinking onto the button.
 ///
 /// The column has an explicit height -- its tabs' own height, but never more than `maxHeight` less the Accounts button -- and
 /// scrolls inside it when there are more tabs than that, keeping the selected tab in view (as the bottom strip does).
@@ -134,10 +140,11 @@ struct NativeSideNavigationBar: View {
                         reader.scrollTo(selection, anchor: .center)
                     }
                 }
+                Spacer(minLength: 0)
                 AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
             }
         }
-        .frame(width: width)
+        .frame(width: width, height: maxHeight, alignment: .top)
     }
 
     private func tabButton(_ item: AppTabItem) -> some View {

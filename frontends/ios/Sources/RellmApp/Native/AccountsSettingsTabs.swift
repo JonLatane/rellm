@@ -45,13 +45,13 @@ struct AccountsTabs<Accounts: View>: View {
                 } label: {
                     Text(item.rawValue)
                         .font(.subheadline.weight(tab == item ? .semibold : .regular))
-                        .foregroundStyle(tab == item ? theme.accent : Color.secondary)
+                        .foregroundStyle(tab == item ? theme.accentAnchor : Color.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                         .overlay(alignment: .bottom) {
-                            if tab == item { Rectangle().fill(theme.accent).frame(height: 2).matchedGeometryEffect(id: "underline", in: underline) }
+                            if tab == item { Rectangle().fill(theme.accentAnchor).frame(height: 2).matchedGeometryEffect(id: "underline", in: underline) }
                         }
                         .contentShape(Rectangle())
                 }

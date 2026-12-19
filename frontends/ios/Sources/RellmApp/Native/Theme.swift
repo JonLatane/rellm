@@ -17,6 +17,10 @@ struct AppTheme: Equatable {
     let onBar: Color
     /// Links, buttons, selection: the primary color where it stands out from the page, else a shade of it that does.
     let accent: Color
+    /// The accent color's *anchor* variant (`ServerTheme.accentAnchorColor`: whichever of primary/navigation is more vibrant, in the
+    /// shade that contrasts with the page): always readable on it, which `accent` -- a saturated color kept as it is -- is not on
+    /// a dark page (Bull City's blue on dark glass).
+    let accentAnchor: Color
     /// The same for the navigation color (the bottom bar's selection, secondary chips).
     let navAccent: Color
     let background: Color
@@ -32,6 +36,7 @@ struct AppTheme: Equatable {
         bar = Color(hex: theme.primaryColor)
         onBar = Color(hex: theme.primaryTextColor)
         accent = Color(hex: theme.primaryContrastColor)
+        accentAnchor = Color(hex: theme.accentAnchorColor)
         navAccent = Color(hex: theme.navContrastColor)
         background = Color(hex: theme.backgroundColor)
         text = Color(hex: theme.textColor)

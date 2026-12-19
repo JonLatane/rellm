@@ -91,6 +91,9 @@ private struct AccountsPanelContent: View {
         .onChange(of: isOpen, initial: true) { _, open in
             if open {
                 if session.book.isEmpty { form.open = true }
+                // The Rellm form's Server field starts as the app's own server (what a reader usually signs in to); whatever was
+                // typed, or picked from a server chip, is left alone.
+                if form.server.isEmpty { form.server = session.mainHost }
             } else {
                 // Closed (the panel stays built): nothing typed in a password field stays behind for whoever opens it next.
                 form.password = ""
