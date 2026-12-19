@@ -111,7 +111,7 @@ private struct MainTabs: View {
                         // The strip lies outside the safe area the pages respect: the column sits one strip's width past the
                         // container's edge on its side, above the home indicator's room, below what the system draws at the top.
                         NativeSideNavigationBar(
-                            items: model.tabItems, selection: $selection, palette: palette, dark: dark,
+                            items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                             toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
                             stripWidth: strip,
@@ -206,6 +206,24 @@ private struct MainTabs: View {
         }
     }
 
+    /// What the bars (and anything else a reader taps) select a tab through: see `choose`.
+    private var tabSelection: Binding<String> { Binding(get: { selection }, set: { choose($0) }) }
+
+    /// Selects a tab. A tab whose page was never built is built first, *outside* the slide's animation, and selected a moment
+    /// later: built inside it, the page lays out while its width is being animated -- the Events calendar measures its width after
+    /// it appears, so its columns grew from nothing to full width over the whole slide, every event re-laid out each frame.
+    private func choose(_ id: String) {
+        guard id != selection else { return }
+        if visited.contains(id) {
+            selection = id
+            return
+        }
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { visited.insert(id) }
+        DispatchQueue.main.async { selection = id }
+    }
+
     /// What the Home strips' maximize buttons use: the tab the server gives a page, if it has one.
     private var navigator: TabNavigator {
         func tab(_ page: PredefinedPage) -> AppTabItem? { model.tabItems.first { $0.target == .page(page) } }
@@ -213,7 +231,7 @@ private struct MainTabs: View {
             canOpen: { tab($0) != nil },
             open: { page in
                 guard let item = tab(page) else { return }
-                withAnimation(.smooth) { selection = item.id }
+                withAnimation(.smooth) { choose(item.id) }
             })
     }
 
@@ -237,7 +255,7 @@ private struct MainTabs: View {
             HStack(spacing: 0) {
                 if sidebarShown {
                     NativeSidebar(
-                        items: model.tabItems, selection: $selection, palette: palette, dark: dark,
+                        items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
                         accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                         toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
                         collapse: { withAnimation(.smooth) { sidebar.isExpanded = false } }
@@ -354,7 +372,7 @@ private struct MainTabs: View {
                     }
                     if !wide && !sideBar {
                         NativeNavigationBar(
-                            items: model.tabItems, selection: $selection, palette: palette, dark: dark,
+                            items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                             toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } }
                         )
@@ -417,6 +435,10 @@ private struct MainTabs: View {
                         Color.clear
                     }
                 }
+                // The slide animates the page's *offset* (below), never what is inside it: a page's own layout -- its width above
+                // all -- stays put while it moves, however many events it holds. (Only the transaction of a tab change is
+                // cleared; the page's own `withAnimation`s are untouched.)
+                .transaction(value: selection) { $0.animation = nil }
                 .frame(width: size.width, height: size.height)
                 .offset(x: CGFloat(index - selected) * size.width)
                 .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
