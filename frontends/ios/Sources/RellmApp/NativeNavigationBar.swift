@@ -50,7 +50,7 @@ enum NavBarMetrics {
     static func sideStripRoom(screen: CGSize, side: StripSide, safeBottom: CGFloat) -> StripRoom {
         let padding = bottomPadding(safeBottom: safeBottom)
         if screen.height > screen.width {
-            return StripRoom(top: sideStripPortraitTopReserve - safeBottom, bottom: safeBottom + padding)
+            return StripRoom(top: sideStripPortraitTopReserve, bottom: safeBottom + padding)
         }
         if min(screen.width, screen.height) >= sideStripMaxPortraitScreenWidth {
             return StripRoom(top: sideStripOpenLandscapeTopReserve, bottom: padding)
@@ -60,9 +60,13 @@ enum NavBarMetrics {
         case .leading: return StripRoom(top: max(sideStripLandscapeTopMargin, sideStripCameraClearance), bottom: padding)
         }
     }
-    static let sideStripPortraitTopReserve: CGFloat = 200
-    /// The open display's status (clock, connection and battery ring) ends ~110 pt down; a margin below it.
-    static let sideStripOpenLandscapeTopReserve: CGFloat = 124
+    /// Held upright the status ends ~248 pt down with two Live Activities showing (their pills come first in the strip: in the
+    /// screenshots a sports score and a camera indicator) -- ~190 pt with none -- so this is the worst case measured, with a margin. There is no way to ask how
+    /// many are showing, so the column always leaves room for two; a third would still overlap it.
+    static let sideStripPortraitTopReserve: CGFloat = 260
+    /// The open display's status (clock, connection and battery ring) ends ~110 pt down, ~209 pt with two Live Activities (the same
+    /// worst case as upright); a margin below it.
+    static let sideStripOpenLandscapeTopReserve: CGFloat = 220
     static let sideStripLandscapeTopMargin: CGFloat = 12
     /// How far from its end of the strip the closed screen's camera hole reaches, with a margin. An estimate from screenshots of the
     /// column overlapping it (nothing here has run on a Duo): change this one number if the column still touches it, or leaves too much room.
