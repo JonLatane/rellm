@@ -60,6 +60,8 @@ private struct MainTabs: View {
     @StateObject private var sidebar = SidebarState()
     /// The keyboard shortens the popovers, which sit over everything.
     @StateObject private var keyboard = KeyboardObserver()
+    /// How far down the Duo's side strip the system's status area reaches (Live Activities make it longer), for the column's top room.
+    @StateObject private var statusArea = StatusAreaProbe()
     /// The bottom safe-area inset (home indicator) as last seen without the keyboard up.
     @State private var restingSafeBottom: CGFloat = 0
     private static let restingInsetLimit: CGFloat = 60
@@ -109,7 +111,7 @@ private struct MainTabs: View {
             let screen = CGSize(
                 width: container.size.width + container.safeAreaInsets.leading + container.safeAreaInsets.trailing,
                 height: container.size.height + container.safeAreaInsets.top + safeBottom)
-            let room = stripSide.map { NavBarMetrics.sideStripRoom(screen: screen, side: $0, safeBottom: safeBottom) }
+            let room = stripSide.map { NavBarMetrics.sideStripRoom(screen: screen, side: $0, safeBottom: safeBottom, statusExtent: statusArea.extent) }
             content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, stripSide: stripSide)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
@@ -148,6 +150,9 @@ private struct MainTabs: View {
         // Anything that starts playing an audio track ends the video (as opening a video ends the audio).
         .onAppear { playback.willStart = { [weak video] in video?.close() } }
         .environmentObject(sidebar)
+        .environmentObject(statusArea)
+        // Only the Duo's strip reads it; every other layout never looks at what it reports.
+        .task { await statusArea.run(preferences: session.preferences) }
         // An account that is its server's active one is played with the shared token, so a change to either set of tokens
         // refreshes both (`pinnedAccountAuthorizers` reads whichever is newer).
         .onChange(of: session.mediaAuthorizer, initial: true) { _, new in

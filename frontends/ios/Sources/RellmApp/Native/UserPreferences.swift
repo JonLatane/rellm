@@ -11,6 +11,7 @@ final class UserPreferences: ObservableObject {
     private static let embedsKey = "rellm.prefs.disabledEmbeds.v1"
     private static let pushKey = "rellm.prefs.pushNotifications.v1"
     private static let groupEventsKey = "rellm.prefs.groupCrowdedEvents.v1"
+    private static let liveActivitiesKey = "rellm.prefs.detectLiveActivities.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -29,6 +30,11 @@ final class UserPreferences: ObservableObject {
     /// event is its own block, side by side however many there are.
     @Published private(set) var groupsCrowdedEvents: Bool
 
+    /// Debug Settings (admins), iPhone Duo only: size the side strip's navigation column from the status area the system reports, so it
+    /// leaves room for Live Activities only while they are showing (starts true). Off, the column always leaves room for two. Kept
+    /// on the device like the other settings, and not reset when the admin goes: it is a working default, not a switch to leave on.
+    @Published private(set) var detectsLiveActivities: Bool
+
     /// Debug: show the posts a server features through its own tabs, Home and pins (hidden from its feed by default).
     @Published private(set) var showCustomNavPosts = false
     /// Debug: show Mastodon/Bluesky posts flagged sensitive that carry media (hidden from feeds by default).
@@ -44,6 +50,13 @@ final class UserPreferences: ObservableObject {
         disabledEmbeds = Set(saved)
         pushEnabled = defaults.object(forKey: Self.pushKey) as? Bool ?? true
         groupsCrowdedEvents = defaults.object(forKey: Self.groupEventsKey) as? Bool ?? true
+        detectsLiveActivities = defaults.object(forKey: Self.liveActivitiesKey) as? Bool ?? true
+    }
+
+    func setDetectsLiveActivities(_ on: Bool) {
+        guard on != detectsLiveActivities else { return }
+        detectsLiveActivities = on
+        defaults.set(on, forKey: Self.liveActivitiesKey)
     }
 
     func setGroupsCrowdedEvents(_ on: Bool) {

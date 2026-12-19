@@ -47,19 +47,39 @@ enum NavBarMetrics {
     ///   half a turn), so the column stops short of it there and has the rest of the strip's height.
     /// - On its side the *open* display always draws the status (it is an iPad's), at the top of the strip on either side, so the
     ///   column starts below that.
-    static func sideStripRoom(screen: CGSize, side: StripSide, safeBottom: CGFloat) -> StripRoom {
+    ///
+    /// `statusExtent` is how far down the strip the system's status area reaches right now (`StatusAreaProbe`): given, the top reserve
+    /// follows it -- room for Live Activities only while they are showing; nil (not measured, or the setting is off) keeps the
+    /// worst case, room for two.
+    static func sideStripRoom(screen: CGSize, side: StripSide, safeBottom: CGFloat, statusExtent: CGFloat? = nil) -> StripRoom {
         let padding = bottomPadding(safeBottom: safeBottom)
         if screen.height > screen.width {
-            return StripRoom(top: sideStripPortraitTopReserve, bottom: safeBottom + padding)
+            return StripRoom(
+                top: topReserve(statusExtent, floor: sideStripPortraitTopFloor, worst: sideStripPortraitTopReserve),
+                bottom: safeBottom + padding)
         }
         if min(screen.width, screen.height) >= sideStripMaxPortraitScreenWidth {
-            return StripRoom(top: sideStripOpenLandscapeTopReserve, bottom: padding)
+            return StripRoom(
+                top: topReserve(statusExtent, floor: sideStripOpenLandscapeTopFloor, worst: sideStripOpenLandscapeTopReserve),
+                bottom: padding)
         }
         switch side {
         case .trailing: return StripRoom(top: sideStripLandscapeTopMargin, bottom: max(padding, sideStripCameraClearance))
         case .leading: return StripRoom(top: max(sideStripLandscapeTopMargin, sideStripCameraClearance), bottom: padding)
         }
     }
+    /// The reserve for a measured status area: what it reaches plus a margin, never less than `floor` (the status with no Live Activity,
+    /// as measured from screenshots -- a reading below it can't be the whole status area) and never more than `maxTopReserve` (a reading
+    /// that large is not a status area). Unmeasured, the worst case.
+    static func topReserve(_ extent: CGFloat?, floor: CGFloat, worst: CGFloat) -> CGFloat {
+        guard let extent, extent > 0 else { return worst }
+        return min(maxTopReserve, max(floor, extent + sideStripStatusMargin))
+    }
+    /// The status ends ~190 pt down upright with no Live Activity, ~110 pt on the open display in landscape; a margin below each.
+    static let sideStripPortraitTopFloor: CGFloat = 200
+    static let sideStripOpenLandscapeTopFloor: CGFloat = 120
+    static let sideStripStatusMargin: CGFloat = 12
+    static let maxTopReserve: CGFloat = 400
     /// Held upright the status ends ~248 pt down with two Live Activities showing (their pills come first in the strip: in the
     /// screenshots a sports score and a camera indicator) -- ~190 pt with none -- so this is the worst case measured, with a margin. There is no way to ask how
     /// many are showing, so the column always leaves room for two; a third would still overlap it.

@@ -69,7 +69,9 @@ private struct SettingsTab: View {
     @ObservedObject var preferences: UserPreferences
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var push: PushCenter
+    @EnvironmentObject private var statusArea: StatusAreaProbe
     @Environment(\.appTheme) private var theme
+    @State private var debugExpanded = false
 
     var body: some View {
         ScrollView {
@@ -137,11 +139,53 @@ private struct SettingsTab: View {
                         .font(.subheadline)
                     }
                 }
+                if preferences.hasAdminAccount { debugSettings }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// "Debug Settings" (admins): working defaults for things that can't be checked without a device, so a build carries them to be
+    /// switched off from here if they misbehave, instead of waiting for another build.
+    private var debugSettings: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(Motion.smooth) { debugExpanded.toggle() }
+            } label: {
+                HStack {
+                    Text("Debug Settings").font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.bold)).rotationEffect(.degrees(debugExpanded ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(debugExpanded ? "Expanded" : "Collapsed")
+            if debugExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(
+                        "Detect Live Activities",
+                        isOn: Binding(get: { preferences.detectsLiveActivities }, set: { preferences.setDetectsLiveActivities($0) })
+                    )
+                    .tint(theme.accent)
+                    .font(.subheadline)
+                    Text("iPhone Duo only. The navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off, it always leaves room for two.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(readout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .padding(.top, 8)
+                .transition(.opacity)
+            }
+        }
+    }
+
+    /// What the system reports, whatever the switch says, so a screenshot shows whether the number follows Live Activities.
+    private var readout: String {
+        let frame = statusArea.reported
+        guard frame.height > 0 else { return "Status area: not reported (no status bar showing)" }
+        return "Status area: \(Int(frame.minX.rounded())),\(Int(frame.minY.rounded())) \(Int(frame.width.rounded())) x \(Int(frame.height.rounded())) pt, reaches \(Int(frame.maxY.rounded())) pt down"
     }
 }
 
