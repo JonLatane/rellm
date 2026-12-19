@@ -65,6 +65,8 @@ private struct MainTabs: View {
     private static let restingInsetLimit: CGFloat = 60
 
     @State private var selection = "home"
+    /// A tab chosen that was never built, selected a moment after it is (see `choose`); nil once decided or overtaken.
+    @State private var pendingChoice: String?
     /// A sideways swipe between tabs in progress: how far the pages are dragged (`TabSwipeRecognizer`). Held in `@State` as a plain
     /// reference -- never `@StateObject`/`@ObservedObject` here -- so this view does *not* re-run its body for every touch sample:
     /// only `TabDragOffset`, which reads it, does. (Re-running `MainTabs.body` per touch rebuilt every `TabPage`, whose closure
@@ -169,6 +171,7 @@ private struct MainTabs: View {
         }
         .onChange(of: selection) { _, new in
             visited.insert(new)
+            pendingChoice = nil
             session.accountsOpen = false
             session.panel = nil
             session.eventPreview = nil
@@ -215,13 +218,21 @@ private struct MainTabs: View {
     private func choose(_ id: String) {
         guard id != selection else { return }
         if visited.contains(id) {
+            pendingChoice = nil
             selection = id
             return
         }
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet) { visited.insert(id) }
-        DispatchQueue.main.async { selection = id }
+        pendingChoice = id
+        DispatchQueue.main.async {
+            // Only if nothing has decided otherwise meanwhile: a newer choice or selection (`onChange(of: selection)` clears
+            // this) or a navigation refresh that took the tab away (its fallback to Home must stand).
+            guard pendingChoice == id, model.tabItems.contains(where: { $0.id == id }) else { return }
+            pendingChoice = nil
+            selection = id
+        }
     }
 
     /// What the Home strips' maximize buttons use: the tab the server gives a page, if it has one.
