@@ -181,6 +181,9 @@ private struct DebugTab: View {
                     isOn: Binding(get: { preferences.showSensitiveMediaPosts }, set: preferences.setShowSensitiveMediaPosts))
                 Text("Posts Mastodon flags \"sensitive\", or Bluesky puts any content label on (porn, sexual, nudity, graphic-media, ...), are hidden from feeds by default. Shown, they carry a notice and a tap to view the media.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle("Drag Between Tabs", isOn: Binding(get: { preferences.scrubsTabs }, set: { preferences.setScrubsTabs($0) }))
+                Text("Press and hold on the bottom bar or the Duo's control strip, then slide to change tabs: the pages follow your finger, the highlight hops to the tab it is over, and letting go settles on the nearest one. A quick swipe along the bar still scrolls it. Off, the bars only take taps. Kept on this device.")
+                    .font(.caption).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Detect Live Activities")
                     Picker("Detect Live Activities", selection: Binding(get: { preferences.liveActivityMode }, set: { preferences.setLiveActivityMode($0) })) {

@@ -164,11 +164,13 @@ struct NativeNavigationBar: View {
     let accountsOpen: Bool
     let signedIn: Bool
     let toggleAccounts: () -> Void
+    /// Dragging along the bar scrubs between tabs (`TabScrub`).
+    @ObservedObject var scrub: TabScrub
 
     var body: some View {
         GlassGroup(spacing: NavBarMetrics.gap) {
             HStack(spacing: NavBarMetrics.gap) {
-                TabStrip(items: items, selection: $selection, palette: palette, dark: dark)
+                TabStrip(items: items, selection: $selection, palette: palette, dark: dark, scrub: scrub)
                 AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette)
             }
         }
@@ -201,11 +203,17 @@ struct NativeSideNavigationBar: View {
     /// Pages pushed over the selected tab (`StripBack`): while there are any, a round back button sits above the tabs, which
     /// shift down to make room for it.
     @ObservedObject var back: StripBack
+    /// Dragging along the column scrubs between tabs (`TabScrub`).
+    @ObservedObject var scrub: TabScrub
+    /// The selected tab's highlight slides to the tab under the finger, and between tabs on a tap.
+    @Namespace private var highlightSpace
 
     private var width: CGFloat { max(0, min(NavBarMetrics.accountsWidth, stripWidth - 8)) }
     private static let tabHeight = NavBarMetrics.rowHeight - 6
     private static let tabSpacing: CGFloat = 2
     private static let columnPadding: CGFloat = 8
+    /// The tab under the finger while scrubbing, else the selected one.
+    private var highlightedID: String { scrub.preview ?? selection }
 
     /// The tabs' height all together, which is what the column takes when it fits.
     private var contentHeight: CGFloat {
@@ -234,11 +242,18 @@ struct NativeSideNavigationBar: View {
                         VStack(spacing: Self.tabSpacing) {
                             ForEach(items) { item in tabButton(item).id(item.id) }
                         }
+                        .animation(Motion.smooth(duration: 0.3), value: highlightedID)
                         .padding(.vertical, Self.columnPadding)
                         .frame(width: width)
                     }
                     // (Nothing to scroll when it all fits.)
                     .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+                    // A scrub (press, hold, slide) owns the drag: the column doesn't also scroll under the finger. One tab per tab's
+                    // height of drag, fewer points when the column scrolls so every tab is within reach of the room it has.
+                    .scrollDisabled(scrub.isScrubbing)
+                    .tabScrub(
+                        scrub, axis: .vertical,
+                        pitch: min(Self.tabHeight + Self.tabSpacing, columnHeight / CGFloat(max(items.count, 1))))
                     .frame(width: width, height: columnHeight)
                     .clipShape(Capsule())
                     .glassSurface(in: Capsule())
@@ -247,6 +262,11 @@ struct NativeSideNavigationBar: View {
                     // A swipe between pages can select a tab the column has scrolled past: bring it into view.
                     .onChange(of: selection, initial: true) { _, id in
                         withAnimation(.smooth) { reader.scrollTo(id, anchor: .center) }
+                    }
+                    // A scrub brings the tab under the finger into view as it goes (the drag is measured on the screen, not in the
+                    // column, so this can't move it).
+                    .onChange(of: scrub.preview) { _, id in
+                        if let id { withAnimation(Motion.smooth) { reader.scrollTo(id, anchor: .center) } }
                     }
                     // So can a branding refresh that reorders or adds tabs while the selection stays the same.
                     .onChange(of: items.map(\.id)) { _, _ in
@@ -290,6 +310,7 @@ struct NativeSideNavigationBar: View {
 
     private func tabButton(_ item: AppTabItem) -> some View {
         let selected = item.id == selection
+        let highlighted = item.id == highlightedID
         return Button {
             selection = item.id
         } label: {
@@ -304,9 +325,12 @@ struct NativeSideNavigationBar: View {
             .padding(.horizontal, 4)
             .frame(width: width - 8, height: Self.tabHeight)
             .background {
-                if selected { Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)) }
+                if highlighted {
+                    Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity))
+                        .matchedGeometryEffect(id: "tab-highlight", in: highlightSpace)
+                }
             }
-            .foregroundStyle(selected ? palette.onPrimary.color : Color.primary)
+            .foregroundStyle(highlighted ? palette.onPrimary.color : Color.primary)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -319,6 +343,14 @@ private struct TabStrip: View {
     @Binding var selection: String
     let palette: BrandPalette
     let dark: Bool
+    @ObservedObject var scrub: TabScrub
+    /// The selected tab's highlight slides to the tab under the finger while scrubbing, and between tabs on a tap.
+    @Namespace private var highlightSpace
+
+    /// The tab under the finger while scrubbing, else the selected one.
+    private var highlightedID: String { scrub.preview ?? selection }
+    /// A tab's width and the gap beside it, about: the drag per tab when they all fit.
+    private static let tabPitch: CGFloat = 68
 
     var body: some View {
         GeometryReader { proxy in
@@ -329,6 +361,7 @@ private struct TabStrip: View {
                             tabButton(item).id(item.id)
                         }
                     }
+                    .animation(Motion.smooth(duration: 0.3), value: highlightedID)
                     .padding(.horizontal, 8)
                     // Few tabs sit in the middle of the strip; many scroll.
                     .frame(minWidth: proxy.size.width)
@@ -337,6 +370,10 @@ private struct TabStrip: View {
                     .frame(height: NavBarMetrics.rowHeight)
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                // A scrub (press, hold, slide) owns the drag: the strip doesn't also scroll under the finger. One tab per
+                // `tabPitch` of drag, fewer points when the strip scrolls so every tab is within reach of the room it has.
+                .scrollDisabled(scrub.isScrubbing)
+                .tabScrub(scrub, axis: .horizontal, pitch: min(Self.tabPitch, proxy.size.width / CGFloat(max(items.count, 1))))
                 .clipShape(Capsule())
                 // Tabs scrolled past the ends fade out instead of being cut off flat.
                 .mask(
@@ -348,6 +385,11 @@ private struct TabStrip: View {
                 .onChange(of: selection) { _, id in
                     withAnimation(.smooth) { reader.scrollTo(id, anchor: .center) }
                 }
+                // A scrub brings the tab under the finger into view as it goes (the drag is measured on the screen, not in the
+                // strip, so this can't move it).
+                .onChange(of: scrub.preview) { _, id in
+                    if let id { withAnimation(Motion.smooth) { reader.scrollTo(id, anchor: .center) } }
+                }
             }
         }
         .frame(height: NavBarMetrics.rowHeight)
@@ -356,6 +398,7 @@ private struct TabStrip: View {
 
     private func tabButton(_ item: AppTabItem) -> some View {
         let selected = item.id == selection
+        let highlighted = item.id == highlightedID
         return Button {
             selection = item.id
         } label: {
@@ -369,9 +412,12 @@ private struct TabStrip: View {
             .padding(.horizontal, 10)
             .frame(minWidth: 64, minHeight: NavBarMetrics.rowHeight - 10)
             .background {
-                if selected { Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)) }
+                if highlighted {
+                    Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity))
+                        .matchedGeometryEffect(id: "tab-highlight", in: highlightSpace)
+                }
             }
-            .foregroundStyle(selected ? palette.onPrimary.color : Color.primary)
+            .foregroundStyle(highlighted ? palette.onPrimary.color : Color.primary)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

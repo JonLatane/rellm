@@ -48,6 +48,7 @@ final class UserPreferences: ObservableObject {
     private static let liveActivitiesKey = "rellm.prefs.detectLiveActivities.v1"
     private static let liveActivityModeKey = "rellm.prefs.liveActivityMode.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
+    private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
@@ -72,6 +73,11 @@ final class UserPreferences: ObservableObject {
     /// `.check` does that and draws guides to verify the reading. Kept on the device like the other settings, and not reset when the
     /// admin goes: it is a working default, not a switch to leave on.
     @Published private(set) var liveActivityMode: LiveActivityMode
+
+    /// Debug "Drag Between Tabs" (starts true): pressing, holding and sliding along the bottom bar or the Duo's control strip scrubs
+    /// between tabs (`TabScrub`). It can't be tried without a device, so it ships on, with this switch to turn it off if it
+    /// misbehaves. Kept on the device like `liveActivityMode`, and not reset when the admin goes.
+    @Published private(set) var scrubsTabs: Bool
 
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
@@ -101,6 +107,7 @@ final class UserPreferences: ObservableObject {
             ?? (defaults.object(forKey: Self.liveActivitiesKey) as? Bool).map { $0 ? LiveActivityMode.measured : LiveActivityMode.fixed }
             ?? .check
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
+        scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
     }
 
@@ -121,6 +128,12 @@ final class UserPreferences: ObservableObject {
         guard mode != liveActivityMode else { return }
         liveActivityMode = mode
         defaults.set(mode.rawValue, forKey: Self.liveActivityModeKey)
+    }
+
+    func setScrubsTabs(_ on: Bool) {
+        guard on != scrubsTabs else { return }
+        scrubsTabs = on
+        defaults.set(on, forKey: Self.scrubTabsKey)
     }
 
     func setGroupsCrowdedEvents(_ on: Bool) {
