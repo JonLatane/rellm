@@ -18,17 +18,44 @@ final class AppSourcesLayoutTests: XCTestCase {
     }
 
     /// Whether one line of Swift is an import of the `RellmCore` module (or something in it), in any of its spellings:
-    /// `import RellmCore`, `@testable import RellmCore`, `public import RellmCore`, `import struct RellmCore.Color`.
-    /// Lines that are only a `//` comment don't count, and neither does another module whose name starts the same.
+    /// `import RellmCore`, `@testable import RellmCore`, `@available(iOS 17, *) public import RellmCore`,
+    /// `import struct RellmCore.Color`, or one of several statements on a line (`import SwiftUI; import RellmCore`).
+    /// A line that is only a `//` comment doesn't count, and neither does another module whose name starts the same.
     static func importsRellmCore(_ line: String) -> Bool {
-        let text = line.trimmingCharacters(in: .whitespaces)
-        guard !text.hasPrefix("//") else { return false }
-        let words = text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == ";" }).map(String.init)
-        // An import may have attributes and an access level before it (`@testable`, `public`, `internal`, ...).
-        guard let at = words.firstIndex(of: "import"), at <= 3, at + 1 < words.count else { return false }
-        var module = words[at + 1]
+        guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { return false }
+        return line.split(separator: ";").contains { statementImportsRellmCore($0) }
+    }
+
+    /// One statement: any leading attributes (`@testable`, `@available(iOS 17, macOS 14, *)`, with balanced parentheses)
+    /// and access levels, then `import`, then the module (after an optional kind such as `struct`).
+    private static func statementImportsRellmCore(_ statement: Substring) -> Bool {
+        let identifier: (Character) -> Bool = { $0.isLetter || $0.isNumber || $0 == "_" }
+        let modifiers: Set<String> = ["public", "package", "internal", "private", "fileprivate"]
+        var rest = statement
+        while true {
+            rest = rest.drop(while: { $0 == " " || $0 == "\t" })
+            if rest.first == "@" {
+                rest = rest.dropFirst().drop(while: identifier)
+                if rest.first == "(" {
+                    var depth = 0
+                    var end = rest.endIndex
+                    for index in rest.indices {
+                        if rest[index] == "(" { depth += 1 } else if rest[index] == ")" { depth -= 1 }
+                        if depth == 0 { end = rest.index(after: index); break }
+                    }
+                    rest = rest[end...]
+                }
+                continue
+            }
+            let word = rest.prefix(while: identifier)
+            rest = rest.dropFirst(word.count)
+            if word == "import" { break }
+            guard modifiers.contains(String(word)) else { return false }
+        }
+        let words = rest.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+        guard var module = words.first else { return false }
         let kinds: Set<String> = ["struct", "class", "enum", "protocol", "func", "var", "let", "typealias"]
-        if kinds.contains(module), at + 2 < words.count { module = words[at + 2] }
+        if kinds.contains(module), words.count > 1 { module = words[1] }
         return module.split(separator: ".").first.map(String.init) == "RellmCore"
     }
 
@@ -39,6 +66,10 @@ final class AppSourcesLayoutTests: XCTestCase {
             "@testable import RellmCore",
             "public import RellmCore",
             "@_exported import RellmCore",
+            "@preconcurrency import RellmCore",
+            "@available(iOS 17, macOS 14, *) import RellmCore",
+            "@available(iOS 17, *) public import RellmCore",
+            "import SwiftUI; import RellmCore",
             "import struct RellmCore.FeedPost",
             "import RellmCore.Color",
             "import RellmCore; import SwiftUI",
@@ -48,6 +79,8 @@ final class AppSourcesLayoutTests: XCTestCase {
         for line in [
             "import SwiftUI",
             "import SwiftProtobuf",
+            "@available(iOS 17, macOS 14, *) import SwiftUI",
+            "print(\"import RellmCore\")",
             "import RellmCoreExtras",
             "// import RellmCore",
             "/// import RellmCore is not allowed here",
