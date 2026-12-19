@@ -506,9 +506,10 @@ private struct MainTabs: View {
         let selected = items.firstIndex { $0.id == selection } ?? 0
         // Something laid over the whole app: the page under it is still mounted (and selected), but nobody is reading it.
         let covered = session.panel != nil || session.accountsOpen || session.eventPreview != nil
-        // What a scrub along a tab bar moves (nil, so the bars only take taps, while Debug's "Drag Between Tabs" is off). The pages
+        // What a scrub along a tab bar moves (nil, so the bars only take taps, while Debug's "Drag Between Tabs" is off or something
+        // covers the pages -- the bottom bar sits above the Accounts card and the popovers, and must not move the pages under them). The pages
         // follow the finger through `drag`, as a swipe does; releasing lands on a tab through the same slide as a swipe's.
-        scrub.driver = session.preferences.scrubsTabs && items.count > 1
+        scrub.driver = session.preferences.scrubsTabs && items.count > 1 && !covered
             ? TabScrub.Driver(
                 ids: items.map(\.id), selected: selection,
                 follow: { fraction in
@@ -523,7 +524,7 @@ private struct MainTabs: View {
                         if !visited.contains(items[neighbor].id) { visited.insert(items[neighbor].id) }
                     }
                 },
-                settle: { index in
+                settle: { index, landed in
                     guard let index else {
                         withAnimation(Motion.smooth(duration: 0.25)) { drag.set(0) }
                         return
@@ -534,6 +535,8 @@ private struct MainTabs: View {
                             drag.set(0)
                             selection = id
                         }
+                        // (The bar's highlight, held on the target until now, follows the selection from here.)
+                        landed()
                     }
                     if visited.contains(id) {
                         land()

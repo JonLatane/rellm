@@ -30,11 +30,19 @@ final class TabScrub: ObservableObject {
         var follow: (CGFloat) -> Void
         /// Make the page at this index (and its neighbors) ready as they slide in: a tab never shown has no page yet.
         var prepare: (Int) -> Void
-        /// Land on the tab at this index, or put the pages back (nil).
-        var settle: (Int?) -> Void
+        /// Land on the tab at this index, or put the pages back (nil). A landing calls `landed` once the selection has changed (a page
+        /// never shown is built first, so that can be a moment later): until then the bar keeps its highlight on the target.
+        var settle: (Int?, _ landed: @escaping () -> Void) -> Void
     }
 
+    /// What the next scrub drives; replaced on every update of `MainTabs` (nil while scrubbing is off or something covers the pages).
     var driver: Driver?
+    /// The driver a scrub in progress started with: it is finished through this one even if `driver` is replaced or removed meanwhile
+    /// (the tabs changed, the Debug switch went off, a panel opened), so the pages are always put back.
+    private var active: Driver?
+    /// The finger has really moved (not just held): only then are pages made ready.
+    private var hasMoved = false
+    private var startIndex = 0
 
     /// The tab the finger has reached while scrubbing (the bar highlights it); nil at rest.
     @Published private(set) var preview: String?
@@ -55,11 +63,14 @@ final class TabScrub: ObservableObject {
     /// The hold was recognised: starts from the selected tab. Returns its index, or nil when there is nothing to scrub.
     func begin() -> Int? {
         guard !isScrubbing, let driver, let index = driver.ids.firstIndex(of: driver.selected) else { return nil }
-        driver.prepare(index)
+        // (Nothing is built yet: a hold that lifts without moving must not load the neighbors' pages.)
         #if canImport(UIKit)
         pickUp.impactOccurred()
         hop.prepare()
         #endif
+        active = driver
+        hasMoved = false
+        startIndex = index
         isScrubbing = true
         preview = driver.selected
         return index
@@ -67,7 +78,13 @@ final class TabScrub: ObservableObject {
 
     /// The finger is over this (fractional) tab.
     func move(to fraction: CGFloat) {
-        guard isScrubbing, let driver, !driver.ids.isEmpty, fraction.isFinite else { return }
+        guard isScrubbing, let driver = active, !driver.ids.isEmpty, fraction.isFinite else { return }
+        if !hasMoved {
+            // A finger resting on the bar jitters a little: that is still a hold.
+            guard abs(fraction - CGFloat(startIndex)) >= 0.08 else { return }
+            hasMoved = true
+            driver.prepare(startIndex)
+        }
         driver.follow(fraction)
         let index = Self.nearest(fraction, count: driver.ids.count)
         let id = driver.ids[index]
@@ -81,20 +98,24 @@ final class TabScrub: ObservableObject {
 
     /// The finger lifted at this (fractional, flick included) tab: land on the nearest one.
     func end(at fraction: CGFloat) {
-        guard isScrubbing, let driver, !driver.ids.isEmpty else { return cancel() }
+        guard isScrubbing, hasMoved, let driver = active, !driver.ids.isEmpty else { return cancel() }
         let target = Self.nearest(fraction, count: driver.ids.count)
-        // (No animation here: the highlight is already on the tab the page settles on, or moves with the pages' own slide.)
+        // The highlight stays on the target (`preview`) until the selection has changed -- a flick can land on a page that has to be
+        // built first, a moment later -- so it never falls back to the old tab in between. Scrolling comes back at once.
         isScrubbing = false
-        preview = nil
-        driver.settle(target)
+        active = nil
+        preview = driver.ids[target]
+        driver.settle(target) { [weak self] in self?.preview = nil }
     }
 
     /// The touch was taken away, or never moved: the pages go back and the highlight returns to the selected tab.
     func cancel() {
         guard isScrubbing else { return }
+        let driver = active
         isScrubbing = false
+        active = nil
         withAnimation(Motion.smooth(duration: 0.25)) { preview = nil }
-        driver?.settle(nil)
+        driver?.settle(nil) {}
     }
 }
 
