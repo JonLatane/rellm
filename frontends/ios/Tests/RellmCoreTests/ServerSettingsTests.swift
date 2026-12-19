@@ -202,4 +202,40 @@ final class LogoSlotTests: XCTestCase {
         XCTAssertNil(LogoSlot.wide.mediaId(in: logo))
         XCTAssertEqual(LogoSlot.squareDark.mediaId(in: logo), "m2")
     }
+
+    // MARK: Tab icons from My Media
+
+    func testChoosingAnImageForATabReplacesItsEmojiAndSavesAsAMediaIcon() {
+        var tab = NavigationTabDraft(target: .page(.eventsTab), emoji: "📅", path: "/events")
+        XCTAssertFalse(tab.usesImage)
+        tab.chooseImage("m42")
+        XCTAssertTrue(tab.usesImage)
+        XCTAssertEqual(tab.emoji, "")
+        XCTAssertEqual(tab.proto.icon, .iconMediaID("m42"))
+    }
+
+    func testUsingAnEmojiAgainDropsTheImageAndStartsFromThePagesOwnEmoji() {
+        var tab = NavigationTabDraft(target: .page(.eventsTab), iconMediaId: "m42", path: "/events")
+        XCTAssertTrue(tab.usesImage)
+        tab.useEmoji()
+        XCTAssertFalse(tab.usesImage)
+        XCTAssertEqual(tab.emoji, Rellm_NavigationTab.eventsTab.defaultEmoji)
+        XCTAssertEqual(tab.proto.icon, .emojiIcon(Rellm_NavigationTab.eventsTab.defaultEmoji))
+        var post = NavigationTabDraft(target: .post("p"), iconMediaId: "m1")
+        post.useEmoji()
+        XCTAssertEqual(post.emoji, "", "a post or profile tab has no built-in emoji to fall back to")
+    }
+
+    func testATabImageSurvivesASaveAndReload() {
+        var configuration = Rellm_ServerConfiguration()
+        var draft = NavigationDraft()
+        var tab = NavigationTabDraft(target: .page(.postsTab), path: "/posts")
+        tab.chooseImage("pic")
+        draft.tabs = [tab]
+        draft.apply(to: &configuration)
+        XCTAssertEqual(configuration.customTabs.tabs.first?.icon, .iconMediaID("pic"))
+        let reloaded = NavigationDraft(configuration)
+        XCTAssertEqual(reloaded.tabs.first?.iconMediaId, "pic")
+        XCTAssertTrue(reloaded.tabs.first?.usesImage ?? false)
+    }
 }

@@ -450,6 +450,22 @@ struct NavigationTabDraft: Identifiable, Equatable, Sendable {
         self.path = path
     }
 
+    /// Whether the tab shows an image from My Media rather than an emoji (an emoji, if there is one, always wins -- as in the
+    /// proto, whose icon is a `oneof`).
+    var usesImage: Bool { emoji.trimmingCharacters(in: .whitespaces).isEmpty && iconMediaId != nil }
+
+    /// The tab's icon becomes the picked image: its emoji is dropped, since the two are alternatives.
+    mutating func chooseImage(_ mediaId: String) {
+        iconMediaId = mediaId
+        emoji = ""
+    }
+
+    /// Back to an emoji icon (the page's own, for a built-in page; none for a post or the profile, which the person types).
+    mutating func useEmoji() {
+        iconMediaId = nil
+        if case .page(let page) = target { emoji = page.defaultEmoji } else { emoji = "" }
+    }
+
     init(_ tab: Rellm_CustomNavigationTab) {
         let target: Target
         switch tab.target {
@@ -798,6 +814,9 @@ struct FederationDraft: Equatable, Sendable {
 enum LogoSlot: String, CaseIterable, Identifiable, Sendable {
     case square, squareDark, wide, wideDark
     var id: String { rawValue }
+
+    /// The wide logos are wordmarks: their preview is drawn wider.
+    var isWide: Bool { self == .wide || self == .wideDark }
 
     var label: String {
         switch self {

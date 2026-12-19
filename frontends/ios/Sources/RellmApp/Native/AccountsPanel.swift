@@ -310,7 +310,7 @@ private struct AccountsPanelContent: View {
                 AccountChipView(
                     look: serverLook, key: id, title: account.shownName,
                     badge: "\(account.host) | \(serverLook.name)",
-                    avatar: account.avatarMediaId.flatMap { ServerEndpoint(account.host)?.mediaURL(id: $0, size: "small") },
+                    avatar: account.avatarURL,
                     problem: account.needsPassword ? "Signed out. Sign in again below." : nil,
                     enabled: account.enabled, setEnabled: { on in Task { await model.setEnabled(on, id: id) } },
                     canMoveUp: up, canMoveDown: down,
