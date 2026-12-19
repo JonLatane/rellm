@@ -68,6 +68,9 @@ private struct MainTabs: View {
     /// The bottom safe-area inset (home indicator) as last seen without the keyboard up.
     @State private var restingSafeBottom: CGFloat = 0
     private static let restingInsetLimit: CGFloat = 60
+    /// The bottom safe-area inset as a probe behind the whole app reads it (that view, unlike the content, doesn't ignore the keyboard's
+    /// safe area), when it is more than any home indicator's: the keyboard's height, or 0.
+    @State private var probedKeyboard: CGFloat = 0
 
     @State private var selection = "home"
     /// A tab chosen that was never built, selected a moment after it is (see `choose`); nil once decided or overtaken.
@@ -99,10 +102,9 @@ private struct MainTabs: View {
             // everything laid out from `safeBottom` -- the bar's room, the popovers' heights -- count the keyboard a second time
             // (the Messages popover collapsed to nothing while typing a reply). So the home indicator's inset is the last one
             // seen without a keyboard; no real home-indicator inset is anywhere near `restingInsetLimit`.
-            // (And that same inset is a second reading of the keyboard, for a device where its notification's frame wasn't taken for a
-            // docked keyboard: the larger of the two is used.)
-            let insetKeyboard = container.safeAreaInsets.bottom > Self.restingInsetLimit ? container.safeAreaInsets.bottom : 0
-            let keyboardHeight = max(keyboard.height, insetKeyboard)
+            // (And the keyboard's safe-area inset, read by a probe that doesn't ignore it -- `keyboardProbe` -- is a second reading, for a
+            // device where the notification's frame wasn't taken for a docked keyboard: the larger of the two is used.)
+            let keyboardHeight = max(keyboard.height, probedKeyboard)
             let safeBottom = keyboardHeight > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
             // The iPhone Duo keeps a strip at one side edge for the system's status -- the right in portrait, the right or the
             // left in landscape, by which way it is turned: the tabs go there (`NativeSideNavigationBar`), clear of the pages, on
@@ -179,6 +181,9 @@ private struct MainTabs: View {
                 }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
+        // (The content above ignores the keyboard so a card is moved for it once, by hand; this view behind it doesn't, and just reads
+        // how much of the bottom the system says the keyboard takes.)
+        .background(keyboardProbe)
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
         .environment(\.stripBack, stripBack)
@@ -293,6 +298,15 @@ private struct MainTabs: View {
                 guard let item = tab(page) else { return }
                 withAnimation(.smooth) { choose(item.id) }
             })
+    }
+
+    private var keyboardProbe: some View {
+        GeometryReader { probe in
+            Color.clear
+                .onChange(of: probe.safeAreaInsets.bottom, initial: true) { _, inset in
+                    probedKeyboard = inset > Self.restingInsetLimit ? inset : 0
+                }
+        }
     }
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
