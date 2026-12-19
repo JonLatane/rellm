@@ -1,0 +1,170 @@
+module CalendarGroupingTests exposing (suite)
+
+import Components.Pages.EventsPage.CalendarGrouping as Grouping exposing (Span(..))
+import Expect
+import Test exposing (Test, describe, test)
+import Time
+
+
+{-| 2026-06-10T00:00:00Z.
+-}
+tenthOfJune : Int
+tenthOfJune =
+    1781049600000
+
+
+at : Int -> Int -> Int
+at hour minute =
+    tenthOfJune + (hour * 60 + minute) * 60000
+
+
+item : String -> Int -> Int -> Grouping.Item
+item key start end =
+    { key = key, source = "a.example", startMs = start, endMs = end }
+
+
+stackKeys : List Grouping.Stack -> List (List String)
+stackKeys =
+    List.map .keys
+
+
+suite : Test
+suite =
+    describe "Components.Pages.EventsPage.CalendarGrouping"
+        [ test "many events at the same time become one stack, in key order, as long as what it holds" <|
+            \_ ->
+                let
+                    events : List Grouping.Item
+                    events =
+                        List.range 0 39 |> List.map (\i -> item ("e" ++ String.padLeft 2 '0' (String.fromInt i)) (at 9 0) (at 10 0))
+                in
+                case Grouping.stacks Time.utc Week events of
+                    [ stack ] ->
+                        Expect.all
+                            [ \s -> Expect.equal (List.length s.keys) 40
+                            , \s -> Expect.equal (List.head s.keys) (Just "e00")
+                            , \s -> Expect.equal s.id "stack:e00"
+                            , \s -> Expect.equal s.startMs (at 9 0)
+                            , \s -> Expect.equal s.endMs (at 10 0)
+                            ]
+                            stack
+
+                    other ->
+                        Expect.fail ("expected one stack, got " ++ String.fromInt (List.length other))
+        , test "events that only overlap and fit the lanes are not grouped" <|
+            \_ ->
+                -- Half an hour apart is not "at the same time", and these three fit in the day view's four lanes.
+                Grouping.stacks Time.utc Day
+                    [ item "a" (at 9 0) (at 11 0), item "b" (at 9 30) (at 11 30), item "c" (at 10 0) (at 12 0) ]
+                    |> Expect.equal []
+        , test "two events at the same time are a stack even when their ends differ by half an hour" <|
+            \_ ->
+                Grouping.stacks Time.utc Day [ item "short" (at 19 0) (at 20 0), item "long" (at 19 0) (at 20 30) ]
+                    |> List.map (\s -> ( s.keys, s.startMs, s.endMs ))
+                    |> Expect.equal [ ( [ "long", "short" ], at 19 0, at 20 30 ) ]
+        , test "the tolerance is half an hour on the end and ten minutes on the start" <|
+            \_ ->
+                Expect.equal
+                    [ Grouping.stacks Time.utc Day [ item "a" (at 19 0) (at 20 0), item "b" (at 19 0) (at 20 31) ] |> stackKeys
+                    , Grouping.stacks Time.utc Day [ item "a" (at 19 0) (at 20 0), item "b" (at 19 10) (at 20 0) ] |> stackKeys
+                    , Grouping.stacks Time.utc Day [ item "a" (at 19 0) (at 20 0), item "b" (at 19 11) (at 20 0) ] |> stackKeys
+                    ]
+                    [ [], [ [ "a", "b" ] ], [] ]
+        , test "events at different times are not pulled into a group" <|
+            \_ ->
+                Grouping.stacks Time.utc Day
+                    [ item "early" (at 9 0) (at 10 0), item "a" (at 19 0) (at 20 0), item "b" (at 19 5) (at 20 10) ]
+                    |> stackKeys
+                    |> Expect.equal [ [ "a", "b" ] ]
+        , test "a quiet part of the day keeps its blocks while the crowd is grouped" <|
+            \_ ->
+                let
+                    crowd : List Grouping.Item
+                    crowd =
+                        List.range 0 9 |> List.map (\i -> item ("c" ++ String.fromInt i) (at 9 0) (at 9 45))
+                in
+                Grouping.stacks Time.utc Week (item "lunch" (at 12 0) (at 13 0) :: crowd)
+                    |> List.map (\s -> List.length s.keys)
+                    |> Expect.equal [ 10 ]
+        , test "eighteen long events ten minutes apart are grouped by slot until the lanes fit, and nothing is lost" <|
+            \_ ->
+                let
+                    events : List Grouping.Item
+                    events =
+                        List.range 0 17
+                            |> List.map (\i -> item ("e" ++ String.padLeft 2 '0' (String.fromInt i)) (at 9 (i * 10)) (at 12 (i * 10)))
+
+                    inStacks : List String
+                    inStacks =
+                        Grouping.stacks Time.utc Week events |> List.concatMap .keys
+                in
+                Expect.all
+                    [ \_ -> Expect.atMost (Grouping.maxLanes Week) (Grouping.widestAfterGrouping Time.utc Week events)
+                    , \_ -> Expect.equal (List.sort inStacks) (List.sort (List.foldl (\k acc -> if List.member k acc then acc else k :: acc) [] inStacks))
+                    , \_ -> Expect.atLeast 2 (List.length inStacks)
+                    ]
+                    ()
+        , test "long events starting in different half hours of one morning merge into coarser groups until the lanes fit" <|
+            \_ ->
+                let
+                    events : List Grouping.Item
+                    events =
+                        List.range 0 7 |> List.map (\i -> item ("e" ++ String.fromInt i) (at 9 (i * 30)) (at 19 (i * 30)))
+                in
+                Expect.all
+                    [ \_ -> Expect.atMost (Grouping.maxLanes Week) (Grouping.widestAfterGrouping Time.utc Week events)
+                    , \_ -> Expect.equal (List.concatMap .keys (Grouping.stacks Time.utc Week events) |> List.sort) (List.map .key events |> List.sort)
+                    ]
+                    ()
+        , test "an event that runs past midnight is never grouped" <|
+            \_ ->
+                let
+                    overnight : Grouping.Item
+                    overnight =
+                        item "night" (at 22 0) (at 26 0)
+                in
+                Grouping.stacks Time.utc Week [ overnight, item "a" (at 22 0) (at 23 0), item "b" (at 22 0) (at 23 0), item "c" (at 22 0) (at 23 0) ]
+                    |> stackKeys
+                    |> Expect.equal [ [ "a", "b", "c" ] ]
+        , test "an event that ends exactly at midnight is on its own day only" <|
+            \_ ->
+                -- Two on the 10th until midnight and two on the 11th starting at midnight: two stacks, not one.
+                Grouping.stacks Time.utc Week
+                    [ item "a" (at 20 0) (at 24 0), item "b" (at 20 0) (at 24 0), item "c" (at 24 0) (at 25 0), item "d" (at 24 0) (at 25 0) ]
+                    |> stackKeys
+                    |> Expect.equal [ [ "a", "b" ], [ "c", "d" ] ]
+        , test "a stack is colored by one source when its members agree, else lists them" <|
+            \_ ->
+                let
+                    other : Grouping.Item
+                    other =
+                        { key = "b", source = "b.example", startMs = at 9 0, endMs = at 10 0 }
+                in
+                Grouping.stacks Time.utc Week [ item "a" (at 9 0) (at 10 0), other, item "c" (at 9 0) (at 10 0) ]
+                    |> List.map .sources
+                    |> Expect.equal [ [ "a.example", "b.example" ] ]
+        , test "a single event, or none, never makes a stack" <|
+            \_ ->
+                Expect.equal
+                    ( Grouping.stacks Time.utc Day [ item "a" (at 9 0) (at 10 0) ], Grouping.stacks Time.utc Day [] )
+                    ( [], [] )
+        , describe "isAllDay"
+            [ test "a whole day, midnight to midnight, or to one second short of it" <|
+                \_ ->
+                    Expect.equal
+                        [ Grouping.isAllDay Time.utc { startMs = at 0 0, endMs = at 24 0 }
+                        , Grouping.isAllDay Time.utc { startMs = at 0 0, endMs = at 24 0 - 1000 }
+                        , Grouping.isAllDay Time.utc { startMs = at 0 0, endMs = at 72 0 }
+                        ]
+                        [ True, True, True ]
+            , test "anything else is timed" <|
+                \_ ->
+                    Expect.equal
+                        [ Grouping.isAllDay Time.utc { startMs = at 0 0, endMs = at 12 0 }
+                        , Grouping.isAllDay Time.utc { startMs = at 1 0, endMs = at 24 0 }
+                        , Grouping.isAllDay Time.utc { startMs = at 0 0, endMs = at 0 0 }
+                        ]
+                        [ False, False, False ]
+            ]
+        ]
+

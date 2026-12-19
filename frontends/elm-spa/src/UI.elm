@@ -1302,7 +1302,8 @@ accountsAndServersTab shared currentRoute =
 
 {-| The Accounts Panel's "Preferences" tab -- shown to everyone, signed in or not. At the top, the "Default Posts
 Feed" `<select>` (`Shared.UserPreferences.postsSort`, defaulting to the main server's `post_settings.default_sort`),
-then one "Embed ... Links" switch
+a "Group Crowded Events" switch (`Shared.UserPreferences.groupsCrowdedEvents`, for the Events calendar), then
+one "Embed ... Links" switch
 per `SocialMediaEmbed` network, backed by `Shared.UserPreferences`'s `disable<Network>Embeds` (so persisted, and
 the switch reads inverted: on = embeds shown). See `Components.QuotedLink.socialEmbedView`.
 -}
@@ -1337,6 +1338,15 @@ userPreferencesTab shared =
                 (List.map (\sort -> sortOption sort (postsSortLabel sort))
                     [ DEFAULTPOSTSSORTRECENT, DEFAULTPOSTSSORTPOPULAR, DEFAULTPOSTSSORTFOLLOWING ]
                 )
+            ]
+        , div [ class "user-preferences-section" ]
+            [ div [ class "user-preferences-section-heading" ] [ text "Calendar" ]
+            , label [ class "admin-switch-row" ]
+                [ switchInput shared.userPreferences.groupsCrowdedEvents False (Shared.UserPreferencesMsg (UserPreferences.SetGroupsCrowdedEvents (not shared.userPreferences.groupsCrowdedEvents)))
+                , span [] [ text "Group Crowded Events" ]
+                ]
+            , div [ class "debug-tab-note" ]
+                [ text "In the Events calendar's week and day views, events at about the same time (starting within minutes of each other, ending within half an hour) become one block that opens all of them. Off, each is its own block, side by side." ]
             ]
         , embedSwitchRow shared.userPreferences.disableFacebookEmbeds "Embed Facebook Links" UserPreferences.SetDisableFacebookEmbeds
         , embedSwitchRow shared.userPreferences.disableInstagramEmbeds "Embed Instagram Links" UserPreferences.SetDisableInstagramEmbeds

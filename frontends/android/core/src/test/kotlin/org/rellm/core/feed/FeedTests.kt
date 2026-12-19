@@ -155,6 +155,115 @@ class EventCalendarTests {
     }
 }
 
+class CrowdedEventGroupingTests {
+    private val cal = EventCalendar(java.time.ZoneOffset.UTC, DayOfWeek.SUNDAY)
+    private val day = LocalDate.of(2026, 6, 10)
+
+    private fun at(minutes: Int) = Instant.parse("2026-06-10T00:00:00Z").plusSeconds(minutes * 60L)
+    private fun ev(id: String, start: Int, end: Int) = event(id, at(start), at(end))
+    private fun clock(h: Int, m: Int = 0) = h * 60 + m
+
+    @Test fun manyEventsAtTheSameTimeBecomeOneGroupWhenGroupingIsOn() {
+        val events = (0 until 40).map { ev("e%02d".format(it), clock(9), clock(10)) }
+        val grid = cal.timeGridDay(day, events, groupingAbove = 2)
+        val group = grid.slots.single()
+        assertTrue(group.isStack)
+        assertEquals(40, group.stack.size)
+        assertEquals(events.map { it.id }, group.members.map { it.id })
+        assertEquals(events[0].id, group.event.id)
+        assertEquals("stack:${events[0].id}", group.id)
+        assertEquals(clock(9), group.startMinute)
+        assertEquals(clock(10), group.endMinute)
+        assertEquals(1, group.lanes)
+    }
+
+    @Test fun groupingOffKeepsEveryEventItsOwnBlock() {
+        val events = (0 until 12).map { ev("e$it", clock(9), clock(10)) }
+        for (maxLanes in listOf(null, 0)) {
+            val grid = cal.timeGridDay(day, events, groupingAbove = maxLanes)
+            assertEquals(12, grid.slots.size)
+            assertTrue(grid.slots.all { !it.isStack && it.lanes == 12 })
+        }
+    }
+
+    @Test fun eventsThatOnlyOverlapAndFitTheLanesAreNotGrouped() {
+        // Starting half an hour apart is not "at the same time", and three lanes fit in three.
+        val events = listOf(ev("a", clock(9), clock(11)), ev("b", clock(9, 30), clock(11, 30)), ev("c", clock(10), clock(12)))
+        val grid = cal.timeGridDay(day, events, groupingAbove = 3)
+        assertEquals(3, grid.slots.size)
+        assertTrue(grid.slots.all { !it.isStack && it.lanes == 3 })
+    }
+
+    @Test fun twoEventsAtTheSameTimeBecomeOneGroupEvenWhenTheEndsDifferByHalfAnHour() {
+        val events = listOf(ev("short", clock(19), clock(20)), ev("long", clock(19), clock(20, 30)))
+        val slot = cal.timeGridDay(day, events, groupingAbove = 4).slots.single()
+        assertEquals(listOf("long", "short"), slot.stack.map { it.id.split("/")[1] })
+        assertEquals(clock(19), slot.startMinute)
+        // It runs to the later end.
+        assertEquals(clock(20, 30), slot.endMinute)
+    }
+
+    @Test fun theToleranceIsHalfAnHourOnTheEndAndAFewMinutesOnTheStart() {
+        fun kinds(events: List<FeedEvent>, maxLanes: Int?) = cal.timeGridDay(day, events, groupingAbove = maxLanes).slots.map { it.isStack }
+        // Ends 31 minutes apart: two blocks, side by side.
+        assertEquals(listOf(false, false), kinds(listOf(ev("a", clock(19), clock(20)), ev("b", clock(19), clock(20, 31))), 4))
+        // Starts ten minutes apart: one group; eleven: two blocks.
+        assertEquals(listOf(true), kinds(listOf(ev("a", clock(19), clock(20)), ev("b", clock(19, 10), clock(20))), 4))
+        val eleven = listOf(ev("a", clock(19), clock(20)), ev("b", clock(19, 11), clock(20)))
+        assertEquals(listOf(false, false), kinds(eleven, 4))
+        // Grouping off: never.
+        assertEquals(listOf(false, false), kinds(listOf(eleven[0], ev("c", clock(19), clock(20))), null))
+    }
+
+    @Test fun eventsAtDifferentTimesAreNotPulledIntoAGroup() {
+        val events = listOf(ev("early", clock(9), clock(10)), ev("a", clock(19), clock(20)), ev("b", clock(19, 5), clock(20, 10)))
+        val slots = cal.timeGridDay(day, events, groupingAbove = 4).slots
+        assertEquals(2, slots.size)
+        assertTrue(slots.single { !it.isStack }.id.endsWith("early/o"))
+        assertEquals(2, slots.single { it.isStack }.stack.size)
+    }
+
+    @Test fun aQuietPartOfTheDayKeepsItsBlocksWhileTheCrowdIsGrouped() {
+        val events = (0 until 10).map { ev("c$it", clock(9), clock(9, 45)) } + ev("lunch", clock(12), clock(13))
+        val slots = cal.timeGridDay(day, events, groupingAbove = 2).slots
+        assertEquals(2, slots.size)
+        val lunch = slots.single { it.id.contains("lunch") }
+        assertFalse(lunch.isStack)
+        assertEquals(1, lunch.lanes)
+        assertEquals(10, slots.single { it.isStack }.stack.size)
+    }
+
+    @Test fun eventsAtDifferentTimesGroupBySlotAndTheDayEndsUpWithinTheLanes() {
+        // Eighteen three-hour events starting ten minutes apart: ungrouped they would be eighteen slivers side by side.
+        val events = (0 until 18).map { ev("e%02d".format(it), clock(9) + it * 10, clock(9) + it * 10 + 180) }
+        val slots = cal.timeGridDay(day, events, groupingAbove = 2).slots
+        assertTrue((slots.maxOfOrNull { it.lanes } ?: 0) <= 2)
+        assertTrue(slots.size < events.size)
+        // Nothing is lost: every event is in exactly one block.
+        assertEquals(events.map { it.id }.sorted(), slots.flatMap { it.members }.map { it.id }.sorted())
+    }
+
+    @Test fun aGroupMergesIntoACoarserOneWhenFinerSlotsStillOverlap() {
+        // Long events starting in different half hours of one morning: the first pass leaves too many to sit side by side.
+        val events = (0 until 8).map { ev("e$it", clock(9) + it * 30, clock(9) + it * 30 + 600) }
+        val slots = cal.timeGridDay(day, events, groupingAbove = 2).slots
+        assertTrue((slots.maxOfOrNull { it.lanes } ?: 0) <= 2)
+        assertEquals(events.size, slots.flatMap { it.members }.size)
+    }
+
+    @Test fun groupingNeverChangesWhatIsInTheAllDayStrip() {
+        val events = (0 until 6).map { event("d$it", Instant.parse("2026-06-10T00:00:00Z"), Instant.parse("2026-06-11T00:00:00Z")) }
+        val grid = cal.timeGridDay(day, events, groupingAbove = 2)
+        assertEquals(6, grid.allDay.size)
+        assertTrue(grid.slots.isEmpty())
+    }
+
+    @Test fun theWeekAllowsTwoLanesAndTheDayFour() {
+        assertEquals(2, maxLanesFor(org.rellm.core.CalendarSpan.WEEK))
+        assertEquals(4, maxLanesFor(org.rellm.core.CalendarSpan.DAY))
+    }
+}
+
 class AuthorPagesTests {
     @Test fun aPlainPageNumberAppliesToEveryAccountAndAListGivesEachItsOwn() {
         assertEquals(listOf(0, 0, 0), FeedLoader.authorPages(null, 3))

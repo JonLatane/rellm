@@ -2,7 +2,7 @@ module Shared.UserPreferences exposing (Model, Msg(..), embedDisabled, init, upd
 
 {-| Small, app-wide user preferences that aren't tied to any one page's own
 URL/local state -- `prefersCalendar`, `postsBefore`, `eventsAfter`,
-`pinnedPostsCollapsedToHidePostIds`, `disable<Network>Embeds` (see each field's own doc), all one JSON
+`pinnedPostsCollapsedToHidePostIds`, `groupsCrowdedEvents`, `disable<Network>Embeds` (see each field's own doc), all one JSON
 object persisted to its own localStorage key (`Ports.persistUserPreferences`).
 
 Mirrors `Shared.StarredPanel`'s persist-to-localStorage half exactly, minus
@@ -77,6 +77,12 @@ type alias Model =
     -- follows the main server's `post_settings.default_sort`, which is also what that tab shows
     -- selected until a choice is made -- see `RellmServers.serverDefaultPostsSort`.
     , postsSort : Maybe DefaultPostsSort
+
+    -- "Group Crowded Events" (the Accounts Panel's "Preferences" tab; on by default): in the Events calendar's
+    -- week and day views, many events at about the same time are one "N events" block that opens all of them,
+    -- and a crowded all-day strip shows its first few with a "+N more" that opens the rest. Off, every event is
+    -- its own block, side by side however many there are. See `Components.Pages.EventsPage.CalendarGrouping`.
+    , groupsCrowdedEvents : Bool
     }
 
 
@@ -93,6 +99,7 @@ type Msg
     | SetDisableXEmbeds Bool
     | SetDisableYouTubeEmbeds Bool
     | SetPostsSort (Maybe DefaultPostsSort)
+    | SetGroupsCrowdedEvents Bool
 
 
 {-| `flags` is the raw, persisted JSON object (see `Ports.persistUserPreferences`)
@@ -120,6 +127,9 @@ init flags =
         Decode.decodeValue (Decode.field "postsSort" Decode.int) flags
             |> Result.toMaybe
             |> Maybe.andThen postsSortFromInt
+    , groupsCrowdedEvents =
+        Decode.decodeValue (Decode.field "groupsCrowdedEvents" Decode.bool) flags
+            |> Result.withDefault True
     }
 
 
@@ -267,6 +277,14 @@ update msg model =
             in
             ( newModel, persistCmd newModel )
 
+        SetGroupsCrowdedEvents groupsCrowdedEvents ->
+            let
+                newModel : Model
+                newModel =
+                    { model | groupsCrowdedEvents = groupsCrowdedEvents }
+            in
+            ( newModel, persistCmd newModel )
+
 
 {-| Whether the user turned off embeds for `network` (a `SocialMediaEmbed.network` name). -}
 embedDisabled : String -> Model -> Bool
@@ -317,6 +335,7 @@ encode model =
         , ( "disableXEmbeds", Encode.bool model.disableXEmbeds )
         , ( "disableYouTubeEmbeds", Encode.bool model.disableYouTubeEmbeds )
         , ( "postsSort", model.postsSort |> Maybe.map (postsSortToInt >> Encode.int) |> Maybe.withDefault Encode.null )
+        , ( "groupsCrowdedEvents", Encode.bool model.groupsCrowdedEvents )
         ]
 
 

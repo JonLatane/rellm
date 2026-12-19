@@ -156,12 +156,63 @@ class EventCalendar(val zone: ZoneId = ZoneId.systemDefault(), val firstDay: Day
         events.filter { it.endsAt >= now || dayOf(it.startsAt) == dayOf(now) }.sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.id })
 }
 
-/** One event placed on the hour grid of a day (week/day views): minutes from midnight, and the lane among overlapping events. */
-data class TimeSlot(val event: FeedEvent, val startMinute: Int, val endMinute: Int, val lane: Int, val lanes: Int)
+/**
+ * One block placed on the hour grid of a day (week/day views): minutes from midnight, and the lane among overlapping blocks.
+ *
+ * With "Group Crowded Events" on, a block can be a *group* ([stack]): many events at about the same time drawn as one block that opens
+ * into a row of their cards (see [timeGridDay]). [event] is then the first of them.
+ */
+data class TimeSlot(
+    val event: FeedEvent,
+    val startMinute: Int,
+    val endMinute: Int,
+    val lane: Int,
+    val lanes: Int,
+    /** Every event in a group, in start order; empty for an ordinary block. */
+    val stack: List<FeedEvent> = emptyList(),
+) {
+    val isStack: Boolean get() = stack.isNotEmpty()
+
+    /** Every event this block stands for. */
+    val members: List<FeedEvent> get() = if (isStack) stack else listOf(event)
+    val id: String get() = if (isStack) "stack:${event.id}" else event.id
+}
 
 data class TimeGridDay(val date: LocalDate, val allDay: List<FeedEvent>, val slots: List<TimeSlot>)
 
-fun EventCalendar.timeGridDay(date: LocalDate, events: List<FeedEvent>): TimeGridDay {
+/** The shortest a block is drawn (and counted as overlapping for), as FullCalendar's default slot of 30 minutes. */
+const val MINIMUM_BLOCK_MINUTES = 30
+
+/** How far apart events' starts may be and still be "at the same time" (a group's first event is what the others are measured against)... */
+const val GROUP_START_TOLERANCE_MINUTES = 10
+
+/** ...and how far apart their ends: 7:00-8:00 and 7:00-8:30 are "2 events". */
+const val GROUP_END_TOLERANCE_MINUTES = 30
+
+/**
+ * How many minutes of start time one group takes in, finest first: events starting in the same slot become a group, and a day that is still
+ * too crowded is grouped again with the next, wider slot (the last is the whole day).
+ */
+val GROUPING_SLOTS = listOf(30, 60, 120, 240, 1440)
+
+/** Where the week and day views start grouping: more blocks than this would sit side by side in a column (the iOS app's numbers). */
+fun maxLanesFor(span: CalendarSpan): Int = if (span == CalendarSpan.DAY) 4 else 2
+
+/** How many whole-day events the all-day strip shows before it says "+N more" (with grouping on; it shows one more when that is all there is). */
+const val ALL_DAY_LIMIT = 3
+
+/**
+ * Lays `events` out in the column for [date]: those that touch the day, split into all-day and timed, the timed ones clipped to the day and
+ * divided into side-by-side lanes wherever they overlap.
+ *
+ * [groupingAbove] turns "Group Crowded Events" on (`null`, or less than 1: never, every event is its own block):
+ *  - events at about the same time -- starting within [GROUP_START_TOLERANCE_MINUTES] of the first of a group and ending within
+ *    [GROUP_END_TOLERANCE_MINUTES] of its end -- become one block each ([TimeSlot.stack]), however few there are;
+ *  - and where more than [groupingAbove] blocks would still have to sit side by side, the ones that start in the same [GROUPING_SLOTS]
+ *    window are grouped too (coarser until the lanes fit), so a day with hundreds of events is a few blocks, not hundreds of slivers.
+ *    Only a crowded cluster is grouped; a quiet part of the day keeps its blocks.
+ */
+fun EventCalendar.timeGridDay(date: LocalDate, events: List<FeedEvent>, groupingAbove: Int? = null): TimeGridDay {
     val dayStart = startOfDay(date)
     val dayEnd = startOfDay(date.plusDays(1))
     val touching = events.filter { it.startsAt < dayEnd && maxOf(it.endsAt, it.startsAt.plusSeconds(1)) > dayStart }
@@ -175,33 +226,93 @@ fun EventCalendar.timeGridDay(date: LocalDate, events: List<FeedEvent>): TimeGri
         val local = instant.atZone(zone)
         return if (local.toLocalDate() == date) local.hour * 60 + local.minute else 24 * 60
     }
-    val minutes = timed.map { e ->
+    val blocks = timed.map { e ->
         val s = wallMinute(e.startsAt)
         val en = wallMinute(maxOf(e.endsAt, e.startsAt))
-        Triple(e, s, maxOf(en, s + 30).coerceAtMost(24 * 60))
-    }.sortedWith(compareBy<Triple<FeedEvent, Int, Int>>({ it.second }, { it.third }, { it.first.id }))
-    // ...and clustered in that order: on the night the clocks fall back, an event in the repeated hour starts *later* than one in the first
+        TimeSlot(e, s, maxOf(en, s + MINIMUM_BLOCK_MINUTES).coerceAtMost(24 * 60), 0, 1)
+    }
+    return TimeGridDay(date, allDay, assignLanes(blocks, groupingAbove))
+}
+
+private fun assignLanes(blocks: List<TimeSlot>, maxLanes: Int?): List<TimeSlot> {
+    if (maxLanes == null || maxLanes < 1) return assignLanes(blocks)
+    var items = groupingSimilar(blocks)
+    for (slot in GROUPING_SLOTS) {
+        val laned = assignLanes(items)
+        if (laned.none { it.lanes > maxLanes }) return laned
+        // Only what is in a crowded cluster is grouped; a quiet part of the day keeps its blocks.
+        val (crowded, quiet) = laned.partition { it.lanes > maxLanes }
+        val kept = quiet.toMutableList()
+        for ((_, group) in crowded.groupBy { it.startMinute / slot }.toSortedMap()) {
+            if (group.size == 1) { kept += group; continue }
+            // As short as any block: what it stands for is in what it opens into, not in its height.
+            kept += stacked(group, group.minOf { it.startMinute } + MINIMUM_BLOCK_MINUTES)
+        }
+        items = kept
+    }
+    return assignLanes(items)
+}
+
+/** One block standing for all of [group] (several events, or groups): from the earliest start to [endMinute]. */
+private fun stacked(group: List<TimeSlot>, endMinute: Int): TimeSlot {
+    val members = group.flatMap { it.members }.sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.id })
+    val start = group.minOf { it.startMinute }
+    return TimeSlot(members[0], start, minOf(24 * 60, maxOf(endMinute, start + MINIMUM_BLOCK_MINUTES)), 0, 1, members)
+}
+
+/**
+ * Joins the events at about the same time into one block each: an event joins the most recent group whose first event it starts within
+ * [GROUP_START_TOLERANCE_MINUTES] of and ends within [GROUP_END_TOLERANCE_MINUTES] of. The block runs to the latest end among them.
+ */
+private fun groupingSimilar(blocks: List<TimeSlot>): List<TimeSlot> {
+    val sorted = blocks.sortedWith(compareBy<TimeSlot>({ it.startMinute }, { it.endMinute }, { it.id }))
+    val groups = mutableListOf<MutableList<TimeSlot>>()
+    for (item in sorted) {
+        var index = groups.lastIndex
+        var joined = false
+        while (index >= 0) {
+            val first = groups[index][0]
+            // (Groups are in order of their first start: no earlier one can be close enough either.)
+            if (item.startMinute - first.startMinute > GROUP_START_TOLERANCE_MINUTES) break
+            if (kotlin.math.abs(item.endMinute - first.endMinute) <= GROUP_END_TOLERANCE_MINUTES) {
+                groups[index] += item
+                joined = true
+                break
+            }
+            index--
+        }
+        if (!joined) groups += mutableListOf(item)
+    }
+    return groups.map { if (it.size > 1) stacked(it, it.maxOf { m -> m.endMinute }) else it[0] }
+}
+
+/**
+ * Gives every block of a cluster of overlapping ones a lane, so none covers another: each takes the first lane that is free by its start,
+ * and the whole cluster shares as many lanes as it needed.
+ */
+private fun assignLanes(blocks: List<TimeSlot>): List<TimeSlot> {
+    // Clustered in start, end order: on the night the clocks fall back, an event in the repeated hour starts *later* than one in the first
     // occurrence but at an *earlier* wall minute than ones after it, so start-time order would close a cluster it still overlaps.
-    // Overlapping events share the width: group into clusters, give each event the first free lane in its cluster.
-    val slots = mutableListOf<TimeSlot>()
-    var cluster = mutableListOf<Triple<FeedEvent, Int, Int>>()
+    val sorted = blocks.sortedWith(compareBy<TimeSlot>({ it.startMinute }, { it.endMinute }, { it.id }))
+    val result = mutableListOf<TimeSlot>()
+    var cluster = mutableListOf<TimeSlot>()
     var clusterEnd = -1
     fun flush() {
         if (cluster.isEmpty()) return
         val laneEnds = mutableListOf<Int>()
-        val placed = cluster.map { (e, s, en) ->
-            var lane = laneEnds.indexOfFirst { it <= s }
-            if (lane < 0) { laneEnds += en; lane = laneEnds.lastIndex } else laneEnds[lane] = en
-            Triple(e, s to en, lane)
+        val placed = cluster.map { b ->
+            var lane = laneEnds.indexOfFirst { it <= b.startMinute }
+            if (lane < 0) { laneEnds += b.endMinute; lane = laneEnds.lastIndex } else laneEnds[lane] = b.endMinute
+            b to lane
         }
-        placed.forEach { (e, range, lane) -> slots += TimeSlot(e, range.first, range.second, lane, laneEnds.size) }
+        placed.forEach { (b, lane) -> result += b.copy(lane = lane, lanes = laneEnds.size) }
         cluster = mutableListOf()
     }
-    for (item in minutes) {
-        if (item.second >= clusterEnd) flush()
+    for (item in sorted) {
+        if (item.startMinute >= clusterEnd) flush()
         cluster += item
-        clusterEnd = if (cluster.size == 1) item.third else maxOf(clusterEnd, item.third)
+        clusterEnd = if (cluster.size == 1) item.endMinute else maxOf(clusterEnd, item.endMinute)
     }
     flush()
-    return TimeGridDay(date, allDay, slots)
+    return result
 }

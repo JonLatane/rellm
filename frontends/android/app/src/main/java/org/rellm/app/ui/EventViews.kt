@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -81,6 +82,8 @@ import org.rellm.core.feed.EventLayout
 import org.rellm.core.feed.FeedEvent
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.SourceKind
+import org.rellm.core.feed.ALL_DAY_LIMIT
+import org.rellm.core.feed.maxLanesFor
 import org.rellm.core.feed.timeGridDay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -116,17 +119,23 @@ fun EventsView(events: EventsModel, showSearch: Boolean = true) {
 /** The events in the layout the model is in (a calendar opens its events in a preview). */
 @Composable
 fun EventsBody(events: EventsModel, modifier: Modifier = Modifier) {
-    var preview by remember { mutableStateOf<FeedEvent?>(null) }
+    var preview by remember { mutableStateOf<PreviewRequest?>(null) }
     Box(modifier) {
         when (events.layout) {
-            EventLayout.CALENDAR -> CalendarView(events, onOpen = { preview = it })
+            EventLayout.CALENDAR -> CalendarView(events, onOpen = { preview = PreviewRequest(it.id) }, onOpenGroup = { group, selected -> preview = PreviewRequest(selected?.id ?: group.first().id, group, startsAtLeading = true) })
             EventLayout.LIST -> EventList(events)
             EventLayout.GRID -> EventGrid(events)
             EventLayout.ROW -> EventRow(events)
         }
     }
-    preview?.let { EventPreview(events.shown, it.id, events.calendar) { preview = null } }
+    preview?.let { EventPreview(events.shown, it, events.calendar) { preview = null } }
 }
+
+/**
+ * What opens the calendar's preview: the tapped event among its time-order neighbors, or -- for a "N events" block or an all-day strip's
+ * "+N more" -- exactly the [group]'s events, with [selectedId] (the group's first unless the strip names one) at the left edge.
+ */
+private data class PreviewRequest(val selectedId: String, val group: List<FeedEvent>? = null, val startsAtLeading: Boolean = false)
 
 /** The layout buttons of an events list. */
 @Composable
@@ -235,13 +244,18 @@ fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = or
 /**
  * What a tap on a calendar event opens, as the web app's `calendarPreviewModalView`: the event's card in the middle of a row of its neighbors'
  * cards (the events before it to the left, after it to the right), with previous / next buttons and a slider along the top to move through
- * them, and a close button. Tapping outside closes it.
+ * them, and a close button. Tapping outside the cards (beside or between them, below a short one) closes it.
  */
 @Composable
-private fun EventPreview(events: List<FeedEvent>, selectedId: String, calendar: org.rellm.core.feed.EventCalendar, onDismiss: () -> Unit) {
+private fun EventPreview(events: List<FeedEvent>, request: PreviewRequest, calendar: org.rellm.core.feed.EventCalendar, onDismiss: () -> Unit) {
+    val selectedId = request.selectedId
     // The neighbours as they were when the preview opened (a reload or search rebuilding them would move every page under the pager), each kept up
     // to date from the latest events by id.
-    val opened = remember(selectedId) { calendar.previewWindow(events, selectedId) }
+    val opened = remember(request) {
+        val group = request.group
+        if (group == null) calendar.previewWindow(events, selectedId)
+        else group.sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.id }) // the order a block lists its events in
+    }
     val window = remember(opened, events) { val current = events.associateBy { it.id }; opened.map { current[it.id] ?: it } }
     if (window.isEmpty()) { onDismiss(); return }
     val nav = LocalNav.current
@@ -269,7 +283,11 @@ private fun EventPreview(events: List<FeedEvent>, selectedId: String, calendar: 
                     IconButton(onDismiss) { Icon(Icons.Filled.Close, "Close") }
                 }
                 androidx.compose.foundation.pager.HorizontalPager(
-                    pager, Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = (screenWidth - cardWidth) / 2),
+                    pager, Modifier.weight(1f).fillMaxWidth(),
+                    // A group's first card sits at the left edge (the rest follow to its right, the last one able to reach the edge too);
+                    // an ordinary event is centered between its neighbors.
+                    contentPadding = if (request.startsAtLeading) PaddingValues(start = 16.dp, end = maxOf(16.dp, screenWidth - cardWidth - 16.dp))
+                    else PaddingValues(horizontal = (screenWidth - cardWidth) / 2),
                     pageSize = androidx.compose.foundation.pager.PageSize.Fixed(cardWidth), pageSpacing = 12.dp, verticalAlignment = Alignment.Top,
                 ) { page ->
                     val event = window[page]
@@ -290,7 +308,7 @@ private fun EventPreview(events: List<FeedEvent>, selectedId: String, calendar: 
 // The calendar: a month of day cells, or a week/day time grid
 
 @Composable
-private fun CalendarView(events: EventsModel, onOpen: (FeedEvent) -> Unit) {
+private fun CalendarView(events: EventsModel, onOpen: (FeedEvent) -> Unit, onOpenGroup: (List<FeedEvent>, FeedEvent?) -> Unit) {
     val calendar = events.calendar
     val title = when (events.span) {
         CalendarSpan.MONTH -> DateTimeFormatter.ofPattern("MMMM yyyy").format(events.anchor)
@@ -327,7 +345,7 @@ private fun CalendarView(events: EventsModel, onOpen: (FeedEvent) -> Unit) {
         ) { (anchor, span) ->
             when (span) {
                 CalendarSpan.MONTH -> MonthGrid(events, anchor, onOpen)
-                else -> TimeGrid(events, anchor, span, onOpen)
+                else -> TimeGrid(events, anchor, span, onOpen, onOpenGroup)
             }
         }
     }
@@ -376,18 +394,32 @@ private fun EventChip(event: FeedEvent, onOpen: (FeedEvent) -> Unit) {
 private val HOUR_HEIGHT = 52.dp
 
 @Composable
-private fun TimeGrid(events: EventsModel, anchor: LocalDate, span: CalendarSpan, onOpen: (FeedEvent) -> Unit) {
+private fun TimeGrid(events: EventsModel, anchor: LocalDate, span: CalendarSpan, onOpen: (FeedEvent) -> Unit, onOpenGroup: (List<FeedEvent>, FeedEvent?) -> Unit) {
     val theme = LocalAppTheme.current
     val calendar = events.calendar
+    // "Group Crowded Events": null when off (every event its own block, as before).
+    val groupingAbove = if (LocalModel.current.prefs.groupsCrowdedEvents) maxLanesFor(span) else null
     val days = remember(anchor, span) { calendar.days(anchor, span, emptyList(), java.time.Instant.now()).map { it.date } }
-    val grid = remember(days, events.shown) { days.map { calendar.timeGridDay(it, events.shown) } }
+    val grid = remember(days, events.shown, groupingAbove) { days.map { calendar.timeGridDay(it, events.shown, groupingAbove) } }
     val scroll = rememberScrollState(with(androidx.compose.ui.platform.LocalDensity.current) { (HOUR_HEIGHT * 7).roundToPx() })
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 44.dp)) {
             for (d in grid) Column(Modifier.weight(1f).clickable { if (span == CalendarSpan.WEEK) events.show(d.date) }, horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), fontSize = 11.sp, color = theme.muted)
                 Text("${d.date.dayOfMonth}", fontWeight = if (d.date == LocalDate.now()) FontWeight.Bold else FontWeight.Normal, color = if (d.date == LocalDate.now()) theme.tint else theme.text)
-                for (event in d.allDay.take(2)) EventChip(event, onOpen)
+                if (groupingAbove == null) {
+                    for (event in d.allDay.take(2)) EventChip(event, onOpen)
+                } else {
+                    // Three chips, then "+N more" opening the rest (one more chip rather than a "+1 more").
+                    val shown = if (d.allDay.size > ALL_DAY_LIMIT + 1) ALL_DAY_LIMIT else d.allDay.size
+                    for (event in d.allDay.take(shown)) EventChip(event, onOpen)
+                    if (shown < d.allDay.size) {
+                        Text(
+                            "+${d.allDay.size - shown} more", fontSize = 10.sp, color = theme.tint, maxLines = 1,
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenGroup(d.allDay, d.allDay[shown]) }.padding(horizontal = 3.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
         }
         Row(Modifier.fillMaxSize().verticalScroll(scroll)) {
@@ -404,12 +436,22 @@ private fun TimeGrid(events: EventsModel, anchor: LocalDate, span: CalendarSpan,
                         val w = width / slot.lanes
                         val model = LocalModel.current
                         val others by model.otherBrandings.collectAsState()
-                        val look = themeFor(slot.event.source.host.takeIf { slot.event.source.kind == SourceKind.RELLM }, others)
-                        Text(
-                            slot.event.title, fontSize = 11.sp, lineHeight = 13.sp, color = look.onPrimary, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.offset(x = w * slot.lane, y = HOUR_HEIGHT * (slot.startMinute / 60f)).width(w).height(HOUR_HEIGHT * ((slot.endMinute - slot.startMinute) / 60f))
-                                .padding(1.dp).clip(RoundedCornerShape(4.dp)).background(look.primary).clickable { onOpen(slot.event) }.padding(3.dp),
-                        )
+                        // A group wears its server's colors when all its events are from one, else the app's own.
+                        val sources = slot.members.map { it.source }.distinct()
+                        val look = if (slot.isStack && sources.size > 1) theme else themeFor(slot.event.source.host.takeIf { slot.event.source.kind == SourceKind.RELLM }, others)
+                        val place = Modifier.offset(x = w * slot.lane, y = HOUR_HEIGHT * (slot.startMinute / 60f)).width(w).height(HOUR_HEIGHT * ((slot.endMinute - slot.startMinute) / 60f)).padding(1.dp)
+                        if (slot.isStack) {
+                            Text(
+                                "${slot.members.size} events", fontSize = 11.sp, lineHeight = 13.sp, color = look.onPrimary, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                modifier = place.clip(RoundedCornerShape(4.dp)).background(look.primary).border(1.dp, look.onPrimary.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                                    .clickable { onOpenGroup(slot.members, null) }.padding(3.dp),
+                            )
+                        } else {
+                            Text(
+                                slot.event.title, fontSize = 11.sp, lineHeight = 13.sp, color = look.onPrimary, overflow = TextOverflow.Ellipsis,
+                                modifier = place.clip(RoundedCornerShape(4.dp)).background(look.primary).clickable { onOpen(slot.event) }.padding(3.dp),
+                            )
+                        }
                     }
                 }
             }
