@@ -231,7 +231,7 @@ notification arrives within seconds, and tapping it opens Messages.
 
 ## App Links (opening the server's links in the app)
 
-The manifest claims `https://<serverHost>/post/*`, `/event/*` and `/messages` with `android:autoVerify="true"`. For Android to make the app the
+The manifest claims `https://<serverHost>/post/*`, `/event/*`, `/messages`, the home page and the app's top-level pages (`/events`, `/posts`, `/people`, `/about`, `/market`, `/media`, `/video`, `/videos`, `/audio`, `/images`) with `android:autoVerify="true"`. For Android to make the app the
 default handler (and so skip the "Open with" chooser) the **server** must prove the app is its own: it serves `/.well-known/assetlinks.json` built
 from the `ANDROID_APP_LINKS` environment variable -- comma-separated `<package name>:<SHA-256 signing certificate fingerprint>` entries (repeat a
 package to list several certificates), on Kubernetes the optional secret `rellm-android-app`, key `app-links`:
@@ -242,8 +242,16 @@ kubectl create secret generic rellm-android-app --from-literal=app-links='org.re
 
 The fingerprint is the one of the key Google Play **signs the installed app with**: Play Console -> the app -> *Test and release -> Setup -> App
 signing* -> "App signing key certificate" **SHA-256** (list the *upload* key's too if you sideload builds signed with it, and a debug key's for
-local testing). Unset, the file is a 404 and links just open in the browser. Check it with
+local testing). Unset, the file is a 404 and links just open in the browser (and no password manager is told the app belongs to the server's
+host). The same file carries the `get_login_creds` relation, which is what lets Android's autofill services (Google, 1Password, ...) offer the
+logins saved for the server's host in the app's sign-in form (the username and password fields declare `ContentType.Username`/`Password`, and a
+successful sign-in commits the form so the manager offers to save it). Check it with
 `curl https://<serverHost>/.well-known/assetlinks.json` and `adb shell pm get-app-links <package name>` (state `verified` for the server's host).
+
+**Pages the server has no tab for.** A link to one of those pages -- `/audio` on a site with no Audio tab -- shows a *dynamic tab* for it, named after
+the address (`/audio` is "Audio", `/videos` is "Videos"; `TabLinks` in `:core`, `AppModel.openTabLink`): it stays for the session, at most three
+(the oldest goes first), and is dropped once the server has a tab of its own for the page. A link to a server tab's own address (a custom path,
+a pinned post or profile tab) or to the home page selects that tab; any other address stays in the browser.
 
 ## Parity with the iOS app
 

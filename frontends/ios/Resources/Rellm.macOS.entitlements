@@ -20,6 +20,7 @@
   <key>com.apple.developer.associated-domains</key>
   <array>
     <string>applinks:$(BRAND_ASSOCIATED_DOMAIN)</string>
+    <string>webcredentials:$(BRAND_ASSOCIATED_DOMAIN)</string>
   </array>
 </dict>
 </plist>

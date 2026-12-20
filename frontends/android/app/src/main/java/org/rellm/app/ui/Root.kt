@@ -107,6 +107,7 @@ import org.rellm.app.R
 import org.rellm.core.NavigationTab
 import org.rellm.core.PredefinedPage
 import org.rellm.core.ServerBranding
+import org.rellm.core.TabLinks
 
 /** One entry of the tab bar: the always-first Home, then the server's own tabs. */
 data class AppTab(val id: String, val title: String, val target: NavigationTab.Target?, val tab: NavigationTab?, val icon: ImageVector) {
@@ -128,9 +129,11 @@ data class AppTab(val id: String, val title: String, val target: NavigationTab.T
 /** The test tag (published as an accessibility resource ID, see `Shell`) that names a tab by its page rather than its title. */
 fun tabTagFor(tab: AppTab): String = "tab-${tab.pageKey}"
 
-fun tabsOf(branding: ServerBranding): List<AppTab> {
+/** Home, the server's own tabs, then the dynamic ones a link asked for (appended, so the others keep their positions). */
+fun tabsOf(branding: ServerBranding, dynamic: List<NavigationTab> = emptyList()): List<AppTab> {
     val home = AppTab("home", "Home", NavigationTab.Target.Page(PredefinedPage.HOME), null, Icons.Filled.Home)
-    return listOf(home) + branding.tabs.effectiveTabs.map { tab ->
+    val extra = TabLinks.stillNeeded(dynamic, branding.tabs)
+    return listOf(home) + (branding.tabs.effectiveTabs + extra).map { tab ->
         AppTab(tab.id, tab.resolvedTitle, tab.target, tab, iconFor(tab))
     }
 }
@@ -192,11 +195,12 @@ fun Splash(model: AppModel, branding: ServerBranding) {
 @Composable
 fun Shell(model: AppModel, branding: ServerBranding) {
     val theme = LocalAppTheme.current
-    val tabs = remember(branding) { tabsOf(branding) }
+    val dynamicTabs by model.dynamicTabs.collectAsState()
+    val tabs = remember(branding, dynamicTabs) { tabsOf(branding, dynamicTabs) }
     val accountBook by model.accounts.bookFlow.collectAsState()
     // The tab being read survives the system killing the app in the background (the pages' own state doesn't).
     val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<Nav, Int>(save = { it.selectedTab }, restore = { saved -> Nav { tabs.size }.also { it.selectedTab = saved } })) { Nav { tabs.size } }
-        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") } }
+        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") }; it.tabLink = { url -> model.openTabLink(url, it.accountHosts + it.mainHost) } }
     val context = LocalContext.current
     // A wide window (a tablet, a phone on its side, a desktop window) gets a sidebar in place of the bottom bar -- from 700 dp, the iOS app's width.
     val wide = LocalConfiguration.current.screenWidthDp >= 700
@@ -226,6 +230,13 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     // A link to a post or event on this server opens in the app; what another app shared starts a post.
     val incomingLink by model.incomingLink.collectAsState()
     LaunchedEffect(incomingLink) { incomingLink?.let { model.consumeIncomingLink(); nav.openLink(it) } }
+    // A link to a page asked for a tab: select it once the bar has it (a dynamic one is added a moment before).
+    val requestedTab by model.requestedTab.collectAsState()
+    LaunchedEffect(requestedTab, tabs) {
+        val id = requestedTab ?: return@LaunchedEffect
+        val index = tabs.indexOfFirst { it.id == id }
+        if (index >= 0) { model.consumeRequestedTab(); nav.select(index) }
+    }
     val incomingShare by model.incomingShare.collectAsState()
     LaunchedEffect(incomingShare) { incomingShare?.let { model.consumeIncomingShare(); nav.compose(ComposerRequest.Post(text = it.text, files = it.files)) } }
     BackHandler(enabled = nav.panel != null || nav.current.isNotEmpty() || nav.selectedTab != 0) {

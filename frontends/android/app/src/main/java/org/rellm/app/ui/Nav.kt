@@ -63,6 +63,8 @@ class Nav(val tabCount: () -> Int) {
     var scrolledPx by mutableFloatStateOf(0f)
     var barBottomPx by mutableIntStateOf(0)
     var onSearchRequested: ((String) -> Unit)? = null
+    /** Takes a link to one of the server's top-level pages as a tab (the shell sets it; `true` when it was one, see `TabLinks`). */
+    var tabLink: ((String) -> Boolean)? = null
 
     fun claimAccessory(token: Any, content: @Composable () -> Unit) { accessory = token to content }
     fun releaseAccessory(token: Any) { if (accessory?.first === token) accessory = null }
@@ -120,8 +122,10 @@ class Nav(val tabCount: () -> Int) {
     fun keepDraft() { waitingCompose = null }
     fun closePanel() { panel = null }
 
-    /** Opens a link: a Rellm post/event/profile in the app, anything else in the browser. */
+    /** Opens a link: a Rellm page, post, event or profile in the app, anything else in the browser. */
     fun openLink(url: String) {
+        // A page the app has a tab for (or can add one for) comes first: a server's own tab path (`/gigs`) is a page, never a profile.
+        if (tabLink?.invoke(url) == true) return
         val route = AppRoutes.parse(url, mainHost)
         when {
             route != null -> push(route)

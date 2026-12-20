@@ -10,6 +10,7 @@ module UI.CustomNav exposing
     , calendarDisplayModeText
     , defaultHomePageConfig
     , defaultPathFor
+    , dynamicTabFor
     , effectiveTabStyle
     , tabTitle
     , effectiveTabs
@@ -25,6 +26,7 @@ module UI.CustomNav exposing
     , resolvedTitle
     , selectableHomeTargetKinds
     , selectableTargetKinds
+    , smartTabTitle
     , subdomainTargetKinds
     , targetKind
     , targetKindFromText
@@ -724,6 +726,120 @@ canonicalRouteOf tab =
 tabMatchesRoute : CustomTab -> Route -> Bool
 tabMatchesRoute tab currentRoute =
     currentRoute == tabRoute tab || currentRoute == canonicalRouteOf tab || (tab.target == TargetTab VIDEOTAB && currentRoute == Route.Videos)
+
+
+{-| The tab the nav doesn't have for the page being viewed: when `currentRoute` is one of the app's
+own top-level pages (`/audio`, `/videos`, `/events`, ...) and none of `tabs` leads there, a tab
+for it, so a link to a page the server's navigation doesn't account for still shows where you are
+-- highlighted, and named after the address (`smartTabTitle`: `/audio` is "Audio", `/videos` is
+"Videos"). It exists only while that page is open (there is nothing to persist: the next page's
+nav is the server's own again). `Nothing` for any other route, and for a page some tab already
+covers (`tabMatchesRoute`, so a custom path pointed at `AUDIOTAB` counts as the Audio page's tab).
+The native apps do the same with a tab that stays for the session (`NavigationTab` in
+`ServerBranding.swift`, `DynamicTabs` on Android).
+-}
+dynamicTabFor : List CustomTab -> Route -> Maybe CustomTab
+dynamicTabFor tabs currentRoute =
+    if List.any (\tab -> tabMatchesRoute tab currentRoute) tabs then
+        Nothing
+
+    else
+        builtInPage currentRoute
+            |> Maybe.map
+                (\( navTab, path ) ->
+                    { target = TargetTab navTab
+                    , icon = EmojiIcon (dynamicTabEmoji navTab)
+                    , title = Just (smartTabTitle path)
+                    , path = path
+                    }
+                )
+
+
+{-| The built-in page a route is, with the address it is served at (`/videos` is `VIDEOTAB`'s page
+too, under its own name). Home and every non-nav page are `Nothing`.
+-}
+builtInPage : Route -> Maybe ( NavigationTab, String )
+builtInPage route =
+    case route of
+        Route.Events ->
+            Just ( EVENTSTAB, "events" )
+
+        Route.Posts ->
+            Just ( POSTSTAB, "posts" )
+
+        Route.People ->
+            Just ( PEOPLETAB, "people" )
+
+        Route.About ->
+            Just ( ABOUTTAB, "about" )
+
+        Route.Market ->
+            Just ( MARKETTAB, "market" )
+
+        Route.Media ->
+            Just ( MEDIATAB, "media" )
+
+        Route.Video ->
+            Just ( VIDEOTAB, "video" )
+
+        Route.Videos ->
+            Just ( VIDEOTAB, "videos" )
+
+        Route.Audio ->
+            Just ( AUDIOTAB, "audio" )
+
+        Route.Images ->
+            Just ( IMAGESTAB, "images" )
+
+        _ ->
+            Nothing
+
+
+dynamicTabEmoji : NavigationTab -> String
+dynamicTabEmoji navTab =
+    defaultTabs
+        |> List.filter (\tab -> tab.target == TargetTab navTab)
+        |> List.head
+        |> Maybe.map
+            (\tab ->
+                case tab.icon of
+                    EmojiIcon emoji ->
+                        emoji
+
+                    MediaIcon _ ->
+                        "🖼️"
+            )
+        |> Maybe.withDefault "🖼️"
+
+
+{-| A tab's name from its address: the last segment, `-`/`_` as spaces, each word capitalized
+(`audio` is "Audio", `videos` is "Videos", `live-music` is "Live Music"). An empty address is "Page".
+-}
+smartTabTitle : String -> String
+smartTabTitle path =
+    let
+        words : List String
+        words =
+            path
+                |> String.split "/"
+                |> List.filter (not << String.isEmpty)
+                |> List.reverse
+                |> List.head
+                |> Maybe.withDefault ""
+                |> String.split "-"
+                |> List.concatMap (String.split "_")
+                |> List.filter (not << String.isEmpty)
+
+        capitalized : String -> String
+        capitalized word =
+            String.toUpper (String.left 1 word) ++ String.dropLeft 1 word
+    in
+    case words of
+        [] ->
+            "Page"
+
+        _ ->
+            words |> List.map capitalized |> String.join " "
 
 
 {-| Whether `tab` is _the_ current tab among `tabs`. Several tabs can share one `target` (e.g. "Events"

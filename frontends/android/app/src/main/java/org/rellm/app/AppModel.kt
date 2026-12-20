@@ -22,7 +22,9 @@ import org.rellm.core.RellmRpc
 import org.rellm.core.RellmServerClient
 import org.rellm.core.DestinationPolicy
 import org.rellm.core.DestinationTrust
+import org.rellm.core.NavigationTab
 import org.rellm.core.ServerBranding
+import org.rellm.core.TabLinks
 import org.rellm.core.ServerEndpoint
 import org.rellm.core.OkHttpTransport
 import org.rellm.core.accounts.AccountService
@@ -297,6 +299,29 @@ class AppModel(context: Context) {
     val incomingLink: StateFlow<String?> = _incomingLink.asStateFlow()
     fun openIncomingLink(url: String) { _incomingLink.value = url }
     fun consumeIncomingLink() { _incomingLink.value = null }
+
+    // Tabs for pages the server's navigation has none for (a link to /audio on a site with no Audio tab): kept for the session, at most
+    // `TabLinks.MAX_DYNAMIC_TABS`, and dropped once the server has a tab of its own for the page (see `TabLinks`).
+    private val _dynamicTabs = MutableStateFlow<List<NavigationTab>>(emptyList())
+    val dynamicTabs: StateFlow<List<NavigationTab>> = _dynamicTabs.asStateFlow()
+    private val _requestedTab = MutableStateFlow<String?>(null)
+    /** The id of the tab a link asked to show (read once by the shell, which knows the tab bar's order). */
+    val requestedTab: StateFlow<String?> = _requestedTab.asStateFlow()
+    fun consumeRequestedTab() { _requestedTab.value = null }
+
+    /** Takes a link to one of the server's pages as a tab (selecting it, adding a dynamic one when the server has none); `false` when it isn't one. */
+    fun openTabLink(url: String, knownHosts: Set<String>): Boolean {
+        val resolution = TabLinks.resolve(url, endpoint.host, knownHosts + endpoint.host, branding.value.tabs) ?: return false
+        _requestedTab.value = when (resolution) {
+            TabLinks.Resolution.Home -> "home"
+            is TabLinks.Resolution.Existing -> resolution.tab.id
+            is TabLinks.Resolution.Dynamic -> {
+                _dynamicTabs.update { TabLinks.adding(resolution.tab, it) }
+                resolution.tab.id
+            }
+        }
+        return true
+    }
 
     /** What another app shared to this one: text or a link, and/or files to upload. */
     data class SharedContent(val text: String?, val files: List<android.net.Uri>)

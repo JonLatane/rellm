@@ -41,19 +41,33 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="${oauthScheme}" android:path="/oauth/mastodon" tools:ignore="AppLinkUrlError" />
             </intent-filter>
-            <!-- Links to this server's posts and events open in the app. Verified (the app is the links' default handler on Android 12+) once the
-                 server publishes /.well-known/assetlinks.json naming the app's signing certificate; until then the reader can turn on "Open
-                 supported links" for the app, and a failed verification leaves the links exactly as they were without it. -->
+            <!-- Links to this server's pages open in the app: a post, an event, Messages, the home page and the app's own top-level pages (a page the
+                 server has no tab for gets one, `TabLinks`). Verified (the app is the links' default handler on Android 12+) once the server publishes
+                 /.well-known/assetlinks.json naming the app's signing certificate; until then the reader can turn on "Open supported links" for the
+                 app, and a failed verification leaves the links exactly as they were without it. The same file's `get_login_creds` relation is what lets
+                 the password manager fill the sign-in form with this server's saved logins. (An intent filter's <data> elements combine: every host
+                 below with every path.) -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="${serverHost}" android:pathPrefix="/post/" />
-                <data android:scheme="https" android:host="${serverHost}" android:pathPrefix="/event/" />
-                <data android:scheme="https" android:host="${serverHost}" android:path="/messages" />
-                <data android:scheme="https" android:host="www.${serverHost}" android:pathPrefix="/post/" />
-                <data android:scheme="https" android:host="www.${serverHost}" android:pathPrefix="/event/" />
-                <data android:scheme="https" android:host="www.${serverHost}" android:path="/messages" />
+                <data android:scheme="https" />
+                <data android:host="${serverHost}" />
+                <data android:host="www.${serverHost}" />
+                <data android:pathPrefix="/post/" />
+                <data android:pathPrefix="/event/" />
+                <data android:path="/messages" />
+                <data android:path="/" />
+                <data android:path="/events" />
+                <data android:path="/posts" />
+                <data android:path="/people" />
+                <data android:path="/about" />
+                <data android:path="/market" />
+                <data android:path="/media" />
+                <data android:path="/video" />
+                <data android:path="/videos" />
+                <data android:path="/audio" />
+                <data android:path="/images" />
             </intent-filter>
 
             <!-- Sharing text, a link or pictures and videos to the app starts a post with them. -->

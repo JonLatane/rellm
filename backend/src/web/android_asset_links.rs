@@ -1,6 +1,6 @@
-//! `/.well-known/assetlinks.json`: what lets Android open a link to this server's posts, events and messages in the native app
-//! (an *App Link*) instead of the browser. The app side is its manifest's `android:autoVerify="true"` intent filter for the server's
-//! host; Android fetches this file when the app is installed, and only a package whose signing certificate is listed here is
+//! `/.well-known/assetlinks.json`: what lets Android open a link to this server's pages in the native app (an *App Link*) instead of
+//! the browser, and lets a password manager fill the app's sign-in form with this server's saved logins (`get_login_creds`). The app
+//! side is its manifest's `android:autoVerify="true"` intent filter for the server's host; Android fetches this file when the app is installed, and only a package whose signing certificate is listed here is
 //! verified -- the two have to agree, or Android silently keeps opening links in the browser.
 //!
 //! Which apps may claim the links is **server-wide environment configuration**: `ANDROID_APP_LINKS`, a comma-separated list of
@@ -68,7 +68,9 @@ pub fn build_asset_links(apps: &[AppLink]) -> Option<String> {
         .iter()
         .map(|app| {
             serde_json::json!({
-                "relation": ["delegate_permission/common.handle_all_urls"],
+                // `handle_all_urls`: open this server's links in the app. `get_login_creds`: let the password manager (Google's,
+                // 1Password, ...) offer this server's saved logins in the app's sign-in form, by host.
+                "relation": ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
                 "target": {
                     "namespace": "android_app",
                     "package_name": app.package_name,
@@ -127,7 +129,10 @@ mod tests {
     fn the_file_is_the_standard_statement_list() {
         let file = build_asset_links(&parse_app_links(&format!("org.rellm.app:{FP}"))).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&file).unwrap();
-        assert_eq!(parsed[0]["relation"], serde_json::json!(["delegate_permission/common.handle_all_urls"]));
+        assert_eq!(
+            parsed[0]["relation"],
+            serde_json::json!(["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"])
+        );
         assert_eq!(parsed[0]["target"]["namespace"], "android_app");
         assert_eq!(parsed[0]["target"]["package_name"], "org.rellm.app");
         assert_eq!(parsed[0]["target"]["sha256_cert_fingerprints"], serde_json::json!([FP]));

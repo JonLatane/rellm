@@ -1,20 +1,26 @@
-//! `/.well-known/apple-app-site-association`: what lets iOS open a link to this server's posts, events and messages in the native app
-//! (a *universal link*) instead of Safari. The app side is its `applinks:<server host>` associated-domains entitlement; the two have
-//! to agree, or iOS silently keeps opening links in the browser.
+//! `/.well-known/apple-app-site-association`: what lets iOS open a link to this server's pages in the native app (a *universal link*)
+//! instead of Safari, and what lets a password manager (iCloud Keychain, 1Password, ...) offer this server's saved logins in the
+//! app's sign-in form (`webcredentials`). The app side is its `applinks:<server host>` and `webcredentials:<server host>`
+//! associated-domains entitlements; the two have to agree, or iOS silently keeps opening links in the browser and offering no
+//! passwords. (Nothing is claimed until `APPLE_APP_IDS` is set: with it unset the file is a 404 and neither works.)
 //!
 //! Which apps may claim the links is **server-wide environment configuration**: `APPLE_APP_IDS`, a comma-separated list of
 //! `<Apple Team ID>.<bundle ID>` (`ABCDE12345.org.rellm.app`). One server is normally one brand's app; list several if you ship more.
 //! Unset, the file doesn't exist (404) and every link keeps opening in the browser.
 //!
 //! The paths are the ones the app has a screen for and that can't be mistaken for a username or a custom tab (the SPA serves
-//! `/<username>` and custom tab paths, which iOS can't be told apart from by pattern): a post, an event, and Messages. Everything
-//! else stays in the browser.
+//! `/<username>` and custom tab paths, which iOS can't be told apart from by pattern): a post, an event, Messages, the home page
+//! and the app's own top-level pages (`/events`, `/posts`, `/audio`, ...; a page the server's navigation has no tab for gets one
+//! in the app). Everything else stays in the browser.
 
 use rocket::{http::Status, response::content::RawJson, routes, Route};
 use rocket_cache_response::CacheResponse;
 
 /// The URL paths the native app opens (`AppRoute` on the app side parses the same ones).
-pub const APP_LINK_PATHS: [&str; 3] = ["/post/*", "/event/*", "/messages"];
+pub const APP_LINK_PATHS: [&str; 14] = [
+    "/post/*", "/event/*", "/messages", "/", "/events", "/posts", "/people", "/about", "/market", "/media", "/video", "/videos", "/audio",
+    "/images",
+];
 
 /// The app IDs in `value` (the `APPLE_APP_IDS` variable): `TEAMID.bundle.id`, comma-separated. Anything that isn't shaped like one
 /// is dropped, so a typo can't put garbage in a file Apple's CDN fetches.
@@ -52,7 +58,9 @@ pub fn build_association(app_ids: &[String]) -> Option<String> {
     ];
     components.extend(APP_LINK_PATHS.iter().map(|path| serde_json::json!({ "/": path })));
     let file = serde_json::json!({
-        "applinks": { "details": [{ "appIDs": app_ids, "components": components }] }
+        "applinks": { "details": [{ "appIDs": app_ids, "components": components }] },
+        // Lets the apps' sign-in forms be filled from the password manager's saved logins for this server's host.
+        "webcredentials": { "apps": app_ids }
     });
     serde_json::to_string_pretty(&file).ok().map(|json| format!("{}\n", json))
 }
@@ -108,9 +116,27 @@ mod tests {
                 { "/": "/messages", "#": "?*", "exclude": true },
                 { "/": "/post/*" },
                 { "/": "/event/*" },
-                { "/": "/messages" }
+                { "/": "/messages" },
+                { "/": "/" },
+                { "/": "/events" },
+                { "/": "/posts" },
+                { "/": "/people" },
+                { "/": "/about" },
+                { "/": "/market" },
+                { "/": "/media" },
+                { "/": "/video" },
+                { "/": "/videos" },
+                { "/": "/audio" },
+                { "/": "/images" }
             ])
         );
+    }
+
+    #[test]
+    fn the_same_apps_may_fill_in_this_servers_saved_logins() {
+        let ids = vec!["ABCDE12345.org.rellm.app".to_string(), "ABCDE12345.org.rellm.bullcity".to_string()];
+        let parsed: serde_json::Value = serde_json::from_str(&build_association(&ids).unwrap()).unwrap();
+        assert_eq!(parsed["webcredentials"], serde_json::json!({ "apps": ids }));
     }
 
     #[test]

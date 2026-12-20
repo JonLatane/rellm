@@ -385,18 +385,40 @@ Products are bought with the App Store (StoreKit 2) -- the app never sends anyon
   the app links to the App Store's subscription settings instead. Server admins set the App Store Server Notifications V2
   URL of the app to `https://<server>/webhooks/apple`, which keeps renewals, expiry and refunds current without the app.
 
-## Universal links
+## Universal links and saved passwords
 
-A link to the brand's server -- `https://<BRAND_SERVER_HOST>/post/<id>`, `/event/<id>` or `/messages` -- opens in the app instead of
-Safari. Two halves, both needed:
+A link to the brand's server -- `https://<BRAND_SERVER_HOST>/post/<id>`, `/event/<id>`, `/messages`, the home page or one of the app's
+top-level pages (`/events`, `/posts`, `/people`, `/about`, `/market`, `/media`, `/video`, `/videos`, `/audio`, `/images`) -- opens in the app
+instead of Safari, and the sign-in form is offered the logins saved for the server's host (iCloud Keychain, 1Password, ...). Both come from
+the same pair of halves, and **both are needed, for every brand**:
 
-* **The app** has the Associated Domains entitlement `applinks:$(BRAND_ASSOCIATED_DOMAIN)` (the server host without a port, which `generate.sh` derives: Apple associates a domain, never a host:port) (`Resources/Rellm.iOS.entitlements`, and the Mac
-  version's) and routes what `.onOpenURL` hands it through `AppRoute` (`AppModel.open`; a link that launches the app waits for the
-  accounts to load). A link to a server the reader doesn't have goes to the browser. Every brand's App ID needs the **Associated
+* **The app** has the Associated Domains entitlement `applinks:$(BRAND_ASSOCIATED_DOMAIN)` *and* `webcredentials:$(BRAND_ASSOCIATED_DOMAIN)`
+  (the server host without a port, which `generate.sh` derives: Apple associates a domain, never a host:port) (`Resources/Rellm.iOS.entitlements`,
+  and the Mac version's) and routes what `.onOpenURL` hands it through `AppRoute` / `TabLink` (`AppModel.open`; a link that launches the
+  app waits for the accounts to load). A link to a server the reader doesn't have goes to the browser. Every brand's App ID needs the **Associated
   Domains** capability in the Apple Developer portal (and its provisioning profile regenerated).
-* **The server** must say which apps may claim its links: set `APPLE_APP_IDS` (comma-separated `<App ID prefix>.<bundle id>`, e.g.
-  `DEF123GHIJ.org.rellm.app`; the prefix is the *App ID Prefix* on the App ID's page in the developer portal -- the Team ID for current App IDs, but copy it from there) and it serves `/.well-known/apple-app-site-association` (404 while unset). In Kubernetes that is the
-  optional `rellm-ios-app` secret's `app-ids` key. Apple's CDN fetches the file once per install or update, so a change reaches
-  devices slowly; the app only claims `/post/*`, `/event/*` and a plain `/messages` (one with a query or fragment stays in the browser; a username or custom tab path stays in Safari).
+* **The server** must say which apps may claim its links and passwords: set `APPLE_APP_IDS` (comma-separated `<App ID prefix>.<bundle id>`, e.g.
+  `DEF123GHIJ.org.rellm.app,DEF123GHIJ.org.rellm.bullcity`; the prefix is the *App ID Prefix* on the App ID's page in the developer portal -- the Team ID for current App IDs, but copy it from there) and it serves `/.well-known/apple-app-site-association` (404 while unset -- **with it unset
+  nothing here works**: no link opens the app and no password manager is told the app belongs to the host). In Kubernetes that is the
+  optional `rellm-ios-app` secret's `app-ids` key (`kubectl create secret generic rellm-ios-app --from-literal=app-ids='TEAM.org.rellm.bullcity'`,
+  then restart the pods). Apple's CDN fetches the file once per install or update, so a change reaches
+  devices slowly (delete and reinstall the TestFlight build, or update it, after the server starts serving the file); the app claims `/post/*`, `/event/*`, a plain `/messages` (one with a query or fragment stays in the browser), the root and the top-level pages above. A username or a server's custom tab path stays in Safari: the file is static and a pattern can't tell `/gigs` from a username.
+  Check it with `curl -i https://<server>/.well-known/apple-app-site-association` (200, `application/json`, no redirect).
+
+How iOS decides, which explains most "it didn't open the app": a universal link opens the app only when it is **tapped** in another app (Messages,
+Mail, Notes...) or on a page of a *different* domain -- typing the address in Safari, or tapping a link on the same domain, stays in Safari
+(long-pressing a link offers *Open in <app>*). The system reads the file when the app is installed or updated, so the server must be serving
+it *before* the build is installed.
+
+**Pages the server has no tab for** (`RellmCore/Content/TabLink.swift`, `AppModel.showTab`): a link to one of the top-level pages above that the
+server's navigation has no tab for -- `/audio` on a site with no Audio tab -- adds a *dynamic tab* after the server's own, named after the
+address (`/audio` is "Audio", `/videos` is "Videos"), and selects it. It stays for the session, at most three (the oldest goes first), and is
+dropped once the server has a tab of its own for the page. A link to the address of one of the server's tabs (a custom path, a pinned post or
+profile tab, or the page by another name) and to the home page just selects that tab. Anything else on the server stays in the browser.
+
+**Saved passwords for other servers.** `webcredentials` ties the app to *its brand's* host, which is where the system offers saved logins from.
+A person who signs in to another Rellm server from this app (the Server field in the Accounts panel) is offered what their password manager
+matches for the app itself, and can pick the login by hand from its list; iOS has no API for the app to name another host for a field.
+Mastodon and Bluesky sign-ins happen in the system browser sheet (Mastodon) or with an App Password (Bluesky), which is not a saved-login field.
 
 None of this has been run on a device: CI only compiles the app.

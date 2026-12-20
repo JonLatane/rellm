@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package org.rellm.app.ui
 
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -86,6 +88,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalAutofillManager
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -766,12 +772,19 @@ private fun AddAccountOrServer(
                             }
                             if (known && method != org.rellm.core.accounts.ContactLoginMethod.PASSWORD) CodeSignIn(controller, state, setState, method, server, look)
                             else if (known) {
-                                OutlinedTextField(state.username, { setState(state.copy(username = it)) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false))
-                                OutlinedTextField(state.password, { setState(state.copy(password = it)) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                                val autofill = LocalAutofillManager.current
+                                OutlinedTextField(state.username, { setState(state.copy(username = it)) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username }, keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false))
+                                OutlinedTextField(state.password, { setState(state.copy(password = it)) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password })
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val ready = state.username.isNotEmpty() && state.password.isNotEmpty() && !controller.busy
                                     for (create in listOf(false, true)) ThemedButton(if (create) "Create Account" else "Log In", look, Modifier.weight(1f), filled = !create, enabled = ready) {
-                                        scope.launch { if (controller.signIn(normalized(state.server), state.username, state.password, create)) setState(state.copy(password = "", username = "", open = false)) }
+                                        scope.launch {
+                                            if (controller.signIn(normalized(state.server), state.username, state.password, create)) {
+                                                // Tells the password manager the form was submitted, so it offers to save (or update) the login for this host.
+                                                autofill?.commit()
+                                                setState(state.copy(password = "", username = "", open = false))
+                                            }
+                                        }
                                     }
                                 }
                             }

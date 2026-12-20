@@ -231,6 +231,12 @@ private struct MainTabs: View {
         .onChange(of: model.tabItems.map(\.id), initial: true) { _, _ in
             if let item = ScreenshotMode.item(in: model.tabItems), selection != item.id { selection = item.id }
         }
+        // A link to one of the server's pages (`/audio`, `/events`...) asked for its tab -- the server's own, or one added for it.
+        .onChange(of: model.requestedTab, initial: true) { _, id in
+            guard let id, model.tabItems.contains(where: { $0.id == id }) else { return }
+            model.requestedTab = nil
+            withAnimation(.smooth) { choose(id) }
+        }
         .onChange(of: selection) { _, new in
             visited.insert(new)
             pendingChoice = nil
@@ -720,6 +726,8 @@ private struct TabPage: View {
                     router.path.append(route)
                     return .handled
                 }
+                // A link to one of the server's top-level pages (`/audio`, `/events`) shows its tab, a new one if the server has none.
+                if model.showTab(for: url) { return .handled }
                 return .systemAction
             })
     }

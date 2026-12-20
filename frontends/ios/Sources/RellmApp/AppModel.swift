@@ -49,6 +49,11 @@ final class AppModel: ObservableObject {
     /// The server's square logos (`[false]` light, `[true]` dark), when loaded.
     @Published private(set) var logos: [Bool: UIImage] = [:]
     @Published private(set) var tabItems: [AppTabItem] = []
+    /// Tabs for pages the server's navigation has none for (a link to `/audio` on a site with no Audio tab), kept for the session:
+    /// at most `TabLink.maxDynamicTabs`, dropped once the server has a tab of its own for the page.
+    @Published private(set) var dynamicTabs: [NavigationTab] = []
+    /// The tab a link asked to show (`RootView` selects it and clears this).
+    @Published var requestedTab: String?
     /// The accounts and what the pages read through (see `NativeSession`).
     let session: NativeSession
 
@@ -141,17 +146,48 @@ final class AppModel: ObservableObject {
         }
         if let route = session.route(for: url) {
             // Everything laid over the pages goes, so the destination isn't pushed underneath the Accounts card or a calendar preview.
-            withAnimation(Motion.panel) {
-                session.panel = nil
-                session.accountsOpen = false
-                session.eventPreview = nil
-            }
+            closeOverlays()
             session.pendingRoute = route
             return
         }
+        // One of the server's top-level pages (`/events`, `/audio`, the home page): its tab, a dynamic one when the server has none.
+        if showTab(for: url) { return }
         // (Not the app's own scheme, and an https address the app can't open itself goes where the system would have sent it.)
         guard url.scheme == "https" || url.scheme == "http" else { return }
         UIApplication.shared.open(url)
+    }
+
+    /// Everything laid over the pages goes (the Accounts card, a popover, a calendar preview).
+    private func closeOverlays() {
+        withAnimation(Motion.panel) {
+            session.panel = nil
+            session.accountsOpen = false
+            session.eventPreview = nil
+        }
+    }
+
+    /// The tab a link to one of the server's pages leads to (`TabLink`), if it is one.
+    func tabLink(for url: URL) -> TabLink.Resolution? {
+        TabLink.resolve(url: url, knownHosts: session.knownHosts, tabs: branding.tabs)
+    }
+
+    /// Shows the tab a link to one of the server's pages leads to: selects the server's own tab, or adds (and selects) a dynamic one
+    /// named after the address. `false` when the link isn't one of them.
+    @discardableResult
+    func showTab(for url: URL) -> Bool {
+        guard let resolution = tabLink(for: url) else { return false }
+        closeOverlays()
+        switch resolution {
+        case .home:
+            requestedTab = "home"
+        case .existing(let tab):
+            requestedTab = tab.id
+        case .dynamic(let tab):
+            dynamicTabs = TabLink.adding(tab, to: dynamicTabs)
+            rebuildTabItems()
+            requestedTab = tab.id
+        }
+        return true
     }
 
     /// Called when the app comes to the foreground.
@@ -257,7 +293,9 @@ final class AppModel: ObservableObject {
                 darkImage: logo(dark: true).map(TabIconRenderer.logo))
         ]
         var seen: Set<String> = ["home"]
-        for tab in branding.tabs.effectiveTabs where seen.insert(tab.id).inserted {
+        // The ones a link asked for, after the server's own (which take over once the server has a tab for the page).
+        dynamicTabs = TabLink.stillNeeded(dynamicTabs, tabs: branding.tabs)
+        for tab in branding.tabs.effectiveTabs + dynamicTabs where seen.insert(tab.id).inserted {
             let image: UIImage?
             var symbol = tab.systemImage
             if let infoSymbol = tab.emojiSymbol {
