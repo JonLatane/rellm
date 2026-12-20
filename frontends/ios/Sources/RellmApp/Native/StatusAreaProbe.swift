@@ -43,11 +43,11 @@ final class StatusAreaProbe: ObservableObject {
     @Published private(set) var openLayout: DuoOpenLayout = .bottomAndStrip
     @Published private(set) var knownStrip: CGFloat?
     /// `UserPreferences.detectsLiveActivities`, mirrored.
-    @Published private(set) var detects = false
+    @Published private(set) var detects = true
     /// Whether the guides are drawn: `UserPreferences.showsLiveActivityGuides`, and only for an admin (who has the Debug tab to change
-    /// it; it starts on, so anyone else would otherwise see developer lines).
+    /// it; it starts off, and anyone else never sees developer lines).
     @Published private(set) var showsGuides = false
-    private var guidesOn = true
+    private var guidesOn = false
     private var isAdmin = false
 
     /// Reads until cancelled (a `.task` of the tab container, so only while the app shows it).

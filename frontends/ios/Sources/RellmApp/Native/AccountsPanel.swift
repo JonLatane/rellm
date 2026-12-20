@@ -10,11 +10,11 @@ struct AccountsPanel: View {
     @StateObject private var holder = Holder()
     /// The tallest the card gets (the container decides, so it never reaches under the status bar).
     var maxHeight: CGFloat = 560
-    /// While the keyboard is up: the room between the status bar and the keyboard (nil: no keyboard). With the Debug tab's "Lift Accounts
-    /// Panel Above Keyboard" on, that is what the card sizes to instead of `maxHeight`, and it may go past it (`LiftedCardLayout`).
+    /// While the keyboard is up: the room between the status bar and the keyboard (nil: no keyboard). That is what the card sizes to
+    /// instead of `maxHeight`, and it may go past it (`LiftedCardLayout`).
     var keyboardRoom: CGFloat?
-    /// The width the container leaves the card (the pages' width less its margins; nil: not known). With the Debug tab's "Fit Accounts Panel to
-    /// Screen Width" on, the card is that wide at most (`AccountsCardGeometry`) instead of always up to 400 pt.
+    /// The width the container leaves the card (the pages' width less its margins; nil: not known). The card is that wide at most
+    /// (`AccountsCardGeometry`) instead of always up to 400 pt.
     var availableWidth: CGFloat?
     /// The panel is kept built while it is closed, so opening it is only an animation: what it does when it opens (loading
     /// each account's details, opening the add form for a reader with no account) waits for this to turn true.
@@ -24,7 +24,7 @@ struct AccountsPanel: View {
     var body: some View {
         let model = holder.model(session: session, name: app.displayName)
         AccountsPanelContent(
-            model: model, details: holder.details(session: session), brandings: session.serverBrandings, logos: session.networkLogos, preferences: session.preferences,
+            model: model, details: holder.details(session: session), brandings: session.serverBrandings, logos: session.networkLogos,
             maxHeight: maxHeight, keyboardRoom: keyboardRoom, availableWidth: availableWidth, isOpen: isOpen, close: close)
         .environment(\.accountsPanelOpen, isOpen)
     }
@@ -57,8 +57,6 @@ private struct AccountsPanelContent: View {
     @ObservedObject private var brandings: ServerBrandingStore
     /// Mastodon instances' logos (their chips and account rows show them once they are known).
     @ObservedObject private var logos: NetworkLogoStore
-    /// Read for the Debug tab's "Lift Accounts Panel Above Keyboard".
-    @ObservedObject private var preferences: UserPreferences
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
     @Environment(\.tabNavigator) private var navigator
@@ -71,12 +69,11 @@ private struct AccountsPanelContent: View {
     @State private var myMediaFor: RellmAccount?
     @State private var expandedAccount: String?
 
-    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, logos: NetworkLogoStore, preferences: UserPreferences, maxHeight: CGFloat, keyboardRoom: CGFloat?, availableWidth: CGFloat?, isOpen: Bool, close: @escaping () -> Void) {
+    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, logos: NetworkLogoStore, maxHeight: CGFloat, keyboardRoom: CGFloat?, availableWidth: CGFloat?, isOpen: Bool, close: @escaping () -> Void) {
         self.model = model
         self.details = details
         _brandings = ObservedObject(wrappedValue: brandings)
         _logos = ObservedObject(wrappedValue: logos)
-        _preferences = ObservedObject(wrappedValue: preferences)
         self.maxHeight = maxHeight
         self.keyboardRoom = keyboardRoom
         self.availableWidth = availableWidth
@@ -90,7 +87,7 @@ private struct AccountsPanelContent: View {
                 header
                 AccountsTabs(preferences: session.preferences) { accountsTab }
             }
-            .modifier(CardWidth(width: preferences.fitsAccountsCardToWidth ? availableWidth.map(AccountsCardGeometry.width(available:)) : nil))
+            .modifier(CardWidth(width: availableWidth.map(AccountsCardGeometry.width(available:))))
         )
         // The whole card fades in and out (`liquidGlassCard`).
         .liquidGlassCard(cornerRadius: 26, isPresented: isOpen)
@@ -127,15 +124,11 @@ private struct AccountsPanelContent: View {
         .accessibilityAction(.escape) { close() }
     }
 
-    /// The card's height. Lifted (the default): as tall as its content, up to the room it has -- above the keyboard while one is up --
-    /// but never shorter than its header, tabs and add-account form, so with the keyboard up on a short screen it reaches past the top
-    /// of the screen rather than hiding the form behind the keyboard (`LiftedCardLayout`). Not lifted: squeezed into `maxHeight`.
-    @ViewBuilder private func sized<Card: View>(_ card: Card) -> some View {
-        if preferences.liftsAccountsAboveKeyboard {
-            LiftedCardLayout(room: keyboardRoom ?? maxHeight) { card }
-        } else {
-            card.frame(maxHeight: maxHeight).fixedSize(horizontal: false, vertical: true)
-        }
+    /// The card's height: as tall as its content, up to the room it has -- above the keyboard while one is up -- but never shorter
+    /// than its header, tabs and add-account form, so with the keyboard up on a short screen it reaches past the top of the screen
+    /// rather than hiding the form behind the keyboard (`LiftedCardLayout`).
+    private func sized<Card: View>(_ card: Card) -> some View {
+        LiftedCardLayout(room: keyboardRoom ?? maxHeight) { card }
     }
 
     /// The servers, the accounts, and -- pinned under them -- the way to add either.

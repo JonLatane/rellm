@@ -367,8 +367,7 @@ private struct MainTabs: View {
                         if !cardLeading { Spacer(minLength: 0) }
                         AccountsPanel(
                             maxHeight: max(0, proxy.size.height - (keyboardHeight > 0 ? keyboardHeight + 8 : (bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom))) - safeTop - 80),
-                            // With the keyboard up (and "Lift Accounts Panel Above Keyboard" on, the default): the room between the
-                            // status bar and the keyboard -- the card may need more (see `LiftedCardLayout`) and reach past the top.
+                            // With the keyboard up: the room between the status bar and the keyboard -- the card may need more (see `LiftedCardLayout`) and reach past the top.
                             keyboardRoom: keyboardHeight > 0 ? max(0, proxy.size.height - keyboardHeight - 8 - safeTop - 12) : nil,
                             // (Never wider than the pages: the Duo's closed screen upright is only ~357 pt of room beside its strip.)
                             availableWidth: max(0, pageSize.width - 2 * cardMargin),
@@ -485,14 +484,10 @@ private struct MainTabs: View {
     @ViewBuilder
     private func eventPreviewOverlay(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat) -> some View {
         if let preview = session.eventPreview {
-            let clearsStrip = session.preferences.previewClearsSideStrip
-            EventPreviewOverlay(
-                preview: preview, safeTop: safeTop, safeBottom: safeBottom, recoversStuck: session.preferences.recoversStuckPreview,
-                clearsSideStrip: clearsStrip, close: { withAnimation(.smooth) { session.eventPreview = nil } }
-            )
+            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, close: { withAnimation(.smooth) { session.eventPreview = nil } })
                 // (The system's own strip is a side safe-area inset the overlay now respects; a split screen's strip-less half has none,
                 // its column is drawn over `syntheticStrip` of room kept free here.)
-                .padding(stripSide == .leading ? .leading : .trailing, clearsStrip ? syntheticStrip : 0)
+                .padding(stripSide == .leading ? .leading : .trailing, syntheticStrip)
                 .environment(
                     \.openRoute,
                     { route in
