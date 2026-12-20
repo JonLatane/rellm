@@ -62,16 +62,17 @@ enum NavBarMetrics {
         guard isDuo, let placement, min(placement.screen.width, placement.screen.height) >= sideStripMaxPortraitScreenWidth else {
             return DuoNavigation(stripSide: real)
         }
-        // A window with a side inset of its own has the system's strip there, whichever half of the screen the placement says it is in:
-        // the column goes in that strip (the blank area at the screen's edge), never at the window's other side.
-        if max(leadingInset, trailingInset) >= sideStripMinInset {
-            return DuoNavigation(stripSide: trailingInset >= leadingInset ? .trailing : .leading)
-        }
         let tolerance: CGFloat = 1
         let window = placement.window
         let split = window.width < placement.screen.width - tolerance || window.height < placement.screen.height - tolerance
         guard split else {
             return openLayout == .sidebar ? DuoNavigation(stripSide: nil, forcesSidebar: true) : DuoNavigation(stripSide: real)
+        }
+        // A split window with a side inset of its own has the system's strip there, whichever half of the screen the placement says it
+        // is in: the column goes in that strip (the blank area at the screen's edge), never at the window's other side. (Only split
+        // windows: one filling the open display keeps its bottom bar or sidebar whatever inset it has.)
+        if max(leadingInset, trailingInset) >= sideStripMinInset {
+            return DuoNavigation(stripSide: trailingInset >= leadingInset ? .trailing : .leading)
         }
         let atLeft = window.minX <= tolerance
         let atRight = window.maxX >= placement.screen.width - tolerance
