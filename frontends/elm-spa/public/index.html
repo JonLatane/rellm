@@ -1543,6 +1543,12 @@
       return payload.events;
     }
 
+    // The key Elm knows an event by. Almost always FullCalendar's own id; a piece of an event drawn one day at a time (a
+    // day it isn't in a group on, see `calendarSegmentEncoder`) has an id of its own and names the event in `eventKey`.
+    function rellmCalendarEventKey(event) {
+      return (event.extendedProps && event.extendedProps.eventKey) || event.id;
+    }
+
     // Puts `entry.payload`'s events for the calendar's current view on screen, and the options that go with grouping: the
     // week/day columns lay events out strictly side by side (the lane counts grouping decided on assume so, where
     // FullCalendar's default would overlap them) and a day's all-day strip folds into "+N more" past
@@ -1600,14 +1606,14 @@
               app.ports.calendarGroupClicked.send({ keys: stackKeys, selected: null });
               return;
             }
-            app.ports.calendarEventClicked.send(info.event.id);
+            app.ports.calendarEventClicked.send(rellmCalendarEventKey(info.event));
           },
           // A crowded all-day strip's "+N more" opens all of that day's events, on the first one it hid.
           moreLinkClick: function (arg) {
             if (!entry.payload.grouping) { return "popover"; }
             var keys = [];
-            arg.allSegs.forEach(function (seg) { if (keys.indexOf(seg.event.id) < 0) { keys.push(seg.event.id); } });
-            var hidden = arg.hiddenSegs.length ? arg.hiddenSegs[0].event.id : null;
+            arg.allSegs.forEach(function (seg) { if (keys.indexOf(rellmCalendarEventKey(seg.event)) < 0) { keys.push(rellmCalendarEventKey(seg.event)); } });
+            var hidden = arg.hiddenSegs.length ? rellmCalendarEventKey(arg.hiddenSegs[0].event) : null;
             app.ports.calendarGroupClicked.send({ keys: keys, selected: hidden });
             // Anything truthy but not a string stops FullCalendar's own action: it opens its popover for any falsy value
             // (so not `false`/`undefined`) and navigates for a view-name string.

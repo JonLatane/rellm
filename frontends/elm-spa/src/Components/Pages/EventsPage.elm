@@ -3040,15 +3040,8 @@ calendarEventEncoder =
 the week/day views' all-day strip rather than as a column-high block -- see `groupedCalendarEvents`).
 -}
 calendarEventEncoderAs : Bool -> Model -> ( String, Event, Occasion ) -> Encode.Value
-calendarEventEncoderAs allDay model ( host, event, occasion ) =
+calendarEventEncoderAs allDay model (( host, _, occasion ) as entry) =
     let
-        title : String
-        title =
-            event.post
-                |> Maybe.map Posts.postTitleText
-                |> Maybe.withDefault "Event"
-                |> FederatedAuthors.unverifiedTitle (isUnverifiedEvent model host event)
-
         isoField : String -> Maybe Timestamp -> Maybe ( String, Encode.Value )
         isoField fieldName =
             Maybe.map (\ts -> ( fieldName, Encode.string (Conversions.isoUtcString (Conversions.timestampToPosix ts)) ))
@@ -3061,10 +3054,8 @@ calendarEventEncoderAs allDay model ( host, event, occasion ) =
                 ]
     in
     Encode.object
-        ([ ( "id", Encode.string (eventAnimationKey host occasion) )
-         , ( "title", Encode.string title )
-         , ( "classNames", Encode.list Encode.string [ hostnameToCSSClass host, "background-color-primary" ] )
-         ]
+        (( "id", Encode.string (eventAnimationKey host occasion) )
+            :: calendarEventLook model entry
             ++ (if allDay then
                     [ ( "allDay", Encode.bool True ) ]
 
@@ -3072,6 +3063,39 @@ calendarEventEncoderAs allDay model ( host, event, occasion ) =
                     []
                )
             ++ timeFields
+        )
+
+
+{-| What an event looks like in FullCalendar wherever and whenever it is drawn: its title and its server's color classes.
+-}
+calendarEventLook : Model -> ( String, Event, Occasion ) -> List ( String, Encode.Value )
+calendarEventLook model ( host, event, _ ) =
+    let
+        title : String
+        title =
+            event.post
+                |> Maybe.map Posts.postTitleText
+                |> Maybe.withDefault "Event"
+                |> FederatedAuthors.unverifiedTitle (isUnverifiedEvent model host event)
+    in
+    [ ( "title", Encode.string title )
+    , ( "classNames", Encode.list Encode.string [ hostnameToCSSClass host, "background-color-primary" ] )
+    ]
+
+
+{-| One day's piece of an event that is in a stack on another day (`CalendarGrouping.Segment`): the event as it is on
+that day, from where it starts there to where it ends there. FullCalendar gets a unique `id` for each piece and `eventKey`
+-- the event's own -- for `public/index.html`'s `eventClick` to open it by.
+-}
+calendarSegmentEncoder : Model -> ( String, Event, Occasion ) -> Grouping.Segment -> Encode.Value
+calendarSegmentEncoder model entry segment =
+    Encode.object
+        (( "id", Encode.string segment.id )
+            :: calendarEventLook model entry
+            ++ [ ( "start", Encode.string (Conversions.isoUtcString (Time.millisToPosix segment.startMs)) )
+               , ( "end", Encode.string (Conversions.isoUtcString (Time.millisToPosix segment.endMs)) )
+               , ( "extendedProps", Encode.object [ ( "eventKey", Encode.string segment.key ) ] )
+               ]
         )
 
 
@@ -3145,19 +3169,32 @@ groupedCalendarEvents shared zone span model =
                                 |> Maybe.map (\( start, end ) -> { key = keyOf entry, source = host, startMs = start, endMs = end })
                     )
 
-        stacks : List Grouping.Stack
-        stacks =
-            Grouping.stacks zone span items
+        layout : Grouping.Stacked
+        layout =
+            Grouping.layout zone span items
 
-        stacked : Set String
-        stacked =
-            stacks |> List.concatMap .keys |> Set.fromList
+        -- An event in a stack on any day it is on is drawn as a piece for each day (a stack is one day's block).
+        piecewise : Set String
+        piecewise =
+            layout.stacks |> List.concatMap .keys |> Set.fromList
+
+        segmentsByKey : Dict String (List Grouping.Segment)
+        segmentsByKey =
+            List.foldl (\segment -> Dict.update segment.key (\existing -> Just (segment :: Maybe.withDefault [] existing))) Dict.empty layout.segments
     in
     (events
-        |> List.filter (\entry -> not (Set.member (keyOf entry) stacked))
-        |> List.map (\entry -> calendarEventEncoderAs (allDayOf entry) model entry)
+        |> List.concatMap
+            (\entry ->
+                if Set.member (keyOf entry) piecewise then
+                    Dict.get (keyOf entry) segmentsByKey
+                        |> Maybe.withDefault []
+                        |> List.map (calendarSegmentEncoder model entry)
+
+                else
+                    [ calendarEventEncoderAs (allDayOf entry) model entry ]
+            )
     )
-        ++ List.map (calendarStackEncoder shared) stacks
+        ++ List.map (calendarStackEncoder shared) layout.stacks
 
 
 {-| One `CalendarGrouping.Stack` as a FullCalendar event: titled "N events", in its server's color when they all come from

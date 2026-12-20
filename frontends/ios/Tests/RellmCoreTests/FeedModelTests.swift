@@ -509,6 +509,49 @@ final class TimeGridTests: XCTestCase {
         XCTAssertEqual(items["d"]?.lanes, 1)
     }
 
+    // MARK: Events that run past midnight
+
+    func testEventsFromSevenToSevenAreGroupedOnBothDaysAndFilledFromStartToEnd() {
+        let events = (0..<12).map { event(String(format: "n%02d", $0), "2026-06-10T19:00:00Z", "2026-06-11T19:00:00Z") }
+        let first = calendar().timeGridDay(date(tenthOfJune), events: events, groupingAbove: 2)
+        let second = calendar().timeGridDay(date("2026-06-11T00:00:00Z"), events: events, groupingAbove: 2)
+        XCTAssertEqual(first.timed.count, 1)
+        XCTAssertTrue(first.timed[0].isStack)
+        XCTAssertEqual(first.timed[0].stack.count, 12)
+        XCTAssertEqual(first.timed[0].startMinute, 1_140)
+        XCTAssertEqual(first.timed[0].endMinute, 1_440)
+        XCTAssertFalse(first.timed[0].continued)
+        XCTAssertEqual(second.timed.count, 1)
+        XCTAssertTrue(second.timed[0].isStack)
+        XCTAssertEqual(second.timed[0].stack.count, 12)
+        XCTAssertEqual(second.timed[0].startMinute, 0)
+        XCTAssertEqual(second.timed[0].endMinute, 1_140)
+        XCTAssertTrue(second.timed[0].continued)
+    }
+
+    func testTheHoursOpenAtAnEventThatStartsNotAtAColumnItOnlyContinuesInto() {
+        let events = (0..<3).map { event("n\($0)", "2026-06-10T19:00:00Z", "2026-06-11T19:00:00Z") }
+        let days = [date(tenthOfJune), date("2026-06-11T00:00:00Z")].map { calendar().timeGridDay($0, events: events, groupingAbove: 2) }
+        // The second day's block is at the very top of its column, but the event starts at 7 PM on the first.
+        XCTAssertEqual(TimeGridDay.firstStart(of: days, skippingContinuations: true), 1_140)
+        XCTAssertEqual(TimeGridDay.firstStart(of: days, skippingContinuations: false), 0)
+        // Only the day it carries on into: nothing starts there, so the block's own top is all there is.
+        XCTAssertEqual(TimeGridDay.firstStart(of: [days[1]], skippingContinuations: true), 0)
+        XCTAssertNil(TimeGridDay.firstStart(of: [], skippingContinuations: true))
+    }
+
+    func testAGroupIsOnlyContinuedWhenEveryMemberCarriesOnFromTheDayBefore() {
+        let eleventh = date("2026-06-11T00:00:00Z")
+        let carried = [event("a", "2026-06-10T22:00:00Z", "2026-06-11T09:00:00Z"), event("b", "2026-06-10T21:55:00Z", "2026-06-11T09:00:00Z")]
+        let both = calendar().timeGridDay(eleventh, events: carried, groupingAbove: 2)
+        XCTAssertEqual(both.timed.map(\.isStack), [true])
+        XCTAssertEqual(both.timed.map(\.continued), [true])
+        // One that starts at midnight on this very day began here, so the group did too.
+        let mixed = calendar().timeGridDay(eleventh, events: carried + [event("c", "2026-06-11T00:00:00Z", "2026-06-11T09:00:00Z")], groupingAbove: 2)
+        XCTAssertEqual(mixed.timed.map(\.isStack), [true])
+        XCTAssertEqual(mixed.timed.map(\.continued), [false])
+    }
+
     // MARK: Grouping crowded days
 
     private let tenthOfJune = "2026-06-10T00:00:00Z"

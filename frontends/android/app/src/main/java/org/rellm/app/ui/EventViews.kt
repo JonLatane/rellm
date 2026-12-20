@@ -82,6 +82,7 @@ import org.rellm.core.feed.EventLayout
 import org.rellm.core.feed.FeedEvent
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.SourceKind
+import org.rellm.core.feed.TimeGridDay
 import org.rellm.core.feed.ALL_DAY_LIMIT
 import org.rellm.core.feed.maxLanesFor
 import org.rellm.core.feed.timeGridDay
@@ -401,7 +402,20 @@ private fun TimeGrid(events: EventsModel, anchor: LocalDate, span: CalendarSpan,
     val groupingAbove = if (LocalModel.current.prefs.groupsCrowdedEvents) maxLanesFor(span) else null
     val days = remember(anchor, span) { calendar.days(anchor, span, emptyList(), java.time.Instant.now()).map { it.date } }
     val grid = remember(days, events.shown, groupingAbove) { days.map { calendar.timeGridDay(it, events.shown, groupingAbove) } }
-    val scroll = rememberScrollState(with(androidx.compose.ui.platform.LocalDensity.current) { (HOUR_HEIGHT * 7).roundToPx() })
+    // The hours open at the earliest event that starts in these days (7 AM with none), as on iOS -- not at the top of a column an event
+    // from the day before only carries on into, which would hide the start of an event that runs from 7 PM to 7 PM the next day.
+    val firstStart = TimeGridDay.firstStart(grid)
+    val startHour = firstStart?.let { maxOf(0, it / 60 - 1) } ?: 7
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val scroll = rememberScrollState(with(density) { (HOUR_HEIGHT * startHour).roundToPx() })
+    // Events that arrive after the grid opened bring it to the first of them -- once, so a later refresh doesn't pull the reader back.
+    var openedAtEvents by remember { mutableStateOf(firstStart != null) }
+    LaunchedEffect(firstStart != null) {
+        if (firstStart != null && !openedAtEvents) {
+            scroll.scrollTo(with(density) { (HOUR_HEIGHT * startHour).roundToPx() })
+            openedAtEvents = true
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 44.dp)) {
             for (d in grid) Column(Modifier.weight(1f).clickable { if (span == CalendarSpan.WEEK) events.show(d.date) }, horizontalAlignment = Alignment.CenterHorizontally) {

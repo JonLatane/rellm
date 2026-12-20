@@ -2,7 +2,6 @@ package org.rellm.core.feed
 
 import org.rellm.core.CalendarSpan
 import java.time.DayOfWeek
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -176,6 +175,8 @@ data class TimeSlot(
      */
     val exactStart: Double = startMinute.toDouble(),
     val exactEnd: Double = endMinute.toDouble(),
+    /** Everything this block stands for began on an earlier day: it carries on into this column from the top rather than starting in it. */
+    val continued: Boolean = false,
 ) {
     val isStack: Boolean get() = stack.isNotEmpty()
 
@@ -184,7 +185,20 @@ data class TimeSlot(
     val id: String get() = if (isStack) "stack:${event.id}" else event.id
 }
 
-data class TimeGridDay(val date: LocalDate, val allDay: List<FeedEvent>, val slots: List<TimeSlot>)
+data class TimeGridDay(val date: LocalDate, val allDay: List<FeedEvent>, val slots: List<TimeSlot>) {
+    companion object {
+        /**
+         * Where the hours should open: the earliest start among [days]' blocks. A block that only carries on from an earlier day (it is at the
+         * very top of its column, whatever it is) doesn't count while any block starts in its own day -- a week with an event from 7 PM one day
+         * to 7 PM the next would otherwise open at midnight, with its 7 PM start below the fold and the event looking as though it began on
+         * the second day. Null when there are no blocks.
+         */
+        fun firstStart(days: List<TimeGridDay>): Int? {
+            val blocks = days.flatMap { it.slots }
+            return blocks.filter { !it.continued }.minOfOrNull { it.startMinute } ?: blocks.minOfOrNull { it.startMinute }
+        }
+    }
+}
 
 /** The shortest a block is drawn (and counted as overlapping for), as FullCalendar's default slot of 30 minutes. */
 const val MINIMUM_BLOCK_MINUTES = 30
@@ -223,7 +237,9 @@ fun EventCalendar.timeGridDay(date: LocalDate, events: List<FeedEvent>, grouping
     val dayEnd = startOfDay(date.plusDays(1))
     val touching = events.filter { it.startsAt < dayEnd && maxOf(it.endsAt, it.startsAt.plusSeconds(1)) > dayStart }
         .sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.id })
-    val (allDay, timed) = touching.partition { isAllDay(it) || Duration.between(it.startsAt, it.endsAt) >= Duration.ofHours(24) }
+    // Only what fills whole days (midnight to midnight) is an all-day event, as on iOS: one that runs 7 PM to 7 PM the next day is a timed
+    // event, drawn on each day it is on from where it starts (or the top of the column) to where it ends (or the bottom).
+    val (allDay, timed) = touching.partition { isAllDay(it) }
     // Positions are wall-clock minutes from the day's local midnight (the grid's rows are the clock's hours), not elapsed time: on a day the
     // clocks change, an hour after the change is still the clock's hour, whatever has really elapsed since midnight.
     fun wallMinute(instant: Instant): Int {
@@ -244,7 +260,7 @@ fun EventCalendar.timeGridDay(date: LocalDate, events: List<FeedEvent>, grouping
         val exactS = wallMinuteExact(e.startsAt)
         val exactEn = wallMinuteExact(maxOf(e.endsAt, e.startsAt))
         val end = maxOf(en, s + MINIMUM_BLOCK_MINUTES).coerceAtMost(24 * 60)
-        TimeSlot(e, s, end, 0, 1, exactStart = exactS, exactEnd = minOf(24 * 60.0, maxOf(exactEn, exactS + MINIMUM_BLOCK_MINUTES)))
+        TimeSlot(e, s, end, 0, 1, exactStart = exactS, exactEnd = minOf(24 * 60.0, maxOf(exactEn, exactS + MINIMUM_BLOCK_MINUTES)), continued = e.startsAt < dayStart)
     }
     return TimeGridDay(date, allDay, assignLanes(blocks, groupingAbove))
 }
@@ -276,6 +292,7 @@ private fun stacked(group: List<TimeSlot>, endMinute: Int, exactEndMinute: Doubl
     return TimeSlot(
         members[0], start, minOf(24 * 60, maxOf(endMinute, start + MINIMUM_BLOCK_MINUTES)), 0, 1, members,
         exactStart = exactStart, exactEnd = minOf(24 * 60.0, maxOf(exactEndMinute, exactStart + MINIMUM_BLOCK_MINUTES)),
+        continued = group.all { it.continued },
     )
 }
 

@@ -52,6 +52,7 @@ final class UserPreferences: ObservableObject {
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
     private static let recoverPreviewKey = "rellm.prefs.recoversStuckPreview.v1"
     private static let liftAccountsKey = "rellm.prefs.liftAccountsAboveKeyboard.v1"
+    private static let calendarOpensAtStartsKey = "rellm.prefs.calendarOpensAtStarts.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -90,6 +91,11 @@ final class UserPreferences: ObservableObject {
     /// always in view. Off: the old layout, which squeezes the card into the room above the keyboard. Kept on the device, a working
     /// default like `liveActivityMode`.
     @Published private(set) var liftsAccountsAboveKeyboard: Bool
+    /// Debug "Calendar Opens at Events That Start" (starts true): the week and day hours open at the earliest event that *starts* in the
+    /// days shown, not at the top of a column an event from the day before only carries on into -- so an event from 7 PM to 7 PM the next
+    /// day shows its 7 PM start as well as its second day. Off: the earlier behavior (open at the earliest block of any kind). Kept on
+    /// the device, a working default like `liveActivityMode`.
+    @Published private(set) var calendarOpensAtStarts: Bool
 
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
@@ -120,6 +126,7 @@ final class UserPreferences: ObservableObject {
             ?? .check
         recoversStuckPreview = defaults.object(forKey: Self.recoverPreviewKey) as? Bool ?? true
         liftsAccountsAboveKeyboard = defaults.object(forKey: Self.liftAccountsKey) as? Bool ?? true
+        calendarOpensAtStarts = defaults.object(forKey: Self.calendarOpensAtStartsKey) as? Bool ?? true
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
@@ -142,6 +149,12 @@ final class UserPreferences: ObservableObject {
         guard on != recoversStuckPreview else { return }
         recoversStuckPreview = on
         defaults.set(on, forKey: Self.recoverPreviewKey)
+    }
+
+    func setCalendarOpensAtStarts(_ on: Bool) {
+        guard on != calendarOpensAtStarts else { return }
+        calendarOpensAtStarts = on
+        defaults.set(on, forKey: Self.calendarOpensAtStartsKey)
     }
 
     func setLiftsAccountsAboveKeyboard(_ on: Bool) {
