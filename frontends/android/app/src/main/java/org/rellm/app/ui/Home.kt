@@ -290,6 +290,7 @@ fun RouteContent(route: Route) {
         Route.Sessions -> SessionsPage()
         is Route.EditProfile -> EditProfilePage(route.accountId)
         is Route.ServerSettings -> ServerSettingsPage(route.host, route.accountId)
+        is Route.ServerInfo -> ServerInfoPage(route.host)
         Route.Settings -> SettingsPage()
     }
 }

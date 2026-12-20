@@ -117,7 +117,7 @@ fun ServerSettingsPage(host: String, accountId: String) {
     val book by model.accounts.bookFlow.collectAsState()
     // The very account whose row opened this page: another account on the same server may not be an admin.
     val account = book.rellm.firstOrNull { it.id == accountId && it.host == host && it.enabled && !it.needsPassword }
-    if (account == null) { EmptyState("Sign in as an admin of $host to change its settings"); return }
+    if (account == null) { ServerInfoPage(host, "Sign in as an admin of $host to change its settings."); return }
     val data = remember(account.id) { model.dataSource(host, account.id) }
     val scope = rememberCoroutineScope()
     var configuration by remember(account.id) { mutableStateOf<ServerConfiguration?>(null) }
@@ -149,7 +149,7 @@ fun ServerSettingsPage(host: String, accountId: String) {
     val current = configuration
     when {
         current == null -> if (loadFailed != null) ErrorLine("Couldn't load the settings. ${loadFailed}", onRetry = { loadFailed = null; scope.launch { load() } }) else Loading()
-        !isAdmin -> EmptyState("Only admins can change $host's settings")
+        !isAdmin -> ServerInfoPage(host, "Only admins can change $host's settings.")
         else -> Column(Modifier.fillMaxSize()) {
             // A small breadcrumb back to the list.
             if (section != SettingsSection.Home) TextButton({ section = if (section is SettingsSection.PermissionList) SettingsSection.Permissions else SettingsSection.Home; error = null; notice = null }) { Text("← ${if (section is SettingsSection.PermissionList) "Permissions" else "Server Settings"}") }

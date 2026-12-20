@@ -545,6 +545,7 @@ private fun routeTitle(route: Route): String = when (route) {
     Route.Sessions -> "Sessions"
     is Route.EditProfile -> "Edit Profile"
     is Route.ServerSettings -> "Server Settings"
+    is Route.ServerInfo -> "Server Info"
     Route.Settings -> "Settings"
 }
 
