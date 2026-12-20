@@ -176,6 +176,42 @@ suite =
             \_ ->
                 Grouping.layout Time.utc Week [ item "a" (at 19 0) (at 43 0), item "b" (at 9 0) (at 10 0) ]
                     |> Expect.equal { stacks = [], segments = [] }
+        , test "a stack that starts in the first of two repeated hours starts at that instant, not an hour later" <|
+            \_ ->
+                let
+                    -- New York on 2026-11-01: at 2:00 EDT (06:00Z) the clocks go back to 1:00 EST, so 1:30 happens twice.
+                    newYork : Time.Zone
+                    newYork =
+                        Time.customZone -240 [ { start = 29891880, offset = -300 } ]
+
+                    -- The first 1:30 (EDT).
+                    start : Int
+                    start =
+                        1793511000000
+
+                    end : Int
+                    end =
+                        1793520000000
+                in
+                stacksOf newYork Week [ item "a" start end, item "b" start end ]
+                    |> List.map .startMs
+                    |> Expect.equal [ start ]
+        , test "an event on more days than the layout reaches is left out of it whole, so FullCalendar still draws every day" <|
+            \_ ->
+                let
+                    seventyDays : Grouping.Item
+                    seventyDays =
+                        item "long" (at 9 0) (at 9 0 + 70 * 86400000)
+
+                    layout : Grouping.Stacked
+                    layout =
+                        Grouping.layout Time.utc Week [ seventyDays, item "a" (at 9 0) (at 10 0), item "b" (at 9 0) (at 10 0), item "c" (at 9 0) (at 10 0) ]
+                in
+                Expect.all
+                    [ \l -> Expect.equal (List.map .keys l.stacks) [ [ "a", "b", "c" ] ]
+                    , \l -> Expect.equal l.segments []
+                    ]
+                    layout
         , test "an event that ends exactly at midnight is on its own day only" <|
             \_ ->
                 -- Two on the 10th until midnight and two on the 11th starting at midnight: two stacks, not one.

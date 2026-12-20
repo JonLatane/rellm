@@ -289,8 +289,8 @@ wallMinutes zone ms =
     toFloat (Time.toHour zone posix * 60 + Time.toMinute zone posix) + toFloat (Time.toSecond zone posix) / 60
 
 
-{-| A day with no end to its list of events is capped: an event touching more days than this is laid out on its first
-`maxDaysPerEvent` days only (a year-long "event" is not a crowd).
+{-| A day with no end to its list of events is capped: an event touching more days than this is not laid out (see
+`fitsDayCap`).
 -}
 maxDaysPerEvent : Int
 maxDaysPerEvent =
@@ -332,7 +332,7 @@ layout zone span items =
     let
         grouped : List Block
         grouped =
-            List.foldl (addToDays zone) Dict.empty items
+            List.foldl (addToDays zone) Dict.empty (List.filter (fitsDayCap zone) items)
                 |> Dict.values
                 |> List.concatMap (assignLanesGrouping (maxLanes span))
 
@@ -362,12 +362,34 @@ need) -- 1 for no events. For specs: grouping is meant to bring this down to `ma
 -}
 widestAfterGrouping : Time.Zone -> Span -> List Item -> Int
 widestAfterGrouping zone span items =
-    List.foldl (addToDays zone) Dict.empty items
+    List.foldl (addToDays zone) Dict.empty (List.filter (fitsDayCap zone) items)
         |> Dict.values
         |> List.concatMap (assignLanesGrouping (maxLanes span))
         |> List.map .lanes
         |> List.maximum
         |> Maybe.withDefault 1
+
+
+{-| Whether `item` is on no more than `maxDaysPerEvent` days. One that is on more is not laid out at all (a year-long
+"event" is not a crowd, and an event that is left out here is drawn by FullCalendar as it is, whole -- laid out on its
+first days only, the rest of its days would be missing).
+-}
+fitsDayCap : Time.Zone -> Item -> Bool
+fitsDayCap zone item =
+    let
+        startKey : Int
+        startKey =
+            dayKey zone item.startMs
+
+        lastKey : Int
+        lastKey =
+            if item.endMs <= item.startMs then
+                startKey
+
+            else
+                dayKey zone (item.endMs - 1)
+    in
+    List.length (daysFrom startKey lastKey (maxDaysPerEvent + 1)) <= maxDaysPerEvent
 
 
 addToDays : Time.Zone -> Item -> Dict Int (List Block) -> Dict Int (List Block)
@@ -457,7 +479,7 @@ stackOf zone block =
     { id = block.id ++ "@" ++ String.fromInt block.day
     , keys = List.map .key block.members
     , sources = block.members |> List.map .source |> uniqueInOrder
-    , startMs = instantOnDay zone block block.startMinute
+    , startMs = startInstant zone block
     , endMs = instantOnDay zone block block.endMinute
     }
 
@@ -466,9 +488,22 @@ segmentOf : Time.Zone -> Block -> Segment
 segmentOf zone block =
     { id = block.id ++ "@" ++ String.fromInt block.day
     , key = block.id
-    , startMs = instantOnDay zone block block.startMinute
+    , startMs = startInstant zone block
     , endMs = instantOnDay zone block block.endMinute
     }
+
+
+{-| Where `block` starts, as an instant. A member that really starts there on this day gives it exactly -- the wall clock
+alone can't say which of the two 1:30s of a clock change back was meant -- else (the block carries on from the day
+before, so it starts at the top of the column) it is that day's midnight.
+-}
+startInstant : Time.Zone -> Block -> Int
+startInstant zone block =
+    block.members
+        |> List.filter (\member -> dayKey zone member.startMs == block.day && wallMinutes zone member.startMs == block.startMinute)
+        |> List.map .startMs
+        |> List.minimum
+        |> Maybe.withDefault (instantOnDay zone block block.startMinute)
 
 
 {-| The instant at which the wall clock of `block`'s day reads `minute` minutes past midnight (1440 = the next midnight).
