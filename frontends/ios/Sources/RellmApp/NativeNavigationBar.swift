@@ -471,6 +471,14 @@ private struct AccountsButton: View {
         }
     }
 
+    /// The color of the icon/avatars' placeholder and label. In the Duo's strip the button sits straight on the server's primary
+    /// color (the strip is painted with it), so it takes the color `ColorMeta` picks to read on that fill (`palette.onPrimary`,
+    /// Elm's `primaryTextColor`) whether or not its panel is open -- neither the system label color nor `palette.tint`, which is the
+    /// variant that reads on the *page*, contrasts with the primary. Elsewhere it is over glass on the page, as before.
+    private var stateColor: Color {
+        compact ? palette.onPrimary.color : (open ? palette.tint.color : Color.primary)
+    }
+
     private var button: some View {
         Button {
             toggle()
@@ -487,9 +495,9 @@ private struct AccountsButton: View {
             }
             .frame(width: width, height: compact ? NavBarMetrics.stripAccountsHeight : NavBarMetrics.rowHeight)
             .background {
-                if open { Capsule().fill(palette.tint.color.opacity(0.18)).padding(compact ? 3 : 5) }
+                if open { Capsule().fill(stateColor.opacity(0.18)).padding(compact ? 3 : 5) }
             }
-            .foregroundStyle(open ? palette.tint.color : Color.primary)
+            .foregroundStyle(stateColor)
             .contentShape(Capsule())
         }
         .accessibilityLabel(signedIn ? "Accounts" : "Login")
