@@ -48,6 +48,7 @@ final class UserPreferences: ObservableObject {
     private static let liveActivitiesKey = "rellm.prefs.detectLiveActivities.v1"
     private static let liveActivityModeKey = "rellm.prefs.liveActivityMode.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
+    private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
     private static let recoverPreviewKey = "rellm.prefs.recoversStuckPreview.v1"
     private static let liftAccountsKey = "rellm.prefs.liftAccountsAboveKeyboard.v1"
@@ -74,6 +75,11 @@ final class UserPreferences: ObservableObject {
     /// `.check` does that and draws guides to verify the reading. Kept on the device like the other settings, and not reset when the
     /// admin goes: it is a working default, not a switch to leave on.
     @Published private(set) var liveActivityMode: LiveActivityMode
+
+    /// Debug "Drag Between Tabs" (starts true): pressing, holding and sliding along the bottom bar or the Duo's control strip scrubs
+    /// between tabs (`TabScrub`). It can't be tried without a device, so it ships on, with this switch to turn it off if it
+    /// misbehaves. Kept on the device like `liveActivityMode`, and not reset when the admin goes.
+    @Published private(set) var scrubsTabs: Bool
 
     /// Debug "Recover Stuck Event Preview" (starts true): the Events calendar's preview, pulled down to dismiss, can end up faded out and
     /// still open; with this on its pull-down has safety nets (see `EventPreviewOverlay.settlePull`). Off: the earlier behavior. Kept on
@@ -115,6 +121,7 @@ final class UserPreferences: ObservableObject {
         recoversStuckPreview = defaults.object(forKey: Self.recoverPreviewKey) as? Bool ?? true
         liftsAccountsAboveKeyboard = defaults.object(forKey: Self.liftAccountsKey) as? Bool ?? true
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
+        scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
     }
 
@@ -147,6 +154,12 @@ final class UserPreferences: ObservableObject {
         guard mode != liveActivityMode else { return }
         liveActivityMode = mode
         defaults.set(mode.rawValue, forKey: Self.liveActivityModeKey)
+    }
+
+    func setScrubsTabs(_ on: Bool) {
+        guard on != scrubsTabs else { return }
+        scrubsTabs = on
+        defaults.set(on, forKey: Self.scrubTabsKey)
     }
 
     func setGroupsCrowdedEvents(_ on: Bool) {

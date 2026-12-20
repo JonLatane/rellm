@@ -81,6 +81,9 @@ private struct MainTabs: View {
     /// inputs SwiftUI can't compare, which is what made following the finger choppy while the release animation, run by the render
     /// server, stayed smooth.)
     @State private var drag = TabDragState()
+    /// Dragging along a tab bar (press, hold, slide) to change tabs: the bars gesture, `pages` says what it moves. Plain `@State`
+    /// like `drag` -- this view doesn't observe it, the bars do.
+    @State private var scrub = TabScrub()
     /// Tabs that have been shown: their pages exist (and keep their state) from then on.
     @State private var visited: Set<String> = ["home"]
     /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
@@ -148,7 +151,8 @@ private struct MainTabs: View {
                             // Over the Accounts card only its button stays live (it closes the card); under the Messages/Starred
                             // popover and an event preview nothing in the strip is touched, or read by VoiceOver.
                             tabsEnabled: !session.accountsOpen,
-                            back: stripBack
+                            back: stripBack,
+                            scrub: scrub
                         )
                         .padding(onLeading ? .leading : .trailing, 4)
                         .offset(x: nav.syntheticWidth > 0 ? 0 : (onLeading ? -strip : strip), y: safeBottom - room.bottom)
@@ -451,7 +455,8 @@ private struct MainTabs: View {
                         NativeNavigationBar(
                             items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
-                            toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } }
+                            toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
+                            scrub: scrub
                         )
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
                     }
@@ -501,6 +506,50 @@ private struct MainTabs: View {
         let selected = items.firstIndex { $0.id == selection } ?? 0
         // Something laid over the whole app: the page under it is still mounted (and selected), but nobody is reading it.
         let covered = session.panel != nil || session.accountsOpen || session.eventPreview != nil
+        // What a scrub along a tab bar moves (nil, so the bars only take taps, while Debug's "Drag Between Tabs" is off or something
+        // covers the pages -- the bottom bar sits above the Accounts card and the popovers, and must not move the pages under them). The pages
+        // follow the finger through `drag`, as a swipe does; releasing lands on a tab through the same slide as a swipe's.
+        scrub.driver = session.preferences.scrubsTabs && items.count > 1 && !covered
+            ? TabScrub.Driver(
+                ids: items.map(\.id), selected: selection,
+                follow: { fraction in
+                    let width = max(size.width, 1)
+                    let clamped = min(max(fraction, 0), CGFloat(items.count - 1))
+                    // Past the first or last tab the pages resist, as under a swipe.
+                    drag.set(-(clamped - CGFloat(selected)) * width + rubberBand(-(fraction - clamped) * width, limit: width))
+                },
+                prepare: { index in
+                    // The pages either side may never have been shown: have them ready as they slide in.
+                    for neighbor in [index - 1, index, index + 1] where items.indices.contains(neighbor) {
+                        if !visited.contains(items[neighbor].id) { visited.insert(items[neighbor].id) }
+                    }
+                },
+                settle: { index, landed in
+                    guard let index else {
+                        withAnimation(Motion.smooth(duration: 0.25)) { drag.set(0) }
+                        return
+                    }
+                    let id = items[index].id
+                    // (Main-actor isolated by name: a local function doesn't pick the enclosing closure's isolation up on its own.)
+                    @MainActor func land() {
+                        withAnimation(Motion.smooth(duration: 0.34)) {
+                            drag.set(0)
+                            selection = id
+                        }
+                        // (The bar's highlight, held on the target until now, follows the selection from here.)
+                        landed()
+                    }
+                    if visited.contains(id) {
+                        land()
+                    } else {
+                        // (A flick can carry past the tabs that were made ready: build the page first, outside the slide.)
+                        var quiet = Transaction()
+                        quiet.disablesAnimations = true
+                        _ = withTransaction(quiet) { visited.insert(id) }
+                        DispatchQueue.main.async { MainActor.assumeIsolated { land() } }
+                    }
+                })
+            : nil
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
