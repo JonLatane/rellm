@@ -184,14 +184,11 @@ private struct DebugTab: View {
                 Toggle("Drag Between Tabs", isOn: Binding(get: { preferences.scrubsTabs }, set: { preferences.setScrubsTabs($0) }))
                 Text("Press and hold on the bottom bar or the Duo's control strip, then slide to change tabs: the pages follow your finger, the highlight hops to the tab it is over, and letting go settles on the nearest one. A quick swipe along the bar still scrolls it. Off, the bars only take taps. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Detect Live Activities")
-                    Picker("Detect Live Activities", selection: Binding(get: { preferences.liveActivityMode }, set: { preferences.setLiveActivityMode($0) })) {
-                        ForEach(LiveActivityMode.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Text("iPhone Duo only. On: the navigation strip leaves room below the status area only as far as the system's status area reaches, so Live Activities push it down while they show. Off: it always leaves room for two. Check (the default for now): room for two, as Off, with guide lines across the page -- red where the system says the status area ends, orange where On would start the tabs, blue where they start now. With a Live Activity showing, a red line above its lower edge means the reading leaves Live Activities out, and On would overlap them. Kept on this device.")
+                Toggle("Detect Live Activities", isOn: Binding(get: { preferences.detectsLiveActivities }, set: preferences.setDetectsLiveActivities))
+                Text("iPhone Duo only. On: the navigation strip leaves room below the status area only as far as the system says it reaches (the status bar's frame and, from iOS 27.1, the cutout's reserved region), so Live Activities push it down while they show -- if the system's reading includes them, which is what the guides below are for. Off (the default): it always leaves room for two. Kept on this device.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Live Activity Guides", isOn: Binding(get: { preferences.showsLiveActivityGuides }, set: preferences.setShowsLiveActivityGuides))
+                Text("Draws lines across the page whatever Detect Live Activities says: red where the status bar says the status area ends, purple at the lowest edge of the system's reserved regions, orange where Detect would start the tabs, blue where they start now. With a Live Activity showing, a red or purple line above its lower edge means that reading leaves Live Activities out, and Detect would overlap them. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Recover Stuck Event Preview", isOn: Binding(get: { preferences.recoversStuckPreview }, set: preferences.setRecoversStuckPreview))
                 Text("Swiping down to dismiss a calendar event's preview could leave it faded out but still open. On (the default): a pull that never reports its end springs back, a close that doesn't take is asked again, a tap anywhere closes a faded preview, and a touch the system takes away puts it back. Off: the earlier behavior. Kept on this device.")
@@ -224,10 +221,18 @@ private struct DebugTab: View {
         return "Window: \(Int(r.minX.rounded())),\(Int(r.minY.rounded())) \(Int(r.width.rounded())) x \(Int(r.height.rounded())) pt on a \(Int(place.screen.width.rounded())) x \(Int(place.screen.height.rounded())) pt screen; strip \(statusArea.knownStrip.map { "\(Int($0.rounded())) pt" } ?? "not seen yet")"
     }
 
-    /// What the system reports, whatever the switch says, so a screenshot shows whether the number follows Live Activities.
+    /// What the system reports, whatever the switches say, so a screenshot shows whether the numbers follow Live Activities.
     private var readout: String {
         let frame = statusArea.reported
-        guard frame.height > 0 else { return "Status area: not reported (no status bar showing)" }
-        return "Status area: \(Int(frame.minX.rounded())),\(Int(frame.minY.rounded())) \(Int(frame.width.rounded())) x \(Int(frame.height.rounded())) pt, reaches \(Int(frame.maxY.rounded())) pt down"
+        let bar = frame.height > 0
+            ? "Status bar: \(Int(frame.minX.rounded())),\(Int(frame.minY.rounded())) \(Int(frame.width.rounded())) x \(Int(frame.height.rounded())) pt, reaches \(Int(frame.maxY.rounded())) pt down"
+            : "Status bar: not reported (none showing)"
+        let regions = statusArea.occlusions.isEmpty
+            ? "Reserved regions: none reported"
+            : "Reserved regions: " + statusArea.occlusions.map {
+                "\(Int($0.minX.rounded())),\(Int($0.minY.rounded())) \(Int($0.width.rounded())) x \(Int($0.height.rounded()))"
+            }.joined(separator: "; ")
+        let used = statusArea.detectedExtent.map { "Detect would use \(Int($0.rounded())) pt" } ?? "Detect has nothing to go by"
+        return "\(bar)\n\(regions)\n\(used)"
     }
 }
