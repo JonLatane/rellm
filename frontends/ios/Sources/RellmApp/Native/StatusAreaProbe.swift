@@ -34,6 +34,9 @@ final class StatusAreaProbe: ObservableObject {
     @Published private(set) var reported: CGRect = .zero
     /// The active iOS 27.1 occlusion regions, in the screen's coordinates (empty before 27.1 or while the system reports none).
     @Published private(set) var occlusions: [CGRect] = []
+    /// What `ReservedRegionReader` read, in the window's own coordinates (it is laid out in the window); `occlusions` is these moved by
+    /// the window's place on the screen, so an offset window (a split screen, a windowed iPad) still reads from the screen's top.
+    private var windowOcclusions: [CGRect] = []
     /// The window's place on the screen; nil when the system won't say (the layout then acts as if the window fills the screen).
     @Published private(set) var placement: WindowPlacement?
     /// `UserPreferences.duoOpenLayout` and `.duoStripWidth`, mirrored.
@@ -80,8 +83,8 @@ final class StatusAreaProbe: ObservableObject {
 
     /// The reserved regions as `ReservedRegionReader` last read them (active occlusions only).
     func noteReserved(_ regions: [CGRect]) {
-        guard regions != occlusions else { return }
-        occlusions = regions
+        guard regions != windowOcclusions else { return }
+        windowOcclusions = regions
         sample()
     }
 
@@ -94,10 +97,6 @@ final class StatusAreaProbe: ObservableObject {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
         let frame = scene?.statusBarManager?.statusBarFrame ?? .zero
         if frame != reported { reported = frame }
-        let reading = StatusAreaGeometry.extent(statusBar: frame, occlusions: occlusions)
-        if reading != detectedExtent { detectedExtent = reading }
-        let next = detects ? reading : nil
-        if next != extent { withAnimation(Motion.smooth) { extent = next } }
         var place: WindowPlacement?
         if let scene, let window = scene.keyWindow ?? scene.windows.first {
             place = WindowPlacement(
@@ -105,6 +104,13 @@ final class StatusAreaProbe: ObservableObject {
                 window: window.convert(window.bounds, to: scene.screen.coordinateSpace))
         }
         if place != placement { placement = place }
+        let origin = place?.window.origin ?? .zero
+        let onScreen = windowOcclusions.map { $0.offsetBy(dx: origin.x, dy: origin.y) }
+        if onScreen != occlusions { occlusions = onScreen }
+        let reading = StatusAreaGeometry.extent(statusBar: frame, occlusions: onScreen)
+        if reading != detectedExtent { detectedExtent = reading }
+        let next = detects ? reading : nil
+        if next != extent { withAnimation(Motion.smooth) { extent = next } }
     }
 }
 

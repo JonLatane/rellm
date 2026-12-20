@@ -170,7 +170,7 @@ private struct MainTabs: View {
                             NavBarMetrics.sideStripRoom(screen: screen, side: stripSide, safeBottom: safeBottom, statusExtent: $0).top
                         }
                         StatusGuides(lines: StatusGuides.lines(
-                            reported: statusArea.reported, regionsBottom: statusArea.occlusions.map(\.maxY).max(),
+                            reported: statusArea.reported, regionsBottom: StatusAreaGeometry.topRegions(statusArea.occlusions).map(\.maxY).max(),
                             fixedTop: room.top, measuredTop: measured, safeTop: container.safeAreaInsets.top))
                     }
                 }

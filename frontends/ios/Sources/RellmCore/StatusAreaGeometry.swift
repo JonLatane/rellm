@@ -16,15 +16,21 @@ public enum StatusAreaGeometry {
     /// A reading reaching further than this is not a status area (matches `NavBarMetrics.maxTopReserve`).
     public static let maxReach: CGFloat = 400
 
+    /// The reserved regions that can be part of the status area: non-empty, hanging from the top of the screen, and not reaching
+    /// further than a status area can.
+    public static func topRegions(_ regions: [CGRect]) -> [CGRect] {
+        regions.filter { $0.height > 0 && $0.width > 0 && $0.minY < topBand && $0.maxY <= maxReach }
+    }
+
     /// The lower edge of the status area in points from the top of the screen, or nil when nothing was reported: the greater of the
-    /// status bar's own frame and of every non-empty reserved region (`occlusions`, active ones only) that hangs from the top.
+    /// status bar's own frame and of every `topRegions` reading (`occlusions`, active ones only). Each reading is checked on its own, so
+    /// one that is not a status area (a region reaching past `maxReach`) never throws away another that is.
     public static func extent(statusBar: CGRect, occlusions: [CGRect]) -> CGFloat? {
         var reach: CGFloat?
-        if statusBar.height > 0 { reach = statusBar.maxY }
-        for region in occlusions where region.height > 0 && region.width > 0 && region.minY < topBand {
+        if statusBar.height > 0, statusBar.maxY > 0, statusBar.maxY <= maxReach { reach = statusBar.maxY }
+        for region in topRegions(occlusions) {
             reach = max(reach ?? 0, region.maxY)
         }
-        guard let reach, reach > 0, reach <= maxReach else { return nil }
         return reach
     }
 }

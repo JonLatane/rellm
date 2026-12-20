@@ -33,4 +33,16 @@ final class StatusAreaGeometryTests: XCTestCase {
     func testAReadingBeyondAStatusAreaIsRefused() {
         XCTAssertNil(StatusAreaGeometry.extent(statusBar: CGRect(x: 0, y: 0, width: 86, height: 500), occlusions: []))
     }
+
+    func testAnOversizedRegionDoesNotDiscardTheStatusBar() {
+        let bar = CGRect(x: 0, y: 0, width: 86, height: 190)
+        let tall = CGRect(x: 380, y: 0, width: 86, height: 700)
+        XCTAssertEqual(StatusAreaGeometry.extent(statusBar: bar, occlusions: [tall]), 190)
+    }
+
+    func testTopRegionsKeepsOnlyThoseHangingFromTheTop() {
+        let top = CGRect(x: 380, y: 0, width: 86, height: 240)
+        let camera = CGRect(x: 380, y: 560, width: 86, height: 100)
+        XCTAssertEqual(StatusAreaGeometry.topRegions([camera, top]), [top])
+    }
 }
