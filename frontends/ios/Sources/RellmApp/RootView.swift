@@ -475,7 +475,7 @@ private struct MainTabs: View {
             .padding(stripSide == .leading ? .leading : .trailing, syntheticStrip)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
-            .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom) }
+            .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom, stripSide: stripSide, syntheticStrip: syntheticStrip) }
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
             .onChange(of: wide, initial: true) { _, isWide in sidebar.isAvailable = isWide }
         }
@@ -483,9 +483,16 @@ private struct MainTabs: View {
 
     /// The Events calendar's preview of a tapped event, with its neighbors to either side, over everything (the tab bar too).
     @ViewBuilder
-    private func eventPreviewOverlay(safeTop: CGFloat, safeBottom: CGFloat) -> some View {
+    private func eventPreviewOverlay(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat) -> some View {
         if let preview = session.eventPreview {
-            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, recoversStuck: session.preferences.recoversStuckPreview, close: { withAnimation(.smooth) { session.eventPreview = nil } })
+            let clearsStrip = session.preferences.previewClearsSideStrip
+            EventPreviewOverlay(
+                preview: preview, safeTop: safeTop, safeBottom: safeBottom, recoversStuck: session.preferences.recoversStuckPreview,
+                clearsSideStrip: clearsStrip, close: { withAnimation(.smooth) { session.eventPreview = nil } }
+            )
+                // (The system's own strip is a side safe-area inset the overlay now respects; a split screen's strip-less half has none,
+                // its column is drawn over `syntheticStrip` of room kept free here.)
+                .padding(stripSide == .leading ? .leading : .trailing, clearsStrip ? syntheticStrip : 0)
                 .environment(
                     \.openRoute,
                     { route in

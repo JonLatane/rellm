@@ -66,6 +66,10 @@ struct EventPreviewOverlay: View {
     let close: () -> Void
     /// Debug "Recover Stuck Event Preview" (`UserPreferences.recoversStuckPreview`, on): the pull-down's safety nets -- see `settlePull`.
     let recoversStuck: Bool
+    /// Debug "Keep Event Preview Clear of Side Strip" (`UserPreferences.previewClearsSideStrip`, on): the overlay ignores only the top and
+    /// bottom safe areas, so the Duo's side strip (a horizontal safe-area inset) stays outside it -- else its cards and close button were
+    /// laid out under the strip.
+    let clearsSideStrip: Bool
     /// The card in the middle of the row.
     @State private var viewed: String?
     /// Whether the overlay has finished growing out of the tapped chip (false the instant it appears, then animated to true).
@@ -83,11 +87,12 @@ struct EventPreviewOverlay: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.scenePhase) private var scenePhase
 
-    init(preview: EventPreview, safeTop: CGFloat = 0, safeBottom: CGFloat = 0, recoversStuck: Bool = true, close: @escaping () -> Void) {
+    init(preview: EventPreview, safeTop: CGFloat = 0, safeBottom: CGFloat = 0, recoversStuck: Bool = true, clearsSideStrip: Bool = true, close: @escaping () -> Void) {
         self.preview = preview
         self.safeTop = safeTop
         self.safeBottom = safeBottom
         self.recoversStuck = recoversStuck
+        self.clearsSideStrip = clearsSideStrip
         self.close = close
         _viewed = State(initialValue: preview.selectedId)
     }
@@ -203,7 +208,7 @@ struct EventPreviewOverlay: View {
                 .opacity(shown ? 1 : 0)
             }
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(edges: clearsSideStrip ? .vertical : .all)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
         .onAppear {
