@@ -62,6 +62,11 @@ enum NavBarMetrics {
         guard isDuo, let placement, min(placement.screen.width, placement.screen.height) >= sideStripMaxPortraitScreenWidth else {
             return DuoNavigation(stripSide: real)
         }
+        // A window with a side inset of its own has the system's strip there, whichever half of the screen the placement says it is in:
+        // the column goes in that strip (the blank area at the screen's edge), never at the window's other side.
+        if max(leadingInset, trailingInset) >= sideStripMinInset {
+            return DuoNavigation(stripSide: trailingInset >= leadingInset ? .trailing : .leading)
+        }
         let tolerance: CGFloat = 1
         let window = placement.window
         let split = window.width < placement.screen.width - tolerance || window.height < placement.screen.height - tolerance
@@ -72,7 +77,6 @@ enum NavBarMetrics {
         let atRight = window.maxX >= placement.screen.width - tolerance
         guard atLeft != atRight else { return DuoNavigation(stripSide: real) }
         let side: StripSide = atLeft ? .leading : .trailing
-        if (side == .leading ? leadingInset : trailingInset) >= sideStripMinInset { return DuoNavigation(stripSide: side) }
         guard let knownStrip else { return DuoNavigation(stripSide: real) }
         return DuoNavigation(stripSide: side, syntheticWidth: knownStrip)
     }
@@ -462,7 +466,7 @@ private struct AccountsButton: View {
     var body: some View {
         if compact {
             button
-                .buttonStyle(BubbleOnPressStyle(shown: hovering || open))
+                .buttonStyle(BubbleOnPressStyle(shown: hovering))
                 .onHover { hovering = $0 }
         } else {
             button
@@ -497,8 +501,9 @@ private struct AccountsButton: View {
     }
 }
 
-/// The control strip's Accounts button: the glass bubble behind it shows only while it is pressed, hovered over (`shown`, which
-/// the caller also sets while its panel is open), fading in and out -- at rest it is just the avatars.
+/// The control strip's Accounts button: a flat, faint highlight (no Liquid Glass) shows behind it only while it is pressed or
+/// hovered over, fading in and out -- at rest, and while its panel is open (the label's own tint capsule says that), it is just the
+/// avatars.
 private struct BubbleOnPressStyle: ButtonStyle {
     let shown: Bool
 
@@ -506,8 +511,7 @@ private struct BubbleOnPressStyle: ButtonStyle {
         let visible = shown || configuration.isPressed
         configuration.label
             .background {
-                Capsule().fill(Color.clear)
-                    .glassSurface(in: Capsule())
+                Capsule().fill(Color.primary.opacity(0.12))
                     .opacity(visible ? 1 : 0)
             }
             .animation(.easeOut(duration: 0.15), value: visible)
