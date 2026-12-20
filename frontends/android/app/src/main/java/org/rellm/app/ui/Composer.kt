@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +30,9 @@ import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material3.AlertDialog
@@ -61,6 +64,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
@@ -77,6 +81,7 @@ import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.feed.FeedAuthor
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedUser
+import org.rellm.core.feed.MediaChoice
 import org.rellm.core.feed.MediaItem
 import org.rellm.core.feed.RellmDataSource
 import org.rellm.core.feed.VisibilityChoice
@@ -429,26 +434,52 @@ fun UserPickerDialog(account: RellmAccount, excluding: Set<String>, selected: Mu
 }
 
 /**
- * Picks (and uploads) media from one account's library to attach. With [onCancel], dismissing it (Back, a tap outside, Cancel) is that and not
- * [onDone] -- for a pick that takes effect at once, such as a server's logo.
+ * Picks (and uploads) media from one account's library to attach to a post. With [onCancel], dismissing it (Back, a tap outside, Cancel) is that and
+ * not [onDone].
  */
 @Composable
 fun MediaAttachDialog(
-    account: RellmAccount, selected: MutableList<MediaItem>, publicImagesOnly: Boolean = false, uploadFirst: List<android.net.Uri> = emptyList(),
+    account: RellmAccount, selected: MutableList<MediaItem>, uploadFirst: List<android.net.Uri> = emptyList(),
     onCancel: (() -> Unit)? = null, onDone: () -> Unit,
+) = MediaLibraryDialog(account, selected, uploadFirst, null, null, null, onCancel, onDone)
+
+/**
+ * The one way to pick a single picture from My Media, whatever it is for -- a profile picture, a server logo, a navigation tab's icon (the Elm app's
+ * `MyMediaPanel` in its `SingleSelect` mode, iOS's `MediaChooserSheet`); [choice] says what each place accepts. Tapping an image (or uploading a new
+ * one) hands it to [onChoose] and closes the dialog; [currentMediaId] is highlighted, and what can't be picked is dimmed. Anything new that needs "an
+ * image from the reader's media" is one more [MediaChoice] and one more caller of this, never a second picker.
+ */
+@Composable
+fun MediaChooserDialog(account: RellmAccount, choice: MediaChoice, currentMediaId: String?, onCancel: () -> Unit, onChoose: (MediaItem) -> Unit) =
+    MediaLibraryDialog(account, mutableListOf<MediaItem>(), emptyList(), choice, currentMediaId, onChoose, onCancel) {}
+
+@Composable
+private fun MediaLibraryDialog(
+    account: RellmAccount, selected: MutableList<MediaItem>, uploadFirst: List<android.net.Uri>,
+    choice: MediaChoice?, currentMediaId: String?, onChoose: ((MediaItem) -> Unit)?,
+    onCancel: (() -> Unit)?, onDone: () -> Unit,
 ) {
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
-    val media = remember(account.id) { MediaModel(model, account.host, null, account.id) }
+    val choosing = onChoose != null
+    val media = remember(account.id) { MediaModel(model, account.host, choice?.kind, account.id) }
     val uploader = remember { MediaUploader(model) }
     LaunchedEffect(media) { media.reload() }
+    // A picture whose upload finished after the dialog was closed is not a choice anyone made.
+    var open by remember { mutableStateOf(true) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { open = false } }
+    fun choose(item: MediaItem) {
+        if (!open || choice?.accepts(item) == false) return
+        onChoose?.invoke(item)
+    }
     // What was just uploaded (by its IDs, not "whatever is new") is attached as soon as the library shows it, however long the refresh takes.
     var pending by remember { mutableStateOf(emptySet<String>()) }
     var missing by remember { mutableStateOf(false) }
     LaunchedEffect(media.items, media.loading, pending) {
         if (pending.isEmpty()) return@LaunchedEffect
         val found = media.items.filter { it.mediaId in pending }
-        for (item in found) if (selected.none { it.id == item.id }) selected.add(item)
+        if (choosing) found.firstOrNull { choice?.accepts(it) ?: true }?.let { pending = emptySet(); choose(it); return@LaunchedEffect }
+        else for (item in found) if (selected.none { it.id == item.id }) selected.add(item)
         pending = pending - found.map { it.mediaId }.toSet()
         // The refresh is over and some are still not in the library: say so rather than leaving them out silently.
         if (pending.isNotEmpty() && !media.loading) { missing = true; pending = emptySet() }
@@ -461,18 +492,20 @@ fun MediaAttachDialog(
             if (ids.isNotEmpty()) { missing = false; pending = pending + ids; media.reload() }
         }
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { upload(it) }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(if (choosing) 2 else 10)) { upload(if (choosing) it.take(1) else it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { upload(it) }
     // Files shared from another app wait for the reader to say so: uploaded media is public on the server, so nothing goes up just
     // because the dialog opened (a draft closed without posting leaves nothing behind).
     var shared by remember { mutableStateOf(uploadFirst) }
     AlertDialog(
-        onDismissRequest = onCancel ?: onDone, title = { Text("Add media") },
+        onDismissRequest = onCancel ?: onDone, title = { Text(choice?.title ?: "Add media") },
         text = {
             Column(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, enabled = uploader.state !is MediaUploader.State.Uploading) { Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(18.dp)); Text("  Photos") }
-                    OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = uploader.state !is MediaUploader.State.Uploading) { Icon(Icons.Filled.AttachFile, null, Modifier.size(18.dp)); Text("  Files") }
+                    val busy = uploader.state is MediaUploader.State.Uploading
+                    val request = PickVisualMediaRequest(if (choice?.kind == org.rellm.core.feed.MediaKind.IMAGE) ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    OutlinedButton({ photos.launch(request) }, enabled = !busy) { Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(18.dp)); Text(if (choosing) "  Upload a New Image" else "  Photos") }
+                    if (!choosing) OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = !busy) { Icon(Icons.Filled.AttachFile, null, Modifier.size(18.dp)); Text("  Files") }
                 }
                 if (shared.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (shared.size == 1) "1 shared file" else "${shared.size} shared files", Modifier.weight(1f))
@@ -482,29 +515,48 @@ fun MediaAttachDialog(
                 UploadStatus(uploader)
                 if (missing) ErrorLine("Uploaded, but it isn't showing in your library yet. Pick it from the list when it appears.")
                 media.error?.let { ErrorLine(it, onRetry = media::reload) }
-                // A logo is shown to everyone (favicons and link previews are served without a visibility check): only images visible to everyone qualify.
-                val shown = if (publicImagesOnly) media.items.filter { it.kind == org.rellm.core.feed.MediaKind.IMAGE && it.visibility == rellm.VisibilityModeration.Visibility.GLOBAL_PUBLIC } else media.items
-                if (publicImagesOnly) Text("Only images visible to everyone are listed.", color = LocalAppTheme.current.muted, fontSize = 12.sp)
-                if (shown.isEmpty() && !media.loading) Text(if (publicImagesOnly) "No public images in your media yet." else "Nothing in your media yet.", color = LocalAppTheme.current.muted)
-                LazyVerticalGrid(GridCells.Adaptive(88.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    gridItems(shown, key = { it.id }) { item ->
-                        val isSelected = selected.any { it.id == item.id }
+                if (media.items.isEmpty() && !media.loading) Text(if (choice?.kind == org.rellm.core.feed.MediaKind.IMAGE) "No images in your media yet." else "Nothing in your media yet.", color = LocalAppTheme.current.muted)
+                LazyVerticalGrid(GridCells.Adaptive(88.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f, fill = false)) {
+                    gridItems(media.items, key = { it.id }) { item ->
+                        val refusal = choice?.refusal(item)
+                        val isSelected = if (choosing) item.mediaId == currentMediaId else selected.any { it.id == item.id }
+                        val label = item.title + when { refusal == MediaChoice.Refusal.NOT_PUBLIC -> ", not visible to everyone"; isSelected -> ", selected"; else -> "" }
                         Box(
-                            Modifier.size(88.dp).clip(RoundedCornerShape(10.dp)).clickable { if (isSelected) selected.removeAll { it.id == item.id } else selected.add(item) }
-                                .semantics { contentDescription = item.title + if (isSelected) ", selected" else "" },
+                            Modifier.size(88.dp).clip(RoundedCornerShape(10.dp)).alpha(if (refusal == null) 1f else 0.35f)
+                                .then(if (isSelected && choosing) Modifier.border(3.dp, LocalAppTheme.current.tint, RoundedCornerShape(10.dp)) else Modifier)
+                                .clickable(enabled = refusal == null) { if (choosing) choose(item) else if (isSelected) selected.removeAll { it.id == item.id } else selected.add(item) }
+                                .semantics { contentDescription = label },
                         ) {
                             MediaThumb(item, Modifier.fillMaxSize())
-                            Icon(
+                            if (refusal != null) Icon(Icons.Filled.VisibilityOff, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.6f), androidx.compose.foundation.shape.CircleShape).padding(2.dp).size(16.dp))
+                            else if (!choosing || isSelected) Icon(
                                 if (isSelected) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
                                 tint = if (isSelected) LocalAppTheme.current.tint else androidx.compose.ui.graphics.Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
                             )
                         }
-                        LaunchedEffect(item.id) { if (item.id == shown.lastOrNull()?.id) media.loadMore() }
+                        LaunchedEffect(item.id) { if (item.id == media.items.lastOrNull()?.id) media.loadMore() }
                     }
                 }
+                choice?.footer?.let { Text(it, color = LocalAppTheme.current.muted, fontSize = 12.sp) }
             }
         },
-        confirmButton = { TextButton(onDone) { Text("Done") } },
-        dismissButton = onCancel?.let { cancel -> { TextButton(cancel) { Text("Cancel") } } },
+        confirmButton = { if (!choosing) TextButton(onDone) { Text("Done") } },
+        dismissButton = if (choosing) ({ TextButton(onCancel ?: onDone) { Text("Cancel") } }) else onCancel?.let { cancel -> { TextButton(cancel) { Text("Cancel") } } },
     )
+}
+
+/** A picture of a server's media drawn from its bare ID (a stored logo, a tab's icon): the thumbnail, or a placeholder while it loads or when the media is gone. */
+@Composable
+fun MediaIdImage(host: String, mediaId: String, modifier: Modifier = Modifier, size: String = "small", contentScale: ContentScale = ContentScale.Crop, description: String? = null) {
+    val url = org.rellm.core.ServerEndpoint(host)?.mediaUrl(mediaId, size)
+    val placeholder = @Composable { Box(modifier.background(LocalAppTheme.current.surfaceVariant), Alignment.Center) { Icon(Icons.Filled.Photo, null, tint = LocalAppTheme.current.muted) } }
+    if (url == null) placeholder()
+    else coil3.compose.SubcomposeAsyncImage(url, description, modifier, contentScale = contentScale, loading = { placeholder() }, error = { placeholder() })
+}
+
+/** What a navigation tab's icon looks like in the editor: its image, else its emoji, else a dot. */
+@Composable
+fun TabIconPreview(tab: org.rellm.core.feed.NavigationTabDraft, host: String, size: androidx.compose.ui.unit.Dp = 30.dp) {
+    if (tab.usesImage && tab.iconMediaId != null) MediaIdImage(host, tab.iconMediaId!!, Modifier.size(size).clip(RoundedCornerShape(size * 0.24f)))
+    else Box(Modifier.size(size), Alignment.Center) { Text(tab.emoji.ifEmpty { "•" }, fontSize = (size.value * 0.7f).sp) }
 }
