@@ -16,6 +16,9 @@ struct TimeGridItem: Identifiable, Equatable, Sendable {
     /// `EventCalendar.timeGridDay(_:events:groupingAbove:)`) -- every event in it, in start order; empty for an ordinary block.
     /// `event` is then the first of them.
     var stack: [FeedEvent] = []
+    /// Everything this block stands for began on an earlier day: it carries on into this column from the top (`startMinute` is 0)
+    /// rather than starting in it.
+    var continued = false
     var isStack: Bool { !stack.isEmpty }
     /// Every event this block stands for.
     var members: [FeedEvent] { isStack ? stack : [event] }
@@ -28,6 +31,16 @@ struct TimeGridDay: Equatable, Sendable {
     var date: Date
     var allDay: [FeedEvent]
     var timed: [TimeGridItem]
+
+    /// Where the hours should open: the earliest start among `days`' blocks. With `skippingContinuations`, a block that only carries on
+    /// from an earlier day (it is at the very top of its column, whatever it is) doesn't count while any block starts in its own day --
+    /// a week with an event from 7 PM one day to 7 PM the next would otherwise open at midnight, with the 7 PM start hours below the
+    /// fold and the event looking as though it began on the second day. Nil when there are no blocks.
+    static func firstStart(of days: [TimeGridDay], skippingContinuations: Bool) -> Double? {
+        let blocks = days.flatMap(\.timed)
+        if skippingContinuations, let own = blocks.filter({ !$0.continued }).map(\.startMinute).min() { return own }
+        return blocks.map(\.startMinute).min()
+    }
 }
 
 extension EventCalendar {
@@ -75,7 +88,7 @@ extension EventCalendar {
             // A short event is drawn at least `minimumBlockMinutes` tall, but always from where it really starts; one that
             // starts near midnight is cut at the day's end (the view gives every block a minimum height of its own).
             let shown = min(1_440, max(to, from + Self.minimumBlockMinutes))
-            items.append(TimeGridItem(event: event, startMinute: from, endMinute: shown, lane: 0, lanes: 1))
+            items.append(TimeGridItem(event: event, startMinute: from, endMinute: shown, lane: 0, lanes: 1, continued: event.startsAt < start))
         }
         return TimeGridDay(date: start, allDay: allDay, timed: Self.assignLanes(items, groupingAbove: maxLanes))
     }
@@ -124,7 +137,9 @@ extension EventCalendar {
     private static func stacked(_ group: [TimeGridItem], endMinute: Double) -> TimeGridItem {
         let members = group.flatMap(\.members).sorted { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }
         let start = group.map(\.startMinute).min() ?? 0
-        return TimeGridItem(event: members[0], startMinute: start, endMinute: min(1_440, max(endMinute, start + minimumBlockMinutes)), lane: 0, lanes: 1, stack: members)
+        return TimeGridItem(
+            event: members[0], startMinute: start, endMinute: min(1_440, max(endMinute, start + minimumBlockMinutes)), lane: 0, lanes: 1, stack: members,
+            continued: group.allSatisfy(\.continued))
     }
 
     /// Joins the events at about the same time into one block each: an event joins the most recent group whose first event it

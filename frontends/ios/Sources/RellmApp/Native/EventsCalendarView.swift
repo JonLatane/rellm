@@ -38,13 +38,13 @@ struct EventsCalendarView: View {
                 case .week:
                     TimeGridSection(
                         model: model, pager: pager, strip: strip, grids: model.panGrids(groupingAbove: groupingLanes), groups: preferences.groupsCrowdedEvents,
-                        visibleStart: 7, visibleCount: 7, palette: palette, open: { open($0, from: $1, palette: palette) },
+                        opensAtStarts: preferences.calendarOpensAtStarts, visibleStart: 7, visibleCount: 7, palette: palette, open: { open($0, from: $1, palette: palette) },
                         openGroup: { openGroup($0, selecting: $1, from: $2, palette: palette) },
                         showDay: { if pager.tapsAllowed { model.showDay($0) } })
                 case .day:
                     TimeGridSection(
                         model: model, pager: pager, strip: strip, grids: model.panGrids(groupingAbove: groupingLanes), groups: preferences.groupsCrowdedEvents,
-                        visibleStart: 1, visibleCount: 1, palette: palette,
+                        opensAtStarts: preferences.calendarOpensAtStarts, visibleStart: 1, visibleCount: 1, palette: palette,
                         open: { open($0, from: $1, palette: palette) },
                         openGroup: { openGroup($0, selecting: $1, from: $2, palette: palette) }, showDay: nil)
                 }
@@ -403,6 +403,8 @@ private struct TimeGridSection: View {
     let grids: [TimeGridDay]
     /// "Group Crowded Events": crowded blocks are groups, and a crowded all-day strip shows only its first few events.
     let groups: Bool
+    /// Debug "Calendar Opens at Events That Start": the hours open at the earliest event that starts in the days shown (see `TimeGridDay.firstStart`).
+    let opensAtStarts: Bool
     let visibleStart: Int
     let visibleCount: Int
     let palette: EventPalette
@@ -584,7 +586,7 @@ private struct TimeGridSection: View {
     // MARK: Hours
 
     private func hours(_ grids: [TimeGridDay], visible: [TimeGridDay], now: Date) -> some View {
-        let first = visible.flatMap(\.timed).map(\.startMinute).min()
+        let first = TimeGridDay.firstStart(of: visible, skippingContinuations: opensAtStarts)
         let todayVisible = visible.contains { model.calendar.calendar.isDate($0.date, inSameDayAs: now) }
         let startHour: Int = {
             if let first { return max(0, Int(first / 60) - 1) }

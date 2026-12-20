@@ -269,6 +269,51 @@ class CrowdedEventGroupingTests {
         assertTrue(grid.slots.isEmpty())
     }
 
+    @Test fun eventsFromSevenToSevenAreTimedAndGroupedOnBothDaysFromStartToEnd() {
+        val events = (0 until 12).map { ev("n%02d".format(it), clock(19), clock(19) + 24 * 60) }
+        val first = cal.timeGridDay(day, events, groupingAbove = 2)
+        val second = cal.timeGridDay(day.plusDays(1), events, groupingAbove = 2)
+        // Exactly 24 hours, but not midnight to midnight: not an all-day event.
+        assertTrue(first.allDay.isEmpty() && second.allDay.isEmpty())
+        val a = first.slots.single()
+        assertTrue(a.isStack)
+        assertEquals(12, a.stack.size)
+        assertEquals(clock(19), a.startMinute)
+        assertEquals(24 * 60, a.endMinute)
+        assertFalse(a.continued)
+        val b = second.slots.single()
+        assertTrue(b.isStack)
+        assertEquals(12, b.stack.size)
+        assertEquals(0, b.startMinute)
+        assertEquals(clock(19), b.endMinute)
+        assertTrue(b.continued)
+    }
+
+    @Test fun eventsOverADayLongAreTimedToo() {
+        // 3 PM to 9 AM two days later: a timed block on each of its three days, like iOS (it used to land in the all-day strip).
+        val e = ev("long", clock(15), clock(15) + 42 * 60)
+        val grids = (0..2).map { cal.timeGridDay(day.plusDays(it.toLong()), listOf(e)) }
+        assertTrue(grids.all { it.allDay.isEmpty() })
+        assertEquals(listOf(clock(15) to 24 * 60, 0 to 24 * 60, 0 to clock(9)), grids.map { it.slots.single().let { s -> s.startMinute to s.endMinute } })
+    }
+
+    @Test fun theHoursOpenAtAnEventThatStartsNotAtAColumnItOnlyContinuesInto() {
+        val events = (0 until 3).map { ev("n$it", clock(19), clock(19) + 24 * 60) }
+        val days = listOf(day, day.plusDays(1)).map { cal.timeGridDay(it, events, groupingAbove = 2) }
+        // The second day's block is at the very top of its column, but the event starts at 7 PM on the first.
+        assertEquals(clock(19), TimeGridDay.firstStart(days))
+        // Only the day it carries on into: nothing starts there, so the block's own top is all there is.
+        assertEquals(0, TimeGridDay.firstStart(listOf(days[1])))
+        assertEquals(null, TimeGridDay.firstStart(emptyList()))
+    }
+
+    @Test fun aGroupIsOnlyContinuedWhenEveryMemberCarriesOnFromTheDayBefore() {
+        val carried = listOf(ev("a", -2 * 60, clock(9)), ev("b", -5, clock(9)))
+        assertEquals(listOf(true), cal.timeGridDay(day, carried, groupingAbove = 2).slots.map { it.continued })
+        // One that starts at midnight on this very day began here, so the group did too.
+        assertEquals(listOf(false), cal.timeGridDay(day, carried + ev("c", 0, clock(9)), groupingAbove = 2).slots.map { it.continued })
+    }
+
     @Test fun theWeekAllowsTwoLanesAndTheDayFour() {
         assertEquals(2, maxLanesFor(org.rellm.core.CalendarSpan.WEEK))
         assertEquals(4, maxLanesFor(org.rellm.core.CalendarSpan.DAY))

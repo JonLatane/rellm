@@ -278,7 +278,8 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   in the week (2 lanes) and day (4) a block stands for events at about the same time (starting within 10 minutes of the first, ending within
   30) or, on a crowded day, for those starting in the same 30 / 60 / 120 / 240-minute stretch; it reads "N events" and opens the preview with
   just those events, the first at the left edge. The all-day strip shows three chips and "+N more" (which opens the rest). Tapping beside or
-  between the preview's cards closes it. `:core:test` covers the layout (`CrowdedEventGroupingTests`); the Compose side has only been compiled-by-eye.
+  between the preview's cards closes it. Only midnight-to-midnight events are all-day; an event that runs past midnight (7 PM to 7 PM the next day) is a timed block on each day it
+  is on, clipped to the day and grouped per day, and the hours open at the earliest event that starts in the days shown (`TimeGridDay.firstStart`). `:core:test` covers the layout (`CrowdedEventGroupingTests`); the Compose side has only been compiled-by-eye.
 * **Playback**: one `VideoCenter` / `PlaybackCenter` for the whole app -- inline players that move to a mini player when scrolled away and
   to system Picture in Picture when the app is left, a queue audio player with notification and lock-screen controls, and silent looping
   `gifv` clips.

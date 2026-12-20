@@ -23,6 +23,11 @@ item key start end =
     { key = key, source = "a.example", startMs = start, endMs = end }
 
 
+stacksOf : Time.Zone -> Span -> List Grouping.Item -> List Grouping.Stack
+stacksOf zone span items =
+    (Grouping.layout zone span items).stacks
+
+
 stackKeys : List Grouping.Stack -> List (List String)
 stackKeys =
     List.map .keys
@@ -38,12 +43,12 @@ suite =
                     events =
                         List.range 0 39 |> List.map (\i -> item ("e" ++ String.padLeft 2 '0' (String.fromInt i)) (at 9 0) (at 10 0))
                 in
-                case Grouping.stacks Time.utc Week events of
+                case stacksOf Time.utc Week events of
                     [ stack ] ->
                         Expect.all
                             [ \s -> Expect.equal (List.length s.keys) 40
                             , \s -> Expect.equal (List.head s.keys) (Just "e00")
-                            , \s -> Expect.equal s.id "stack:e00"
+                            , \s -> Expect.equal s.id "stack:e00@20260610"
                             , \s -> Expect.equal s.startMs (at 9 0)
                             , \s -> Expect.equal s.endMs (at 10 0)
                             ]
@@ -68,31 +73,31 @@ suite =
                     end =
                         start + 35 * 60000
                 in
-                Grouping.stacks newYork Week [ item "a" start end, item "b" start end ]
+                stacksOf newYork Week [ item "a" start end, item "b" start end ]
                     |> List.map (\s -> ( s.startMs, s.endMs ))
                     |> Expect.equal [ ( start, end ) ]
         , test "events that only overlap and fit the lanes are not grouped" <|
             \_ ->
                 -- Half an hour apart is not "at the same time", and these three fit in the day view's four lanes.
-                Grouping.stacks Time.utc Day
+                stacksOf Time.utc Day
                     [ item "a" (at 9 0) (at 11 0), item "b" (at 9 30) (at 11 30), item "c" (at 10 0) (at 12 0) ]
                     |> Expect.equal []
         , test "two events at the same time are a stack even when their ends differ by half an hour" <|
             \_ ->
-                Grouping.stacks Time.utc Day [ item "short" (at 19 0) (at 20 0), item "long" (at 19 0) (at 20 30) ]
+                stacksOf Time.utc Day [ item "short" (at 19 0) (at 20 0), item "long" (at 19 0) (at 20 30) ]
                     |> List.map (\s -> ( s.keys, s.startMs, s.endMs ))
                     |> Expect.equal [ ( [ "long", "short" ], at 19 0, at 20 30 ) ]
         , test "the tolerance is half an hour on the end and ten minutes on the start" <|
             \_ ->
                 Expect.equal
-                    [ Grouping.stacks Time.utc Day [ item "a" (at 19 0) (at 20 0), item "b" (at 19 0) (at 20 31) ] |> stackKeys
-                    , Grouping.stacks Time.utc Day [ item "a" (at 19 0) (at 20 0), item "b" (at 19 10) (at 20 0) ] |> stackKeys
-                    , Grouping.stacks Time.utc Day [ item "a" (at 19 0) (at 20 0), item "b" (at 19 11) (at 20 0) ] |> stackKeys
+                    [ stacksOf Time.utc Day [ item "a" (at 19 0) (at 20 0), item "b" (at 19 0) (at 20 31) ] |> stackKeys
+                    , stacksOf Time.utc Day [ item "a" (at 19 0) (at 20 0), item "b" (at 19 10) (at 20 0) ] |> stackKeys
+                    , stacksOf Time.utc Day [ item "a" (at 19 0) (at 20 0), item "b" (at 19 11) (at 20 0) ] |> stackKeys
                     ]
                     [ [], [ [ "a", "b" ] ], [] ]
         , test "events at different times are not pulled into a group" <|
             \_ ->
-                Grouping.stacks Time.utc Day
+                stacksOf Time.utc Day
                     [ item "early" (at 9 0) (at 10 0), item "a" (at 19 0) (at 20 0), item "b" (at 19 5) (at 20 10) ]
                     |> stackKeys
                     |> Expect.equal [ [ "a", "b" ] ]
@@ -103,7 +108,7 @@ suite =
                     crowd =
                         List.range 0 9 |> List.map (\i -> item ("c" ++ String.fromInt i) (at 9 0) (at 9 45))
                 in
-                Grouping.stacks Time.utc Week (item "lunch" (at 12 0) (at 13 0) :: crowd)
+                stacksOf Time.utc Week (item "lunch" (at 12 0) (at 13 0) :: crowd)
                     |> List.map (\s -> List.length s.keys)
                     |> Expect.equal [ 10 ]
         , test "eighteen long events ten minutes apart are grouped by slot until the lanes fit, and nothing is lost" <|
@@ -116,7 +121,7 @@ suite =
 
                     inStacks : List String
                     inStacks =
-                        Grouping.stacks Time.utc Week events |> List.concatMap .keys
+                        stacksOf Time.utc Week events |> List.concatMap .keys
                 in
                 Expect.all
                     [ \_ -> Expect.atMost (Grouping.maxLanes Week) (Grouping.widestAfterGrouping Time.utc Week events)
@@ -133,23 +138,48 @@ suite =
                 in
                 Expect.all
                     [ \_ -> Expect.atMost (Grouping.maxLanes Week) (Grouping.widestAfterGrouping Time.utc Week events)
-                    , \_ -> Expect.equal (List.concatMap .keys (Grouping.stacks Time.utc Week events) |> List.sort) (List.map .key events |> List.sort)
+                    , \_ -> Expect.equal (List.concatMap .keys (stacksOf Time.utc Week events) |> List.sort) (List.map .key events |> List.sort)
                     ]
                     ()
-        , test "an event that runs past midnight is never grouped" <|
+        , test "events that run past midnight are grouped on each day they are on, clipped to the day" <|
             \_ ->
                 let
-                    overnight : Grouping.Item
-                    overnight =
-                        item "night" (at 22 0) (at 26 0)
+                    -- 7 PM to 7 PM the next day, many times over.
+                    events : List Grouping.Item
+                    events =
+                        List.range 0 11 |> List.map (\i -> item ("n" ++ String.padLeft 2 '0' (String.fromInt i)) (at 19 0) (at 43 0))
+
+                    layout : Grouping.Stacked
+                    layout =
+                        Grouping.layout Time.utc Week events
                 in
-                Grouping.stacks Time.utc Week [ overnight, item "a" (at 22 0) (at 23 0), item "b" (at 22 0) (at 23 0), item "c" (at 22 0) (at 23 0) ]
-                    |> stackKeys
-                    |> Expect.equal [ [ "a", "b", "c" ] ]
+                Expect.all
+                    [ \l -> Expect.equal (List.map (\s -> ( List.length s.keys, s.startMs, s.endMs )) l.stacks) [ ( 12, at 19 0, at 24 0 ), ( 12, at 24 0, at 43 0 ) ]
+                    , \l -> Expect.equal (List.map .id l.stacks) [ "stack:n00@20260610", "stack:n00@20260611" ]
+                    , \l -> Expect.equal l.segments []
+                    ]
+                    layout
+        , test "a stack on one day and a lone block on the next leaves the lone part as a segment" <|
+            \_ ->
+                let
+                    -- All start at 7 PM and end by 11 PM the next day; on the 11th `z` ends well after the others.
+                    events : List Grouping.Item
+                    events =
+                        [ item "a" (at 19 0) (at 43 0), item "b" (at 19 0) (at 43 0), item "c" (at 19 0) (at 43 0), item "z" (at 19 0) (at 47 0) ]
+                in
+                Grouping.layout Time.utc Week events
+                    |> Expect.all
+                        [ \l -> Expect.equal (List.map .keys l.stacks) [ [ "a", "b", "c", "z" ], [ "a", "b", "c" ] ]
+                        , \l -> Expect.equal (List.map (\g -> ( g.key, g.startMs, g.endMs )) l.segments) [ ( "z", at 24 0, at 47 0 ) ]
+                        ]
+        , test "an event in no stack is not mentioned" <|
+            \_ ->
+                Grouping.layout Time.utc Week [ item "a" (at 19 0) (at 43 0), item "b" (at 9 0) (at 10 0) ]
+                    |> Expect.equal { stacks = [], segments = [] }
         , test "an event that ends exactly at midnight is on its own day only" <|
             \_ ->
                 -- Two on the 10th until midnight and two on the 11th starting at midnight: two stacks, not one.
-                Grouping.stacks Time.utc Week
+                stacksOf Time.utc Week
                     [ item "a" (at 20 0) (at 24 0), item "b" (at 20 0) (at 24 0), item "c" (at 24 0) (at 25 0), item "d" (at 24 0) (at 25 0) ]
                     |> stackKeys
                     |> Expect.equal [ [ "a", "b" ], [ "c", "d" ] ]
@@ -160,13 +190,13 @@ suite =
                     other =
                         { key = "b", source = "b.example", startMs = at 9 0, endMs = at 10 0 }
                 in
-                Grouping.stacks Time.utc Week [ item "a" (at 9 0) (at 10 0), other, item "c" (at 9 0) (at 10 0) ]
+                stacksOf Time.utc Week [ item "a" (at 9 0) (at 10 0), other, item "c" (at 9 0) (at 10 0) ]
                     |> List.map .sources
                     |> Expect.equal [ [ "a.example", "b.example" ] ]
         , test "a single event, or none, never makes a stack" <|
             \_ ->
                 Expect.equal
-                    ( Grouping.stacks Time.utc Day [ item "a" (at 9 0) (at 10 0) ], Grouping.stacks Time.utc Day [] )
+                    ( stacksOf Time.utc Day [ item "a" (at 9 0) (at 10 0) ], stacksOf Time.utc Day [] )
                     ( [], [] )
         , describe "isAllDay"
             [ test "a whole day, midnight to midnight, or to one second short of it" <|

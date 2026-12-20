@@ -1,11 +1,13 @@
 module Components.Pages.EventsPage.CalendarGrouping exposing
     ( Item
     , Span(..)
+    , Segment
     , Stack
+    , Stacked
     , allDayVisibleCount
     , isAllDay
+    , layout
     , maxLanes
-    , stacks
     , widestAfterGrouping
     )
 
@@ -24,10 +26,14 @@ crowded day looks the same on all three:
 Pure: no FullCalendar, no `Model`. `Components.Pages.EventsPage` turns the `Stack`s into FullCalendar events (one
 "N events" block each, in place of its members) for the week and day views.
 
-One difference from the apps, which draw each day's column themselves: FullCalendar draws an event that runs past
-midnight as one event across the columns, which can't be a member of a group on one day and a plain block on
-another. Such an event is never grouped (it still takes a lane, so it counts toward a crowd). Every other event is
-in at most one stack. A day is read on the viewer's own wall clock, as the columns are.
+An event that runs past midnight is laid out one day at a time, as the apps do: on each day it is on it is a block from
+where it starts (or the top of the column, on a day it carried on into) to where it ends (or the bottom of the column),
+and on each day it is grouped, or not, with whatever else is at about the same time *on that day*. So 7 PM to 7 PM the
+next day, many times over, is one "N events" block from 7 PM to midnight and another from midnight to 7 PM. FullCalendar
+draws an event it is given across the columns as one piece, so what this module returns is per day: a `Stack` is one day's
+block (`startMs`/`endMs` are that day's clipped instants), and an event that is in a stack on one of its days is returned
+by `layout` as `Segment`s for the days it isn't, so the caller can draw it as pieces too. Every event is in at most one
+stack a day. A day is read on the viewer's own wall clock, as the columns are.
 
 -}
 
@@ -47,8 +53,10 @@ type alias Item =
     }
 
 
-{-| Many events at about the same time, drawn as one block: its members' keys in start order (ties by key), the
-distinct sources they are from, and the instants the block covers (from the earliest member's start).
+{-| Many events at about the same time on one day, drawn as one block: its members' keys in start order (ties by key),
+the distinct sources they are from, and the instants the block covers on that day -- from the earliest member's start
+(the start of the day, for members that carried on into it) to where the block ends (the end of the day, for members that
+run on past it). `id` is unique per day.
 -}
 type alias Stack =
     { id : String
@@ -56,6 +64,25 @@ type alias Stack =
     , sources : List String
     , startMs : Int
     , endMs : Int
+    }
+
+
+{-| The part of an event that is on one day when the event is also in a stack on another of its days, so it can't be
+drawn as one piece: its `key` and the instants it covers on that day (`id` is unique per day).
+-}
+type alias Segment =
+    { id : String
+    , key : String
+    , startMs : Int
+    , endMs : Int
+    }
+
+
+{-| What `stacked` makes of the timed events: the stacks, and the pieces of the events that are in one.
+-}
+type alias Stacked =
+    { stacks : List Stack
+    , segments : List Segment
     }
 
 
@@ -287,7 +314,8 @@ type alias Block =
     { id : String
     , members : List Member
     , isStack : Bool
-    , groupable : Bool
+    , day : Int
+    , dayRef : Int
     , startMinute : Float
     , endMinute : Float
     , lane : Int
@@ -295,21 +323,38 @@ type alias Block =
     }
 
 
-{-| The stacks grouping makes of `items` (the timed events -- not the all-day ones, see `isAllDay`) in the `span` view,
-for every day they are on. An event that is in no stack is not mentioned: it is drawn as it is.
+{-| What grouping makes of `items` (the timed events -- not the all-day ones, see `isAllDay`) in the `span` view: the
+stacks, day by day, and the pieces (`Segment`s) of the events that are in a stack on some day but not on another. An
+event that is in no stack is not mentioned: it is drawn as it is.
 -}
-stacks : Time.Zone -> Span -> List Item -> List Stack
-stacks zone span items =
+layout : Time.Zone -> Span -> List Item -> Stacked
+layout zone span items =
     let
-        byDay : Dict Int (List Block)
-        byDay =
+        grouped : List Block
+        grouped =
             List.foldl (addToDays zone) Dict.empty items
+                |> Dict.values
+                |> List.concatMap (assignLanesGrouping (maxLanes span))
+
+        stacks : List Stack
+        stacks =
+            grouped
+                |> List.filter .isStack
+                |> List.map (stackOf zone)
+                |> List.sortBy (\stack -> ( stack.startMs, stack.id ))
+
+        inAStack : Set.Set String
+        inAStack =
+            stacks |> List.concatMap .keys |> Set.fromList
+
+        segments : List Segment
+        segments =
+            grouped
+                |> List.filter (\block -> not block.isStack && Set.member block.id inAStack)
+                |> List.map (segmentOf zone)
+                |> List.sortBy (\segment -> ( segment.startMs, segment.id ))
     in
-    byDay
-        |> Dict.values
-        |> List.concatMap (\blocks -> assignLanesGrouping (maxLanes span) blocks |> List.filter .isStack)
-        |> List.map (stackOf zone)
-        |> List.sortBy (\stack -> ( stack.startMs, stack.id ))
+    { stacks = stacks, segments = segments }
 
 
 {-| The most blocks side by side on any day once `span`'s grouping is done (what the stacks and the events left over
@@ -350,12 +395,12 @@ addToDays zone rawItem byDay =
         endDayKey =
             dayKey zone item.endMs
 
-        days : List Int
+        days : List ( Int, Int )
         days =
-            daysFrom startKey lastKey maxDaysPerEvent
+            daysFrom startKey lastKey maxDaysPerEvent |> List.indexedMap (\index day -> ( index, day ))
 
-        blockOn : Int -> Block
-        blockOn day =
+        blockOn : ( Int, Int ) -> Block
+        blockOn ( index, day ) =
             let
                 from : Float
                 from =
@@ -384,7 +429,8 @@ addToDays zone rawItem byDay =
             { id = item.key
             , members = [ { key = item.key, source = item.source, startMs = item.startMs } ]
             , isStack = False
-            , groupable = startKey == lastKey
+            , day = day
+            , dayRef = item.startMs + index * 86400000
             , startMinute = from
 
             -- A short event is drawn at least `minimumBlockMinutes` tall, but always from where it really starts; one that
@@ -394,7 +440,7 @@ addToDays zone rawItem byDay =
             , lanes = 1
             }
     in
-    List.foldl (\day -> Dict.update day (\blocks -> Just (blockOn day :: Maybe.withDefault [] blocks))) byDay days
+    List.foldl (\( index, day ) -> Dict.update day (\blocks -> Just (blockOn ( index, day ) :: Maybe.withDefault [] blocks))) byDay days
 
 
 daysFrom : Int -> Int -> Int -> List Int
@@ -408,17 +454,49 @@ daysFrom first last remaining =
 
 stackOf : Time.Zone -> Block -> Stack
 stackOf zone block =
-    let
-        startMs : Int
-        startMs =
-            block.members |> List.map .startMs |> List.minimum |> Maybe.withDefault 0
-    in
-    { id = block.id
+    { id = block.id ++ "@" ++ String.fromInt block.day
     , keys = List.map .key block.members
     , sources = block.members |> List.map .source |> uniqueInOrder
-    , startMs = startMs
-    , endMs = instantAtWallMinute zone startMs block.endMinute
+    , startMs = instantOnDay zone block block.startMinute
+    , endMs = instantOnDay zone block block.endMinute
     }
+
+
+segmentOf : Time.Zone -> Block -> Segment
+segmentOf zone block =
+    { id = block.id ++ "@" ++ String.fromInt block.day
+    , key = block.id
+    , startMs = instantOnDay zone block block.startMinute
+    , endMs = instantOnDay zone block block.endMinute
+    }
+
+
+{-| The instant at which the wall clock of `block`'s day reads `minute` minutes past midnight (1440 = the next midnight).
+-}
+instantOnDay : Time.Zone -> Block -> Float -> Int
+instantOnDay zone block minute =
+    instantAtWallMinute zone (somewhereOnDay zone block.day block.dayRef) minute
+
+
+{-| An instant on local day `day`, given one within a day of it (a clock change can move "24 hours later" onto the
+neighboring day, so the guess is taken to the middle of its own day first, which is a long way from any midnight).
+-}
+somewhereOnDay : Time.Zone -> Int -> Int -> Int
+somewhereOnDay zone day guess =
+    let
+        midday : Int
+        midday =
+            guess + round ((720 - wallMinutes zone guess) * 60000)
+    in
+    case compare (dayKey zone midday) day of
+        EQ ->
+            midday
+
+        LT ->
+            midday + 86400000
+
+        GT ->
+            midday - 86400000
 
 
 {-| The instant, on the same local day as `startMs`, at which the wall clock reads `minute` minutes past midnight (1440 =
@@ -513,16 +591,13 @@ groupBySlots limit slots blocks =
                     ( crowded, quiet ) =
                         List.partition (\block -> block.lanes > limit) laned
 
-                    -- Only what is in a crowded cluster is grouped, and only what can be (an event running past midnight stays).
-                    ( groupable, fixed ) =
-                        List.partition .groupable crowded
-
+                    -- Only what is in a crowded cluster is grouped.
                     bySlot : Dict Int (List Block)
                     bySlot =
                         List.foldl
                             (\block -> Dict.update (floor (block.startMinute / slot)) (\existing -> Just (block :: Maybe.withDefault [] existing)))
                             Dict.empty
-                            groupable
+                            crowded
 
                     grouped : List Block
                     grouped =
@@ -544,7 +619,7 @@ groupBySlots limit slots blocks =
                                             [ stacked group (start + minimumBlockMinutes) ]
                                 )
                 in
-                groupBySlots limit rest (quiet ++ fixed ++ grouped)
+                groupBySlots limit rest (quiet ++ grouped)
 
 
 {-| One block standing for all of `group` (several events, or groups): from the earliest start to `endMinute`.
@@ -561,11 +636,17 @@ stacked group endMinute =
         start : Float
         start =
             group |> List.map .startMinute |> List.minimum |> Maybe.withDefault 0
+
+        -- (All on one day.)
+        first : Block
+        first =
+            List.head group |> Maybe.withDefault emptyBlock
     in
     { id = "stack:" ++ (members |> List.head |> Maybe.map .key |> Maybe.withDefault "")
     , members = members
     , isStack = True
-    , groupable = True
+    , day = first.day
+    , dayRef = first.dayRef
     , startMinute = start
     , endMinute = min 1440 (max endMinute (start + minimumBlockMinutes))
     , lane = 0
@@ -604,16 +685,12 @@ groupingSimilar blocks =
 
 joinOrStart : Block -> List ( Block, List Block ) -> List ( Block, List Block )
 joinOrStart block groups =
-    if not block.groupable then
-        ( block, [ block ] ) :: groups
+    case tryJoin block groups of
+        Just joined ->
+            joined
 
-    else
-        case tryJoin block groups of
-            Just joined ->
-                joined
-
-            Nothing ->
-                ( block, [ block ] ) :: groups
+        Nothing ->
+            ( block, [ block ] ) :: groups
 
 
 {-| The groups with `block` added to the most recent one it fits (groups are in order of their first start: once one
@@ -629,11 +706,25 @@ tryJoin block groups =
             if block.startMinute - first.startMinute > groupStartToleranceMinutes then
                 Nothing
 
-            else if first.groupable && abs (block.endMinute - first.endMinute) <= groupEndToleranceMinutes then
+            else if abs (block.endMinute - first.endMinute) <= groupEndToleranceMinutes then
                 Just (( first, block :: members ) :: older)
 
             else
                 tryJoin block older |> Maybe.map (\rest -> ( first, members ) :: rest)
+
+
+emptyBlock : Block
+emptyBlock =
+    { id = ""
+    , members = []
+    , isStack = False
+    , day = 0
+    , dayRef = 0
+    , startMinute = 0
+    , endMinute = 0
+    , lane = 0
+    , lanes = 1
+    }
 
 
 type alias LaneState =
