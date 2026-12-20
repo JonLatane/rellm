@@ -32,6 +32,7 @@ final class UserPreferences: ObservableObject {
     private static let liveActivityGuidesKey = "rellm.prefs.liveActivityGuides.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
+    private static let smoothTabScrollingKey = "rellm.prefs.smoothTabScrolling.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
@@ -65,6 +66,11 @@ final class UserPreferences: ObservableObject {
     /// between tabs (`TabScrub`). It can't be tried without a device, so it ships on, with this switch to turn it off if it
     /// misbehaves. Kept on the device like `detectsLiveActivities`, and not reset when the admin goes.
     @Published private(set) var scrubsTabs: Bool
+    /// Debug "Smooth Tab Scrolling" (starts true): dragging along a tab bar starts scrubbing at once from the touch (no press-and-hold, the bar's
+    /// own scrolling is given up to it), and the pages keep a fixed width while they slide (`PageSafeAreaPin`) instead of being squeezed
+    /// by how far they overhang the window. Neither can be tried without a device, so it ships on, with this switch to go back to the
+    /// hold and the old layout. Kept on the device like `scrubsTabs`.
+    @Published private(set) var smoothTabScrolling: Bool
 
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
@@ -93,6 +99,7 @@ final class UserPreferences: ObservableObject {
         showsLiveActivityGuides = defaults.object(forKey: Self.liveActivityGuidesKey) as? Bool ?? false
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
+        smoothTabScrolling = defaults.object(forKey: Self.smoothTabScrollingKey) as? Bool ?? true
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
     }
 
@@ -125,6 +132,12 @@ final class UserPreferences: ObservableObject {
         guard on != scrubsTabs else { return }
         scrubsTabs = on
         defaults.set(on, forKey: Self.scrubTabsKey)
+    }
+
+    func setSmoothTabScrolling(_ on: Bool) {
+        guard on != smoothTabScrolling else { return }
+        smoothTabScrolling = on
+        defaults.set(on, forKey: Self.smoothTabScrollingKey)
     }
 
     func setGroupsCrowdedEvents(_ on: Bool) {
