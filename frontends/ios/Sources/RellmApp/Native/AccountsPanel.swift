@@ -13,6 +13,9 @@ struct AccountsPanel: View {
     /// While the keyboard is up: the room between the status bar and the keyboard (nil: no keyboard). With the Debug tab's "Lift Accounts
     /// Panel Above Keyboard" on, that is what the card sizes to instead of `maxHeight`, and it may go past it (`LiftedCardLayout`).
     var keyboardRoom: CGFloat?
+    /// The width the container leaves the card (the pages' width less its margins; nil: not known). With the Debug tab's "Fit Accounts Panel to
+    /// Screen Width" on, the card is that wide at most (`AccountsCardGeometry`) instead of always up to 400 pt.
+    var availableWidth: CGFloat?
     /// The panel is kept built while it is closed, so opening it is only an animation: what it does when it opens (loading
     /// each account's details, opening the add form for a reader with no account) waits for this to turn true.
     var isOpen = true
@@ -22,7 +25,7 @@ struct AccountsPanel: View {
         let model = holder.model(session: session, name: app.displayName)
         AccountsPanelContent(
             model: model, details: holder.details(session: session), brandings: session.serverBrandings, logos: session.networkLogos, preferences: session.preferences,
-            maxHeight: maxHeight, keyboardRoom: keyboardRoom, isOpen: isOpen, close: close)
+            maxHeight: maxHeight, keyboardRoom: keyboardRoom, availableWidth: availableWidth, isOpen: isOpen, close: close)
         .environment(\.accountsPanelOpen, isOpen)
     }
 
@@ -61,13 +64,14 @@ private struct AccountsPanelContent: View {
     @Environment(\.tabNavigator) private var navigator
     let maxHeight: CGFloat
     let keyboardRoom: CGFloat?
+    let availableWidth: CGFloat?
     let isOpen: Bool
     let close: () -> Void
     @State private var form = AddFormState()
     @State private var myMediaFor: RellmAccount?
     @State private var expandedAccount: String?
 
-    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, logos: NetworkLogoStore, preferences: UserPreferences, maxHeight: CGFloat, keyboardRoom: CGFloat?, isOpen: Bool, close: @escaping () -> Void) {
+    init(model: AccountsModel, details: AccountDetailsModel, brandings: ServerBrandingStore, logos: NetworkLogoStore, preferences: UserPreferences, maxHeight: CGFloat, keyboardRoom: CGFloat?, availableWidth: CGFloat?, isOpen: Bool, close: @escaping () -> Void) {
         self.model = model
         self.details = details
         _brandings = ObservedObject(wrappedValue: brandings)
@@ -75,6 +79,7 @@ private struct AccountsPanelContent: View {
         _preferences = ObservedObject(wrappedValue: preferences)
         self.maxHeight = maxHeight
         self.keyboardRoom = keyboardRoom
+        self.availableWidth = availableWidth
         self.isOpen = isOpen
         self.close = close
     }
@@ -85,7 +90,7 @@ private struct AccountsPanelContent: View {
                 header
                 AccountsTabs(preferences: session.preferences) { accountsTab }
             }
-            .frame(maxWidth: 400)
+            .modifier(CardWidth(width: preferences.fitsAccountsCardToWidth ? availableWidth.map(AccountsCardGeometry.width(available:)) : nil))
         )
         // The whole card fades in and out (`liquidGlassCard`).
         .liquidGlassCard(cornerRadius: 26, isPresented: isOpen)
@@ -1205,6 +1210,20 @@ private struct VideoSheetFlag: ViewModifier {
 
     func body(content: Content) -> some View {
         content.onChange(of: sheetUp) { _, up in video.sheetUp = up }
+    }
+}
+
+/// The card's width: exactly `width` when the container's room is known (never more than it has, whatever the content would like),
+/// else the old "up to 400 pt".
+private struct CardWidth: ViewModifier {
+    let width: CGFloat?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let width {
+            content.frame(width: width)
+        } else {
+            content.frame(maxWidth: AccountsCardGeometry.maxWidth)
+        }
     }
 }
 
