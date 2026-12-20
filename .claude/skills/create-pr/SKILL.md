@@ -10,6 +10,7 @@ Process for opening and driving a Rellm PR. Only create a PR when the user asks.
 - Keep the branch current: when `main` has moved (the user says so, or before opening/updating a PR), `git fetch origin main` and **merge** it in (never rebase a pushed branch). Resolve conflicts keeping both sides' intent. After a PR has been merged, merge `main` into the branch (it picks up the squash cleanly) and carry on there; new work gets a new PR from it. Don't reset or force-push to tidy history.
 - Check work into a PR and keep that PR updated as you go (push each fix to it) rather than letting changes pile up unpushed or unreviewed.
 - Run what you can locally first: Elm `make build` / `make test` (needs Elm 0.19.3), `cargo test`. Say so in the PR if something couldn't be run.
+- **Don't add an admin Debug-tab setting for every small iOS/Android change.** A fix or tweak that can't be verified in the sandbox is not reason enough: the Debug tab (`DebugTab` in `Native/AccountsSettingsTabs.swift`) is for what really needs a device-side off switch (a risky change, a detection that may misread), and every switch left behind is a preference, a branch and a doc paragraph to remove later. Make the change the plain behavior, say in the Test plan what to check on a device, and fix forward if it misbehaves.
 - There is no PR template; write **Summary** (what + why/root cause) and **Test plan** (checklist) sections, ending with the attribution lines from the session reminder.
 
 ## 2. Open it
