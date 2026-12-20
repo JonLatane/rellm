@@ -160,16 +160,18 @@ private struct MainTabs: View {
                         .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
                     }
                 }
-                // Debug "Detect Live Activities: Check": where the system says the status area ends, where "On" would put the column
-                // and where it is now (the fixed room) -- from the screen's top, which is `safeTop` above this overlay's own.
+                // Debug "Live Activity Guides": where the system says the status area ends (bar and occlusion regions), where detection
+                // would put the column and where it is now (the fixed room) -- from the screen's top, which is `safeTop` above this
+                // overlay's own.
                 .overlay {
                     if statusArea.showsGuides, let room, let stripSide, nav.syntheticWidth == 0 {
-                        let reported = statusArea.reported
-                        let measured = reported.height > 0
-                            ? NavBarMetrics.sideStripRoom(screen: screen, side: stripSide, safeBottom: safeBottom, statusExtent: reported.maxY).top
-                            : nil
+                        let detected = statusArea.detectedExtent
+                        let measured = detected.map {
+                            NavBarMetrics.sideStripRoom(screen: screen, side: stripSide, safeBottom: safeBottom, statusExtent: $0).top
+                        }
                         StatusGuides(lines: StatusGuides.lines(
-                            reported: reported, fixedTop: room.top, measuredTop: measured, safeTop: container.safeAreaInsets.top))
+                            reported: statusArea.reported, regionsBottom: statusArea.occlusions.map(\.maxY).max(),
+                            fixedTop: room.top, measuredTop: measured, safeTop: container.safeAreaInsets.top))
                     }
                 }
                 // The strip draws the back button of pages pushed over a tab; without it they draw their own.
@@ -188,6 +190,8 @@ private struct MainTabs: View {
         // (The content above ignores the keyboard so a card is moved for it once, by hand; this view behind it doesn't, and just reads
         // how much of the bottom the system says the keyboard takes.)
         .background(keyboardProbe)
+        // (The iOS 27.1 reserved regions, read for "Detect Live Activities" and its guides.)
+        .background(ReservedRegionReader(probe: statusArea))
         .tint(palette.tint.color)
         .environment(\.tabNavigator, navigator)
         .environment(\.stripBack, stripBack)

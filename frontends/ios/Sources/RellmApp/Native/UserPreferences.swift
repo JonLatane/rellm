@@ -15,25 +15,6 @@ enum DuoOpenLayout: String, CaseIterable, Identifiable {
     }
 }
 
-/// How the Duo's side strip finds how much room the system's status area (and any Live Activities in it) takes at the top.
-enum LiveActivityMode: String, CaseIterable, Identifiable {
-    /// Follow the status area the system reports: room for Live Activities only while they show.
-    case measured
-    /// Ignore it: always leave room for two.
-    case fixed
-    /// Leave room for two, as `fixed` does (the default, until the reading has been checked on a Duo), but draw guide lines (`StatusGuides`) showing what the system reports and what `measured`
-    /// would do with it, to check on the device whether the reading includes Live Activities before trusting it to shrink the room.
-    case check
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .measured: return "On"
-        case .fixed: return "Off"
-        case .check: return "Check"
-        }
-    }
-}
-
 /// The reader's own settings, the Accounts panel's Settings and Debug tabs (the web app's `Shared.UserPreferences` and `DebugTab`).
 ///
 /// Settings are kept on the device. The Debug switches are for this run of the app only and start off, as on the web.
@@ -45,8 +26,10 @@ final class UserPreferences: ObservableObject {
     private static let embedsKey = "rellm.prefs.disabledEmbeds.v1"
     private static let pushKey = "rellm.prefs.pushNotifications.v1"
     private static let groupEventsKey = "rellm.prefs.groupCrowdedEvents.v1"
-    private static let liveActivitiesKey = "rellm.prefs.detectLiveActivities.v1"
-    private static let liveActivityModeKey = "rellm.prefs.liveActivityMode.v1"
+    // (Earlier builds kept "detect Live Activities" under `...detectLiveActivities.v1` and `...liveActivityMode.v1`; that reading never
+    // worked, so neither is read: the switch starts Off again under a new key.)
+    private static let detectLiveActivitiesKey = "rellm.prefs.detectLiveActivities.v2"
+    private static let liveActivityGuidesKey = "rellm.prefs.liveActivityGuides.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
@@ -72,35 +55,39 @@ final class UserPreferences: ObservableObject {
     /// event is its own block, side by side however many there are.
     @Published private(set) var groupsCrowdedEvents: Bool
 
-    /// Debug "Detect Live Activities", iPhone Duo only (starts `.check`): size the side strip's navigation column from the status area
-    /// the system reports, so it leaves room for Live Activities only while they are showing; `.fixed` always leaves room for two;
-    /// `.check` does that and draws guides to verify the reading. Kept on the device like the other settings, and not reset when the
-    /// admin goes: it is a working default, not a switch to leave on.
-    @Published private(set) var liveActivityMode: LiveActivityMode
+    /// Debug "Detect Live Activities", iPhone Duo only (starts false): size the side strip's navigation column from the status area the
+    /// system reports (the status bar's frame and the iOS 27.1 occlusion regions, `StatusAreaProbe`), so it leaves room for Live Activities
+    /// only while they are showing. Off: it always leaves room for two. Kept on the device like the other settings, and not reset when
+    /// the admin goes: it is a working default, not a switch to leave on.
+    @Published private(set) var detectsLiveActivities: Bool
+    /// Debug "Live Activity Guides" (starts true; the old "Check" mode): draw guide lines across the page (`StatusGuides`) showing what the
+    /// system reports and what detection would do with it, to check on a Duo with a Live Activity showing whether the reading includes
+    /// it. Independent of the detection switch; drawn only while an admin account is signed in. Kept on the device.
+    @Published private(set) var showsLiveActivityGuides: Bool
 
     /// Debug "Drag Between Tabs" (starts true): pressing, holding and sliding along the bottom bar or the Duo's control strip scrubs
     /// between tabs (`TabScrub`). It can't be tried without a device, so it ships on, with this switch to turn it off if it
-    /// misbehaves. Kept on the device like `liveActivityMode`, and not reset when the admin goes.
+    /// misbehaves. Kept on the device like `detectsLiveActivities`, and not reset when the admin goes.
     @Published private(set) var scrubsTabs: Bool
 
     /// Debug "Recover Stuck Event Preview" (starts true): the Events calendar's preview, pulled down to dismiss, can end up faded out and
     /// still open; with this on its pull-down has safety nets (see `EventPreviewOverlay.settlePull`). Off: the earlier behavior. Kept on
-    /// the device, a working default like `liveActivityMode`.
+    /// the device, a working default like `detectsLiveActivities`.
     @Published private(set) var recoversStuckPreview: Bool
     /// Debug "Lift Accounts Panel Above Keyboard" (starts true): while the keyboard is up the Accounts card sits right above it and may
     /// reach past the top of the screen -- never shorter than its header, tabs and the add-account form -- so the form's fields are
     /// always in view. Off: the old layout, which squeezes the card into the room above the keyboard. Kept on the device, a working
-    /// default like `liveActivityMode`.
+    /// default like `detectsLiveActivities`.
     @Published private(set) var liftsAccountsAboveKeyboard: Bool
     /// Debug "Fit Accounts Panel to Screen Width" (starts true): the Accounts card is never wider than the room the pages have (their width
     /// less its margins), so on the iPhone Duo's closed screen in portrait, or in a split screen, it no longer reaches over the navigation
     /// strip with its server chips. Off: the earlier layout, a card up to 400 pt wide whatever the room. Kept on the device, a working
-    /// default like `liveActivityMode`.
+    /// default like `detectsLiveActivities`.
     @Published private(set) var fitsAccountsCardToWidth: Bool
     /// Debug "Calendar Opens at Events That Start" (starts true): the week and day hours open at the earliest event that *starts* in the
     /// days shown, not at the top of a column an event from the day before only carries on into -- so an event from 7 PM to 7 PM the next
     /// day shows its 7 PM start as well as its second day. Off: the earlier behavior (open at the earliest block of any kind). Kept on
-    /// the device, a working default like `liveActivityMode`.
+    /// the device, a working default like `detectsLiveActivities`.
     @Published private(set) var calendarOpensAtStarts: Bool
 
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
@@ -126,10 +113,8 @@ final class UserPreferences: ObservableObject {
         disabledEmbeds = Set(saved)
         pushEnabled = defaults.object(forKey: Self.pushKey) as? Bool ?? true
         groupsCrowdedEvents = defaults.object(forKey: Self.groupEventsKey) as? Bool ?? true
-        // (An earlier build kept this as an on/off switch.)
-        liveActivityMode = defaults.string(forKey: Self.liveActivityModeKey).flatMap(LiveActivityMode.init(rawValue:))
-            ?? (defaults.object(forKey: Self.liveActivitiesKey) as? Bool).map { $0 ? LiveActivityMode.measured : LiveActivityMode.fixed }
-            ?? .check
+        detectsLiveActivities = defaults.object(forKey: Self.detectLiveActivitiesKey) as? Bool ?? false
+        showsLiveActivityGuides = defaults.object(forKey: Self.liveActivityGuidesKey) as? Bool ?? true
         recoversStuckPreview = defaults.object(forKey: Self.recoverPreviewKey) as? Bool ?? true
         liftsAccountsAboveKeyboard = defaults.object(forKey: Self.liftAccountsKey) as? Bool ?? true
         fitsAccountsCardToWidth = defaults.object(forKey: Self.fitAccountsCardKey) as? Bool ?? true
@@ -176,10 +161,16 @@ final class UserPreferences: ObservableObject {
         defaults.set(on, forKey: Self.fitAccountsCardKey)
     }
 
-    func setLiveActivityMode(_ mode: LiveActivityMode) {
-        guard mode != liveActivityMode else { return }
-        liveActivityMode = mode
-        defaults.set(mode.rawValue, forKey: Self.liveActivityModeKey)
+    func setDetectsLiveActivities(_ on: Bool) {
+        guard on != detectsLiveActivities else { return }
+        detectsLiveActivities = on
+        defaults.set(on, forKey: Self.detectLiveActivitiesKey)
+    }
+
+    func setShowsLiveActivityGuides(_ on: Bool) {
+        guard on != showsLiveActivityGuides else { return }
+        showsLiveActivityGuides = on
+        defaults.set(on, forKey: Self.liveActivityGuidesKey)
     }
 
     func setScrubsTabs(_ on: Bool) {
