@@ -330,6 +330,8 @@ private struct MainTabs: View {
             // What the bottom of a scrolling page leaves free: the floating bar (narrow) or just the home indicator.
             let inset = bottomClear ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
             let lift = bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom) + 8
+            // The Accounts card's side margins, and so the room it has: the pages' width less both.
+            let cardMargin: CGFloat = wide ? 8 : NavBarMetrics.horizontalPadding
             HStack(spacing: 0) {
                 if sidebarShown {
                     NativeSidebar(
@@ -364,13 +366,15 @@ private struct MainTabs: View {
                             // With the keyboard up (and "Lift Accounts Panel Above Keyboard" on, the default): the room between the
                             // status bar and the keyboard -- the card may need more (see `LiftedCardLayout`) and reach past the top.
                             keyboardRoom: keyboardHeight > 0 ? max(0, proxy.size.height - keyboardHeight - 8 - safeTop - 12) : nil,
+                            // (Never wider than the pages: the Duo's closed screen upright is only ~357 pt of room beside its strip.)
+                            availableWidth: max(0, pageSize.width - 2 * cardMargin),
                             isOpen: accountsOpen
                         ) {
                             withAnimation(Motion.panel) { session.accountsOpen = false }
                         }
                         if cardLeading { Spacer(minLength: 0) }
                     }
-                    .padding(.horizontal, wide ? 8 : NavBarMetrics.horizontalPadding)
+                    .padding(.horizontal, cardMargin)
                     // (The keyboard covers the bar; the card -- its fields and buttons are pinned at the bottom -- rides above it.)
                     .padding(.bottom, keyboardHeight > 0 ? keyboardHeight + 8 : lift)
                     .animation(.smooth(duration: 0.25), value: keyboardHeight)
