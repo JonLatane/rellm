@@ -519,6 +519,7 @@ private struct MainTabs: View {
         // What a scrub along a tab bar moves (nil, so the bars only take taps, while Debug's "Drag Between Tabs" is off or something
         // covers the pages -- the bottom bar sits above the Accounts card and the popovers, and must not move the pages under them). The pages
         // follow the finger through `drag`, as a swipe does; releasing lands on a tab through the same slide as a swipe's.
+        scrub.startsOnTouch = session.preferences.smoothTabScrolling
         scrub.driver = session.preferences.scrubsTabs && items.count > 1 && !covered
             ? TabScrub.Driver(
                 ids: items.map(\.id), selected: selection,
@@ -686,6 +687,8 @@ private struct TabPage: View {
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.background.ignoresSafeArea())
+                // The page keeps one width while it slides in from off the screen (`PageSafeAreaPin`).
+                .background { PageSafeAreaPin(isOn: session.preferences.smoothTabScrolling).ignoresSafeArea() }
                 .navigationTitle(item.id == "home" ? model.shortName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
