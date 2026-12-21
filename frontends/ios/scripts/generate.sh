@@ -19,6 +19,9 @@
 #
 # Writes (all git-ignored):
 #   Generated/Brand.xcconfig   the brand's settings
+#   Generated/Rellm.iOS.entitlements, Rellm.macOS.entitlements
+#                              Resources/'s entitlements with the `webcredentials:` placeholder replaced by one entry per
+#                              host in docs/branding/brands.txt (the brand's own first), see below
 #   Generated/Brand.xcassets   AppIcon (iOS and Mac), BrandLogo, LaunchLogo and LaunchBackground
 # then runs `xcodegen` to produce Rellm.xcodeproj.
 set -euo pipefail
@@ -124,6 +127,38 @@ mkdir -p "$assets/AppIcon.appiconset" "$assets/BrandLogo.imageset" "$assets/Laun
   # associated with the app, whatever the entry says), so a host:port brand gets its host alone.
   printf 'BRAND_ASSOCIATED_DOMAIN = %s\n' "${server_host%%:*}"
 } > "$gen/Brand.xcconfig"
+
+# --- entitlements ---------------------------------------------------------------------------------------------------
+# Saved passwords (`webcredentials:`): the app asks for EVERY brand's host in docs/branding/brands.txt, its own first, so the
+# system's AutoFill and password managers offer a login saved for any of our servers in any brand's app. (Each of those servers
+# must name every brand's app in its apple-app-site-association: the same APPLE_APP_IDS everywhere. The entitlement is fixed at
+# build time, so a server typed into the sign-in form that isn't listed there can't be matched.) The links the app opens
+# (`applinks:`) stay with its own host.
+brands_file="$root/../../docs/branding/brands.txt"
+login_domains="${server_host%%:*}"
+if [[ -f "$brands_file" ]]; then
+  while read -r listed_brand listed_host extra; do
+    [[ -z "$listed_brand" || "$listed_brand" == \#* ]] && continue
+    [[ -n "$listed_host" && -z "$extra" && "$listed_host" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ && "$listed_host" == *.* && "$listed_host" != *..* ]] \
+      || die "docs/branding/brands.txt: '$listed_brand ${listed_host:-}${extra:+ $extra}' must be '<brand> <bare host>'"
+    [[ " $login_domains " == *" $listed_host "* ]] || login_domains+=" $listed_host"
+  done < "$brands_file"
+else
+  echo "warning: docs/branding/brands.txt is missing; saved passwords are limited to the brand's own host" >&2
+fi
+expand_entitlements() { # expand_entitlements <template> <output>
+  grep -q '@LOGIN_DOMAINS@' "$1" || die "${1#"$root/"} has no webcredentials:@LOGIN_DOMAINS@ placeholder"
+  awk -v domains="$login_domains" '
+    index($0, "webcredentials:@LOGIN_DOMAINS@") {
+      indent = $0; sub(/<.*/, "", indent)
+      n = split(domains, hosts, " ")
+      for (i = 1; i <= n; i++) print indent "<string>webcredentials:" hosts[i] "</string>"
+      next
+    }
+    { print }' "$1" > "$2"
+}
+expand_entitlements "$root/Resources/Rellm.iOS.entitlements" "$gen/Rellm.iOS.entitlements"
+expand_entitlements "$root/Resources/Rellm.macOS.entitlements" "$gen/Rellm.macOS.entitlements"
 
 cat > "$assets/Contents.json" <<'JSON'
 { "info" : { "author" : "xcode", "version" : 1 } }

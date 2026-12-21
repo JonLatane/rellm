@@ -53,6 +53,9 @@ class Nav(val tabCount: () -> Int) {
     var composer by mutableStateOf<ComposerRequest?>(null)
     /** Set to open a link outside the app (the root turns it into a Custom Tab). */
     var externalLink by mutableStateOf<String?>(null)
+
+    /** A page to open in the reader's own browser app (never a Custom Tab): where a password is typed, the address bar and the password manager are theirs. */
+    var browserLink by mutableStateOf<String?>(null)
     var mainHost: String = ""
     /** Hosts of the reader's own Rellm accounts: a link to Messages is only taken from the main server or one of these. */
     var accountHosts: Set<String> = emptySet()
@@ -88,6 +91,24 @@ class Nav(val tabCount: () -> Int) {
         val closed = current.removeAt(current.lastIndex)
         onPageClosed?.invoke(closed)
         return true
+    }
+
+    /**
+     * The tab bar changed (a dynamic tab was added, moved or dropped, or the server's own navigation changed): the pushed pages and the
+     * selection are kept by position, so they follow their tab by id ([org.rellm.core.TabLinks.carryOver]) -- else a tab would show
+     * another's pages. A dropped tab's pages are closed, and if the selected tab went the selection falls back to Home.
+     */
+    fun tabsChanged(old: List<String>, new: List<String>) {
+        if (old == new) return
+        val carried = org.rellm.core.TabLinks.carryOver(old, new)
+        val kept = HashMap<Int, SnapshotStateList<Route>>()
+        stacks.forEach { (index, stack) ->
+            val target = carried.getOrNull(index) ?: -1
+            if (target >= 0) kept[target] = stack else stack.toList().forEach { onPageClosed?.invoke(it) }
+        }
+        stacks.clear()
+        stacks.putAll(kept)
+        selectedTab = carried.getOrNull(selectedTab)?.takeIf { it >= 0 } ?: 0
     }
 
     fun select(tab: Int) {

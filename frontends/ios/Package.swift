@@ -15,12 +15,18 @@ let package = Package(
     dependencies: [
         // The wire format of the API (`protos/*.proto`): the generated messages in `Sources/RellmCore/Protos` are
         // compiled against exactly this version (`scripts/generate-protos.sh` builds its plugin from the same one).
-        .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.42.1")
+        .package(url: "https://github.com/apple/swift-protobuf.git", exact: "1.42.1"),
+        // CryptoKit's portable twin, for the federated sign-in's encryption (`FederatedCrypto.swift`) where CryptoKit doesn't exist:
+        // Linux, where the tests run. (The Xcode app has CryptoKit and never builds this package.)
+        .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"),
     ],
     targets: [
         .target(
             name: "RellmCore",
-            dependencies: [.product(name: "SwiftProtobuf", package: "swift-protobuf")],
+            dependencies: [
+                .product(name: "SwiftProtobuf", package: "swift-protobuf"),
+                .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
+            ],
             path: "Sources/RellmCore"),
         .testTarget(
             name: "RellmCoreTests",

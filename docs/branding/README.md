@@ -46,7 +46,20 @@ Nothing reads them; they are there to paste from. Keep them in step with the app
 - **The e2e videos** upload `rellm/emblem.png` as a profile picture.
 - **The servers** use whatever logo an admin uploads in their configuration; upload `icon.png` to match the apps.
 
+## The brand list (`brands.txt`)
+
+`brands.txt` is the one list of the servers we run: `<brand> <host>`, one line each. The native apps read it so that **a login
+saved for any of our servers is offered in any brand's sign-in form** (iCloud Keychain, 1Password...): the iOS and Mac apps take
+every host as a `webcredentials:` entitlement (`frontends/ios/scripts/generate.sh` expands the template in `Resources/`, the
+brand's own host first), and the Android app declares every host as an `asset_statements` entry with the `get_login_creds`
+relation (`frontends/android/app/build.gradle.kts`). The platforms decide what to offer when a field gets focus, from what the app
+declared at build time, so the offer can't follow what is typed into the Server field, and a server that isn't in this list
+(someone else's Rellm server) can't be matched at all. Each listed server must name every brand's app in turn: **set the same
+`APPLE_APP_IDS` and `ANDROID_APP_LINKS` on every server in the list** (`backend/.env-example`). Tests in both apps check the list against
+each app's own brands.
+
 ## Adding a brand
 
 Make `<brand>/icon.svg` (a square, full-bleed, 1024-unit `viewBox` is easiest), add the brand to `BRANDS` in the
-Makefile, run `make`, and add a row to the table above.
+Makefile, run `make`, and add a row to the table above and a line to `brands.txt` (then add its app IDs to every
+server's `APPLE_APP_IDS` / `ANDROID_APP_LINKS`).

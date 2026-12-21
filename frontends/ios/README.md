@@ -392,9 +392,13 @@ top-level pages (`/events`, `/posts`, `/people`, `/about`, `/market`, `/media`, 
 instead of Safari, and the sign-in form is offered the logins saved for the server's host (iCloud Keychain, 1Password, ...). Both come from
 the same pair of halves, and **both are needed, for every brand**:
 
-* **The app** has the Associated Domains entitlement `applinks:$(BRAND_ASSOCIATED_DOMAIN)` *and* `webcredentials:$(BRAND_ASSOCIATED_DOMAIN)`
-  (the server host without a port, which `generate.sh` derives: Apple associates a domain, never a host:port) (`Resources/Rellm.iOS.entitlements`,
-  and the Mac version's) and routes what `.onOpenURL` hands it through `AppRoute` / `TabLink` (`AppModel.open`; a link that launches the
+* **The app** has the Associated Domains entitlement `applinks:$(BRAND_ASSOCIATED_DOMAIN)` (the server host without a port, which `generate.sh`
+  derives: Apple associates a domain, never a host:port) *and* a `webcredentials:` entry for **every brand's host** (`docs/branding/brands.txt`;
+  `generate.sh` expands the `@LOGIN_DOMAINS@` placeholder of `Resources/Rellm.iOS.entitlements` and the Mac version's into `Generated/`, the
+  brand's own host first), so a password manager offers `bullcity.social`'s saved login in the Rellm app's sign-in form and the reverse -- *if*
+  every one of those servers names this app in its association file (the same `APPLE_APP_IDS` on all of them). The system matches the form against
+  the domains declared at build time, never the typed Server field: a server that isn't on the brand list gets no suggestion, which is what
+  **"Sign in from <server>..."** (below) is for. The app routes what `.onOpenURL` hands it through `AppRoute` / `TabLink` (`AppModel.open`; a link that launches the
   app waits for the accounts to load). A link to a server the reader doesn't have goes to the browser. Every brand's App ID needs the **Associated
   Domains** capability in the Apple Developer portal (and its provisioning profile regenerated).
 * **The server** must say which apps may claim its links and passwords: set `APPLE_APP_IDS` (comma-separated `<App ID prefix>.<bundle id>`, e.g.
@@ -402,7 +406,7 @@ the same pair of halves, and **both are needed, for every brand**:
   nothing here works**: no link opens the app and no password manager is told the app belongs to the host). In Kubernetes that is the
   optional `rellm-ios-app` secret's `app-ids` key (`kubectl create secret generic rellm-ios-app --from-literal=app-ids='TEAM.org.rellm.bullcity'`,
   then restart the pods). Apple's CDN fetches the file once per install or update, so a change reaches
-  devices slowly (delete and reinstall the TestFlight build, or update it, after the server starts serving the file); the app claims `/post/*`, `/event/*`, a plain `/messages` (one with a query or fragment stays in the browser), the root and the top-level pages above. A username or a server's custom tab path stays in Safari: the file is static and a pattern can't tell `/gigs` from a username.
+  devices slowly (delete and reinstall the TestFlight build, or update it, after the server starts serving the file); the app claims `/post/*`, `/event/*`, `/auth/app/*` (the end of a browser sign-in, below), and a plain `/messages`, the root and the top-level pages above -- the bare page: **a link with a query or fragment** (`/events?display=calendar`, `/posts?search_text=...`, `/messages?messaging_group=...`) **stays in the browser**, since a tab can't restore what it selects (the association file excludes them, and `TabLink` doesn't resolve them). A username or a server's custom tab path stays in Safari: the file is static and a pattern can't tell `/gigs` from a username.
   Check it with `curl -i https://<server>/.well-known/apple-app-site-association` (200, `application/json`, no redirect).
 
 How iOS decides, which explains most "it didn't open the app": a universal link opens the app only when it is **tapped** in another app (Messages,
@@ -413,8 +417,23 @@ it *before* the build is installed.
 **Pages the server has no tab for** (`RellmCore/Content/TabLink.swift`, `AppModel.showTab`): a link to one of the top-level pages above that the
 server's navigation has no tab for -- `/audio` on a site with no Audio tab -- adds a *dynamic tab* after the server's own, named after the
 address (`/audio` is "Audio", `/videos` is "Videos"), and selects it. It stays for the session, at most three (the oldest goes first), and is
-dropped once the server has a tab of its own for the page. A link to the address of one of the server's tabs (a custom path, a pinned post or
-profile tab, or the page by another name) and to the home page just selects that tab. Anything else on the server stays in the browser.
+dropped once the server has a tab of its own for the page (`/video` and `/videos` are one page, so one tab). A link to the address of one of the server's tabs (a custom path, a pinned post or
+profile tab, or the page by another name) and to the home page just selects that tab. Anything else on the server stays in the browser, and so does a
+page of *another* server: the tabs are the app's own server's navigation, so only its links (`session.mainHost`) become tabs.
+
+**Sign in from the server's own page** (`RellmCore/FederatedCrypto.swift`, `AccountService.beginBrowserSignIn`/`finishBrowserSignIn`,
+`Native/BrowserSignIn.swift`; the web app's "Sign in from <server>" counterpart, documented under *Federated Authentication* in `protos/rellm.proto`):
+in the add-account form's Rellm tab, a known server gets **"Sign in from <server>..."**. It makes a one-time P-256 key, keeps the private half in
+its own Keychain item (15 minutes), and opens `https://<server>/auth/to/<public key>@<this app's host>?app=1` in the **system's default browser** --
+never an in-app sheet -- so the password is typed into the browser at the server's real address (where a password manager matches it by host) and
+never reaches the app. The page ends with an "Open the app" link to `https://<this app's host>/auth/app/<ciphertext>`, which `AppModel.open` takes (a
+universal link; it needs a tap, which is why the page has a button): the app decrypts it, refuses it unless it names the server asked for, reads who
+signed in with `GetCurrentUser` on that server and adds the account. The crypto is CryptoKit's (swift-crypto on Linux, `Package.swift`) and is tested
+against a payload made by the web app's own WebCrypto code (`BrowserSignInTests.swift`). **"Sign in Via Webview"**, a second button shown only while the
+admin Debug tab's switch of that name is on (off by default, kept on the device), shows the same page in a small `WKWebView` in a globe tab of the
+Accounts panel (just right of the first tab, only while a web sign-in is under way; non-persistent data store, only that server's https pages, the
+return link intercepted) under the warning "Entering important passwords in WebViews is always a bad idea, in any app." in orange. None of this has been
+run on a device or compiled here: CI's macOS jobs are the first compile.
 
 **Saved passwords for other servers.** `webcredentials` ties the app to *its brand's* host, which is where the system offers saved logins from.
 A person who signs in to another Rellm server from this app (the Server field in the Accounts panel) is offered what their password manager

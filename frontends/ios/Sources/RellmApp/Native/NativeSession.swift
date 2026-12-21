@@ -69,6 +69,11 @@ final class NativeSession: ObservableObject {
     private(set) lazy var purchases = AppStorePurchases(session: self, defaults: defaults)
     /// Bumped when a purchase completes outside the Market page (a renewal, an Ask to Buy approval), so it loads again.
     @Published private(set) var marketRevision = 0
+    /// A sign-in through the server's own web page that the in-app web view (the Debug-enabled "Sign in Via Webview") is showing: the
+    /// Accounts panel has a web tab while this is set. Never set for the ordinary sign-in, which goes to the system browser.
+    @Published var webSignIn: BrowserSignInRequest?
+    /// What the last browser sign-in came to when it went wrong (shown in the Accounts panel).
+    @Published var accountsNotice: String?
     private let defaults: UserDefaults
     /// (Published: a page that shows something only to admins -- the Sessions page's Admin tab -- redraws when a lookup lands.)
     @Published private var viewers: [String: Viewer] = [:]
@@ -92,7 +97,10 @@ final class NativeSession: ObservableObject {
             let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         #endif
         // The device *kind*, never its name (people name their phones after themselves).
-        accounts = AccountService(store: store, rpc: rpc, deviceName: "Rellm app on \(device)")
+        // (The browser sign-in's one-time key waits in its own Keychain item while the browser is away: never in the account book.)
+        accounts = AccountService(
+            store: store, browserPending: KeychainSecretStore(service: (Bundle.main.bundleIdentifier ?? "org.rellm.app") + ".browser-signin"),
+            rpc: rpc, deviceName: "Rellm app on \(device)")
         loader = FeedLoader(accounts: accounts, rpc: rpc, mainHost: endpoint.host)
         inbox.attach(self)
         DestinationTrust.shared.set([endpoint.host])

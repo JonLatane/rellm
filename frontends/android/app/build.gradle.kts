@@ -39,6 +39,24 @@ val brandServerHost = brandValue("serverHost")
 require(Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(brandApplicationId)) { "applicationId '$brandApplicationId' is not a valid Android application ID" }
 require(Regex("^[A-Za-z0-9.-]+(:[0-9]+)?$").matches(brandServerHost) && '.' in brandServerHost) { "serverHost '$brandServerHost' must be a bare host like rellm.org" }
 
+// Every brand's server host (docs/branding/brands.txt: `<brand> <host>` lines), this brand's own first. The app declares them all as
+// places its sign-in form's saved logins may come from (`asset_statements` in the manifest), so a password manager offers a login saved
+// for any of our servers in any brand's app. Each server's /.well-known/assetlinks.json must name every brand's app in turn
+// (ANDROID_APP_LINKS: the same list everywhere). A server typed into the form that isn't listed can't be matched.
+val brandListFile = rootProject.file("../../docs/branding/brands.txt")
+val loginHosts: List<String> = run {
+    val listed = if (brandListFile.isFile) {
+        brandListFile.readLines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.map { line ->
+            val parts = line.split(Regex("\\s+"))
+            require(parts.size == 2 && Regex("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$").matches(parts[1]) && '.' in parts[1] && ".." !in parts[1]) {
+                "docs/branding/brands.txt: '$line' must be '<brand> <bare host>'"
+            }
+            parts[1]
+        }
+    } else emptyList()
+    (listOf(brandServerHost.substringBefore(':')) + listed).distinct()
+}
+
 // The version code must grow with every upload to Google Play; CI passes the workflow run number.
 val brandVersionCode = ((findProperty("versionCode") as String?) ?: System.getenv("ANDROID_VERSION_CODE"))?.toIntOrNull() ?: 1
 
@@ -52,6 +70,7 @@ val generateBrandResources by tasks.registering {
     inputs.files(icon, rounded).withPropertyName("artwork")
     inputs.files(logo).optional().withPropertyName("logo")
     inputs.property("brand", brandName)
+    inputs.property("loginHosts", loginHosts)
     outputs.dir(generatedRes)
     doLast {
         System.setProperty("java.awt.headless", "true")
@@ -84,6 +103,13 @@ val generateBrandResources by tasks.registering {
         File(out, "values").mkdirs()
         File(out, "values/brand_colors.xml").writeText(
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">#%06X</color>\n</resources>\n".format(edge),
+        )
+        // The hosts whose saved logins the sign-in form may be filled with (see `loginHosts`), as Android's `asset_statements` JSON.
+        val statements = loginHosts.joinToString(",") {
+            """{\"relation\":[\"delegate_permission/common.get_login_creds\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://$it\"}}"""
+        }
+        File(out, "values/asset_statements.xml").writeText(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <string name=\"asset_statements\" translatable=\"false\">[$statements]</string>\n</resources>\n",
         )
         File(out, "mipmap-anydpi-v26").mkdirs()
         File(out, "mipmap-anydpi-v26/ic_launcher.xml").writeText(

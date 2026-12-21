@@ -16,11 +16,11 @@
   <key>com.apple.security.files.user-selected.read-only</key><true/>
   <!-- Push notifications (the App ID needs the Push Notifications capability; Xcode signs in the right environment). -->
   <key>com.apple.developer.aps-environment</key><string>development</string>
-  <!-- Universal links (see Rellm.iOS.entitlements). -->
+  <!-- Universal links and saved passwords (see Rellm.iOS.entitlements: `scripts/generate.sh` fills in the webcredentials placeholder). -->
   <key>com.apple.developer.associated-domains</key>
   <array>
     <string>applinks:$(BRAND_ASSOCIATED_DOMAIN)</string>
-    <string>webcredentials:$(BRAND_ASSOCIATED_DOMAIN)</string>
+    <string>webcredentials:@LOGIN_DOMAINS@</string>
   </array>
 </dict>
 </plist>

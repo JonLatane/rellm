@@ -1,0 +1,15 @@
+# The Rellm servers we run, one line per brand: `<brand> <host>` (the brand's directory name here and in
+# frontends/ios/Brands and frontends/android/brands; the host its web app is served from, no scheme, port or path).
+#
+# Every native app declares ALL of these hosts as places its sign-in form's saved logins may come from (iOS and Mac:
+# `webcredentials:` entitlements; Android: `asset_statements` with the `get_login_creds` relation), so a password manager
+# (iCloud Keychain, 1Password...) offers the logins saved for any brand's host in any brand's app. Each server must in turn
+# name every brand's app: set the SAME `APPLE_APP_IDS` and `ANDROID_APP_LINKS` lists on every server in this file (see
+# backend/.env-example). The apps' own link claims (universal / app links) stay with the brand's own host.
+#
+# Adding a brand: add its line here, give it a Brands/<brand>/brand.xcconfig and brands/<brand>/brand.properties with the
+# same host (a test in each app checks), then add its app IDs to every server's two lists.
+rellm      rellm.org
+bullcity   bullcity.social
+oakcity    oakcity.social
+jonline    jonline.io

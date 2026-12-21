@@ -25,10 +25,15 @@ enum TabLink {
     ]
 
     /// What `url` leads to, when it is a single-segment address (or the root) on one of `knownHosts` -- a link to any other host, a deeper
-    /// path (`/post/<id>`) or an address that is neither one of the server's tabs nor one of the app's pages is not ours (`nil`). A query
-    /// or fragment doesn't matter: the tab is the page, whatever it was asked to show.
+    /// path (`/post/<id>`) or an address that is neither one of the server's tabs nor one of the app's pages is not ours (`nil`). So is one
+    /// with a query or fragment (`/events?display=calendar`, `/posts?search_text=...`): that selects something in the page which a tab
+    /// can't restore, so the link keeps going to the browser, which can show it (the association file excludes the same links).
+    ///
+    /// The caller passes the hosts whose navigation `tabs` *is* -- the app's own server: the tabs are that server's, so a link to another
+    /// server's `/events` must not select them (it would show this server's events under another server's address).
     static func resolve(url: URL, knownHosts: Set<String>, tabs: NavigationTabs) -> Resolution? {
         guard url.scheme == "https" || url.scheme == "http", let host = url.host?.lowercased() else { return nil }
+        guard (url.query ?? "").isEmpty, (url.fragment ?? "").isEmpty else { return nil }
         let authority = url.port.map { "\(host):\($0)" } ?? host
         guard knownHosts.contains(authority) else { return nil }
         let parts = url.pathComponents.filter { $0 != "/" }
@@ -52,9 +57,11 @@ enum TabLink {
         return words.map { String($0.prefix(1)).uppercased() + String($0.dropFirst()) }.joined(separator: " ")
     }
 
-    /// `existing` with `tab` added last (moved there if it already was), at most `limit` of them: the oldest go first.
+    /// `existing` with `tab` added last (moved there if it already was, or if another address of the same page was -- `/video` and
+    /// `/videos` are one page, so one tab, named after the address asked for last), at most `limit` of them: the oldest go first.
     static func adding(_ tab: NavigationTab, to existing: [NavigationTab], limit: Int = maxDynamicTabs) -> [NavigationTab] {
-        Array((existing.filter { $0.id != tab.id } + [tab]).suffix(limit))
+        let sameTab: (NavigationTab) -> Bool = { $0.id == tab.id || (tab.target.isPage && $0.target == tab.target) }
+        return Array((existing.filter { !sameTab($0) } + [tab]).suffix(limit))
     }
 
     /// The dynamic tabs the server's own `tabs` don't now cover: once the server adds a tab for a page, the server's own takes over.

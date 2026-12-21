@@ -21,7 +21,22 @@ final class TabLinkTests: XCTestCase {
 
     func testAPageTheServerHasATabForSelectsIt() {
         XCTAssertEqual(resolve("https://bullcity.social/events"), .existing(page(.events)))
-        XCTAssertEqual(resolve("https://bullcity.social/posts/?x=1#top"), .existing(page(.posts)))
+        XCTAssertEqual(resolve("https://bullcity.social/posts/"), .existing(page(.posts)))
+    }
+
+    func testALinkThatSelectsSomethingInAPageStaysInTheBrowser() {
+        for text in [
+            "https://bullcity.social/events?display=calendar&search_text=jam", "https://bullcity.social/posts?search_text=x",
+            "https://bullcity.social/people#top", "https://bullcity.social/audio?x=1", "https://bullcity.social/?x=1",
+        ] {
+            XCTAssertNil(resolve(text), text)
+        }
+    }
+
+    func testAnotherServersPagesAreNotThisServersTabs() {
+        // The app passes only its own server's host: a link to another signed-in server's page isn't one of these tabs.
+        XCTAssertNil(TabLink.resolve(url: URL(string: "https://rellm.org/events")!, knownHosts: ["bullcity.social"], tabs: defaults))
+        XCTAssertNil(TabLink.resolve(url: URL(string: "https://rellm.org/audio")!, knownHosts: ["bullcity.social"], tabs: defaults))
     }
 
     func testAPageWithNoTabGetsADynamicOneNamedAfterTheAddress() {
@@ -86,5 +101,14 @@ final class TabLinkTests: XCTestCase {
         XCTAssertEqual(list.map(\.id), ["tab:/images", "tab:/market", "tab:/videos"])
         let served = NavigationTabs(tabs: [page(.market, path: "shop"), page(.events)])
         XCTAssertEqual(TabLink.stillNeeded(list, tabs: served).map(\.id), ["tab:/images", "tab:/videos"])
+    }
+
+    func testTwoAddressesOfOnePageAreOneTab() throws {
+        func dyn(_ name: String) throws -> NavigationTab { try XCTUnwrap(dynamicTab("https://bullcity.social/\(name)")) }
+        var list = TabLink.adding(try dyn("video"), to: [])
+        list = TabLink.adding(try dyn("videos"), to: list)
+        XCTAssertEqual(list.map(\.id), ["tab:/videos"], "the address asked for last names the one tab")
+        list = TabLink.adding(try dyn("video"), to: list)
+        XCTAssertEqual(list.map(\.id), ["tab:/video"])
     }
 }

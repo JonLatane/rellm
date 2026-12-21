@@ -41,13 +41,18 @@ object TabLinks {
 
     /**
      * What [raw] leads to, when it is a single-segment address (or the root) on one of [knownHosts] -- a link to any other host, a deeper
-     * path (`/post/<id>`) or an address that is neither one of the server's tabs nor one of the app's pages is not ours (`null`). A query
-     * or fragment doesn't matter: the tab is the page, whatever it was asked to show.
+     * path (`/post/<id>`) or an address that is neither one of the server's tabs nor one of the app's pages is not ours (`null`). So is one
+     * with a query or fragment (`/events?display=calendar`, `/posts?search_text=...`): that selects something in the page which a tab
+     * can't restore, so the link keeps going to the browser, which can show it.
+     *
+     * The caller passes the hosts whose navigation [tabs] *is* -- the app's own server: the tabs are that server's, so a link to another
+     * server's `/events` must not select them (it would show this server's events under another server's address).
      */
     fun resolve(raw: String, mainHost: String, knownHosts: Set<String>, tabs: NavigationTabs): Resolution? {
         val text = raw.trim()
         val uri = runCatching { URI(text) }.getOrNull() ?: return null
         if (uri.scheme != null && uri.scheme != "https" && uri.scheme != "http") return null
+        if (!uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty()) return null
         val host = (uri.host ?: if (text.startsWith("/")) mainHost else return null).lowercase().removePrefix("www.")
         if (host !in knownHosts.map { it.lowercase().removePrefix("www.") }) return null
         val segments = (uri.path ?: "").split("/").filter { it.isNotEmpty() }
@@ -70,9 +75,18 @@ object TabLinks {
         return words.joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
     }
 
-    /** [existing] with [tab] added last (moved there if it already was), at most [limit] of them: the oldest go first. */
+    /**
+     * [existing] with [tab] added last (moved there if it already was, or if another address of the same page was -- `/video` and `/videos`
+     * are one page, so one tab, named after the address asked for last), at most [limit] of them: the oldest go first.
+     */
     fun adding(tab: NavigationTab, to: List<NavigationTab>, limit: Int = MAX_DYNAMIC_TABS): List<NavigationTab> =
-        (to.filter { it.id != tab.id } + tab).takeLast(limit)
+        (to.filter { it.id != tab.id && !(tab.target is NavigationTab.Target.Page && it.target == tab.target) } + tab).takeLast(limit)
+
+    /**
+     * Where each tab of the bar [old] (by id) is in the bar [new], or -1 if it is gone: what keeps a tab's pushed pages and the selection with
+     * the tab when a dynamic one is added, moved or dropped, or the server's own navigation changes -- both are kept by position.
+     */
+    fun carryOver(old: List<String>, new: List<String>): List<Int> = old.map { new.indexOf(it) }
 
     /** The dynamic tabs [tabs] doesn't now cover: once the server adds a tab for a page, the server's own takes over. */
     fun stillNeeded(dynamic: List<NavigationTab>, tabs: NavigationTabs): List<NavigationTab> {

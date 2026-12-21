@@ -35,6 +35,16 @@ class Prefs(context: Context) {
 
     fun choosePushEnabled(value: Boolean) { pushEnabled = value; prefs.edit().putBoolean("pushEnabled", value).apply() }
 
+    /**
+     * Debug: "Sign in Via Webview" (starts off). On, the sign-in form also offers to sign in through the server's own web page inside the app
+     * (a tab of the Accounts panel) -- which the app can then watch -- besides "Sign in from <server>", which uses the reader's own browser.
+     * Kept on the device, like the other settings, since the Debug tab only shows once an admin account is signed in.
+     */
+    var signInViaWebView by mutableStateOf(prefs.getBoolean("signInViaWebView", false))
+        private set
+
+    fun chooseSignInViaWebView(value: Boolean) { signInViaWebView = value; prefs.edit().putBoolean("signInViaWebView", value).apply() }
+
     // Debug switches last for the session only, as on the web.
     var showFeaturedPosts by mutableStateOf(false)
     var showSensitiveMedia by mutableStateOf(false)

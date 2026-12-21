@@ -118,7 +118,11 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> {
                 if (data == null) return
                 if (data.scheme == packageName && data.path == "/oauth/mastodon") model.mastodonCallback(data)
-                else if (data.scheme == "https") model.openIncomingLink(data.toString())
+                else if (data.scheme == "https") {
+                    // The end of a sign-in through the server's own web page (`/auth/app/<payload>`) is the Accounts panel's, not a page to show.
+                    val signIn = org.rellm.core.accounts.BrowserSignInLink.payload(data.toString(), model.endpoint.host)
+                    if (signIn != null) model.browserSignInLink(signIn) else model.openIncomingLink(data.toString())
+                }
             }
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 // Any app can send to this activity: what it sends is read defensively -- text as any CharSequence (styled text too), files only

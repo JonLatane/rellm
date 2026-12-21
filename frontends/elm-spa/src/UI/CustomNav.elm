@@ -735,8 +735,8 @@ for it, so a link to a page the server's navigation doesn't account for still sh
 "Videos"). It exists only while that page is open (there is nothing to persist: the next page's
 nav is the server's own again). `Nothing` for any other route, and for a page some tab already
 covers (`tabMatchesRoute`, so a custom path pointed at `AUDIOTAB` counts as the Audio page's tab).
-The native apps do the same with a tab that stays for the session (`NavigationTab` in
-`ServerBranding.swift`, `DynamicTabs` on Android).
+The native apps do the same with a tab that stays for the session (`TabLink` in
+`RellmCore/Content/TabLink.swift` on iOS, `TabLinks` in `:core` on Android).
 -}
 dynamicTabFor : List CustomTab -> Route -> Maybe CustomTab
 dynamicTabFor tabs currentRoute =

@@ -366,6 +366,17 @@ pre {
   width: 100%;
 }
 
+/* The link a native app's sign-in ends with (Pages/Auth/To/Key_.elm's `appReturnView`): a button-looking link. */
+.auth-to-open-app-button {
+  display: block;
+  box-sizing: border-box;
+  padding: 0.6rem 1rem;
+  border-radius: 6px;
+  text-align: center;
+  text-decoration: none;
+  font-weight: 600;
+}
+
 .auth-to-username-section {
   width: 100%;
   display: flex;

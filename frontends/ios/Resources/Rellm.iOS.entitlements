@@ -9,13 +9,15 @@
   <key>aps-environment</key><string>development</string>
   <!-- Universal links: the app opens the brand's server's posts, events, Messages page and top-level pages (/events, /audio...)
        itself (the server lists what it claims at /.well-known/apple-app-site-association, from its APPLE_APP_IDS).
-       Saved passwords: `webcredentials` ties the app to the server's host, so the system's AutoFill and password managers
-       (iCloud Keychain, 1Password...) offer the logins saved for that host in the sign-in form (the server lists the app in the
-       same file). Every brand's App ID needs the Associated Domains capability. -->
+       Saved passwords: `webcredentials` ties the app to a host, so the system's AutoFill and password managers (iCloud Keychain,
+       1Password...) offer the logins saved for it in the sign-in form (the server lists the app in the same file). The app takes
+       EVERY brand's host (docs/branding/brands.txt), its own first, so a login saved for any of our servers is offered in any
+       brand's app: `scripts/generate.sh` writes Generated/Rellm.iOS.entitlements from this file, one `webcredentials:` line in place
+       of the placeholder below. Every brand's App ID needs the Associated Domains capability. -->
   <key>com.apple.developer.associated-domains</key>
   <array>
     <string>applinks:$(BRAND_ASSOCIATED_DOMAIN)</string>
-    <string>webcredentials:$(BRAND_ASSOCIATED_DOMAIN)</string>
+    <string>webcredentials:@LOGIN_DOMAINS@</string>
   </array>
 </dict>
 </plist>

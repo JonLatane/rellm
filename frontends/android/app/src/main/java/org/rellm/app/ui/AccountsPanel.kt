@@ -331,6 +331,21 @@ class AccountsController(private val app: AppModel) {
         open(request.authorizeUrl)
     }
 
+    /**
+     * Starts signing in through [server]'s own sign-in page (the web app's "Sign in from <server>"): the page opens in the reader's browser -- the
+     * address is visible and their password manager matches the real host -- and its last link brings the answer back as a link to the app.
+     */
+    suspend fun beginBrowserSignIn(server: String, open: (String) -> Unit) = run { open(app.accounts.beginBrowserSignIn(server, app.endpoint.host).url) }
+
+    /** The same through a view inside the app (the "Sign in Via Webview" debug option): the Accounts panel's web tab loads the page. */
+    suspend fun beginWebSignIn(server: String) = run { app.webSignIn.value = app.accounts.beginBrowserSignIn(server, app.endpoint.host) }
+
+    /** Finishes a browser sign-in from its returned link's payload; the stored one-time key is spent as it is read, so the exchange isn't cancelled half way. */
+    suspend fun finishBrowserSignIn(payload: String): Boolean = run {
+        val account = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { app.accounts.finishBrowserSignIn(payload) }
+        app.accounts.rememberServer(account.host)
+    }
+
     suspend fun finishMastodon(callback: android.net.Uri): Boolean = run {
         val query = callback.queryParameterNames.associateWith { callback.getQueryParameter(it).orEmpty() }
         // The stored request is spent as it is read, so the exchange itself is never cancelled half way (the panel closing, say).
@@ -360,6 +375,7 @@ class AccountsController(private val app: AppModel) {
             AccountError.SESSION_ENDED, AccountError.NOT_SIGNED_IN -> "Sign in again."
             AccountError.UNKNOWN_ACCOUNT -> "That server isn't valid."
             AccountError.NO_PENDING_SIGN_IN -> "That sign-in had expired. Start connecting again."
+            AccountError.SIGN_IN_REFUSED -> "That sign-in couldn't be used here. Start signing in again from this app."
         }
         is MastodonException -> when (e.kind) {
             MastodonException.Kind.INVALID_INSTANCE -> "That isn't a valid Mastodon server."
@@ -380,9 +396,12 @@ class AccountsController(private val app: AppModel) {
     }
 }
 
-private enum class AccountsTab(val title: String) { ACCOUNTS("Accounts & Servers"), SETTINGS("Settings"), DEBUG("Debug") }
+private enum class AccountsTab(val title: String) { ACCOUNTS("Accounts & Servers"), WEB("\uD83C\uDF10"), SETTINGS("Settings"), DEBUG("Debug") }
 
-/** The Accounts panel's tabs, as the web app's: "Accounts & Servers", "Settings" and -- only while an enabled account is an admin -- "Debug". */
+/**
+ * The Accounts panel's tabs, as the web app's: "Accounts & Servers", "Settings" and -- only while an enabled account is an admin -- "Debug". A web
+ * icon tab joins them, right of the first, only while a sign-in through the server's own page runs inside the app (the "Sign in Via Webview" debug option).
+ */
 @Composable
 fun AccountsPanel() {
     val model = LocalModel.current
@@ -390,22 +409,26 @@ fun AccountsPanel() {
     val theme = LocalAppTheme.current
     val admins by model.adminHosts.collectAsState()
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AccountsTab.ACCOUNTS) }
-    val tabs = if (admins.isNotEmpty()) AccountsTab.entries else listOf(AccountsTab.ACCOUNTS, AccountsTab.SETTINGS)
+    val webSignIn by model.webSignIn.collectAsState()
+    val tabs = AccountsTab.entries.filter { (it != AccountsTab.WEB || webSignIn != null) && (it != AccountsTab.DEBUG || admins.isNotEmpty()) }
     LaunchedEffect(admins) { if (admins.isEmpty() && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
+    // Starting a web sign-in shows its tab; it ends (done, cancelled) back on the accounts.
+    LaunchedEffect(webSignIn != null) { tab = if (webSignIn != null) AccountsTab.WEB else if (tab == AccountsTab.WEB) AccountsTab.ACCOUNTS else tab }
     Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Accounts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             IconButton({ nav.closePanel() }) { Icon(Icons.Filled.Close, "Close") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            for (t in tabs) Column(Modifier.weight(1f).clickable { tab = t }.padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(t.title, fontSize = 14.sp, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Normal, color = if (tab == t) theme.tint else theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            for (t in tabs) Column(Modifier.weight(if (t == AccountsTab.WEB) 0.4f else 1f).clickable { tab = t }.padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(t.title, fontSize = if (t == AccountsTab.WEB) 16.sp else 14.sp, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Normal, color = if (tab == t) theme.tint else theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Box(Modifier.padding(top = 8.dp).fillMaxWidth().size(width = 0.dp, height = 2.dp).background(if (tab == t) theme.tint else Color.Transparent))
             }
         }
         HorizontalDivider()
         when (tab) {
             AccountsTab.ACCOUNTS -> AccountsAndServers()
+            AccountsTab.WEB -> WebSignInTab()
             AccountsTab.SETTINGS -> SettingsTab()
             AccountsTab.DEBUG -> DebugTab()
         }
@@ -441,6 +464,13 @@ private fun AccountsAndServers() {
         val uri = callback ?: return@LaunchedEffect
         // Cleared only once the exchange is over: clearing it first changes this effect's key and would cancel the exchange that is running.
         try { if (controller.finishMastodon(uri)) form = form.copy(instance = "", open = false) } finally { model.consumeMastodonCallback() }
+    }
+
+    // The finish of a sign-in through the server's own page (in the reader's browser) arrives as a link to the app.
+    val browserSignIn by model.browserSignInLink.collectAsState()
+    LaunchedEffect(browserSignIn) {
+        val payload = browserSignIn ?: return@LaunchedEffect
+        try { if (controller.finishBrowserSignIn(payload)) form = form.copy(password = "", username = "", open = false) } finally { model.consumeBrowserSignInLink() }
     }
 
     fun lookFor(host: String): ServerLook {
@@ -770,6 +800,7 @@ private fun AddAccountOrServer(
                                     setState(state.copy(method = m, code = ""))
                                 }
                             }
+                            if (known) BrowserSignInButtons(controller, server, look)
                             if (known && method != org.rellm.core.accounts.ContactLoginMethod.PASSWORD) CodeSignIn(controller, state, setState, method, server, look)
                             else if (known) {
                                 val autofill = LocalAutofillManager.current
@@ -810,6 +841,88 @@ private fun AddAccountOrServer(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * "Sign in from <server>…" (the web app's button of that name): signs in on the server's own page, in the reader's browser, so the password is
+ * typed at the real address and never into the app -- and, with the "Sign in Via Webview" debug option on, a second, warned-against button does it
+ * inside the app (the Accounts panel's web tab).
+ */
+@Composable
+private fun BrowserSignInButtons(controller: AccountsController, server: String, look: ServerLook) {
+    val nav = LocalNav.current
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ThemedButton("Sign in from $server…", look, Modifier.fillMaxWidth(), nav = true, enabled = !controller.busy) {
+            scope.launch { controller.beginBrowserSignIn(server) { nav.browserLink = it } }
+        }
+        Text("Opens $server's own sign-in page in your browser, where your password manager knows it, then brings you back here. The app never sees your password.", fontSize = 12.sp, color = LocalAppTheme.current.muted)
+        if (model.prefs.signInViaWebView) {
+            OutlinedButton(
+                { scope.launch { controller.beginWebSignIn(server) } }, Modifier.fillMaxWidth(), enabled = !controller.busy,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+            ) { Text("Sign in Via Webview") }
+        }
+    }
+}
+
+/** What the web sign-in tab says, in the warning color: typing a password into a view the app itself draws is the one thing this tab asks of the reader. */
+private const val WEBVIEW_WARNING = "Entering important passwords in WebViews is always a bad idea, in any app."
+
+/**
+ * The web tab (only while a "Sign in Via Webview" sign-in is under way): the server's own sign-in page in a `WebView` inside the panel. It loads that
+ * server's pages only, and the page's last link -- `https://<this app's host>/auth/app/<payload>` -- is caught here and finishes the sign-in. Its cookies
+ * are cleared when the tab goes away.
+ */
+@Composable
+private fun WebSignInTab() {
+    val model = LocalModel.current
+    val theme = LocalAppTheme.current
+    val request by model.webSignIn.collectAsState()
+    val controller = remember { AccountsController(model) }
+    val scope = rememberCoroutineScope()
+    val current = request ?: return
+    val serverAuthority = remember(current.server) { org.rellm.core.ServerEndpoint(current.server)?.host.orEmpty() }
+    val returnHost = model.endpoint.host
+    fun close() { model.accounts.cancelBrowserSignIn(); model.webSignIn.value = null }
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(WEBVIEW_WARNING, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(current.server, Modifier.weight(1f), fontSize = 13.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TextButton({ close() }) { Text("Cancel") }
+        }
+        controller.message?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+        androidx.compose.runtime.key(current.url) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = Modifier.fillMaxWidth().height(420.dp),
+                factory = { context ->
+                    android.webkit.WebView(context).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.setSupportMultipleWindows(false)
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
+                                val url = request.url.toString()
+                                org.rellm.core.accounts.BrowserSignInLink.payload(url, returnHost)?.let { payload ->
+                                    scope.launch { if (controller.finishBrowserSignIn(payload)) model.webSignIn.value = null }
+                                    return true
+                                }
+                                // Only the server's own pages: nothing else is ever loaded in a view that has a password typed into it.
+                                val own = request.url.scheme == "https" && request.url.authority?.lowercase() == serverAuthority
+                                return !own
+                            }
+                        }
+                        loadUrl(current.url)
+                    }
+                },
+                onRelease = { it.destroy(); android.webkit.CookieManager.getInstance().removeAllCookies(null); android.webkit.WebStorage.getInstance().deleteAllData() },
+            )
         }
     }
 }
@@ -893,6 +1006,11 @@ private fun DebugTab() {
         item {
             ToggleRow("Show Posts linked to Custom Tabs", prefs.showFeaturedPosts) { prefs.showFeaturedPosts = it }
             Text("A post a server features in its own tabs, on Home or pinned is left out of that server's feeds, since it has a page of its own. Shown, it appears among the rest.", fontSize = 12.sp, color = theme.muted)
+        }
+        item {
+            ToggleRow("Sign in Via Webview", prefs.signInViaWebView) { prefs.chooseSignInViaWebView(it) }
+            Text("Adds a \"Sign in Via Webview\" button under \"Sign in from <server>…\" that signs in on the server's own page inside the app, in a web tab of this panel. Off by default and kept on this device.", fontSize = 12.sp, color = theme.muted)
+            Text(WEBVIEW_WARNING, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
         }
         item {
             ToggleRow("Show Mastodon/Bluesky posts with sensitive media", prefs.showSensitiveMedia) { prefs.showSensitiveMedia = it }

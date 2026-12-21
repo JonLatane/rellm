@@ -144,6 +144,12 @@ final class AppModel: ObservableObject {
             pendingURL = url
             return
         }
+        // The answer of a sign-in through the server's own web page (`/auth/app/<payload>` on this app's own host).
+        if let payload = BrowserSignInLink.payload(of: url, host: session.mainHost) {
+            closeOverlays()
+            Task { await session.completeBrowserSignIn(payload: payload) }
+            return
+        }
         if let route = session.route(for: url) {
             // Everything laid over the pages goes, so the destination isn't pushed underneath the Accounts card or a calendar preview.
             closeOverlays()
@@ -168,7 +174,8 @@ final class AppModel: ObservableObject {
 
     /// The tab a link to one of the server's pages leads to (`TabLink`), if it is one.
     func tabLink(for url: URL) -> TabLink.Resolution? {
-        TabLink.resolve(url: url, knownHosts: session.knownHosts, tabs: branding.tabs)
+        // Only the app's own server: `branding.tabs` are its navigation, so another server's /events or /audio is not one of these tabs.
+        TabLink.resolve(url: url, knownHosts: [session.mainHost], tabs: branding.tabs)
     }
 
     /// Shows the tab a link to one of the server's pages leads to: selects the server's own tab, or adds (and selects) a dynamic one

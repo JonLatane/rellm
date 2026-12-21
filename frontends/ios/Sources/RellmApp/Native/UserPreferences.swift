@@ -32,6 +32,7 @@ final class UserPreferences: ObservableObject {
     private static let liveActivityGuidesKey = "rellm.prefs.liveActivityGuides.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
+    private static let webSignInKey = "rellm.prefs.signInViaWebView.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
@@ -66,6 +67,11 @@ final class UserPreferences: ObservableObject {
     /// misbehaves. Kept on the device like `detectsLiveActivities`, and not reset when the admin goes.
     @Published private(set) var scrubsTabs: Bool
 
+    /// Debug "Sign in Via Webview" (starts false, kept on the device): the add-account form also offers to show the server's own
+    /// sign-in page inside the app (a web tab in the Accounts panel) instead of only sending the reader to their browser. Entering a
+    /// password in a web view is a bad idea in any app, so it is off until an admin asks for it, and says so where it is switched on.
+    @Published private(set) var signsInViaWebView: Bool
+
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
     @Published private(set) var duoOpenLayout: DuoOpenLayout
@@ -93,6 +99,7 @@ final class UserPreferences: ObservableObject {
         showsLiveActivityGuides = defaults.object(forKey: Self.liveActivityGuidesKey) as? Bool ?? false
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
+        signsInViaWebView = defaults.object(forKey: Self.webSignInKey) as? Bool ?? false
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
     }
 
@@ -125,6 +132,12 @@ final class UserPreferences: ObservableObject {
         guard on != scrubsTabs else { return }
         scrubsTabs = on
         defaults.set(on, forKey: Self.scrubTabsKey)
+    }
+
+    func setSignsInViaWebView(_ on: Bool) {
+        guard on != signsInViaWebView else { return }
+        signsInViaWebView = on
+        defaults.set(on, forKey: Self.webSignInKey)
     }
 
     func setGroupsCrowdedEvents(_ on: Bool) {

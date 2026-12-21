@@ -50,7 +50,7 @@ class AppModel(context: Context) {
     private val transport = OkHttpTransport()
     val rpc = RellmRpc(transport)
     val serverClient = RellmServerClient(transport)
-    val accounts = AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"))
+    val accounts = AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"), browserPendingStore = KeystoreSecretStore(appContext, "browser_signin_pending"))
     val loader = FeedLoader(accounts, rpc, endpoint.host)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** Push notifications (Firebase): this device's registration with the servers of the accounts that are on. */
@@ -291,6 +291,16 @@ class AppModel(context: Context) {
     fun mastodonCallback(uri: android.net.Uri) { _mastodonCallback.value = uri }
     fun consumeMastodonCallback() { _mastodonCallback.value = null }
 
+    // Sign-in through the server's own web page (`AccountService.beginBrowserSignIn`): the page's last link, `https://<this server>/auth/app/<payload>`,
+    // reaches the app as a link; the Accounts panel finishes it.
+    private val _browserSignInLink = MutableStateFlow<String?>(null)
+    val browserSignInLink: StateFlow<String?> = _browserSignInLink.asStateFlow()
+    fun browserSignInLink(payload: String) { _browserSignInLink.value = payload }
+    fun consumeBrowserSignInLink() { _browserSignInLink.value = null }
+
+    /** Set while a sign-in is under way in the Accounts panel's web tab (the "Sign in Via Webview" debug option): what that tab loads. */
+    val webSignIn = MutableStateFlow<AccountService.BrowserSignInRequest?>(null)
+
     /** A link to this server's post or event that the system handed to the app (read once by the shell). */
     /** A keyboard shortcut (Ctrl+1...Ctrl+9: a tab, by position; [SHORTCUT_SIDEBAR]: show or hide the wide layout's sidebar). */
     val shortcuts = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 4)
@@ -309,7 +319,10 @@ class AppModel(context: Context) {
     val requestedTab: StateFlow<String?> = _requestedTab.asStateFlow()
     fun consumeRequestedTab() { _requestedTab.value = null }
 
-    /** Takes a link to one of the server's pages as a tab (selecting it, adding a dynamic one when the server has none); `false` when it isn't one. */
+    /**
+     * Takes a link to one of the server's pages as a tab (selecting it, adding a dynamic one when the server has none); `false` when it isn't one.
+     * Only the app's own server's links: the tabs are its navigation, so another server's `/events` is not one of them (it opens in the browser).
+     */
     fun openTabLink(url: String, knownHosts: Set<String>): Boolean {
         val resolution = TabLinks.resolve(url, endpoint.host, knownHosts + endpoint.host, branding.value.tabs) ?: return false
         _requestedTab.value = when (resolution) {

@@ -14,7 +14,20 @@ class TabLinksTests {
 
     @Test fun aPageTheServerHasATabForSelectsIt() {
         assertEquals(TabLinks.Resolution.Existing(page(PredefinedPage.EVENTS)), resolve("https://bullcity.social/events"))
-        assertEquals(TabLinks.Resolution.Existing(page(PredefinedPage.POSTS)), resolve("https://www.bullcity.social/posts/?x=1#top"))
+        assertEquals(TabLinks.Resolution.Existing(page(PredefinedPage.POSTS)), resolve("https://www.bullcity.social/posts/"))
+    }
+
+    @Test fun aLinkThatSelectsSomethingInAPageStaysInTheBrowser() {
+        for (url in listOf(
+            "https://bullcity.social/events?display=calendar&search_text=jam", "https://bullcity.social/posts?search_text=x",
+            "https://bullcity.social/people#top", "https://bullcity.social/audio?x=1", "https://bullcity.social/?x=1",
+        )) assertNull(resolve(url), url)
+    }
+
+    @Test fun anotherServersPagesAreNotThisServersTabs() {
+        // The app passes only its own server's host: a link to another signed-in server's page isn't one of these tabs.
+        assertNull(TabLinks.resolve("https://rellm.org/events", "bullcity.social", setOf("bullcity.social"), defaults))
+        assertNull(TabLinks.resolve("https://rellm.org/audio", "bullcity.social", setOf("bullcity.social"), defaults))
     }
 
     @Test fun aPageWithNoTabGetsADynamicOneNamedAfterTheAddress() {
@@ -78,5 +91,21 @@ class TabLinksTests {
         assertEquals(listOf("tab:/images", "tab:/market", "tab:/videos"), list.map { it.id })
         val served = NavigationTabs(tabs = listOf(page(PredefinedPage.MARKET, "shop"), page(PredefinedPage.EVENTS)), customized = true)
         assertEquals(listOf("tab:/images", "tab:/videos"), TabLinks.stillNeeded(list, served).map { it.id })
+    }
+
+    @Test fun twoAddressesOfOnePageAreOneTab() {
+        fun dyn(s: String) = (resolve("https://bullcity.social/$s") as TabLinks.Resolution.Dynamic).tab
+        var list = TabLinks.adding(dyn("video"), emptyList())
+        list = TabLinks.adding(dyn("videos"), list)
+        assertEquals(listOf("tab:/videos"), list.map { it.id }, "the address asked for last names the one tab")
+        list = TabLinks.adding(dyn("video"), list)
+        assertEquals(listOf("tab:/video"), list.map { it.id })
+    }
+
+    @Test fun tabsKeepTheirPlaceByIdWhenTheBarChanges() {
+        // A dynamic tab dropped from the middle, one added at the end, one moved: each surviving tab is found at its new position.
+        assertEquals(listOf(0, 1, -1, 2), TabLinks.carryOver(listOf("home", "tab:/events", "tab:/audio", "tab:/images"), listOf("home", "tab:/events", "tab:/images", "tab:/market")))
+        assertEquals(listOf(0, 2, 1), TabLinks.carryOver(listOf("home", "a", "b"), listOf("home", "b", "a")))
+        assertEquals(emptyList(), TabLinks.carryOver(emptyList(), listOf("home")))
     }
 }

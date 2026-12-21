@@ -30,7 +30,7 @@ import rellm.Authentication
 import rellm.Messages
 import rellm.Users
 
-enum class AccountError { UNKNOWN_ACCOUNT, VERIFICATION_REQUIRED, NOT_SIGNED_IN, SESSION_ENDED, NO_PENDING_SIGN_IN }
+enum class AccountError { UNKNOWN_ACCOUNT, VERIFICATION_REQUIRED, NOT_SIGNED_IN, SESSION_ENDED, NO_PENDING_SIGN_IN, SIGN_IN_REFUSED }
 
 class AccountException(val error: AccountError) : Exception(error.name)
 
@@ -56,6 +56,8 @@ class AccountService(
     private val now: () -> Long = System::currentTimeMillis,
     /** Where a Mastodon sign-in waits while the browser is away, so it survives the app's process being ended meanwhile (kept encrypted by the app). */
     private val pendingStore: SecretStore? = null,
+    /** The same for a sign-in through the server's own web page ([beginBrowserSignIn]): the one-time private key waits here while the browser is away. */
+    private val browserPendingStore: SecretStore? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -351,6 +353,86 @@ class AccountService(
     }
 
     private fun endpoint(host: String) = ServerEndpoint(host) ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+
+    // Sign-in through the server's own web page
+
+    /** A browser sign-in in progress: open [url] in a browser; the app finishes it with the link the page returns ([finishBrowserSignIn]). */
+    class BrowserSignInRequest(val server: String, val url: String)
+
+    @kotlinx.serialization.Serializable
+    private data class PendingBrowserSignIn(val server: String, val privateKey: String, val startedAt: Long)
+
+    @kotlinx.serialization.Serializable
+    private data class FederatedToken(val token: String, val expiresAt: Long? = null)
+
+    @kotlinx.serialization.Serializable
+    private data class FederatedTokens(val server: String, val refreshToken: FederatedToken, val accessToken: FederatedToken)
+
+    /**
+     * Starts signing in to [rawServer] through that server's own web page (`/auth/to`, the web app's "Sign in from <server>"): the person
+     * types their password into their own browser, at the server's real address, where a password manager matches it by host, and never
+     * into the app. [returnHost] is where the page sends the answer back to: this app's own host, whose `/auth/app/...` links the app
+     * claims. A fresh one-time keypair is made and its public half put in the link; the private half is kept (encrypted, if [browserPendingStore]
+     * is given) until [finishBrowserSignIn], for up to [PENDING_SIGN_IN_MS]. Starting again replaces an earlier attempt.
+     */
+    fun beginBrowserSignIn(rawServer: String, returnHost: String): BrowserSignInRequest {
+        val server = ServerEndpoint(rawServer) ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+        val returnTo = ServerEndpoint(returnHost) ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
+        val keys = FederatedCrypto.generateKeys()
+        runCatching {
+            browserPendingStore?.write(json.encodeToString(PendingBrowserSignIn.serializer(), PendingBrowserSignIn(server.host, keys.privateKey, now())))
+        }
+        return BrowserSignInRequest(server.host, server.url("/auth/to/${keys.publicKey}@${returnTo.host}?app=1"))
+    }
+
+    /** Whether a browser sign-in is waiting for its answer (within [PENDING_SIGN_IN_MS]), and for which server. */
+    fun pendingBrowserSignInServer(): String? = readPendingBrowser()?.server
+
+    private fun readPendingBrowser(): PendingBrowserSignIn? {
+        val stored = runCatching { browserPendingStore?.read() }.getOrNull() ?: return null
+        val pending = runCatching { json.decodeFromString(PendingBrowserSignIn.serializer(), stored) }.getOrNull()
+        return pending?.takeIf { now() - it.startedAt in 0..PENDING_SIGN_IN_MS }
+    }
+
+    /** Forgets a browser sign-in that was started (the person closed the page, or cancelled). */
+    fun cancelBrowserSignIn() { runCatching { browserPendingStore?.write(null) } }
+
+    /**
+     * Completes the sign-in from the link the server's page returned (`https://<this app's host>/auth/app/<payload>`), [payload] being the part
+     * after `/auth/app/`: decrypts it with the one-time key [beginBrowserSignIn] made, checks it is from the server asked for, reads who signed in
+     * from that server itself (`GetCurrentUser`) and adds the account. A payload that doesn't decrypt -- one made for someone else, a
+     * stale tab's, a forged one -- is refused and leaves the waiting sign-in alone; a payload that does is used up (the key is removed).
+     */
+    suspend fun finishBrowserSignIn(payload: String): RellmAccount {
+        val pending = synchronized(this) {
+            val pending = readPendingBrowser()
+            if (pending == null) {
+                runCatching { browserPendingStore?.write(null) }
+                throw AccountException(AccountError.NO_PENDING_SIGN_IN)
+            }
+            pending
+        }
+        val tokens = try {
+            json.decodeFromString(FederatedTokens.serializer(), FederatedCrypto.decrypt(pending.privateKey, payload))
+        } catch (e: Exception) {
+            throw AccountException(AccountError.SIGN_IN_REFUSED)
+        }
+        // The key is spent from here on, whatever happens next.
+        runCatching { browserPendingStore?.write(null) }
+        val host = ServerEndpoint(tokens.server)?.host
+        if (host == null || host != pending.server || tokens.refreshToken.token.isEmpty() || tokens.accessToken.token.isEmpty()) {
+            throw AccountException(AccountError.SIGN_IN_REFUSED)
+        }
+        val user = rpc.call("GetCurrentUser", com.google.protobuf.Empty.getDefaultInstance(), endpoint(host), accessToken = tokens.accessToken.token, approving = true) {
+            Users.User.parseFrom(it)
+        }
+        fun expirable(token: FederatedToken): Authentication.ExpirableToken = Authentication.ExpirableToken.newBuilder().setToken(token.token).apply {
+            token.expiresAt?.let { setExpiresAt(Timestamp.newBuilder().setSeconds(it / 1000).setNanos(((it % 1000) * 1_000_000).toInt())) }
+        }.build()
+        val response = Authentication.RefreshTokenResponse.newBuilder().setUser(user)
+            .setRefreshToken(expirable(tokens.refreshToken)).setAccessToken(expirable(tokens.accessToken)).build()
+        return adopt(response, host)
+    }
 
     // Mastodon
 

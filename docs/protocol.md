@@ -963,9 +963,10 @@ one in client storage.)
 tl;dr: Lets you sign in to the `jon@bullcity.social` user on `jonline.io`, without ever entering your `bullcity.social`
 credentials on `jonline.io`.
 
-Elm-only feature (`frontends/elm-spa`) letting a user sign in to one Rellm server using an account they already
-have (or are willing to create) on a *different* Rellm server, without either backend ever seeing a plaintext
-token that isn&#39;t its own. It&#39;s pure browser-to-browser: two Elm SPA page routes
+Feature of the Elm web app (`frontends/elm-spa`; the native iOS and Android apps use the sending side of it too, see
+[Native apps](#native-apps-sign-in-from-the-servers-own-page) below) letting a user sign in to one Rellm server using
+an account they already have (or are willing to create) on a *different* Rellm server, without either backend ever
+seeing a plaintext token that isn&#39;t its own. In a browser it is pure browser-to-browser: two Elm SPA page routes
 ([`/auth/to/...`](#authtopublic_keyrequesting_host-sending-side) and
 [`/auth/from/...`](#authfromencrypted_account_auth_tokens-receiving-side)) exchange
 an encrypted pair of tokens via a full-page redirect; no gRPC/HTTP endpoint on either backend is involved beyond
@@ -997,6 +998,44 @@ generated in its place, so it can&#39;t be reused for a second transfer.
 
 See the two [Web UI](#authtopublic_keyrequesting_host-and-authfromencrypted_account_auth_tokens-receiving-side)
 page routes below for the exact URL/crypto shape.
+
+##### Native apps: sign in from the server&#39;s own page
+The iOS and Android apps use the same sending side, [`/auth/to`](#authtopublic_keyrequesting_host-sending-side), so
+the person types their password into **their own browser**, at the server&#39;s real address -- where a password manager
+matches it by host and the page is the server&#39;s own -- and never into the app. The app is the *requesting* side:
+
+1. In the add-account form the person types a Rellm server and taps &#34;Sign in from {server}...&#34;. The app makes a
+one-time ECDH (P-256) keypair, keeps the private half (in the Keychain/Keystore, for 15 minutes at most) and opens
+`https://{server}/auth/to/{public_key}@{app_host}?app=1` in the system&#39;s **default browser** -- never an in-app
+sheet or Custom Tab -- so the page and the person&#39;s saved logins are the browser&#39;s own. `{app_host}` is the host the
+app itself is a native client of (`rellm.org`, `bullcity.social`, ...), the one that names the app in its
+`apple-app-site-association` / `assetlinks.json` files (below).
+2. [`/auth/to`](#authtopublic_keyrequesting_host-sending-side) behaves as in step 3-5 above, except that `app=1`
+makes the &#34;also sign in here&#34; box start unchecked and the page, instead of redirecting, shows &#34;You&#39;re signed in&#34;
+with an **&#34;Open the {app_host} app&#34;** link to `https://{app_host}/auth/app/{ciphertext}` (the same
+`ephemeral_public_key.iv.ciphertext` payload). iOS opens an app from a link only when the person taps it, which is
+why the page asks for a tap rather than redirecting.
+3. `/auth/app/*` is claimed by the app (a universal link / Android App Link; it is deliberately the only part of this
+flow that is, and [`/auth/from`](#authfromencrypted_account_auth_tokens-receiving-side) is not, since the browser
+holds a web app&#39;s key). The app decrypts the payload with its one-time key, refuses it unless the decrypted
+server is the one it asked, calls [`GetCurrentUser`](#grpc-api-GetCurrentUser) against that server with the
+decrypted `access_token`, and adds the account. The key is spent either way, and a payload for another key (a
+stale tab, a forged link) just fails to decrypt. Where the app is not installed, `/auth/app/{ciphertext}` is an
+ordinary Elm page saying the sign-in is meant for an app.
+
+Nothing about the operation needs a new RPC. For the apps&#39; links to open, every server must name every brand&#39;s app
+(the same `APPLE_APP_IDS` and `ANDROID_APP_LINKS` on all of them; `docs/branding/brands.txt` lists the brands).
+The apps&#39; saved-password suggestions work the same way: each app declares every brand&#39;s host as a place its sign-in
+form&#39;s saved logins may come from (`webcredentials:` entitlements on iOS, `get_login_creds` asset statements on
+Android), so a password manager can offer the `bullcity.social` login in the Rellm app. (Which hosts are offered is
+fixed when the app is built; the system can&#39;t match a server typed into the form that isn&#39;t on the brand list,
+which is what the browser sign-in is for.)
+
+A developer-facing **Debug option** (&#34;Sign in Via Webview&#34;, off by default, kept on the device, admin-only Debug tab)
+adds a second button that shows the same page in a small web view in the Accounts panel&#39;s web tab instead. The web
+view keeps nothing when it closes, shows only the server&#39;s own https pages and hands the returning
+`/auth/app/...` link to the app; it carries the warning &#34;Entering important passwords in WebViews is always a bad
+idea, in any app.&#34; in a warning color.
 
 ##### Developer option: signing in to an unsecure `localhost`
 For local development, a frontend running at plaintext `http://localhost[:port]` can be the *requesting* side of the
@@ -1328,7 +1367,9 @@ base64url-encoded; `{requesting_host}` is that origin&#39;s own hostname. The tw
 unambiguous).
 * **Query params**: `start_path` - the app-relative path the user was on when they clicked &#34;Sign in via ...&#34;, so
 they can be dropped back there after the round trip. Percent-encoded; passed through unchanged to the eventual
-[`/auth/from`](#authfromencrypted_account_auth_tokens-receiving-side) redirect.
+[`/auth/from`](#authfromencrypted_account_auth_tokens-receiving-side) redirect. `app=1` marks a request from a native
+app (see [Native apps](#native-apps-sign-in-from-the-servers-own-page)): the page then ends with an &#34;Open the
+app&#34; link to `https://{requesting_host}/auth/app/{ciphertext}` instead of redirecting.
 * **Behavior**: shows a sign-in form for *this* server (or a &#34;currently signed in as ...&#34; badge, if already
 authenticated here), plus a &#34;Sign back in here&#34;/&#34;Also sign in here&#34; checkbox (checked by default). Submitting
 calls the [`Login`](#grpc-api-Login) RPC (always a fresh login, never reusing stored tokens) to mint the transfer
@@ -1355,6 +1396,12 @@ this origin&#39;s own one-time private key, so a forged or replayed payload just
 producing a wrong-but-valid account). If either step fails (bad decrypt, or the `GetCurrentUser` call itself),
 an error is shown instead. Either way, once the flow completes (added, or failed), the one-time private key is
 discarded and a fresh keypair generated, so it&#39;s single-use per completed/failed transfer.
+
+##### `/auth/app/{encrypted_account_auth_tokens}`: native app return link
+`Pages.Auth.App.EncryptedAccountAuthTokens_`. The link [`/auth/to`](#authtopublic_keyrequesting_host-sending-side)
+ends an `?app=1` request with. Where the native app is installed the system opens the app instead of the page
+(the path is in the app&#39;s `apple-app-site-association` / `assetlinks.json` claims); the page itself only explains
+that the sign-in was meant for an app, since a web browser holds no key for it.
 
 ### gRPC API
 

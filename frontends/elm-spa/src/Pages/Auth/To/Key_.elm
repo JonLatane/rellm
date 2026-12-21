@@ -20,6 +20,13 @@ whose fresh token pair is fed into this browser's own `Shared.AccountsPanel`
 instead of being sent anywhere -- so the transfer to `requestingHost` and
 this browser's own sign-in on `browsingHost` never share a token pair.
 
+**A native app can be the requesting side too** (`?app=1`): the app made the key, and opened this page in the person's own browser --
+never a web view inside the app, so the address is visible and the password manager matches the real host. The answer then isn't a redirect
+to `/auth/from` (that page belongs to the web app, whose key is in the browser) but a confirmation that waits for a tap -- iOS and Android
+open a universal / app link only from one -- on a link to `https://requestingHost/auth/app/...`, which the app claims. The page is the
+same otherwise, except that the checkbox starts off: signing in *here* too is the web app's side effect, not what an app asked for.
+(`Pages.Auth.App.EncryptedAccountAuthTokens_` is what that link shows where the app isn't installed.)
+
 -}
 
 import Browser.Navigation as Nav
@@ -27,8 +34,8 @@ import Dict
 import Effect exposing (Effect)
 import Gen.Params.Auth.To.Key_ exposing (Params)
 import Grpc
-import Html exposing (Html, button, div, form, h2, input, label, p, span, text)
-import Html.Attributes exposing (attribute, checked, class, disabled, name, placeholder, spellcheck, type_, value)
+import Html exposing (Html, a, button, div, form, h2, input, label, p, span, text)
+import Html.Attributes exposing (attribute, checked, class, disabled, href, name, placeholder, spellcheck, target, type_, value)
 import Html.Events exposing (onClick, onInput, onSubmit)
 import Json.Encode as Encode
 import Page
@@ -93,6 +100,12 @@ type alias Model =
     -- `GotEncryptResult`) so `Pages.Auth.From.EncryptedAccountAuthTokens_` can send them
     -- back where they started instead of just the home page.
     , startPath : Maybe String
+
+    -- `?app=1`: a native app started this sign-in (see the module doc).
+    , viaApp : Bool
+
+    -- Set (for `viaApp` only) once the transfer payload is encrypted: the `/auth/app/...` link the confirmation's button opens.
+    , appReturnUrl : Maybe String
     }
 
 
@@ -127,6 +140,10 @@ init shared req =
         browsingHost =
             shared.accounts.browsingHost
 
+        viaApp : Bool
+        viaApp =
+            Dict.get "app" req.query == Just "1"
+
         -- Pre-filled only when there's exactly one candidate to guess --
         -- see `usernameField`'s quick-fill buttons for the ambiguous case.
         defaultUsername : String
@@ -147,10 +164,12 @@ init shared req =
       , publicKey = keyString |> Maybe.andThen FederatedAuth.urlStringToPublicKey
       , username = defaultUsername
       , password = ""
-      , alsoSignInHere = True
+      , alsoSignInHere = not viaApp
       , pendingTransferAccount = Nothing
       , status = Idle
       , startPath = Dict.get "start_path" req.query
+      , viaApp = viaApp
+      , appReturnUrl = Nothing
       }
     , Effect.none
     )
@@ -263,33 +282,47 @@ update shared msg model =
         GotEncryptResult value ->
             case FederatedAuth.encryptResult value of
                 Ok ciphertext ->
-                    ( model
-                    , Nav.load
-                        ((if RellmServers.isLocalhost model.requestingHost then
-                            "http://"
-
-                          else
-                            "https://"
-                         )
-                            ++ model.requestingHost
-                                            ++ "/auth/from/"
-                            ++ ciphertext
-                            ++ (case model.startPath of
-                                    Just startPath ->
-                                        "?start_path=" ++ Url.percentEncode startPath
-
-                                    Nothing ->
-                                        ""
-                               )
+                    if model.viaApp then
+                        -- Not a redirect: iOS and Android open an app from a link only when it is tapped (see the module doc).
+                        ( { model | appReturnUrl = Just (originOf model.requestingHost ++ "/auth/app/" ++ ciphertext), status = Idle }
+                        , Effect.none
                         )
-                        |> Effect.fromCmd
-                    )
+
+                    else
+                        ( model
+                        , Nav.load
+                            (originOf model.requestingHost
+                                ++ "/auth/from/"
+                                ++ ciphertext
+                                ++ (case model.startPath of
+                                        Just startPath ->
+                                            "?start_path=" ++ Url.percentEncode startPath
+
+                                        Nothing ->
+                                            ""
+                                   )
+                            )
+                            |> Effect.fromCmd
+                        )
 
                 Err err ->
                     ( { model | status = Errored err }, Effect.none )
 
         SharedMsg subMsg ->
             ( model, Effect.fromShared subMsg )
+
+
+{-| `https://host` (plaintext `http://` only for a `localhost` requesting host, see `blockedUnsecureLocalhost`).
+-}
+originOf : String -> String
+originOf host =
+    (if RellmServers.isLocalhost host then
+        "http://"
+
+     else
+        "https://"
+    )
+        ++ host
 
 
 {-| Whether `model.requestingHost` is `localhost` (which gets a plaintext `http://` redirect -- see
@@ -367,32 +400,44 @@ signInView shared model =
             div [ class "auth-to-page" ] [ p [] [ text "This sign-in link is malformed." ] ]
 
         ( Just _, False ) ->
-            let
-                browsingHost : String
-                browsingHost =
-                    shared.accounts.browsingHost
+            case model.appReturnUrl of
+                Just returnUrl ->
+                    appReturnView shared model returnUrl
 
-                signedInAccount : Maybe RellmAccount
-                signedInAccount =
-                    RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts browsingHost
+                Nothing ->
+                    signInFormView shared model
 
-                accountsOnHost : List RellmAccount
-                accountsOnHost =
-                    List.filter (\a -> a.server == browsingHost) shared.accounts.accounts
 
-                username : String
-                username =
-                    effectiveUsername shared model
+{-| The sign-in form itself (see `signInView`, which shows `appReturnView` instead once a native app's answer is ready).
+-}
+signInFormView : Shared.Model -> Model -> Html Msg
+signInFormView shared model =
+    let
+        browsingHost : String
+        browsingHost =
+            shared.accounts.browsingHost
 
-                accountForUsername : Maybe RellmAccount
-                accountForUsername =
-                    accountsOnHost |> List.filter (\a -> a.username == username) |> List.head
+        signedInAccount : Maybe RellmAccount
+        signedInAccount =
+            RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts browsingHost
 
-                submitting : Bool
-                submitting =
-                    model.status == Submitting
-            in
-            -- A real `<form>` (rather than `div`), with a real `submit` button
+        accountsOnHost : List RellmAccount
+        accountsOnHost =
+            List.filter (\a -> a.server == browsingHost) shared.accounts.accounts
+
+        username : String
+        username =
+            effectiveUsername shared model
+
+        accountForUsername : Maybe RellmAccount
+        accountForUsername =
+            accountsOnHost |> List.filter (\a -> a.username == username) |> List.head
+
+        submitting : Bool
+        submitting =
+            model.status == Submitting
+    in
+    -- A real `<form>` (rather than `div`), with a real `submit` button
             -- (rather than `onClick` + `type_ "button"`) and matching
             -- `autocomplete`s on the fields below -- so Safari/Chrome/password
             -- managers recognize this as a login form worth offering to
@@ -401,7 +446,15 @@ signInView shared model =
             -- so a native submit (Enter key or clicking the button) can never
             -- double-fire it.
             form [ class "auth-to-page", onSubmit SignInClicked ]
-                [ h2 [] [ text (model.requestingHost ++ " is asking to sign in") ]
+                [ h2 []
+                    [ text
+                        (if model.viaApp then
+                            "The " ++ model.requestingHost ++ " app is asking to sign in"
+
+                         else
+                            model.requestingHost ++ " is asking to sign in"
+                        )
+                    ]
                 , case signedInAccount of
                     Just account ->
                         currentAccountBadge shared account
@@ -445,6 +498,26 @@ signInView shared model =
                     _ ->
                         text ""
                 ]
+
+
+{-| What a native app's sign-in ends with (see the module doc): a confirmation, and a link the person taps to hand the answer to the app.
+It is a plain link with `target`, which Elm's own link handling leaves alone, so the browser itself opens it -- as a universal / app link
+where the app is installed, and as `Pages.Auth.App.EncryptedAccountAuthTokens_` where it isn't.
+-}
+appReturnView : Shared.Model -> Model -> String -> Html Msg
+appReturnView shared model returnUrl =
+    div [ class "auth-to-page" ]
+        [ h2 [] [ text "You're signed in" ]
+        , p [] [ text ("as " ++ effectiveUsername shared model ++ " on " ++ shared.accounts.browsingHost ++ ".") ]
+        , a
+            [ href returnUrl
+            , target "_self"
+            , classes [ hostnameToCSSClass model.requestingHost, "background-color-primary", "auth-to-signin-button", "auth-to-open-app-button" ]
+            ]
+            [ text ("Open the " ++ model.requestingHost ++ " app") ]
+        , p [ class "auth-from-greeting" ]
+            [ text "Tap the button to finish signing in there. You can close this tab afterwards. If the app doesn't open, make sure it is installed and up to date." ]
+        ]
 
 
 currentAccountBadge : Shared.Model -> RellmAccount -> Html Msg

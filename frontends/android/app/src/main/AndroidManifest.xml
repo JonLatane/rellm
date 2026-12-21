@@ -22,6 +22,11 @@
         android:usesCleartextTraffic="false"
         tools:targetApi="36">
 
+        <!-- The servers whose saved logins the sign-in form may be filled with (docs/branding/brands.txt: every brand's host, this one's first),
+             as Digital Asset Links statements generated per brand at build time (app/build.gradle.kts). Each server's assetlinks.json names the
+             apps in turn. -->
+        <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />
+
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
@@ -68,6 +73,8 @@
                 <data android:path="/videos" />
                 <data android:path="/audio" />
                 <data android:path="/images" />
+                <!-- The end of a sign-in the app started in the browser (`/auth/to/...?app=1`): the server's page links here with the encrypted tokens. -->
+                <data android:pathPrefix="/auth/app/" />
             </intent-filter>
 
             <!-- Sharing text, a link or pictures and videos to the app starts a post with them. -->

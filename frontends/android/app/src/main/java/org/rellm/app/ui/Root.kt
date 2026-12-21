@@ -200,7 +200,11 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     val accountBook by model.accounts.bookFlow.collectAsState()
     // The tab being read survives the system killing the app in the background (the pages' own state doesn't).
     val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<Nav, Int>(save = { it.selectedTab }, restore = { saved -> Nav { tabs.size }.also { it.selectedTab = saved } })) { Nav { tabs.size } }
-        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") }; it.tabLink = { url -> model.openTabLink(url, it.accountHosts + it.mainHost) } }
+        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") }; it.tabLink = { url -> model.openTabLink(url, setOf(it.mainHost)) } }
+    // The tabs' pushed pages and the selection are kept by position: when the bar changes (a dynamic tab added, moved or dropped, the server's
+    // navigation updated) they move with their tab, else one tab would show another's pages.
+    val tabTracker = remember { object { var ids = tabs.map { it.id } } }
+    tabs.map { it.id }.let { ids -> if (ids != tabTracker.ids) { nav.tabsChanged(tabTracker.ids, ids); tabTracker.ids = ids } }
     val context = LocalContext.current
     // A wide window (a tablet, a phone on its side, a desktop window) gets a sidebar in place of the bottom bar -- from 700 dp, the iOS app's width.
     val wide = LocalConfiguration.current.screenWidthDp >= 700
@@ -224,6 +228,18 @@ fun Shell(model: AppModel, branding: ServerBranding) {
         runCatching { CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url)) }
             .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     }
+    // A sign-in through the server's own page opens in the reader's browser app itself (see `Nav.browserLink`), not a Custom Tab.
+    LaunchedEffect(nav.browserLink) {
+        val url = nav.browserLink ?: return@LaunchedEffect
+        nav.browserLink = null
+        val uri = Uri.parse(url)
+        runCatching {
+            context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER).apply { data = uri; addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+        }.onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    }
+    // The finish of that sign-in arrives as a link to the app (even to an app started fresh by it) and opens the Accounts panel, which finishes it.
+    val browserSignInLink by model.browserSignInLink.collectAsState()
+    LaunchedEffect(browserSignInLink) { if (browserSignInLink != null) nav.open(Panel.ACCOUNTS) }
     // The browser handing a Mastodon sign-in back (even to an app started fresh by it) opens the Accounts panel, which finishes it.
     val mastodonCallback by model.mastodonCallback.collectAsState()
     LaunchedEffect(mastodonCallback) { if (mastodonCallback != null) nav.open(Panel.ACCOUNTS) }

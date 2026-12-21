@@ -108,6 +108,7 @@ private struct AccountsPanelContent: View {
                 // Closed (the panel stays built): nothing typed in a password field stays behind for whoever opens it next.
                 form.password = ""
                 form.appPassword = ""
+                session.accountsNotice = nil
                 // ... and a field still being edited doesn't keep the keyboard up behind the hidden card.
                 resignTextFocusEverywhere()
             }
@@ -163,6 +164,10 @@ private struct AccountsPanelContent: View {
             VStack(alignment: .leading, spacing: 10) {
                 Divider()
                 AddAccountOrServer(model: model, state: $form, servers: session.rellmServers, lookFor: lookForHost)
+                if let notice = session.accountsNotice, !notice.isEmpty {
+                    Label(notice, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
                 if let message = model.message, !message.isEmpty {
                     Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -171,6 +176,7 @@ private struct AccountsPanelContent: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
             .animation(Motion.smooth, value: model.message)
+            .animation(Motion.smooth, value: session.accountsNotice)
     }
 
     /// The title and the close button. (The card isn't dragged shut: a tap outside it, the button or VoiceOver's escape closes it.)
@@ -911,6 +917,7 @@ private struct AddAccountOrServer: View {
                     } else {
                         codeFields
                     }
+                    browserSignInFields
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -931,6 +938,32 @@ private struct AddAccountOrServer: View {
             // (Only an answer is remembered: a lookup that failed or was cancelled is tried again next time.)
             if methodsByHost[host] == nil, let found = await model.loginMethods(host: host), !Task.isCancelled { methodsByHost[host] = found }
         }
+    }
+
+    /// "Sign in from <server>…": the server's own sign-in page in the reader's own browser, where their password manager matches it by
+    /// host and the app never sees the password (the web app's `UI.signInFromButton`, the other way round). With the Debug tab's
+    /// "Sign in Via Webview" on, a second, warned-against button shows the same page in the Accounts panel's web tab.
+    @ViewBuilder
+    private var browserSignInFields: some View {
+        let host = normalized(state.server)
+        VStack(alignment: .leading, spacing: 8) {
+            Button { Task { await model.signInFromBrowser(host: host) } } label: {
+                Text("Sign in from \(host)…").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+            }
+            .buttonStyle(ThemedButtonStyle(look: look, nav: true))
+            .disabled(model.isBusy)
+            Text("Opens your browser to sign in on \(host) itself, then brings you back here.")
+                .font(.caption).foregroundStyle(.secondary)
+            if session.preferences.signsInViaWebView {
+                Button { Task { await model.signInInWebView(host: host) } } label: {
+                    Text("Sign in Via Webview").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+                .disabled(model.isBusy)
+                Text(WebSignInTab.warning).font(.caption.weight(.semibold)).foregroundStyle(.orange)
+            }
+        }
+        .animation(Motion.smooth, value: session.preferences.signsInViaWebView)
     }
 
     /// The ways the typed server lets people sign in (just the password until it has said).
