@@ -107,22 +107,23 @@ for brand in "${brands[@]}"; do
   else
     status="left out of the Android list (no Play signing key and no upload key)"
   fi
-  for fp in "${fingerprints[@]}"; do android_links+=("$package:$fp"); done
+  for fp in ${fingerprints[@]+"${fingerprints[@]}"}; do android_links+=("$package:$fp"); done
   summary+=("  $brand ($package): $status")
 done
 
+# (bash 3.2 on macOS: an empty array is "unbound" under set -u, hence the ${a[@]+"${a[@]}"} spelling throughout)
 join() { local IFS=,; echo "$*"; }
-ios_value="$(join "${ios_ids[@]}")"; android_value="$(join "${android_links[@]:-}")"
+ios_value="$(join ${ios_ids[@]+"${ios_ids[@]}"})"; android_value="$(join ${android_links[@]+"${android_links[@]}"})"
 echo "$ios_value" > "$keys_dir/ios-app-ids.txt"; echo "$android_value" > "$keys_dir/android-app-links.txt"
 echo "iOS app IDs:        $ios_value"
 echo "Android app links:  ${android_value:-(none: iOS only this time)}"
-echo "Android, per brand:"; printf '%s\n' "${summary[@]}"
+echo "Android, per brand:"; printf '%s\n' ${summary[@]+"${summary[@]}"}
 
 run() { if (( apply )); then "$@"; else printf 'would run:'; printf ' %q' "$@"; echo; fi; }
 secret() {  # secret <name> <key> <value>: create or update
   if (( apply )); then
-    kubectl "${kubectl_flags[@]}" -n "$NAMESPACE" create secret generic "$1" --from-literal="$2=$3" --dry-run=client -o yaml \
-      | kubectl "${kubectl_flags[@]}" -n "$NAMESPACE" apply -f -
+    kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$NAMESPACE" create secret generic "$1" --from-literal="$2=$3" --dry-run=client -o yaml \
+      | kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$NAMESPACE" apply -f -
   else
     echo "would run: kubectl ${kubectl_flags[*]:-} -n \${NAMESPACE} create secret generic $1 --from-literal=$2=<value> | kubectl apply -f -"
   fi
@@ -131,9 +132,9 @@ secret rellm-ios-app app-ids "$ios_value"
 if [[ -n "$android_value" ]]; then secret rellm-android-app app-links "$android_value"
 else echo "no Android fingerprints: rellm-android-app is left as it is (assetlinks.json unchanged); the iOS secret and restart still go ahead"; fi
 # The secrets are read when a pod starts: restart the server so it serves the new association files.
-run kubectl "${kubectl_flags[@]}" -n "${NAMESPACE:-<NAMESPACE>}" rollout restart deployment rellm
+run kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "${NAMESPACE:-<NAMESPACE>}" rollout restart deployment rellm
 if (( apply )); then
-  kubectl "${kubectl_flags[@]}" -n "$NAMESPACE" rollout status deployment rellm --timeout=300s
+  kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$NAMESPACE" rollout status deployment rellm --timeout=300s
   echo "Check:  curl -i https://<server>/.well-known/apple-app-site-association   (200, application/json, no redirect)"
   echo "        curl -i https://<server>/.well-known/assetlinks.json"
 else
