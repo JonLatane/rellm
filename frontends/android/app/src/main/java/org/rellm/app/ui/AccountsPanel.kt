@@ -897,8 +897,8 @@ private const val WEBVIEW_WARNING = "Entering important passwords in WebViews is
 
 /**
  * The web tab (only while a "Sign in Via Webview" sign-in is under way): the server's own sign-in page in a `WebView` inside the panel. It loads that
- * server's pages only, and the page's last link -- `https://<this app's host>/auth/app/<payload>` -- is caught here and finishes the sign-in. Its cookies
- * are cleared when the tab goes away.
+ * server's pages only, and the page's last link -- `https://<this app's host>/auth/app/<payload>` -- is caught here and finishes the sign-in. Its profile
+ * (cookies, storage) is deleted when the tab goes away.
  */
 @Composable
 private fun WebSignInTab() {
@@ -923,6 +923,9 @@ private fun WebSignInTab() {
                 modifier = Modifier.fillMaxWidth().height(420.dp),
                 factory = { context ->
                     android.webkit.WebView(context).apply {
+                        // A profile of its own, thrown away with the tab: the cookies, local storage and caches the sign-in page writes (including a browser
+                        // session, if "Also sign in here" is on) live only there, apart from every other `WebView` in the app and from the next sign-in.
+                        tag = isolateInDisposableProfile(this)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.allowFileAccess = false
@@ -943,31 +946,62 @@ private fun WebSignInTab() {
                         loadUrl(current.url)
                     }
                 },
-                onRelease = { it.destroy(); forgetWebSignIn(current.url) },
+                onRelease = { forgetWebSignIn(it, current.url) },
             )
         }
     }
 }
 
 /**
- * Forgets what the sign-in page left in the app's web storage -- only that server's: the cookie manager and web storage are shared by every
- * `WebView` in the app (the social embeds too), so clearing them whole would sign embeds out of their networks. Each cookie the page's
- * address can see is expired on its own domain and path, then the origin's site storage is deleted.
+ * Puts a sign-in `WebView` in a profile of its own (WebView 110+, `MULTI_PROFILE`) and returns the profile's name, or null where the system has none.
+ * The name is unique per view, so a new sign-in never meets (or races the removal of) an earlier one's data.
  */
-private fun forgetWebSignIn(url: String) {
+private fun isolateInDisposableProfile(view: android.webkit.WebView): String? {
+    if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)) return null
+    val name = "web-sign-in-" + java.util.UUID.randomUUID().toString().replace("-", "")
+    return runCatching {
+        androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(name)
+        androidx.webkit.WebViewCompat.setProfile(view, name)
+        name
+    }.getOrNull()
+}
+
+/**
+ * Tears a sign-in `WebView` down and forgets what its page stored. With a disposable profile (see above) the whole profile is deleted -- every cookie
+ * whatever its path or domain, local storage, caches -- and nothing else in the app is touched. Where the system has no profiles (an old WebView) the
+ * page is first asked to empty its own `localStorage`/`sessionStorage` (it can only reach its own origin's), and the cookies the page's address can see
+ * are expired by name on the host and its `Domain=` forms; that fallback shares the app's cookie manager and so cannot reach a cookie scoped to another
+ * path or to a parent domain.
+ */
+private fun forgetWebSignIn(view: android.webkit.WebView, url: String) {
+    val profile = view.tag as? String
+    if (profile != null) {
+        view.destroy()
+        val store = androidx.webkit.ProfileStore.getInstance()
+        // Emptied first, in case the system refuses to delete a profile that is still winding down.
+        runCatching { store.getProfile(profile)?.let { it.cookieManager.removeAllCookies(null); it.webStorage.deleteAllData() } }
+        runCatching { store.deleteProfile(profile) }
+        return
+    }
+    val finish = {
+        view.destroy()
+        forgetWebSignInCookies(url)
+    }
+    runCatching { view.evaluateJavascript("try{localStorage.clear();sessionStorage.clear()}catch(e){}") { finish() } }.onFailure { finish() }
+}
+
+private fun forgetWebSignInCookies(url: String) {
     val uri = android.net.Uri.parse(url)
     val host = uri.host ?: return
     val cookies = android.webkit.CookieManager.getInstance()
     val origin = "https://${uri.authority ?: host}"
     val names = cookies.getCookie(origin)?.split(';')?.map { it.substringBefore('=').trim() }?.filter { it.isNotEmpty() }.orEmpty()
     for (name in names) {
-        // A cookie is matched by name + domain + path; the page may have set it for the host or (with a Domain attribute) for the parent.
         for (domain in listOf("", "; Domain=$host", "; Domain=.$host")) {
             cookies.setCookie(origin, "$name=; Max-Age=0; Path=/$domain")
         }
     }
     cookies.flush()
-    android.webkit.WebStorage.getInstance().deleteOrigin(origin)
 }
 
 /** A text field with a clear button (the web app's `fieldClearButton`). */

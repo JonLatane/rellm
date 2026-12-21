@@ -230,13 +230,21 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     LaunchedEffect(nav.externalLink) {
         val url = nav.externalLink ?: return@LaunchedEffect
         nav.externalLink = null
-        val browser = defaultBrowserPackage(context)
+        // Only a web address is pinned to the browser: mailto:, tel: and the like belong to whatever app the system picks for them.
+        val web = Uri.parse(url).scheme.let { it.equals("https", ignoreCase = true) || it.equals("http", ignoreCase = true) }
+        val browser = if (web) defaultBrowserPackage(context) else null
         runCatching {
-            val tab = CustomTabsIntent.Builder().build()
-            browser?.let { tab.intent.setPackage(it) }
-            tab.launchUrl(context, Uri.parse(url))
+            if (!web) {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } else {
+                val tab = CustomTabsIntent.Builder().build()
+                browser?.let { tab.intent.setPackage(it) }
+                tab.launchUrl(context, Uri.parse(url))
+            }
         }.onFailure {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).apply { browser?.let { setPackage(it) } }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            if (web) {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).apply { browser?.let { setPackage(it) } }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
         }
     }
     // A sign-in through the server's own page opens in the reader's browser app itself (see `Nav.browserLink`), not a Custom Tab.
