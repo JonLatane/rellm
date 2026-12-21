@@ -483,7 +483,7 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val scroll = androidx.compose.foundation.rememberScrollState()
-    // Dragging along the bar (press, hold, slide) scrubs between tabs: the highlight is on the tab under the finger, else the selected one.
+    // Dragging along the bar (slide along it) scrubs between tabs: the highlight is on the tab under the finger, else the selected one.
     val scrub = remember { TabScrubState() }
     val highlighted = scrub.preview ?: nav.selectedTab
     // Where each tab sits in the strip, to bring the selected one to the middle.
