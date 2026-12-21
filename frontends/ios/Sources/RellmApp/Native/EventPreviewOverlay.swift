@@ -1,4 +1,3 @@
-import RellmCore
 import SwiftUI
 
 /// What the Events calendar's overlay shows: the event that was tapped and its neighbors in time order (`EventCalendar.previewWindow`).
