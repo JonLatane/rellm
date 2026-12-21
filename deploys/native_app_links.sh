@@ -2,7 +2,7 @@
 # Tells a Rellm server which native apps -- every brand's, so each brand's app works against every server and they sign
 # in to each other -- may open its links and offer its saved logins, then restarts it so the new secrets take effect.
 #
-#   TEAMID=ABCDE12345 NAMESPACE=rellm deploys/native_app_links.sh [--apply] [--no-keys] [--include-upload-keys]
+#   TEAMID=ABCDE12345 NAMESPACE=rellm deploys/native_app_links.sh [--apply] [--generate-keys] [--include-upload-keys]
 #
 # Without --apply nothing touches the cluster: it generates files and prints what it would run. With --apply it creates
 # (or updates) the two secrets in NAMESPACE on the *current kubectl context* and runs `kubectl rollout restart` on the
@@ -15,7 +15,7 @@
 #   frontends/android/brands/<brand>/brand.properties  applicationId -> rellm-android-app / app-links (<package>:<SHA-256>, comma-separated)
 #
 # Files (uniform names, one directory per brand, mode 600/700, git-ignored; default $KEYS_DIR = deploys/native-app-keys):
-#   <KEYS_DIR>/<brand>/upload.jks            the Android upload keystore (only generated if missing; --no-keys skips it)
+#   <KEYS_DIR>/<brand>/upload.jks            the Android upload keystore (only with --generate-keys, only if missing; or put your own here with upload.storepass)
 #   <KEYS_DIR>/<brand>/upload.storepass      its password (alias `upload`; the key shares the store's password)
 #   <KEYS_DIR>/<brand>/upload.jks.base64     the value of the GitHub secret ANDROID_UPLOAD_KEYSTORE_BASE64
 #   <KEYS_DIR>/<brand>/upload.sha256         the upload key's certificate fingerprint
@@ -24,8 +24,12 @@
 #
 # THE ANDROID FINGERPRINT THAT MATTERS is Play's, not the upload key's: Play Console -> the app -> Test and release -> Setup ->
 # App signing -> "App signing key certificate" SHA-256. Paste it into <KEYS_DIR>/<brand>/play-signing.sha256 (or export
-# PLAY_SIGNING_SHA256_<BRAND>, e.g. PLAY_SIGNING_SHA256_BULLCITY=14:6D:...). A brand without one is left out of the Android list
-# (iOS doesn't need anything of the kind). --include-upload-keys also lists each upload key, for builds you sideload.
+# PLAY_SIGNING_SHA256_<BRAND>, e.g. PLAY_SIGNING_SHA256_BULLCITY=14:6D:...). With no Play key the script still
+# works: a brand that has an upload keystore (<KEYS_DIR>/<brand>/upload.jks + upload.storepass, yours or generated) is listed by
+# its *upload* key -- enough for builds signed with it (CI, sideloaded) but not for what Play installs; a brand with neither is
+# left out, and if no brand has any fingerprint only the iOS secret is set (the Android secret is left untouched). Add the Play
+# keys later and re-run. --include-upload-keys lists the upload key *as well* when a Play key is given.
+# Nothing is generated unless you pass --generate-keys (only for brands without a keystore; never overwrites).
 #
 # CAUTION: the four Android brands already upload to Play with keystores held in GitHub environment secrets. This script never
 # overwrites a keystore, but do NOT put a freshly generated one in those secrets for an app Play already knows: Play would
@@ -33,11 +37,11 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-apply=0; make_keys=1; include_upload=0
+apply=0; make_keys=0; include_upload=0
 for arg in "$@"; do
   case "$arg" in
     --apply) apply=1 ;;
-    --no-keys) make_keys=0 ;;
+    --generate-keys) make_keys=1 ;;
     --include-upload-keys) include_upload=1 ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg (see --help)" >&2; exit 2 ;;
@@ -60,7 +64,7 @@ while read -r brand host _; do
 done < "$root/docs/branding/brands.txt"
 (( ${#brands[@]} )) || { echo "no brands in docs/branding/brands.txt" >&2; exit 1; }
 
-ios_ids=(); android_links=()
+ios_ids=(); android_links=(); summary=()
 for brand in "${brands[@]}"; do
   dir="$keys_dir/$brand"; mkdir -p "$dir"; chmod 700 "$dir"
 
@@ -87,20 +91,32 @@ for brand in "${brands[@]}"; do
 
   upper="$(echo "$brand" | tr '[:lower:]-' '[:upper:]_')"; var="PLAY_SIGNING_SHA256_$upper"
   play="${!var:-}"; [[ -z "$play" && -s "$dir/play-signing.sha256" ]] && play="$(tr -d '[:space:]' < "$dir/play-signing.sha256")"
+  upload=""; [[ -s "$dir/upload.sha256" ]] && upload="$(tr -d '[:space:]' < "$dir/upload.sha256")"
+  fingerprints=()
   if [[ -n "$play" ]]; then
     [[ "$play" =~ ^([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}$ ]] || { echo "$brand: '$play' is not a SHA-256 fingerprint (32 colon-separated hex pairs)" >&2; exit 1; }
-    android_links+=("$package:$(echo "$play" | tr 'a-f' 'A-F')")
+    fingerprints+=("$(echo "$play" | tr 'a-f' 'A-F')")
+    if (( include_upload )) && [[ -n "$upload" ]]; then fingerprints+=("$upload"); fi
+    status="Play signing key"
+    if (( include_upload )) && [[ -n "$upload" ]]; then status="$status + upload key"; fi
+  elif [[ -n "$upload" ]]; then
+    # No Play key: the upload key still verifies builds signed with it (CI builds, sideloaded APKs), just not what Play
+    # installs, since Play re-signs those. Add the Play key later and re-run; nothing else changes.
+    fingerprints+=("$upload")
+    status="UPLOAD key only (builds installed from Play won't verify until you add $dir/play-signing.sha256 or \$$var)"
   else
-    echo "warning: $brand has no Play signing fingerprint ($dir/play-signing.sha256 or \$$var): its app is left out of assetlinks.json" >&2
+    status="left out of the Android list (no Play signing key and no upload key)"
   fi
-  if (( include_upload )) && [[ -s "$dir/upload.sha256" ]]; then android_links+=("$package:$(tr -d '[:space:]' < "$dir/upload.sha256")"); fi
+  for fp in "${fingerprints[@]}"; do android_links+=("$package:$fp"); done
+  summary+=("  $brand ($package): $status")
 done
 
 join() { local IFS=,; echo "$*"; }
 ios_value="$(join "${ios_ids[@]}")"; android_value="$(join "${android_links[@]:-}")"
 echo "$ios_value" > "$keys_dir/ios-app-ids.txt"; echo "$android_value" > "$keys_dir/android-app-links.txt"
 echo "iOS app IDs:        $ios_value"
-echo "Android app links:  ${android_value:-(none yet: add the Play signing fingerprints)}"
+echo "Android app links:  ${android_value:-(none: iOS only this time)}"
+echo "Android, per brand:"; printf '%s\n' "${summary[@]}"
 
 run() { if (( apply )); then "$@"; else printf 'would run:'; printf ' %q' "$@"; echo; fi; }
 secret() {  # secret <name> <key> <value>: create or update
@@ -112,7 +128,8 @@ secret() {  # secret <name> <key> <value>: create or update
   fi
 }
 secret rellm-ios-app app-ids "$ios_value"
-[[ -n "$android_value" ]] && secret rellm-android-app app-links "$android_value"
+if [[ -n "$android_value" ]]; then secret rellm-android-app app-links "$android_value"
+else echo "no Android fingerprints: rellm-android-app is left as it is (assetlinks.json unchanged); the iOS secret and restart still go ahead"; fi
 # The secrets are read when a pod starts: restart the server so it serves the new association files.
 run kubectl "${kubectl_flags[@]}" -n "${NAMESPACE:-<NAMESPACE>}" rollout restart deployment rellm
 if (( apply )); then
