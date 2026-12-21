@@ -585,8 +585,9 @@ struct MediaAttachSheet: View {
     /// Whether the draft still belongs to `account` (the writer may have switched servers while an upload was running, which
     /// clears the attachments: what finishes afterwards is for the old server and must not be added back).
     var isStillCurrent: () -> Bool = { true }
-    /// Choose mode: what may be picked. Tapping an item (or uploading one) hands it to `onChoose` and closes the sheet; there is
-    /// no multi-selection and no Done button.
+    /// Choose mode: what may be picked. Tapping an item (or uploading) hands one to `onChoose` and closes the sheet; there is no
+    /// multi-selection and no Done button. Several photos may be picked to upload at once: all are added to My Media and the first
+    /// one picked that `choice` accepts is the choice.
     var choice: MediaChoice?
     /// The media the thing being edited has now (the current picture), highlighted in the grid.
     var currentMediaId: String?
@@ -604,13 +605,17 @@ struct MediaAttachSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     PhotosPicker(
-                        selection: $picks, maxSelectionCount: isChoosing ? 1 : 10,
+                        selection: $picks, maxSelectionCount: 10,
                         matching: choice?.kind == .image ? .images : .any(of: [.images, .videos])
                     ) {
                         Label(isChoosing ? "Upload a New Image" : "Upload from Photos", systemImage: "photo.on.rectangle.angled")
                     }
                     .buttonStyle(.bordered)
                     .disabled(staging || isUploading(uploader.state))
+                    if isChoosing {
+                        Text("You can pick several: they all go to My Media, and the first one is used here.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     UploadStatusView(uploader: uploader)
                     if model.items.isEmpty && model.hasLoaded {
                         Text(choice?.kind == .image ? "No images in your media yet." : "Nothing in your media yet.").foregroundStyle(.secondary)
@@ -684,14 +689,17 @@ struct MediaAttachSheet: View {
                     for item in items { if let file = try? await item.loadTransferable(type: PickedFile.self) { files.append(file.url) } }
                     picks = []
                     guard !files.isEmpty else { return }
-                    let ids = Set(await uploader.uploadReturningIds(files, as: account, removeAfter: true))
+                    let uploadedIds = await uploader.uploadReturningIds(files, as: account, removeAfter: true)
+                    let ids = Set(uploadedIds)
                     if !ids.isEmpty {
                         await model.reload()
                         guard isStillCurrent() else { return }
                         // What was just uploaded (by its IDs, not "whatever is new") is attached straight away.
                         let fresh = model.items.filter { ids.contains($0.mediaId) }
                         if isChoosing {
-                            if let item = fresh.first(where: { choice?.accepts($0) ?? true }) { choose(item) }
+                            // The first one picked that this place accepts is the choice; the others are in My Media for next time.
+                            let ordered = uploadedIds.compactMap { id in fresh.first { $0.mediaId == id } }
+                            if let item = ordered.first(where: { choice?.accepts($0) ?? true }) { choose(item) }
                             return
                         }
                         for item in fresh where !selected.contains(where: { $0.id == item.id }) { toggle(item) }

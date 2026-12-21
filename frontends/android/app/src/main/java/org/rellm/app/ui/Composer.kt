@@ -474,11 +474,23 @@ private fun MediaLibraryDialog(
     }
     // What was just uploaded (by its IDs, not "whatever is new") is attached as soon as the library shows it, however long the refresh takes.
     var pending by remember { mutableStateOf(emptySet<String>()) }
+    // In the order they were picked: choosing one from several uploads takes the first this place accepts, the rest stay in My Media.
+    var pickOrder by remember { mutableStateOf(emptyList<String>()) }
     var missing by remember { mutableStateOf(false) }
     LaunchedEffect(media.items, media.loading, pending) {
         if (pending.isEmpty()) return@LaunchedEffect
         val found = media.items.filter { it.mediaId in pending }
-        if (choosing) found.firstOrNull { choice?.accepts(it) ?: true }?.let { pending = emptySet(); choose(it); return@LaunchedEffect }
+        if (choosing) {
+            for (id in pickOrder) {
+                if (id !in pending) continue
+                val item = found.firstOrNull { it.mediaId == id }
+                // One not in the library yet is waited for (the earlier pick wins) until the refresh is over.
+                if (item == null) { if (media.loading) return@LaunchedEffect else continue }
+                if (choice?.accepts(item) ?: true) { pending = emptySet(); pickOrder = emptyList(); choose(item); return@LaunchedEffect }
+            }
+            if (!media.loading) { missing = true; pending = emptySet(); pickOrder = emptyList() }
+            return@LaunchedEffect
+        }
         else for (item in found) if (selected.none { it.id == item.id }) selected.add(item)
         pending = pending - found.map { it.mediaId }.toSet()
         // The refresh is over and some are still not in the library: say so rather than leaving them out silently.
@@ -487,14 +499,13 @@ private fun MediaLibraryDialog(
     fun upload(uris: List<android.net.Uri>) {
         if (uris.isEmpty()) return
         scope.launch {
-            val ids = uploader.upload(uris, account).toSet()
+            val uploaded = uploader.upload(uris, account)
+            val ids = uploaded.toSet()
             // Added to what is still awaited: an earlier batch the library hasn't shown yet stays awaited.
-            if (ids.isNotEmpty()) { missing = false; pending = pending + ids; media.reload() }
+            if (ids.isNotEmpty()) { missing = false; pending = pending + ids; pickOrder = uploaded; media.reload() }
         }
     }
-    // Choosing one image is one-image picker (the system's own, which won't confirm two); attaching to a post picks several.
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { upload(it) }
-    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { upload(listOfNotNull(it)) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { upload(it) }
     // Files shared from another app wait for the reader to say so: uploaded media is public on the server, so nothing goes up just
     // because the dialog opened (a draft closed without posting leaves nothing behind).
@@ -506,9 +517,10 @@ private fun MediaLibraryDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val busy = uploader.state is MediaUploader.State.Uploading
                     val request = PickVisualMediaRequest(if (choice?.kind == org.rellm.core.feed.MediaKind.IMAGE) ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                    OutlinedButton({ if (choosing) photo.launch(request) else photos.launch(request) }, enabled = !busy) { Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(18.dp)); Text(if (choosing) "  Upload a New Image" else "  Photos") }
+                    OutlinedButton({ photos.launch(request) }, enabled = !busy) { Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(18.dp)); Text(if (choosing) "  Upload a New Image" else "  Photos") }
                     if (!choosing) OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = !busy) { Icon(Icons.Filled.AttachFile, null, Modifier.size(18.dp)); Text("  Files") }
                 }
+                if (choosing) Text("You can pick several: they all go to My Media, and the first one is used here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (shared.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (shared.size == 1) "1 shared file" else "${shared.size} shared files", Modifier.weight(1f))
                     TextButton({ shared = emptyList() }) { Text("Discard") }
