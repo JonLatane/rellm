@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import org.rellm.core.feed.ContactDetail
 import org.rellm.core.feed.ContactFields
 import org.rellm.core.feed.FeedFailure
+import org.rellm.core.feed.MediaChoice
 import org.rellm.core.feed.MediaItem
 import org.rellm.core.feed.PasswordChangeOutcome
 import org.rellm.core.feed.ProfileChange
@@ -119,6 +120,8 @@ fun EditProfilePage(accountId: String) {
     LaunchedEffect(accountId) { load() }
 
     val base = original
+    /** The picture the editor currently shows (what the chooser highlights): the picked one, none once removed, else the saved one. */
+    val currentAvatarMediaId = when (val a = avatar) { is AvatarEdit.Picked -> a.item.mediaId; AvatarEdit.Removed -> null; AvatarEdit.Unchanged -> base?.avatarMediaId }
     val change = if (base == null) ProfileChange() else ProfileChange(
         username = username.takeIf { it != base.username }, realName = realName.takeIf { it != base.realName }, bio = bio.takeIf { it != base.bio },
         visibility = visibility.takeIf { it != base.visibility }, approvesFollowers = approves.takeIf { it != base.approvesFollowers },
@@ -175,7 +178,9 @@ fun EditProfilePage(accountId: String) {
                 onClick = {
                     saving = true; error = null; notice = null
                     scope.launch {
-                        try { apply(data.updateProfile(change)); model.accounts.noteRellmProfile(account.id, original!!.username, original!!.realName, original!!.avatarMediaId); nav.pop() }
+                        // The session this save is made under: a sign-in that replaces it meanwhile keeps its own stored name and picture.
+                        val startedUnder = model.accounts.refreshTokenFor(account.id)
+                        try { apply(data.updateProfile(change)); model.accounts.noteRellmProfile(account.id, startedUnder, original!!.username, original!!.realName, original!!.avatarMediaId); nav.pop() }
                         catch (e: CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e) } finally { saving = false }
                     }
                 },
@@ -189,10 +194,10 @@ fun EditProfilePage(accountId: String) {
     }
 
     if (pickingAvatar) {
-        val picked = remember { mutableStateListOf<MediaItem>() }
-        MediaAttachDialog(account, picked, onCancel = { pickingAvatar = false }) {
+        // The same chooser a logo or a tab icon uses: tapping an image (or uploading a new one) picks it and closes the dialog.
+        MediaChooserDialog(account, MediaChoice.AVATAR, currentAvatarMediaId, onCancel = { pickingAvatar = false }) { item ->
             pickingAvatar = false
-            picked.firstOrNull { it.kind == org.rellm.core.feed.MediaKind.IMAGE }?.let { avatar = AvatarEdit.Picked(it) }
+            avatar = AvatarEdit.Picked(item)
         }
     }
     if (changingPassword && base != null) PasswordDialog(account.userId, base.hasPassword, data) { changingPassword = false }

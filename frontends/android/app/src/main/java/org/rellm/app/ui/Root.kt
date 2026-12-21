@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.semantics.role
@@ -282,6 +283,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
         }
     }
 
+    val pageDrag = remember { TabPageDrag() }
     androidx.compose.runtime.CompositionLocalProvider(LocalNav provides nav, LocalModel provides model) {
         Scaffold(
             // Test tags become accessibility resource IDs for everything inside: the tabs' `tab-<page>` (see AppTab.pageKey).
@@ -289,7 +291,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             containerColor = theme.background,
             contentWindowInsets = WindowInsets(0),
             topBar = { AppTopBar(model, branding, tabs, wide = wide, railShown = railShown) },
-            bottomBar = { Column { AudioMiniPlayer(); if (!wide) AppBottomBar(branding, tabs, model) } },
+            bottomBar = { Column { AudioMiniPlayer(); if (!wide) AppBottomBar(branding, tabs, model, pageDrag) } },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
                 androidx.compose.animation.AnimatedVisibility(
@@ -297,7 +299,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
                     exit = androidx.compose.animation.shrinkHorizontally() + androidx.compose.animation.fadeOut(),
                 ) { AppRail(branding, tabs, model) }
                 Box(Modifier.weight(1f).fillMaxSize()) {
-                    Content(tabs, Modifier.tabSwipe(tabs.size))
+                    Content(tabs, Modifier.tabSwipe(tabs.size, pageDrag))
                     // A video whose post has scrolled away carries on in a small window over the page.
                     VideoMiniPlayer(Modifier.align(Alignment.BottomEnd))
                 }
@@ -341,6 +343,12 @@ private fun Content(tabs: List<AppTab>, modifier: Modifier = Modifier) {
     }
 }
 
+/** How far the page has followed a finger -- a sideways swipe on the page, or a scrub along the tab bar ([tabScrub]) -- shared by both. */
+@androidx.compose.runtime.Stable
+class TabPageDrag {
+    val offset = androidx.compose.animation.core.Animatable(0f)
+}
+
 /**
  * A sideways swipe on a tab's page moves to the next/previous tab (the iOS app's tab swipe): the page follows the finger, rubber-bands past the
  * first/last tab, and on release settles on the nearest one -- a flick counts for a bit more. Whatever handles sideways drags itself (the calendar,
@@ -348,9 +356,9 @@ private fun Content(tabs: List<AppTab>, modifier: Modifier = Modifier) {
  * page or while a panel is open.
  */
 @Composable
-private fun Modifier.tabSwipe(count: Int): Modifier {
+private fun Modifier.tabSwipe(count: Int, drag: TabPageDrag): Modifier {
     val nav = LocalNav.current
-    val offset = remember { androidx.compose.animation.core.Animatable(0f) }
+    val offset = drag.offset
     val scope = rememberCoroutineScope()
     val width = LocalConfiguration.current.screenWidthDp * LocalDensity.current.density
     val enabled = count > 1 && nav.current.isEmpty() && nav.panel == null
@@ -472,18 +480,23 @@ private fun CountedIcon(
 }
 
 @Composable
-private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: AppModel) {
+private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: AppModel, pageDrag: TabPageDrag) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val scroll = androidx.compose.foundation.rememberScrollState()
+    // Dragging along the bar (press, hold, slide) scrubs between tabs: the highlight is on the tab under the finger, else the selected one.
+    val scrub = remember { TabScrubState() }
+    val highlighted = scrub.preview ?: nav.selectedTab
     // Where each tab sits in the strip, to bring the selected one to the middle.
     val spans = remember(tabs.size) { androidx.compose.runtime.mutableStateMapOf<Int, Pair<Int, Int>>() }
     var stripWidth by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // A pill floating over the page's background rather than a bar across the whole width (the iOS app's floating tab bar). As on iOS every
     // tab is in one strip: few tabs sit in the middle, more than fit scroll sideways (fading at the ends), and the selected one is kept in view.
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    LaunchedEffect(nav.selectedTab, stripWidth, spans[nav.selectedTab], rtl) {
-        val (x, w) = spans[nav.selectedTab] ?: return@LaunchedEffect
+    LaunchedEffect(highlighted, stripWidth, spans[highlighted], rtl, scrub.isScrubbing) {
+        // (Not while a finger is scrubbing: the tabs it is matched against must hold still under it. The selected tab is brought into view when it lets go.)
+        if (scrub.isScrubbing) return@LaunchedEffect
+        val (x, w) = spans[highlighted] ?: return@LaunchedEffect
         if (stripWidth == 0) return@LaunchedEffect
         // A tab's position is measured from the left; a right-to-left strip scrolls from its right end (0 = scrolled to the start, on the right).
         val center = x + w / 2
@@ -492,7 +505,11 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
     }
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
         Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.fillMaxWidth().height(64.dp)) {
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { stripWidth = it.size.width }) {
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                Modifier.fillMaxSize().onGloballyPositioned { stripWidth = it.size.width; scrub.stripLeft = it.positionInRoot().x }
+                    // (Not under a panel: the bar is still on screen then, but the pages under it aren't the reader's to move.)
+                    .tabScrub(scrub, pageDrag, tabs.size, enabled = nav.panel == null),
+            ) {
                 val minWidth = maxWidth
                 Row(
                     Modifier.fillMaxSize().fadingHorizontalScroll(14.dp, scroll),
@@ -504,12 +521,17 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
                     ) {
                         tabs.forEachIndexed { index, tab ->
                             val selected = nav.selectedTab == index
+                            val lit = highlighted == index
+                            val highlight by androidx.compose.animation.animateColorAsState(if (lit) theme.onNav.copy(alpha = 0.16f) else Color.Transparent, tween(220), label = "tab-highlight")
                             Column(
                                 Modifier
-                                    .onGloballyPositioned { spans[index] = it.positionInParent().x.toInt() to it.size.width }
+                                    .onGloballyPositioned {
+                                        spans[index] = it.positionInParent().x.toInt() to it.size.width
+                                        scrub.slots[index] = it.positionInRoot().x to it.size.width.toFloat()
+                                    }
                                     .padding(horizontal = 1.dp)
                                     .clip(RoundedCornerShape(24.dp))
-                                    .background(if (selected) theme.onNav.copy(alpha = 0.16f) else Color.Transparent)
+                                    .background(highlight)
                                     .clickable(onClickLabel = tab.title) { nav.select(index) }
                                     .semantics { this.selected = selected; role = androidx.compose.ui.semantics.Role.Tab }
                                     .testTag(tabTagFor(tab))
@@ -519,10 +541,10 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                             ) {
                                 androidx.compose.runtime.CompositionLocalProvider(
-                                    androidx.compose.material3.LocalContentColor provides if (selected) theme.onNav else theme.onNav.copy(alpha = 0.65f),
+                                    androidx.compose.material3.LocalContentColor provides if (lit) theme.onNav else theme.onNav.copy(alpha = 0.65f),
                                 ) {
                                     Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) { TabIcon(tab, model) }
-                                    Text(tab.title, maxLines = 1, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
+                                    Text(tab.title, maxLines = 1, fontSize = 11.sp, fontWeight = if (lit) FontWeight.Medium else FontWeight.Normal)
                                 }
                             }
                         }

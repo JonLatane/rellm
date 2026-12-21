@@ -33,7 +33,6 @@ final class UserPreferences: ObservableObject {
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
     private static let webSignInKey = "rellm.prefs.signInViaWebView.v1"
-    private static let smoothTabScrollingKey = "rellm.prefs.smoothTabScrolling.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
     private static let demoAccountsKey = "rellm.prefs.demoAccounts.v1"
 
@@ -68,11 +67,6 @@ final class UserPreferences: ObservableObject {
     /// between tabs (`TabScrub`). It can't be tried without a device, so it ships on, with this switch to turn it off if it
     /// misbehaves. Kept on the device like `detectsLiveActivities`, and not reset when the admin goes.
     @Published private(set) var scrubsTabs: Bool
-    /// Debug "Smooth Tab Scrolling" (starts true): dragging along a tab bar starts scrubbing at once from the touch (no press-and-hold, the bar's
-    /// own scrolling is given up to it), and the pages keep a fixed width while they slide (`PageSafeAreaPin`) instead of being squeezed
-    /// by how far they overhang the window. Neither can be tried without a device, so it ships on, with this switch to go back to the
-    /// hold and the old layout. Kept on the device like `scrubsTabs`.
-    @Published private(set) var smoothTabScrolling: Bool
 
     /// Debug "Demo Accounts" (starts false): the next launch uses the made-up accounts of `DemoAccounts` in place of the Keychain's
     /// (`AppModel` reads it through `demoAccountsRequested` before anything else, since the account book is chosen once per launch --
@@ -115,7 +109,6 @@ final class UserPreferences: ObservableObject {
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
         signsInViaWebView = defaults.object(forKey: Self.webSignInKey) as? Bool ?? false
-        smoothTabScrolling = defaults.object(forKey: Self.smoothTabScrollingKey) as? Bool ?? true
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
         let demo = Self.demoAccountsRequested(defaults)
         demoAccounts = demo
@@ -172,12 +165,6 @@ final class UserPreferences: ObservableObject {
         guard on != signsInViaWebView else { return }
         signsInViaWebView = on
         defaults.set(on, forKey: Self.webSignInKey)
-    }
-
-    func setSmoothTabScrolling(_ on: Bool) {
-        guard on != smoothTabScrolling else { return }
-        smoothTabScrolling = on
-        defaults.set(on, forKey: Self.smoothTabScrollingKey)
     }
 
     func setGroupsCrowdedEvents(_ on: Bool) {

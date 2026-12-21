@@ -25,6 +25,9 @@ data class RellmAccount(
     val id: String get() = idOf(host, userId)
     val shownName: String get() = displayName?.takeIf { it.isNotEmpty() } ?: username
 
+    /** The account's profile picture, as the small rendition every account row and the Accounts button draw. */
+    val avatarUrl: String? get() = avatarMediaId?.let { org.rellm.core.ServerEndpoint(host)?.mediaUrl(it, "small") }
+
     companion object {
         fun idOf(host: String, userId: String) = "rellm:$host:$userId"
     }
@@ -188,6 +191,19 @@ data class AccountBook(
      */
     fun ownRellmAccount(host: String, userId: String): RellmAccount? =
         rellm.firstOrNull { it.userId == userId && it.host.equals(host, ignoreCase = true) && it.enabled && !it.needsPassword }
+
+    /**
+     * Brings a Rellm account's stored name and picture up to date with what the server says now (the profile editor saved a new one): the Accounts
+     * button and panel draw the account from this record, which is otherwise written only at sign-in. A cleared name or a removed picture is stored as
+     * absent, never as an empty string. Null when nothing changed (or there is no such account).
+     */
+    fun withRellmIdentity(accountId: String, username: String, displayName: String?, avatarMediaId: String?): AccountBook? {
+        val current = rellm.firstOrNull { it.id == accountId } ?: return null
+        val name = displayName?.ifEmpty { null }
+        val avatar = avatarMediaId?.ifEmpty { null }
+        if (current.username == username && current.displayName == name && current.avatarMediaId == avatar) return null
+        return copy(rellm = rellm.map { if (it.id == accountId) it.copy(username = username, displayName = name, avatarMediaId = avatar) else it })
+    }
 
     val enabledMastodon: List<MastodonAccount> get() = mastodon.filter { it.enabled && !it.needsReauth }
     val enabledBluesky: List<BlueskyAccount> get() = bluesky.filter { it.enabled && !it.needsReauth }

@@ -11,6 +11,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -264,13 +266,72 @@ private fun EventPreview(events: List<FeedEvent>, request: PreviewRequest, calen
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = window.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)) { window.size }
     fun seek(page: Int) { scope.launch { pager.animateScrollToPage(page.coerceIn(0, window.lastIndex)) } }
+    // A swipe down that starts on a card scrolled to its top pulls the whole preview away with the finger (the iOS overlay's pull-down): past a distance or a
+    // flick it closes, else it springs back. The card's own scrolling gets the drag first; only what it can't use pulls.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var pull by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var closing by remember { mutableStateOf(false) }
+    val pullConnection = remember(density.density) {
+        val closeDistance = 110f * density.density
+        val fadeDistance = 400f * density.density
+        // Whether this drag began with the card already at its top (null until its first movement says): only such a drag may pull the preview away, so
+        // one that scrolled a long card back up to its top never carries on into closing it. Reset when the drag (and any fling) is over.
+        var startedAtTop: Boolean? = null
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                // Once pulled, an upward drag first gives the pull back before the card scrolls.
+                if (!closing && pull > 0f && available.y < 0f) {
+                    val give = maxOf(available.y, -pull)
+                    pull += give
+                    return androidx.compose.ui.geometry.Offset(0f, give)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && startedAtTop == null) {
+                    // The card has had first call on this movement: a downward one it couldn't use at all means it began at the top; one it scrolled partly
+                    // (or any upward one it scrolled) means it didn't. An upward one it couldn't use (a short card) says nothing yet.
+                    if (consumed.y != 0f) startedAtTop = false
+                    else if (available.y > 0f) startedAtTop = true
+                }
+                if (!closing && startedAtTop == true && source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0f) {
+                    pull += available.y
+                    return androidx.compose.ui.geometry.Offset(0f, available.y)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                startedAtTop = null
+                if (closing || pull <= 0f) return androidx.compose.ui.unit.Velocity.Zero
+                if (pull > closeDistance || available.y > 1500f * density.density) {
+                    closing = true
+                    androidx.compose.animation.core.animate(pull, fadeDistance * 1.5f, animationSpec = tween(180)) { v, _ -> pull = v }
+                    onDismiss()
+                } else {
+                    androidx.compose.animation.core.animate(pull, 0f, animationSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMedium)) { v, _ -> pull = v }
+                }
+                return available
+            }
+            override suspend fun onPostFling(consumed: androidx.compose.ui.unit.Velocity, available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                // A drag that ended without a fling (the finger lifted still) never reaches onPreFling with a pull: settle whatever is left.
+                if (!closing && pull > 0f) androidx.compose.animation.core.animate(pull, 0f, animationSpec = androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMedium)) { v, _ -> pull = v }
+                return androidx.compose.ui.unit.Velocity.Zero
+            }
+        }
+    }
+    val pullFade = 1f - (pull / (400f * density.density)).coerceIn(0f, 1f)
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         androidx.compose.foundation.layout.BoxWithConstraints(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onDismiss),
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f * pullFade)).nestedScroll(pullConnection)
+                // (Tapping the dimming closes it even once the pull has faded it right out.)
+                .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onDismiss),
         ) {
             val screenWidth = maxWidth
             val cardWidth = minOf(screenWidth - 56.dp, 380.dp)
-            Column(Modifier.fillMaxSize().systemBarsPadding().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                Modifier.fillMaxSize().graphicsLayer { translationY = pull; alpha = 1f - (1f - pullFade) * 0.7f }.systemBarsPadding().padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Row(
                     Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(horizontal = 16.dp).clip(CircleShape).background(theme.background.copy(alpha = 0.94f)).padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,

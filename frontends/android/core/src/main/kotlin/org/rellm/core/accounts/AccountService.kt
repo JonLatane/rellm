@@ -335,9 +335,17 @@ class AccountService(
     /** Forgets an account whose user was just deleted (there is no session left to sign out of). */
     fun forgetRellm(accountId: String) = update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
 
-    /** Keeps the book's copy of an account's name, username and picture in step with what its owner just saved. */
-    fun noteRellmProfile(accountId: String, username: String, displayName: String?, avatarMediaId: String?) = update {
-        it.copy(rellm = it.rellm.map { a -> if (a.id == accountId) a.copy(username = username, displayName = displayName?.ifEmpty { null }, avatarMediaId = avatarMediaId) else a })
+    /** The refresh token of the account's current session (null: no such account). */
+    fun refreshTokenFor(accountId: String): String? = book.rellm.firstOrNull { it.id == accountId }?.refreshToken
+
+    /**
+     * Keeps the book's copy of an account's name, username and picture in step with what its owner just saved. [session] is the refresh token the edit
+     * began under ([refreshTokenFor]): if the account has signed in again since, the stored record belongs to the newer session and a response to the
+     * older one is dropped.
+     */
+    fun noteRellmProfile(accountId: String, session: String?, username: String, displayName: String?, avatarMediaId: String?) = update { current ->
+        val account = current.rellm.firstOrNull { it.id == accountId }
+        if (account == null || account.refreshToken != session) current else current.withRellmIdentity(accountId, username, displayName, avatarMediaId) ?: current
     }
 
     // Other accounts and servers

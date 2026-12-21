@@ -79,6 +79,40 @@ class NavigationDraftTests {
         assertFalse(emoji.hasIconMediaId() && emoji.iconMediaId.isNotEmpty())
     }
 
+    @Test fun choosingAnImageForATabReplacesItsEmojiAndSavesAsAMediaIcon() {
+        val tab = NavigationTabDraft(0, NavigationTabDraft.Target.Page(NavigationTab.EVENTS_TAB), emoji = "📅", path = "events")
+        assertFalse(tab.usesImage)
+        val chosen = tab.chooseImage("m42")
+        assertTrue(chosen.usesImage)
+        assertEquals("", chosen.emoji)
+        assertEquals("m42", chosen.toProto().iconMediaId)
+        assertEquals(CustomNavigationTab.IconCase.ICON_MEDIA_ID, chosen.toProto().iconCase)
+    }
+
+    @Test fun usingAnEmojiAgainDropsTheImageAndStartsFromThePagesOwnEmoji() {
+        val tab = NavigationTabDraft(0, NavigationTabDraft.Target.Page(NavigationTab.EVENTS_TAB), iconMediaId = "m42", path = "events")
+        assertTrue(tab.usesImage)
+        val back = tab.useEmoji()
+        assertFalse(back.usesImage)
+        assertEquals(NavigationPages.defaultEmoji(NavigationTab.EVENTS_TAB), back.emoji)
+        assertEquals(NavigationPages.defaultEmoji(NavigationTab.EVENTS_TAB), back.toProto().emojiIcon)
+        // A post or profile tab has no built-in emoji to fall back to.
+        assertEquals("", NavigationTabDraft(1, NavigationTabDraft.Target.Post("p"), iconMediaId = "m1").useEmoji().emoji)
+    }
+
+    @Test fun aTabImageSurvivesASaveAndReload() {
+        val tab = NavigationTabDraft(0, NavigationTabDraft.Target.Page(NavigationTab.POSTS_TAB), path = "posts").chooseImage("pic")
+        val saved = edit { NavigationDraft(tabs = listOf(tab)).apply(it) }
+        assertEquals("pic", saved.customTabs.getTabs(0).iconMediaId)
+        val reloaded = NavigationDraft.of(saved)
+        assertEquals("pic", reloaded.tabs.first().iconMediaId)
+        assertTrue(reloaded.tabs.first().usesImage)
+    }
+
+    @Test fun onlyTheWideLogosArePreviewedWide() {
+        assertEquals(listOf(false, false, true, true), LogoSlot.entries.map { it.isWide })
+    }
+
     @Test fun theHomePageKeepsWhatTheEditorDoesNotShow() {
         val home = CustomHomePage.newBuilder().setTab(NavigationTab.EVENTS_TAB).addPinnedPostIds("pin").setShowEventsStrip(true).build()
         val base = edit { it.customTabs = CustomNavigationTabSet.newBuilder().setHome(home).setTabStyle(NavigationTabStyle.NAVIGATION_TAB_TEXT_ONLY).build() }

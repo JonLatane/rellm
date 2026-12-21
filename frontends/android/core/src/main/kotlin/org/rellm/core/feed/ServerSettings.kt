@@ -249,6 +249,9 @@ data class SearchDraft(val enabled: Boolean = false, val modelId: String = "") {
 enum class LogoSlot(val label: String) {
     SQUARE("Square"), SQUARE_DARK("Square (dark)"), WIDE("Wide"), WIDE_DARK("Wide (dark)");
 
+    /** The wide logos are wordmarks: their preview is drawn wider. */
+    val isWide: Boolean get() = this == WIDE || this == WIDE_DARK
+
     fun mediaId(logo: rellm.ServerConfigurationOuterClass.ServerLogo): String? = when (this) {
         SQUARE -> if (logo.hasSquareMediaId()) logo.squareMediaId else null
         SQUARE_DARK -> if (logo.hasSquareMediaIdDark()) logo.squareMediaIdDark else null
@@ -358,6 +361,18 @@ data class NavigationTabDraft(
     val title: String = "",
     val path: String = "",
 ) {
+    /**
+     * Whether the tab shows an image from My Media rather than an emoji (an emoji, if there is one, always wins -- as in the proto, whose icon is a
+     * `oneof`).
+     */
+    val usesImage: Boolean get() = emoji.isBlank() && iconMediaId != null
+
+    /** The tab's icon becomes the picked image: its emoji is dropped, since the two are alternatives. */
+    fun chooseImage(mediaId: String): NavigationTabDraft = copy(iconMediaId = mediaId, emoji = "")
+
+    /** Back to an emoji icon (the page's own, for a built-in page; none for a post or the profile, which the person types). */
+    fun useEmoji(): NavigationTabDraft = copy(iconMediaId = null, emoji = (target as? Target.Page)?.let { NavigationPages.defaultEmoji(it.page) } ?: "")
+
     sealed interface Target {
         data class Page(val page: NavigationTab) : Target
         data class Post(val postId: String) : Target

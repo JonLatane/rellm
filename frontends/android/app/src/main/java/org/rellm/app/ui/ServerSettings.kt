@@ -20,8 +20,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -64,7 +62,7 @@ import org.rellm.core.feed.FcmKeyDraft
 import org.rellm.core.feed.FederatedHostDraft
 import org.rellm.core.feed.FederationDraft
 import org.rellm.core.feed.LogoSlot
-import org.rellm.core.feed.MediaItem
+import org.rellm.core.feed.MediaChoice
 import org.rellm.core.feed.NavigationDraft
 import org.rellm.core.feed.NavigationPages
 import org.rellm.core.feed.NavigationTabDraft
@@ -391,7 +389,6 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
     HorizontalDivider()
     SectionHeader("Logo", Modifier)
     var slot by remember { mutableStateOf<LogoSlot?>(null) }
-    val picked = remember { mutableStateListOf<MediaItem>() }
     val scope = rememberCoroutineScope()
     suspend fun saveLogo(which: LogoSlot, mediaId: String?) {
         save { configuration ->
@@ -403,21 +400,21 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
     for (which in LogoSlot.entries) {
         val id = which.mediaId(config.serverInfo.logo)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(which.label)
-                if (id != null) Text(id.take(8) + "…", color = theme.muted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-            }
+            Text(which.label, Modifier.weight(1f))
+            if (id != null) MediaIdImage(
+                account.host, id, Modifier.size(width = if (which.isWide) 64.dp else 36.dp, height = 36.dp).clip(RoundedCornerShape(8.dp)),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit, description = "${which.label} logo",
+            )
             if (id != null) TextButton({ scope.launch { saveLogo(which, null) } }, enabled = !saving) { Text("Remove", color = MaterialTheme.colorScheme.error) }
-            TextButton({ picked.clear(); slot = which }, enabled = !saving) { Text(if (id == null) "Choose" else "Change") }
+            TextButton({ slot = which }, enabled = !saving) { Text(if (id == null) "Choose" else "Change") }
         }
     }
-    Note("Pick images from your media. They must be visible to everyone to be used as a logo.")
+    Note("Pick images from your media, or upload new ones. They must be visible to everyone to be used as a logo.")
     slot?.let { chosen ->
-        // Only Done publishes the pick: Back, a tap outside or Cancel leaves the logo as it was.
-        MediaAttachDialog(account, picked, publicImagesOnly = true, onCancel = { slot = null; picked.clear() }) {
+        // Tapping an image (or uploading a new one) saves it as the logo at once; Back, a tap outside or Cancel leaves the logo as it was.
+        MediaChooserDialog(account, MediaChoice.LOGO, chosen.mediaId(config.serverInfo.logo), onCancel = { slot = null }) { item ->
             slot = null
-            picked.lastOrNull()?.takeIf { it.kind == org.rellm.core.feed.MediaKind.IMAGE && it.visibility == rellm.VisibilityModeration.Visibility.GLOBAL_PUBLIC }?.let { item -> scope.launch { saveLogo(chosen, item.mediaId) } }
-            picked.clear()
+            scope.launch { saveLogo(chosen, item.mediaId) }
         }
     }
 
@@ -432,7 +429,7 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
     if (nav.tabs.isEmpty()) Note("No tabs: only Home is shown. Add a tab, or restore the default tabs.")
     for (tab in nav.tabs) {
         Row(Modifier.fillMaxWidth().clickable { editing = tab }, verticalAlignment = Alignment.CenterVertically) {
-            Text(tab.emoji.ifEmpty { "•" }, Modifier.width(32.dp), fontSize = 20.sp)
+            Box(Modifier.width(40.dp)) { TabIconPreview(tab, account.host) }
             Column(Modifier.weight(1f)) {
                 Text(tab.title.ifEmpty { tab.targetName })
                 Text(tab.path.ifEmpty { tab.targetName }, color = theme.muted, fontSize = 12.sp)
@@ -467,7 +464,7 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
     Note("Pinned posts are chosen from a post's own page.")
     SaveSection(nav != savedNav, saving, error, notice) { val edit = nav; if (save { edit.apply(it) }) savedNav = edit }
     editing?.let { tab ->
-        NavigationTabDialog(tab, onDismiss = { editing = null }) { done ->
+        NavigationTabDialog(tab, account, onDismiss = { editing = null }) { done ->
             nav = if (done.id < 0) nav.adding(done) else nav.replacing(done)
             editing = null
         }
@@ -478,8 +475,9 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
 private val SecretKeyboard = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None, keyboardType = KeyboardType.Password)
 
 @Composable
-private fun NavigationTabDialog(initial: NavigationTabDraft, onDismiss: () -> Unit, onDone: (NavigationTabDraft) -> Unit) {
+private fun NavigationTabDialog(initial: NavigationTabDraft, account: org.rellm.core.accounts.RellmAccount, onDismiss: () -> Unit, onDone: (NavigationTabDraft) -> Unit) {
     var tab by remember { mutableStateOf(initial) }
+    var choosingImage by remember { mutableStateOf(false) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Tab") },
@@ -491,8 +489,16 @@ private fun NavigationTabDialog(initial: NavigationTabDraft, onDismiss: () -> Un
                     is NavigationTabDraft.Target.Post -> OutlinedTextField(target.postId, { tab = tab.copy(target = NavigationTabDraft.Target.Post(it)) }, Modifier.fillMaxWidth(), label = { Text("Post ID") }, singleLine = true)
                     NavigationTabDraft.Target.Profile -> Text("The signed-in person's profile")
                 }
+                SectionHeader("Icon", Modifier)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TabIconPreview(tab, account.host, 40.dp)
+                    if (tab.usesImage) Text("An image from My Media", color = LocalAppTheme.current.muted)
+                    else OutlinedTextField(tab.emoji, { tab = tab.copy(emoji = it) }, Modifier.weight(1f), label = { Text("Emoji icon") }, placeholder = { Text(tab.defaultIcon) }, singleLine = true)
+                }
+                OutlinedButton({ choosingImage = true }) { Text(if (tab.usesImage) "Change Image…" else "Choose Image…") }
+                if (tab.usesImage) TextButton({ tab = tab.useEmoji() }) { Text("Use an Emoji Instead") }
+                Note("An image from your media replaces the emoji. It is shown to everyone, so it has to be visible to everyone.")
                 SectionHeader("Look", Modifier)
-                OutlinedTextField(tab.emoji, { tab = tab.copy(emoji = it) }, Modifier.fillMaxWidth(), label = { Text("Emoji icon") }, placeholder = { Text(tab.defaultIcon) }, singleLine = true)
                 OutlinedTextField(tab.title, { tab = tab.copy(title = it) }, Modifier.fillMaxWidth(), label = { Text("Title (optional)") }, singleLine = true)
                 OutlinedTextField(tab.path, { tab = tab.copy(path = it) }, Modifier.fillMaxWidth(), label = { Text("Path (e.g. events)") }, singleLine = true)
             }
@@ -500,6 +506,10 @@ private fun NavigationTabDialog(initial: NavigationTabDraft, onDismiss: () -> Un
         confirmButton = { TextButton({ onDone(tab) }, enabled = tab.isComplete) { Text("Done") } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
+    if (choosingImage) MediaChooserDialog(account, MediaChoice.TAB_ICON, tab.iconMediaId, onCancel = { choosingImage = false }) { item ->
+        choosingImage = false
+        tab = tab.chooseImage(item.mediaId)
+    }
 }
 
 @Composable

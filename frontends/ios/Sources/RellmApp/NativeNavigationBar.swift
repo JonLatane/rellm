@@ -255,7 +255,7 @@ struct NativeSideNavigationBar: View {
                     .scrollBounceBehavior(.basedOnSize, axes: .vertical)
                     // A scrub (press, hold, slide) owns the drag: the column doesn't also scroll under the finger. One tab per tab's
                     // height of drag, fewer points when the column scrolls so every tab is within reach of the room it has.
-                    .scrollDisabled(scrub.isScrubbing || scrub.claimsDrags)
+                    .scrollDisabled(scrub.isScrubbing)
                     .tabScrub(
                         scrub, axis: .vertical,
                         pitch: min(Self.tabHeight + Self.tabSpacing, columnHeight / CGFloat(max(items.count, 1))))
@@ -377,7 +377,7 @@ private struct TabStrip: View {
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 // A scrub (press, hold, slide) owns the drag: the strip doesn't also scroll under the finger. One tab per
                 // `tabPitch` of drag, fewer points when the strip scrolls so every tab is within reach of the room it has.
-                .scrollDisabled(scrub.isScrubbing || scrub.claimsDrags)
+                .scrollDisabled(scrub.isScrubbing)
                 .tabScrub(scrub, axis: .horizontal, pitch: min(Self.tabPitch, proxy.size.width / CGFloat(max(items.count, 1))))
                 .clipShape(Capsule())
                 // Tabs scrolled past the ends fade out instead of being cut off flat.
