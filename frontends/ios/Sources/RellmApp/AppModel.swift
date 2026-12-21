@@ -71,8 +71,9 @@ final class AppModel: ObservableObject {
         self.configuration = configuration
         self.endpoint = configuration.endpoint
         self.client = client
-        // (The screenshot job's made-up accounts replace the Keychain for the whole run -- `ScreenshotMode`, `DemoAccounts`.)
-        let demo = ScreenshotMode.demoAccounts
+        // (Made-up accounts replace the Keychain for the whole run -- the screenshot job's `-RellmScreenshotDemo`, or the Debug tab's
+        // "Demo Accounts" -- `ScreenshotMode`, `DemoAccounts`.)
+        let demo = ScreenshotMode.demoAccounts || UserPreferences.demoAccountsRequested()
         self.session = NativeSession(
             endpoint: configuration.endpoint,
             store: demo ? DemoAccounts.store(mainHost: configuration.endpoint.host) : KeychainSecretStore(),

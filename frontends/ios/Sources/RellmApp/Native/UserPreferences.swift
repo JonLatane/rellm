@@ -34,6 +34,7 @@ final class UserPreferences: ObservableObject {
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
     private static let smoothTabScrollingKey = "rellm.prefs.smoothTabScrolling.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
+    private static let demoAccountsKey = "rellm.prefs.demoAccounts.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -72,6 +73,14 @@ final class UserPreferences: ObservableObject {
     /// hold and the old layout. Kept on the device like `scrubsTabs`.
     @Published private(set) var smoothTabScrolling: Bool
 
+    /// Debug "Demo Accounts" (starts false): the next launch uses the made-up accounts of `DemoAccounts` in place of the Keychain's
+    /// (`AppModel` reads it through `demoAccountsRequested` before anything else, since the account book is chosen once per launch --
+    /// so a change applies when the app is next started). Kept on the device.
+    @Published private(set) var demoAccounts: Bool
+    /// What `demoAccounts` was when this launch began: the launch *is* a demo (set from Debug, not by the screenshot job) while it is true,
+    /// so the Debug tab stays for turning it off even though the made-up accounts are nobody's admin.
+    let demoAtLaunch: Bool
+
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
     @Published private(set) var duoOpenLayout: DuoOpenLayout
@@ -101,7 +110,25 @@ final class UserPreferences: ObservableObject {
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
         smoothTabScrolling = defaults.object(forKey: Self.smoothTabScrollingKey) as? Bool ?? true
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
+        let demo = Self.demoAccountsRequested(defaults)
+        demoAccounts = demo
+        demoAtLaunch = demo
     }
+
+    /// Whether the Debug tab's "Demo Accounts" is on: read at launch, before the account book is opened.
+    static func demoAccountsRequested(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: demoAccountsKey) as? Bool ?? false
+    }
+
+    func setDemoAccounts(_ on: Bool) {
+        guard on != demoAccounts else { return }
+        demoAccounts = on
+        defaults.set(on, forKey: Self.demoAccountsKey)
+    }
+
+    /// The Debug tab shows for an admin, and for a launch that is on the made-up accounts by this setting (nobody there is an admin, and
+    /// the switch that ends it lives on that tab).
+    var showsDebugTab: Bool { hasAdminAccount || demoAccounts || demoAtLaunch }
 
     func setDuoOpenLayout(_ layout: DuoOpenLayout) {
         guard layout != duoOpenLayout else { return }

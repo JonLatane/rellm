@@ -10,17 +10,20 @@ struct AccountsTabs<Accounts: View>: View {
     }
 
     @ObservedObject var preferences: UserPreferences
+    /// This run is on the made-up accounts (`NativeSession.isDemo`): the Debug tab says so beside its "Demo Accounts" switch.
+    private let isDemo: Bool
     private let accounts: () -> Accounts
     @State private var tab: Tab = .accounts
     @Environment(\.appTheme) private var theme
     @Namespace private var underline
 
-    init(preferences: UserPreferences, @ViewBuilder accounts: @escaping () -> Accounts) {
+    init(preferences: UserPreferences, isDemo: Bool = false, @ViewBuilder accounts: @escaping () -> Accounts) {
         self.preferences = preferences
+        self.isDemo = isDemo
         self.accounts = accounts
     }
 
-    private var tabs: [Tab] { preferences.hasAdminAccount ? Tab.allCases : [.accounts, .settings] }
+    private var tabs: [Tab] { preferences.showsDebugTab ? Tab.allCases : [.accounts, .settings] }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,12 +31,12 @@ struct AccountsTabs<Accounts: View>: View {
             switch tab {
             case .accounts: accounts()
             case .settings: SettingsTab(preferences: preferences)
-            case .debug: DebugTab(preferences: preferences)
+            case .debug: DebugTab(preferences: preferences, isDemo: isDemo)
             }
         }
-        // The Debug tab goes when the last admin account does.
-        .onChange(of: preferences.hasAdminAccount) { _, isAdmin in
-            if !isAdmin && tab == .debug { withAnimation(Motion.smooth) { tab = .accounts } }
+        // The Debug tab goes when the last admin account does (and no demo run needs it to be turned off).
+        .onChange(of: preferences.showsDebugTab) { _, shows in
+            if !shows && tab == .debug { withAnimation(Motion.smooth) { tab = .accounts } }
         }
     }
 
@@ -166,12 +169,15 @@ private struct SettingsTab: View {
 /// checked without a device (these are kept on the device). Not a home for every small change: see the `ios-*` skills.
 private struct DebugTab: View {
     @ObservedObject var preferences: UserPreferences
+    let isDemo: Bool
     @EnvironmentObject private var statusArea: StatusAreaProbe
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                Toggle("Demo Accounts", isOn: Binding(get: { preferences.demoAccounts }, set: preferences.setDemoAccounts))
+                Text(demoNote).font(.caption).foregroundStyle(.secondary)
                 Toggle("Show Posts linked to Custom Tabs", isOn: Binding(get: { preferences.showCustomNavPosts }, set: preferences.setShowCustomNavPosts))
                 Text("A post a server features in its own tabs, on Home or pinned is left out of that server's feeds, since it has a page of its own. Shown, it appears among the rest.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -202,6 +208,17 @@ private struct DebugTab: View {
             .padding(16)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// What "Demo Accounts" does, and whether the app is on them right now (the choice is read once per launch).
+    private var demoNote: String {
+        let what = "Replaces your accounts with made-up ones (a Rellm account on this server and another, a Mastodon one and a Bluesky one) so the Accounts panel can be shown or photographed. Nothing is sent to any server for them, your real accounts are not read, changed or signed out, and the panel is labeled \"Demo accounts\" while they are in use. Takes effect the next time the app starts: close it from the app switcher and open it again. Kept on this device."
+        switch (isDemo, preferences.demoAccounts) {
+        case (true, true): return "Using the made-up accounts now. " + what
+        case (true, false): return "Still using the made-up accounts until the app is restarted. " + what
+        case (false, true): return "Off for now: your own accounts are in use until the app is restarted. " + what
+        case (false, false): return what
+        }
     }
 
     /// Where the system says the window is, for split screen: the layout goes by it.

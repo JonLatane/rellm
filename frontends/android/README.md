@@ -164,7 +164,7 @@ icon-512.png                                         the 512x512 high-res icon, 
   panel. The job has no real account to sign in to (and none should be made on a live server), so that shot is taken with **demo accounts**: made-up ones
   (`core/.../accounts/DemoAccounts.kt`: a Rellm account on the app's server and another, a Mastodon one, a Bluesky one, all "Demo Dana"). They are turned on
   by a marker file (`rellm-screenshot-demo`) that `capture.py` creates in the app's private files directory with `run-as` -- possible only on a **debug**
-  build, and `DemoMode` checks `BuildConfig.DEBUG` too, so a release build never has the mode -- after the other shots, with the app restarted. In demo mode the
+  build, and `DemoMode` checks `BuildConfig.DEBUG` too, so a release build never has the job's mode (an admin can still turn demo accounts on by hand from the Accounts panel's Debug tab, "Demo Accounts", `Prefs.demoAccounts`: kept on the device, read when the app starts, so it applies at the next start; the tab stays while a run is on it, since the made-up accounts are nobody's admin) -- after the other shots, with the app restarted. In demo mode the
   accounts live in an `InMemorySecretStore` (the Keystore is never read or written), hold placeholder credentials that `AccountService(isDemo = true)` never
   sends (every token request reads as "no session" without marking anyone signed out, so no row flips to "sign in again"), and push, the inbox, media tokens
   and the server-recommendation import don't start. The app **labels it**: an orange "DEMO" badge in the panel's header and a "Demo accounts: made up for

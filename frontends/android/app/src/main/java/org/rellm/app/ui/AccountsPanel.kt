@@ -385,8 +385,10 @@ fun AccountsPanel() {
     val theme = LocalAppTheme.current
     val admins by model.adminHosts.collectAsState()
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AccountsTab.ACCOUNTS) }
-    val tabs = if (admins.isNotEmpty()) AccountsTab.entries else listOf(AccountsTab.ACCOUNTS, AccountsTab.SETTINGS)
-    LaunchedEffect(admins) { if (admins.isEmpty() && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
+    // An admin gets Debug; so does a run on the made-up accounts that Debug itself asked for (nobody there is an admin, and the switch that ends it is on that tab).
+    val showsDebug = admins.isNotEmpty() || model.prefs.demoAccounts || model.demoFromSetting
+    val tabs = if (showsDebug) AccountsTab.entries else listOf(AccountsTab.ACCOUNTS, AccountsTab.SETTINGS)
+    LaunchedEffect(showsDebug) { if (!showsDebug && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
     Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Accounts", style = MaterialTheme.typography.titleMedium)
@@ -882,12 +884,24 @@ private fun SettingsTab() {
     }
 }
 
-/** Debug (admins): what feeds leave out by default. Lasts until the app closes. */
+/** Debug (admins): what feeds leave out by default (lasts until the app closes), and "Demo Accounts" (kept on the device, applies at the next start). */
 @Composable
 private fun DebugTab() {
-    val prefs = LocalModel.current.prefs
+    val model = LocalModel.current
+    val prefs = model.prefs
     val theme = LocalAppTheme.current
     androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            ToggleRow("Demo Accounts", prefs.demoAccounts) { prefs.chooseDemoAccounts(it) }
+            val what = "Replaces your accounts with made-up ones (a Rellm account on this server and another, a Mastodon one and a Bluesky one) so the Accounts panel can be shown or photographed. Nothing is sent to any server for them, your real accounts are not read, changed or signed out, and the panel is labeled \"Demo accounts\" while they are in use. Takes effect the next time the app starts: close it from the recent apps and open it again. Kept on this device."
+            val now = when {
+                model.demo && prefs.demoAccounts -> "Using the made-up accounts now. "
+                model.demo -> "Still using the made-up accounts until the app is restarted. "
+                prefs.demoAccounts -> "Off for now: your own accounts are in use until the app is restarted. "
+                else -> ""
+            }
+            Text(now + what, fontSize = 12.sp, color = theme.muted)
+        }
         item {
             ToggleRow("Show Posts linked to Custom Tabs", prefs.showFeaturedPosts) { prefs.showFeaturedPosts = it }
             Text("A post a server features in its own tabs, on Home or pinned is left out of that server's feeds, since it has a page of its own. Shown, it appears among the rest.", fontSize = 12.sp, color = theme.muted)

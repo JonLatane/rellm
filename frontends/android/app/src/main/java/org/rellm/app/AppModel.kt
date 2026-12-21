@@ -48,8 +48,10 @@ class AppModel(context: Context) {
     private val transport = OkHttpTransport()
     val rpc = RellmRpc(transport)
     val serverClient = RellmServerClient(transport)
-    /** The Play Store images job's made-up accounts are in use (a debug build only, see [DemoMode]): nothing is sent for them, the panel says so. */
-    val demo: Boolean = DemoMode.requested(appContext)
+    /** The made-up accounts are in use (the Play Store images job's, or the Debug tab's, see [DemoMode]): nothing is sent for them, the panel says so. */
+    val demo: Boolean = DemoMode.requested(appContext, prefs)
+    /** This run is on them because of the Debug tab's setting: the tab stays, since the made-up accounts are nobody's admin and it turns them off. */
+    val demoFromSetting: Boolean = prefs.demoAccounts
     val accounts =
         if (demo) AccountService(org.rellm.core.accounts.DemoAccounts.store(endpoint.host), rpc, deviceName = null, isDemo = true)
         else AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"))

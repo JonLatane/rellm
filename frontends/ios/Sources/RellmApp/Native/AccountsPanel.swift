@@ -85,7 +85,7 @@ private struct AccountsPanelContent: View {
         sized(
             VStack(spacing: 0) {
                 header
-                AccountsTabs(preferences: session.preferences) { accountsTab }
+                AccountsTabs(preferences: session.preferences, isDemo: session.isDemo) { accountsTab }
             }
             .modifier(CardWidth(width: availableWidth.map(AccountsCardGeometry.width(available:))))
         )

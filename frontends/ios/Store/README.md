@@ -52,7 +52,7 @@ accounts` opens the panel a few seconds after the tab has settled. Demo mode is 
 true)` never sends (every token request reads as "no session" without marking anyone signed out, so no row flips to "sign in
 again"), and the inbox, push, purchases and server-recommendation import don't start. The app **labels it**: an orange "DEMO" badge
 in the panel's header and a "Demo accounts: made up for this picture" note at the top, so the finished image says what it is (and so
-does its description). Only the launch argument turns it on, and only the job passes it. A screen with `"panel": "accounts"` in
+does its description). The launch argument is how the job turns it on; an admin can also turn it on by hand from the Accounts panel's Debug tab ("Demo Accounts", `UserPreferences.demoAccounts`, kept on the device, read once at launch so it applies the next time the app starts; the Debug tab stays while a launch is on it, since the made-up accounts are nobody's admin). A screen with `"panel": "accounts"` in
 `store.default.json` (or a brand's override) gets demo accounts by default (`"demo": false` turns that off); `screens.sh` hands the
 capture scripts `<name> <tab> <panel|-> <demo 0|1>`.
 
