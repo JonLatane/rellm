@@ -6,9 +6,9 @@
 # Usage:   cancel_merged_pr_runs.sh <workflow file, e.g. ios.yml> <sha of the commit pushed to main> [<job name>]
 #
 # With a <job name> (the cheap Linux job, "Test core (Linux)"), a run is cancelled only once that job has completed
-# (whatever its result): a run whose job is still going -- or has no such job yet -- is left to finish, so the PR's
-# own Linux result is never thrown away half-way. It is not asked again later; main's own run covers it anyway.
-# Env:     GITHUB_REPOSITORY, GH_TOKEN (needs `actions: write`, `contents: read`, `pull-requests: read`)
+# (whatever its result), so the PR's own Linux result is never thrown away half-way: the script waits for it, polling
+# every POLL_SECONDS (default 20) for at most WAIT_SECONDS (default 900) in all, then cancels the run. A run that
+# finishes on its own meanwhile is left alone; one whose job hasn't completed when the time is up is left to finish.
 #
 # A run can only be cancelled as a whole -- GitHub has no per-job cancel -- so the PR run's cheap Linux jobs go with
 # its macOS ones. A push to main with no merged PR behind it (a direct push) finds nothing and does nothing; so does
@@ -18,6 +18,32 @@ set -euo pipefail
 workflow="${1:?usage: cancel_merged_pr_runs.sh <workflow file> <sha> [<job name>]}"
 sha="${2:?usage: cancel_merged_pr_runs.sh <workflow file> <sha> [<job name>]}"
 required_job="${3:-}"
+poll_seconds="${POLL_SECONDS:-20}"
+wait_seconds="${WAIT_SECONDS:-900}"
+started=$SECONDS
+
+# Waits (within the shared deadline) for <run id>'s required job to complete. Returns 1 if the run ended on its own or
+# the time ran out, 0 if it is ready to cancel. No required job: ready at once.
+wait_for_required_job() {
+  local run_id="$1" run_status job_status
+  [ -n "$required_job" ] || return 0
+  while true; do
+    run_status="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}" --jq .status)"
+    if [ "$run_status" = "completed" ]; then
+      echo "Run ${run_id} finished on its own; nothing to cancel."
+      return 1
+    fi
+    job_status="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=latest&per_page=100" \
+      --jq "[.jobs[] | select(.name == \"${required_job}\") | .status] | first // \"missing\"")"
+    [ "$job_status" = "completed" ] && return 0
+    if [ $((SECONDS - started + poll_seconds)) -gt "$wait_seconds" ]; then
+      echo "::notice::Leaving run ${run_id} to finish: '${required_job}' was still ${job_status} after ${wait_seconds}s."
+      return 1
+    fi
+    echo "Run ${run_id}: '${required_job}' is ${job_status}; checking again in ${poll_seconds}s."
+    sleep "$poll_seconds"
+  done
+}
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must be set}"
 
 # The merged PR(s) that brought this commit to main: "<number> <head sha>" per line.
@@ -38,14 +64,7 @@ while read -r number head_sha; do
       --jq ".workflow_runs[] | select(.head_sha == \"${head_sha}\" or any(.pull_requests[]?; .number == ${number})) | .id" |
       while read -r run_id; do
         [ -n "$run_id" ] || continue
-        if [ -n "$required_job" ]; then
-          job_status="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?filter=latest&per_page=100" \
-            --jq "[.jobs[] | select(.name == \"${required_job}\") | .status] | first // \"missing\"")"
-          if [ "$job_status" != "completed" ]; then
-            echo "Leaving run ${run_id} alone: '${required_job}' is ${job_status}."
-            continue
-          fi
-        fi
+        wait_for_required_job "$run_id" || continue
         echo "Cancelling run ${run_id} (${status})."
         # Already finishing or finished by the time we ask: that is the outcome we wanted anyway.
         gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/cancel" >/dev/null ||
