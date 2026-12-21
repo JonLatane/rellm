@@ -245,8 +245,8 @@ enum SVGImageRenderer {
             let x = SVGDocument.length(element["x"]) ?? 0, y = SVGDocument.length(element["y"]) ?? 0
             // The badges are measured in Verdana, which iOS has; a face the device lacks (DejaVu, Geneva) falls to the system font.
             let font = Self.font(family: style.fontFamily, size: style.fontSize, bold: style.bold)
-            let color = UIColor(cgColor: cgColor(color, opacity: style.fillOpacity * style.opacity))
-            let plain = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color])
+            let uiColor = UIColor(cgColor: cgColor(color, opacity: style.fillOpacity * style.opacity))
+            let plain = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: uiColor])
             let measured = plain.size().width
             guard measured > 0 else { return }
             // `textLength` is met by letter spacing (SVG's default, `lengthAdjust="spacing"`), not by stretching the glyphs.
@@ -254,7 +254,7 @@ enum SVGImageRenderer {
                 natural: measured, target: SVGDocument.length(element["textLength"]), glyphs: string.count,
                 fontSize: style.fontSize, adjust: element["lengthAdjust"])
             let text = NSAttributedString(
-                string: string, attributes: [.font: font, .foregroundColor: color, .kern: fit.spacing])
+                string: string, attributes: [.font: font, .foregroundColor: uiColor, .kern: fit.spacing])
             let stretch = fit.stretch
             let width = (measured + fit.spacing * Double(max(string.count - 1, 0))) * stretch
             let left: Double
