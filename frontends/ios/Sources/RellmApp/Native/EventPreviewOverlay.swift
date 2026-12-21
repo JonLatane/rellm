@@ -1,7 +1,11 @@
 import SwiftUI
 
 /// What the Events calendar's overlay shows: the event that was tapped and its neighbors in time order (`EventCalendar.previewWindow`).
-struct EventPreview {
+struct EventPreview: Identifiable {
+    /// One per opening. It names the overlay view (`.id`) so a preview opened while the last one is still fading out is a new view
+    /// beside it -- not the dying one brought back with its old state -- and it lets a delayed `close()` from a finished overlay
+    /// tell it is not about the one on screen now (`RootView.closeEventPreview`).
+    let id = UUID()
     var events: [FeedEvent]
     var selectedId: String
     var calendar: EventCalendar
@@ -13,6 +17,19 @@ struct EventPreview {
     /// Where the tapped chip or block was, in window coordinates, and its color: the overlay grows out of it (nil: from the middle).
     var origin: CGRect?
     var originColor: Color?
+}
+
+/// How the overlay leaves: a quick fade during which it takes no touches at all. A view that is on its way out keeps whatever it
+/// had -- its dimming's tap included -- and swallowed the taps meant for the calendar underneath for as long as the removal ran
+/// (and the removal of this much glass and media is not free), so the next event couldn't be opened until it was gone. Only the
+/// leaving phase changes anything: appearing is the overlay's own grow-out of the tapped chip.
+struct EventPreviewDismissal: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        let leaving = phase == .didDisappear
+        content
+            .opacity(leaving ? 0 : 1)
+            .allowsHitTesting(!leaving)
+    }
 }
 
 /// How far a swipe down has pulled the overlay, kept in an object only the modifiers below observe (see `FollowingOffset`).
