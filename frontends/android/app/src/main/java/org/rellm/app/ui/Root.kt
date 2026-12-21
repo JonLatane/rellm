@@ -254,7 +254,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     LaunchedEffect(requestedTab, tabs) {
         val id = requestedTab ?: return@LaunchedEffect
         val index = tabs.indexOfFirst { it.id == id }
-        if (index >= 0) { model.consumeRequestedTab(); nav.select(index) }
+        if (index >= 0) { model.consumeRequestedTab(); nav.clearStack(index); nav.select(index) }
     }
     val incomingShare by model.incomingShare.collectAsState()
     LaunchedEffect(incomingShare) { incomingShare?.let { model.consumeIncomingShare(); nav.compose(ComposerRequest.Post(text = it.text, files = it.files)) } }

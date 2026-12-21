@@ -12,6 +12,8 @@ enum AccountError: Error, Equatable {
     case noPendingSignIn
     /// The answer of a browser sign-in could not be used: it isn't for this app's key, or isn't from the server asked.
     case signInRefused
+    /// The one-time key of a browser sign-in couldn't be saved, so its answer could never be read; nothing was started.
+    case storageFailed
 }
 
 /// The Accounts panel's brain, minus any UI: signs accounts in and out, keeps their tokens fresh and persisted, and
@@ -625,7 +627,8 @@ extension AccountService {
         guard let server = ServerEndpoint(rawServer), let returnTo = ServerEndpoint(returnHost) else { throw AccountError.unknownAccount }
         let keys = FederatedCrypto.generateKeys()
         let pending = PendingBrowserSignIn(server: server.host, privateKey: keys.privateKey, startedAt: now())
-        try? browserPending?.write(try? JSONEncoder().encode(pending))
+        // The key must be safely stored *before* the browser is sent off, or the answer could never be decrypted.
+        do { try browserPending?.write(try JSONEncoder().encode(pending)) } catch { throw AccountError.storageFailed }
         guard let url = server.url(path: "/auth/to/\(keys.publicKey)@\(returnTo.host)?app=1") else { throw AccountError.unknownAccount }
         return BrowserSignInRequest(server: server.host, url: url)
     }

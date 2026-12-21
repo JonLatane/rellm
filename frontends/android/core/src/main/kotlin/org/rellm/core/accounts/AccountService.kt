@@ -30,7 +30,7 @@ import rellm.Authentication
 import rellm.Messages
 import rellm.Users
 
-enum class AccountError { UNKNOWN_ACCOUNT, VERIFICATION_REQUIRED, NOT_SIGNED_IN, SESSION_ENDED, NO_PENDING_SIGN_IN, SIGN_IN_REFUSED }
+enum class AccountError { UNKNOWN_ACCOUNT, VERIFICATION_REQUIRED, NOT_SIGNED_IN, SESSION_ENDED, NO_PENDING_SIGN_IN, SIGN_IN_REFUSED, STORAGE_FAILED }
 
 class AccountException(val error: AccountError) : Exception(error.name)
 
@@ -385,8 +385,11 @@ class AccountService(
         val server = ServerEndpoint(rawServer) ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
         val returnTo = ServerEndpoint(returnHost) ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
         val keys = FederatedCrypto.generateKeys()
-        runCatching {
+        // The key must be safely stored *before* the browser is sent off, or the answer could never be decrypted.
+        try {
             browserPendingStore?.write(json.encodeToString(PendingBrowserSignIn.serializer(), PendingBrowserSignIn(server.host, keys.privateKey, now())))
+        } catch (e: Exception) {
+            throw AccountException(AccountError.STORAGE_FAILED)
         }
         return BrowserSignInRequest(server.host, server.url("/auth/to/${keys.publicKey}@${returnTo.host}?app=1"))
     }

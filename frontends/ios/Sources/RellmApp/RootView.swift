@@ -719,6 +719,8 @@ private struct TabPage: View {
         .environment(\.barInset, barInset + (playerShown ? 64 : 0))
         .environment(\.openRoute, { router.path.append($0) })
         .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
+        // A link to this tab's page (`/events`) shows the page itself, not what was pushed over it earlier (a tab switch keeps those).
+        .onChange(of: model.tabResets[item.id]) { _, _ in router.path.removeAll() }
         // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
         .onChange(of: session.pendingRoute) { _, _ in consumePendingRoute() }
         // A route set before this tab was on screen (a link that launched the app) has no change to observe: take it on appearing.

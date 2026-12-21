@@ -111,8 +111,11 @@ class Nav(val tabCount: () -> Int) {
         selectedTab = carried.getOrNull(selectedTab)?.takeIf { it >= 0 } ?: 0
     }
 
+    /** Closes every page pushed over [tab]'s first one. */
+    fun clearStack(tab: Int) { val closed = stack(tab).toList(); stack(tab).clear(); closed.forEach { onPageClosed?.invoke(it) } }
+
     fun select(tab: Int) {
-        if (tab == selectedTab) { val closed = stack(tab).toList(); stack(tab).clear(); closed.forEach { onPageClosed?.invoke(it) } } else selectedTab = tab
+        if (tab == selectedTab) clearStack(tab) else selectedTab = tab
         panel = null
     }
 
@@ -166,7 +169,7 @@ val LocalNav = compositionLocalOf<Nav> { error("no Nav") }
 /** Turns a link into a page inside the app, when it is a Rellm address (`/post/id`, `/event/id`, `/username`). */
 object AppRoutes {
     private val reserved = setOf(
-        "", "posts", "events", "people", "about", "market", "media", "video", "audio", "images", "sessions", "messages", "starred", "calendar.ics", "rss.xml", "atom.xml",
+        "", "posts", "events", "people", "about", "market", "media", "video", "videos", "audio", "images", "sessions", "messages", "starred", "calendar.ics", "rss.xml", "atom.xml",
         "post", "event", "user", "group", "auth", "settings", "login", "create", "search",
     )
 

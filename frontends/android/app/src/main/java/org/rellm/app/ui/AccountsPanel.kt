@@ -377,6 +377,7 @@ class AccountsController(private val app: AppModel) {
             AccountError.UNKNOWN_ACCOUNT -> "That server isn't valid."
             AccountError.NO_PENDING_SIGN_IN -> "That sign-in had expired. Start connecting again."
             AccountError.SIGN_IN_REFUSED -> "That sign-in couldn't be used here. Start signing in again from this app."
+            AccountError.STORAGE_FAILED -> "The app couldn't save this sign-in on your device, so it wasn't started. Try again."
         }
         is MastodonException -> when (e.kind) {
             MastodonException.Kind.INVALID_INSTANCE -> "That isn't a valid Mastodon server."
@@ -869,10 +870,14 @@ private fun BrowserSignInButtons(controller: AccountsController, server: String,
     val model = LocalModel.current
     val scope = rememberCoroutineScope()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        ThemedButton("Sign in from $server…", look, Modifier.fillMaxWidth(), nav = true, enabled = !controller.busy) {
-            scope.launch { controller.beginBrowserSignIn(server) { nav.browserLink = it } }
+        // Not for the app's own server: the browser keeps a tap on the return link (same host as the page) in the browser instead of opening
+        // the app, and the form above already gets this host's saved login from the password manager.
+        if (!server.equals(model.endpoint.host, ignoreCase = true)) {
+            ThemedButton("Sign in from $server…", look, Modifier.fillMaxWidth(), nav = true, enabled = !controller.busy) {
+                scope.launch { controller.beginBrowserSignIn(server) { nav.browserLink = it } }
+            }
+            Text("Opens $server's own sign-in page in your browser, where your password manager knows it, then brings you back here. The app never sees your password.", fontSize = 12.sp, color = LocalAppTheme.current.muted)
         }
-        Text("Opens $server's own sign-in page in your browser, where your password manager knows it, then brings you back here. The app never sees your password.", fontSize = 12.sp, color = LocalAppTheme.current.muted)
         if (model.prefs.signInViaWebView) {
             OutlinedButton(
                 { scope.launch { controller.beginWebSignIn(server) } }, Modifier.fillMaxWidth(), enabled = !controller.busy,

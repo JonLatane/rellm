@@ -280,6 +280,7 @@ final class AccountsModel: ObservableObject {
             case .unknownAccount: return "That server isn't valid."
             case .noPendingSignIn: return "That sign-in has expired. Start it again from this app."
             case .signInRefused: return "That sign-in couldn't be used here. Start signing in again from this app."
+            case .storageFailed: return "The app couldn't save this sign-in on your device, so it wasn't started. Try again."
             }
         }
         if let error = error as? MastodonError {

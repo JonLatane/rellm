@@ -961,13 +961,17 @@ private struct AddAccountOrServer: View {
     private var browserSignInFields: some View {
         let host = normalized(state.server)
         VStack(alignment: .leading, spacing: 8) {
-            Button { Task { await model.signInFromBrowser(host: host) } } label: {
-                Text("Sign in from \(host)…").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+            // Not for the app's own server: the browser would keep the tap on the return link (same host as the page) in the browser
+            // instead of opening the app, and the form above already gets this host's saved login from the password manager.
+            if host.lowercased() != session.mainHost.lowercased() {
+                Button { Task { await model.signInFromBrowser(host: host) } } label: {
+                    Text("Sign in from \(host)…").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                .buttonStyle(ThemedButtonStyle(look: look, nav: true))
+                .disabled(model.isBusy)
+                Text("Opens your browser to sign in on \(host) itself, then brings you back here.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            .buttonStyle(ThemedButtonStyle(look: look, nav: true))
-            .disabled(model.isBusy)
-            Text("Opens your browser to sign in on \(host) itself, then brings you back here.")
-                .font(.caption).foregroundStyle(.secondary)
             if session.preferences.signsInViaWebView {
                 Button { Task { await model.signInInWebView(host: host) } } label: {
                     Text("Sign in Via Webview").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)

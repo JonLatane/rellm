@@ -52,6 +52,15 @@ class BrowserSignInTests {
         assertEquals(87, publicKeyOf(request.url).length, "a raw P-256 point, base64url")
     }
 
+    @Test fun aKeyThatCannotBeSavedStopsTheSignInBeforeTheBrowserIsOpened() {
+        val broken = object : SecretStore {
+            override fun read(): String? = null
+            override fun write(value: String?) { throw java.io.IOException("keystore unavailable") }
+        }
+        val s = AccountService(MemoryStore(), rpc = RellmRpc(Server()), now = { 1_000L }, browserPendingStore = broken)
+        assertEquals(AccountError.STORAGE_FAILED, assertFailsWith<AccountException> { s.beginBrowserSignIn("bullcity.social", "rellm.org") }.error)
+    }
+
     @Test fun anInvalidServerOrReturnHostIsRefused() {
         val s = service(MemoryStore())
         assertEquals(AccountError.UNKNOWN_ACCOUNT, assertFailsWith<AccountException> { s.beginBrowserSignIn("not a host", "rellm.org") }.error)

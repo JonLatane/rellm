@@ -506,18 +506,35 @@ where the app is installed, and as `Pages.Auth.App.EncryptedAccountAuthTokens_` 
 -}
 appReturnView : Shared.Model -> Model -> String -> Html Msg
 appReturnView shared model returnUrl =
+    let
+        sameHostAsApp : Bool
+        sameHostAsApp =
+            String.toLower shared.accounts.browsingHost == String.toLower model.requestingHost
+    in
     div [ class "auth-to-page" ]
-        [ h2 [] [ text "You're signed in" ]
-        , p [] [ text ("as " ++ effectiveUsername shared model ++ " on " ++ shared.accounts.browsingHost ++ ".") ]
-        , a
-            [ href returnUrl
-            , target "_self"
-            , classes [ hostnameToCSSClass model.requestingHost, "background-color-primary", "auth-to-signin-button", "auth-to-open-app-button" ]
-            ]
-            [ text ("Open the " ++ model.requestingHost ++ " app") ]
-        , p [ class "auth-from-greeting" ]
-            [ text "Tap the button to finish signing in there. You can close this tab afterwards. If the app doesn't open, make sure it is installed and up to date." ]
-        ]
+        ([ h2 [] [ text "You're signed in" ]
+         , p [] [ text ("as " ++ effectiveUsername shared model ++ " on " ++ shared.accounts.browsingHost ++ ".") ]
+         ]
+            ++ (if sameHostAsApp then
+                    -- Safari (and Chrome) keep a tap on a link to the page's *own* host in the browser, so a universal / app link
+                    -- here would just load the fallback page. The app doesn't offer this sign-in for its own server (its own form
+                    -- gets the saved login from the password manager); this is for a link made by hand.
+                    [ p [ class "auth-from-greeting" ]
+                        [ text ("This is the " ++ model.requestingHost ++ " app's own server, so a link from this page can't open the app. Go back to the app and sign in there: your password manager offers this login in the app's own sign-in form.") ]
+                    ]
+
+                else
+                    [ a
+                        [ href returnUrl
+                        , target "_self"
+                        , classes [ hostnameToCSSClass model.requestingHost, "background-color-primary", "auth-to-signin-button", "auth-to-open-app-button" ]
+                        ]
+                        [ text ("Open the " ++ model.requestingHost ++ " app") ]
+                    , p [ class "auth-from-greeting" ]
+                        [ text "Tap the button to finish signing in there. You can close this tab afterwards. If the app doesn't open, make sure it is installed and up to date." ]
+                    ]
+               )
+        )
 
 
 currentAccountBadge : Shared.Model -> RellmAccount -> Html Msg

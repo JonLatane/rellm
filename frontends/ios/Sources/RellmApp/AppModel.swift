@@ -54,6 +54,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var dynamicTabs: [NavigationTab] = []
     /// The tab a link asked to show (`RootView` selects it and clears this).
     @Published var requestedTab: String?
+    /// Bumped for a tab when a link to its page asks for it: the tab drops the pages pushed over its first one (`TabPage`), so the link shows the page itself.
+    @Published var tabResets: [String: Int] = [:]
     /// The accounts and what the pages read through (see `NativeSession`).
     let session: NativeSession
 
@@ -190,16 +192,19 @@ final class AppModel: ObservableObject {
     func showTab(for url: URL) -> Bool {
         guard let resolution = tabLink(for: url) else { return false }
         closeOverlays()
+        let id: String
         switch resolution {
         case .home:
-            requestedTab = "home"
+            id = "home"
         case .existing(let tab):
-            requestedTab = tab.id
+            id = tab.id
         case .dynamic(let tab):
             dynamicTabs = TabLink.adding(tab, to: dynamicTabs)
             rebuildTabItems()
-            requestedTab = tab.id
+            id = tab.id
         }
+        tabResets[id, default: 0] += 1
+        requestedTab = id
         return true
     }
 

@@ -94,6 +94,19 @@ final class BrowserSignInServiceTests: XCTestCase {
         XCTAssertEqual(publicKey(of: request.url).count, 87, "a raw P-256 point, base64url")
     }
 
+    func testAKeyThatCannotBeSavedStopsTheSignInBeforeTheBrowserIsOpened() async {
+        struct Broken: SecretStore {
+            struct Failure: Error {}
+            func read() throws -> Data? { nil }
+            func write(_ data: Data?) throws { throw Failure() }
+        }
+        let accounts = AccountService(store: InMemorySecretStore(), browserPending: Broken(), rpc: RellmRPC(transport: FakeRellm()), deviceName: "Test Phone")
+        do {
+            _ = try await accounts.beginBrowserSignIn(server: "bullcity.social", returnHost: "rellm.org")
+            XCTFail("expected storageFailed")
+        } catch { XCTAssertEqual(error as? AccountError, .storageFailed) }
+    }
+
     func testAnInvalidServerOrReturnHostIsRefused() async {
         let accounts = service(InMemorySecretStore())
         do { _ = try await accounts.beginBrowserSignIn(server: "not a host", returnHost: "rellm.org"); XCTFail() } catch { XCTAssertEqual(error as? AccountError, .unknownAccount) }
