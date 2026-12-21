@@ -22,11 +22,13 @@
 #   -n <ns> | -n<ns> | -n=<ns> | --namespace <ns> | --namespace=<ns>   ->  NAMESPACE=<ns>
 #   --domain <d> | --domain=<d>                                         ->  DOMAIN=<d>
 #   --confirm <v> | --confirm=<v>                                       ->  CONFIRM=<v>
+#   --team-id <id> | --team-id=<id>                                     ->  TEAMID=<id>
+#   --brand <b> | --brand=<b>                                           ->  BRAND=<b>
 #   --tail                                                              ->  LOG_TAIL=1
 #   --lines <n> | --lines=<n>                                           ->  LOG_LINES=<n>
 # --domain only means something to the *_ingress_domain/*_email_domain targets, --confirm to the
 # destructive targets that ask for it (the value must still be the namespace -- it's a typed
-# confirmation, not a yes/no), and --tail/--lines
+# confirmation, not a yes/no), --team-id/--brand to native_app_links/native_app_links_plan, and --tail/--lines
 # only to the view_*_logs targets (see kubernetes_logs.sh). To dry-run a
 # target, use make's long spelling, --dry-run.
 _rellm_deploys_run() {
@@ -39,7 +41,7 @@ _rellm_deploys_run() {
   local make_args=() value
   while [ $# -gt 0 ]; do
     case "$1" in
-      -n|--namespace|--lines|--domain|--confirm)
+      -n|--namespace|--lines|--domain|--confirm|--team-id|--brand)
         if [ $# -lt 2 ]; then
           echo "rellm deploy: $1 needs a value." >&2
           exit 1
@@ -48,6 +50,8 @@ _rellm_deploys_run() {
           --lines) make_args+=("LOG_LINES=$2") ;;
           --domain) make_args+=("DOMAIN=$2") ;;
           --confirm) make_args+=("CONFIRM=$2") ;;
+          --team-id) make_args+=("TEAMID=$2") ;;
+          --brand) make_args+=("BRAND=$2") ;;
           *) make_args+=("NAMESPACE=$2") ;;
         esac
         shift 2
@@ -56,6 +60,8 @@ _rellm_deploys_run() {
       --lines=*) make_args+=("LOG_LINES=${1#--lines=}"); shift ;;
       --domain=*) make_args+=("DOMAIN=${1#--domain=}"); shift ;;
       --confirm=*) make_args+=("CONFIRM=${1#--confirm=}"); shift ;;
+      --team-id=*) make_args+=("TEAMID=${1#--team-id=}"); shift ;;
+      --brand=*) make_args+=("BRAND=${1#--brand=}"); shift ;;
       -n?*)
         value="${1#-n}"
         make_args+=("NAMESPACE=${value#=}")

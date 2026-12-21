@@ -237,6 +237,8 @@ Commands:
                              add_email_domain and their remove_* counterparts).
                              --confirm <namespace> works in place of CONFIRM=<namespace> (for the
                              destructive targets that ask you to retype the namespace).
+                             --team-id <id> / --brand <brand> work in place of TEAMID=/BRAND= (for
+                             native_app_links: which native apps may open this server's links).
                              (So to make a dry run, spell it --dry-run, not -n.)
 
                              Viewing logs (see "Viewing Logs" in deploys/README.md); they all take
@@ -591,7 +593,7 @@ _rellm_complete() {
     if [ "$prev" = "-n" ] || [ "$prev" = "--namespace" ]; then
       COMPREPLY=( $(compgen -W "$(rellm --list-namespaces)" -- "$cur") )
     elif [ "${cur#-}" != "$cur" ]; then
-      COMPREPLY=( $(compgen -W "-n --namespace --domain --confirm --tail --lines" -- "$cur") )
+      COMPREPLY=( $(compgen -W "-n --namespace --domain --confirm --team-id --brand --tail --lines" -- "$cur") )
     else
       COMPREPLY=( $(compgen -W "$(rellm --list-deploy-targets)" -- "$cur") )
     fi
@@ -619,7 +621,7 @@ _rellm() {
     fi
     if [[ ${words[CURRENT]} == -* ]]; then
       local -a flags
-      flags=('-n:Kubernetes namespace' '--namespace:Kubernetes namespace' '--domain:Domain, for the *_domain targets' '--confirm:Retype the namespace to confirm a destructive target' '--tail:Follow logs' '--lines:Limit logs to the last N lines per pod')
+      flags=('-n:Kubernetes namespace' '--namespace:Kubernetes namespace' '--domain:Domain, for the *_domain targets' '--confirm:Retype the namespace to confirm a destructive target' '--team-id:Apple App ID Prefix, for native_app_links' '--brand:Name only this brand app, for native_app_links' '--tail:Follow logs' '--lines:Limit logs to the last N lines per pod')
       _describe 'flag' flags
       return
     fi

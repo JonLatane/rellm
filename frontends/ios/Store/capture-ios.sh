@@ -62,7 +62,7 @@ cleanup() {
 trap cleanup EXIT
 
 capture_device() { # capture_device <iphone|ipad> <device type identifier>
-  local kind="$1" type="$2" dir="$out/$1" name tab
+  local kind="$1" type="$2" dir="$out/$1" name tab panel demo
   mkdir -p "$dir"
   udid="$(xcrun simctl create "Store $kind" "$type" "$runtime")"
   echo "== $kind: $type ($udid)"
@@ -73,8 +73,8 @@ capture_device() { # capture_device <iphone|ipad> <device type identifier>
   xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
     --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
   xcrun simctl install "$udid" "$app"
-  while IFS=$'\t' read -r name tab; do
-    xcrun simctl launch --terminate-running-process "$udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null
+  while IFS=$'\t' read -r name tab panel demo; do
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle_id" -RellmScreenshotTab "$tab" -RellmScreenshotPanel "$panel" -RellmScreenshotDemo "$demo" >/dev/null
     sleep "$settle"
     xcrun simctl io "$udid" screenshot --type=png "$dir/$name.png" >/dev/null
     echo "   $name.png $(sips -g pixelWidth -g pixelHeight "$dir/$name.png" | awk '/pixel/ {printf "%s ", $2}')"
@@ -109,7 +109,7 @@ else
   (
     set -e
     capture_device() { # as above, but the device is deleted by this subshell's own trap
-      local kind="$1" type="$2" dir="$out/$1" name tab
+      local kind="$1" type="$2" dir="$out/$1" name tab panel demo
       mkdir -p "$dir"
       duo_udid="$(xcrun simctl create "Store $kind" "$type" "$runtime")"
       trap 'xcrun simctl shutdown "$duo_udid" >/dev/null 2>&1 || true; xcrun simctl delete "$duo_udid" >/dev/null 2>&1 || true' EXIT
@@ -134,7 +134,7 @@ else
       closed_display="${STORE_DUO_CLOSED_DISPLAY:-1}"
       open_display="${STORE_DUO_OPEN_DISPLAY:-3}"
       n=0
-      while IFS=$'\t' read -r name tab; do
+      while IFS=$'\t' read -r name tab panel demo; do
         n=$((n + 1))
         if [ "${STORE_DUO_OPEN:-}" = "true" ] && [ $((n % 2)) -eq 0 ]; then mode=open; display="$open_display"; expected=2007x2853; else mode=closed; display="$closed_display"; expected=1398x2034; fi
         if [ "${STORE_DUO_OPEN:-}" = "true" ]; then
@@ -146,7 +146,7 @@ else
         # probably crashed"); it comes back by itself, so wait for it and launch again.
         launched=false
         for attempt in 1 2 3; do
-          if xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" >/dev/null; then
+          if xcrun simctl launch --terminate-running-process "$duo_udid" "$bundle_id" -RellmScreenshotTab "$tab" -RellmScreenshotPanel "$panel" -RellmScreenshotDemo "$demo" >/dev/null; then
             launched=true
             break
           fi

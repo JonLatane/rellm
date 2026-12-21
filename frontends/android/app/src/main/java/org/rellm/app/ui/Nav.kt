@@ -53,6 +53,9 @@ class Nav(val tabCount: () -> Int) {
     var composer by mutableStateOf<ComposerRequest?>(null)
     /** Set to open a link outside the app (the root turns it into a Custom Tab). */
     var externalLink by mutableStateOf<String?>(null)
+
+    /** A page to open in the reader's own browser app (never a Custom Tab): where a password is typed, the address bar and the password manager are theirs. */
+    var browserLink by mutableStateOf<String?>(null)
     var mainHost: String = ""
     /** Hosts of the reader's own Rellm accounts: a link to Messages is only taken from the main server or one of these. */
     var accountHosts: Set<String> = emptySet()
@@ -63,6 +66,8 @@ class Nav(val tabCount: () -> Int) {
     var scrolledPx by mutableFloatStateOf(0f)
     var barBottomPx by mutableIntStateOf(0)
     var onSearchRequested: ((String) -> Unit)? = null
+    /** Takes a link to one of the server's top-level pages as a tab (the shell sets it; `true` when it was one, see `TabLinks`). */
+    var tabLink: ((String) -> Boolean)? = null
 
     fun claimAccessory(token: Any, content: @Composable () -> Unit) { accessory = token to content }
     fun releaseAccessory(token: Any) { if (accessory?.first === token) accessory = null }
@@ -88,8 +93,29 @@ class Nav(val tabCount: () -> Int) {
         return true
     }
 
+    /**
+     * The tab bar changed (a dynamic tab was added, moved or dropped, or the server's own navigation changed): the pushed pages and the
+     * selection are kept by position, so they follow their tab by id ([org.rellm.core.TabLinks.carryOver]) -- else a tab would show
+     * another's pages. A dropped tab's pages are closed, and if the selected tab went the selection falls back to Home.
+     */
+    fun tabsChanged(old: List<String>, new: List<String>) {
+        if (old == new) return
+        val carried = org.rellm.core.TabLinks.carryOver(old, new)
+        val kept = HashMap<Int, SnapshotStateList<Route>>()
+        stacks.forEach { (index, stack) ->
+            val target = carried.getOrNull(index) ?: -1
+            if (target >= 0) kept[target] = stack else stack.toList().forEach { onPageClosed?.invoke(it) }
+        }
+        stacks.clear()
+        stacks.putAll(kept)
+        selectedTab = carried.getOrNull(selectedTab)?.takeIf { it >= 0 } ?: 0
+    }
+
+    /** Closes every page pushed over [tab]'s first one. */
+    fun clearStack(tab: Int) { val closed = stack(tab).toList(); stack(tab).clear(); closed.forEach { onPageClosed?.invoke(it) } }
+
     fun select(tab: Int) {
-        if (tab == selectedTab) { val closed = stack(tab).toList(); stack(tab).clear(); closed.forEach { onPageClosed?.invoke(it) } } else selectedTab = tab
+        if (tab == selectedTab) clearStack(tab) else selectedTab = tab
         panel = null
     }
 
@@ -120,8 +146,10 @@ class Nav(val tabCount: () -> Int) {
     fun keepDraft() { waitingCompose = null }
     fun closePanel() { panel = null }
 
-    /** Opens a link: a Rellm post/event/profile in the app, anything else in the browser. */
+    /** Opens a link: a Rellm page, post, event or profile in the app, anything else in the browser. */
     fun openLink(url: String) {
+        // A page the app has a tab for (or can add one for) comes first: a server's own tab path (`/gigs`) is a page, never a profile.
+        if (tabLink?.invoke(url) == true) return
         val route = AppRoutes.parse(url, mainHost)
         when {
             route != null -> push(route)
@@ -141,7 +169,7 @@ val LocalNav = compositionLocalOf<Nav> { error("no Nav") }
 /** Turns a link into a page inside the app, when it is a Rellm address (`/post/id`, `/event/id`, `/username`). */
 object AppRoutes {
     private val reserved = setOf(
-        "", "posts", "events", "people", "about", "market", "media", "video", "audio", "images", "sessions", "messages", "starred", "calendar.ics", "rss.xml", "atom.xml",
+        "", "posts", "events", "people", "about", "market", "media", "video", "videos", "audio", "images", "sessions", "messages", "starred", "calendar.ics", "rss.xml", "atom.xml",
         "post", "event", "user", "group", "auth", "settings", "login", "create", "search",
     )
 

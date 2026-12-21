@@ -107,6 +107,7 @@ import org.rellm.app.R
 import org.rellm.core.NavigationTab
 import org.rellm.core.PredefinedPage
 import org.rellm.core.ServerBranding
+import org.rellm.core.TabLinks
 
 /** One entry of the tab bar: the always-first Home, then the server's own tabs. */
 data class AppTab(val id: String, val title: String, val target: NavigationTab.Target?, val tab: NavigationTab?, val icon: ImageVector) {
@@ -125,12 +126,17 @@ data class AppTab(val id: String, val title: String, val target: NavigationTab.T
         }
 }
 
+/** The test tag of the Accounts button (the app bar's, or the sidebar's): how the Play Store images job (`scripts/store/capture.py`) finds it. */
+const val ACCOUNTS_BUTTON_TAG = "accounts-button"
+
 /** The test tag (published as an accessibility resource ID, see `Shell`) that names a tab by its page rather than its title. */
 fun tabTagFor(tab: AppTab): String = "tab-${tab.pageKey}"
 
-fun tabsOf(branding: ServerBranding): List<AppTab> {
+/** Home, the server's own tabs, then the dynamic ones a link asked for (appended, so the others keep their positions). */
+fun tabsOf(branding: ServerBranding, dynamic: List<NavigationTab> = emptyList()): List<AppTab> {
     val home = AppTab("home", "Home", NavigationTab.Target.Page(PredefinedPage.HOME), null, Icons.Filled.Home)
-    return listOf(home) + branding.tabs.effectiveTabs.map { tab ->
+    val extra = TabLinks.stillNeeded(dynamic, branding.tabs)
+    return listOf(home) + (branding.tabs.effectiveTabs + extra).map { tab ->
         AppTab(tab.id, tab.resolvedTitle, tab.target, tab, iconFor(tab))
     }
 }
@@ -192,11 +198,16 @@ fun Splash(model: AppModel, branding: ServerBranding) {
 @Composable
 fun Shell(model: AppModel, branding: ServerBranding) {
     val theme = LocalAppTheme.current
-    val tabs = remember(branding) { tabsOf(branding) }
+    val dynamicTabs by model.dynamicTabs.collectAsState()
+    val tabs = remember(branding, dynamicTabs) { tabsOf(branding, dynamicTabs) }
     val accountBook by model.accounts.bookFlow.collectAsState()
     // The tab being read survives the system killing the app in the background (the pages' own state doesn't).
     val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<Nav, Int>(save = { it.selectedTab }, restore = { saved -> Nav { tabs.size }.also { it.selectedTab = saved } })) { Nav { tabs.size } }
-        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") } }
+        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") }; it.tabLink = { url -> model.openTabLink(url, setOf(it.mainHost)) } }
+    // The tabs' pushed pages and the selection are kept by position: when the bar changes (a dynamic tab added, moved or dropped, the server's
+    // navigation updated) they move with their tab, else one tab would show another's pages.
+    val tabTracker = remember { object { var ids = tabs.map { it.id } } }
+    tabs.map { it.id }.let { ids -> if (ids != tabTracker.ids) { nav.tabsChanged(tabTracker.ids, ids); tabTracker.ids = ids } }
     val context = LocalContext.current
     // A wide window (a tablet, a phone on its side, a desktop window) gets a sidebar in place of the bottom bar -- from 700 dp, the iOS app's width.
     val wide = LocalConfiguration.current.screenWidthDp >= 700
@@ -213,19 +224,54 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     }
     if (nav.selectedTab >= tabs.size) nav.selectedTab = 0
 
-    // External links open in a Custom Tab; the app's own addresses never get here (Nav.openLink handles them).
+    // External links open in a Custom Tab of the reader's browser; the app's own addresses never get here (Nav.openLink handles them).
+    // The browser is named outright: an unscoped ACTION_VIEW for an address this app claims (`/videos?search_text=...` is one of its
+    // verified paths) would come straight back to the app instead of being shown.
     LaunchedEffect(nav.externalLink) {
         val url = nav.externalLink ?: return@LaunchedEffect
         nav.externalLink = null
-        runCatching { CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url)) }
-            .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        // Only a web address is pinned to the browser: mailto:, tel: and the like belong to whatever app the system picks for them.
+        val web = Uri.parse(url).scheme.let { it.equals("https", ignoreCase = true) || it.equals("http", ignoreCase = true) }
+        val browser = if (web) defaultBrowserPackage(context) else null
+        runCatching {
+            if (!web) {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } else {
+                val tab = CustomTabsIntent.Builder().build()
+                browser?.let { tab.intent.setPackage(it) }
+                tab.launchUrl(context, Uri.parse(url))
+            }
+        }.onFailure {
+            if (web) {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).apply { browser?.let { setPackage(it) } }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+        }
     }
+    // A sign-in through the server's own page opens in the reader's browser app itself (see `Nav.browserLink`), not a Custom Tab.
+    LaunchedEffect(nav.browserLink) {
+        val url = nav.browserLink ?: return@LaunchedEffect
+        nav.browserLink = null
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // An explicit ACTION_VIEW to the default browser (a selector intent would deliver ACTION_MAIN, which a browser may take as a plain launch and ignore the address).
+        runCatching { context.startActivity(Intent(view).apply { defaultBrowserPackage(context)?.let { setPackage(it) } }) }
+            .onFailure { runCatching { context.startActivity(view) } }
+    }
+    // The finish of that sign-in arrives as a link to the app (even to an app started fresh by it) and opens the Accounts panel, which finishes it.
+    val browserSignInLink by model.browserSignInLink.collectAsState()
+    LaunchedEffect(browserSignInLink) { if (browserSignInLink != null) nav.open(Panel.ACCOUNTS) }
     // The browser handing a Mastodon sign-in back (even to an app started fresh by it) opens the Accounts panel, which finishes it.
     val mastodonCallback by model.mastodonCallback.collectAsState()
     LaunchedEffect(mastodonCallback) { if (mastodonCallback != null) nav.open(Panel.ACCOUNTS) }
     // A link to a post or event on this server opens in the app; what another app shared starts a post.
     val incomingLink by model.incomingLink.collectAsState()
     LaunchedEffect(incomingLink) { incomingLink?.let { model.consumeIncomingLink(); nav.openLink(it) } }
+    // A link to a page asked for a tab: select it once the bar has it (a dynamic one is added a moment before).
+    val requestedTab by model.requestedTab.collectAsState()
+    LaunchedEffect(requestedTab, tabs) {
+        val id = requestedTab ?: return@LaunchedEffect
+        val index = tabs.indexOfFirst { it.id == id }
+        if (index >= 0) { model.consumeRequestedTab(); nav.clearStack(index); nav.select(index) }
+    }
     val incomingShare by model.incomingShare.collectAsState()
     LaunchedEffect(incomingShare) { incomingShare?.let { model.consumeIncomingShare(); nav.compose(ComposerRequest.Post(text = it.text, files = it.files)) } }
     BackHandler(enabled = nav.panel != null || nav.current.isNotEmpty() || nav.selectedTab != 0) {
@@ -388,9 +434,9 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
             // With the sidebar open, Accounts lives at its foot instead.
             if (!railShown) {
                 if (signedIn) {
-                    IconButton(onClick = { nav.open(Panel.ACCOUNTS) }) { AccountsMenuIcon(book, model) }
+                    IconButton(onClick = { nav.open(Panel.ACCOUNTS) }, modifier = Modifier.testTag(ACCOUNTS_BUTTON_TAG)) { AccountsMenuIcon(book, model) }
                 } else {
-                    TextButton(onClick = { nav.open(Panel.ACCOUNTS) }) { Text("Login", color = theme.onPrimary) }
+                    TextButton(onClick = { nav.open(Panel.ACCOUNTS) }, modifier = Modifier.testTag(ACCOUNTS_BUTTON_TAG)) { Text("Login", color = theme.onPrimary) }
                 }
             }
         },
@@ -534,7 +580,7 @@ private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppMode
             selected = nav.panel == Panel.ACCOUNTS, onClick = { nav.open(Panel.ACCOUNTS) },
             icon = { if (signedIn) AccountsMenuIcon(book, model) else Icon(Icons.Filled.AccountCircle, null) },
             label = { Text(if (signedIn) "Accounts" else "Login", maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            colors = itemColors, modifier = Modifier.padding(bottom = 8.dp),
+            colors = itemColors, modifier = Modifier.padding(bottom = 8.dp).testTag(ACCOUNTS_BUTTON_TAG),
         )
     }
 }
@@ -566,3 +612,14 @@ private fun routeTitle(route: Route): String = when (route) {
 }
 
 val LocalModel = androidx.compose.runtime.staticCompositionLocalOf<AppModel> { error("no AppModel") }
+
+/**
+ * The package of the reader's default browser (what answers a plain `https://` address), never this app: used to send a link to a browser
+ * explicitly. Null when the system names none (a chooser would show), in which case the link goes out unscoped.
+ */
+internal fun defaultBrowserPackage(context: android.content.Context): String? {
+    val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com/")).addCategory(Intent.CATEGORY_BROWSABLE)
+    val resolved = runCatching { context.packageManager.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY) }.getOrNull()
+    val name = resolved?.activityInfo?.packageName ?: return null
+    return name.takeIf { it != context.packageName && it != "android" }
+}

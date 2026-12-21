@@ -231,6 +231,18 @@ private struct MainTabs: View {
         .onChange(of: model.tabItems.map(\.id), initial: true) { _, _ in
             if let item = ScreenshotMode.item(in: model.tabItems), selection != item.id { selection = item.id }
         }
+        // A link to one of the server's pages (`/audio`, `/events`...) asked for its tab -- the server's own, or one added for it.
+        .onChange(of: model.requestedTab, initial: true) { _, id in
+            guard let id, model.tabItems.contains(where: { $0.id == id }) else { return }
+            model.requestedTab = nil
+            withAnimation(.smooth) { choose(id) }
+        }
+        // ... and, if it asks, with the Accounts panel open (after the tab it chose has settled: choosing a tab closes the panels).
+        .task {
+            guard ScreenshotMode.opensAccountsPanel else { return }
+            try? await Task.sleep(for: .seconds(3))
+            withAnimation(Motion.panel) { session.accountsOpen = true }
+        }
         .onChange(of: selection) { _, new in
             visited.insert(new)
             pendingChoice = nil
@@ -484,7 +496,8 @@ private struct MainTabs: View {
     @ViewBuilder
     private func eventPreviewOverlay(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat) -> some View {
         if let preview = session.eventPreview {
-            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, close: { withAnimation(.smooth) { session.eventPreview = nil } })
+            let id = preview.id
+            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, close: { closeEventPreview(id) })
                 // (The system's own strip is a side safe-area inset the overlay now respects; a split screen's strip-less half has none,
                 // its column is drawn over `syntheticStrip` of room kept free here.)
                 .padding(stripSide == .leading ? .leading : .trailing, syntheticStrip)
@@ -492,7 +505,7 @@ private struct MainTabs: View {
                     \.openRoute,
                     { route in
                         session.pendingRoute = route
-                        withAnimation(.smooth) { session.eventPreview = nil }
+                        closeEventPreview(id)
                     }
                 )
                 .environment(
@@ -500,15 +513,26 @@ private struct MainTabs: View {
                     OpenURLAction { url in
                         if let route = session.route(for: url) {
                             session.pendingRoute = route
-                            withAnimation(.smooth) { session.eventPreview = nil }
+                            closeEventPreview(id)
                             return .handled
                         }
                         return .systemAction
                     }
                 )
-                // (It grows out of the tapped chip itself on appearing, so it needs no transition then.)
-                .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                // One view per opening: a preview opened while the last is still fading out sits beside it (the "A/B" of the two)
+                // instead of reviving the dying view with its old state.
+                .id(id)
+                // (It grows out of the tapped chip itself on appearing, so it needs no transition then; leaving, it fades and takes
+                // no touches, so the next event can be tapped at once.)
+                .transition(Motion.reduced ? .identity : .asymmetric(insertion: .identity, removal: AnyTransition(EventPreviewDismissal())))
         }
+    }
+
+    /// Closes the preview `id` -- and only that one. The overlay's delayed retries (`finishClosing`) and a link tapped in a card
+    /// that is already fading out must never close the preview opened after it.
+    private func closeEventPreview(_ id: UUID) {
+        guard session.eventPreview?.id == id else { return }
+        withAnimation(Motion.smooth(duration: 0.2)) { session.eventPreview = nil }
     }
 
     private func pages(size: CGSize, barInset: CGFloat) -> some View {
@@ -519,6 +543,7 @@ private struct MainTabs: View {
         // What a scrub along a tab bar moves (nil, so the bars only take taps, while Debug's "Drag Between Tabs" is off or something
         // covers the pages -- the bottom bar sits above the Accounts card and the popovers, and must not move the pages under them). The pages
         // follow the finger through `drag`, as a swipe does; releasing lands on a tab through the same slide as a swipe's.
+        scrub.startsOnTouch = session.preferences.smoothTabScrolling
         scrub.driver = session.preferences.scrubsTabs && items.count > 1 && !covered
             ? TabScrub.Driver(
                 ids: items.map(\.id), selected: selection,
@@ -686,6 +711,8 @@ private struct TabPage: View {
             page
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.background.ignoresSafeArea())
+                // The page keeps one width while it slides in from off the screen (`PageSafeAreaPin`).
+                .background { PageSafeAreaPin(isOn: session.preferences.smoothTabScrolling).ignoresSafeArea() }
                 .navigationTitle(item.id == "home" ? model.shortName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
@@ -704,6 +731,8 @@ private struct TabPage: View {
         .environment(\.barInset, barInset + (playerShown ? 64 : 0))
         .environment(\.openRoute, { router.path.append($0) })
         .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
+        // A link to this tab's page (`/events`) shows the page itself, not what was pushed over it earlier (a tab switch keeps those).
+        .onChange(of: model.tabResets[item.id]) { _, _ in router.path.removeAll() }
         // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
         .onChange(of: session.pendingRoute) { _, _ in consumePendingRoute() }
         // A route set before this tab was on screen (a link that launched the app) has no change to observe: take it on appearing.
@@ -720,6 +749,8 @@ private struct TabPage: View {
                     router.path.append(route)
                     return .handled
                 }
+                // A link to one of the server's top-level pages (`/audio`, `/events`) shows its tab, a new one if the server has none.
+                if model.showTab(for: url) { return .handled }
                 return .systemAction
             })
     }

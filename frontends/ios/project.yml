@@ -50,9 +50,9 @@ targets:
         SUPPORTS_MACCATALYST: YES
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
-        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Resources/Rellm.macOS.entitlements
-        CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: Resources/Rellm.iOS.entitlements
-        CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]: Resources/Rellm.iOS.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: Generated/Rellm.macOS.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]: Generated/Rellm.iOS.entitlements
+        CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]: Generated/Rellm.iOS.entitlements
         ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES
     info:
       path: Generated/Info.plist
@@ -62,6 +62,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # The server this build is for. Everything else about the server is read from it at launch.
         RellmServerHost: $(BRAND_SERVER_HOST)
+        # Every brand's host (space-separated): the servers whose saved logins the sign-in form can be filled with.
+        RellmLoginHosts: $(BRAND_LOGIN_DOMAINS)
         # iOS's static launch screen (the app can't draw anything before it is running): the brand's launch image
         # (Brands/<brand>/LaunchImage.png, the rounded icon) on a neutral background. `SplashView` takes over the
         # instant the app is up, with the *server's* logo and colors. (A Mac app has no launch screen.)

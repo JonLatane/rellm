@@ -85,7 +85,7 @@ private struct AccountsPanelContent: View {
         sized(
             VStack(spacing: 0) {
                 header
-                AccountsTabs(preferences: session.preferences) { accountsTab }
+                AccountsTabs(preferences: session.preferences, isDemo: session.isDemo) { accountsTab }
             }
             .modifier(CardWidth(width: availableWidth.map(AccountsCardGeometry.width(available:))))
         )
@@ -108,6 +108,7 @@ private struct AccountsPanelContent: View {
                 // Closed (the panel stays built): nothing typed in a password field stays behind for whoever opens it next.
                 form.password = ""
                 form.appPassword = ""
+                session.accountsNotice = nil
                 // ... and a field still being edited doesn't keep the keyboard up behind the hidden card.
                 resignTextFocusEverywhere()
             }
@@ -135,6 +136,7 @@ private struct AccountsPanelContent: View {
     @ViewBuilder private var accountsTab: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if session.isDemo { demoBanner }
                     if session.storageProblem {
                         Label("This device's secure storage isn't working, so accounts may be signed out when the app closes.", systemImage: "lock.trianglebadge.exclamationmark")
                             .font(.footnote).foregroundStyle(.orange)
@@ -163,6 +165,10 @@ private struct AccountsPanelContent: View {
             VStack(alignment: .leading, spacing: 10) {
                 Divider()
                 AddAccountOrServer(model: model, state: $form, servers: session.rellmServers, lookFor: lookForHost)
+                if let notice = session.accountsNotice, !notice.isEmpty {
+                    Label(notice, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
                 if let message = model.message, !message.isEmpty {
                     Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -171,12 +177,18 @@ private struct AccountsPanelContent: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
             .animation(Motion.smooth, value: model.message)
+            .animation(Motion.smooth, value: session.accountsNotice)
     }
 
     /// The title and the close button. (The card isn't dragged shut: a tap outside it, the button or VoiceOver's escape closes it.)
     private var header: some View {
         HStack {
             Text("Accounts").font(.headline)
+            if session.isDemo {
+                Text("DEMO").font(.caption2.weight(.heavy)).foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 3).background(Capsule().fill(Color.orange))
+                    .accessibilityLabel("Demo")
+            }
             Spacer()
             Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary) }
                 .accessibilityLabel("Close")
@@ -184,6 +196,14 @@ private struct AccountsPanelContent: View {
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 8)
+    }
+
+    /// Said at the top of the card while the screenshot job's made-up accounts are in it (`DemoAccounts`).
+    private var demoBanner: some View {
+        Label("Demo accounts: made up for this picture. None of them is a real account, and nothing is sent to any server for them.",
+              systemImage: "theatermasks")
+            .font(.footnote).foregroundStyle(.orange)
+            .accessibilityElement(children: .combine)
     }
 
     // MARK: Looks
@@ -911,6 +931,7 @@ private struct AddAccountOrServer: View {
                     } else {
                         codeFields
                     }
+                    browserSignInFields
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -920,7 +941,9 @@ private struct AddAccountOrServer: View {
         .animation(Motion.smooth, value: method)
         .animation(Motion.smooth, value: state.challenge)
         // The code was sent by one server: pointing the form at another abandons that step.
-        .onChange(of: state.server) { _, _ in
+        .onChange(of: state.server) { old, new in
+            // A password typed or filled for one server never goes to another.
+            if normalized(old) != normalized(new) { state.password = "" }
             if let host = state.challengeHost, normalized(state.server) != host {
                 withAnimation(Motion.smooth) { state.resetCode(keepContact: false) }
             }
@@ -933,6 +956,37 @@ private struct AddAccountOrServer: View {
         }
     }
 
+    /// "Sign in from <server>…": the server's own sign-in page in the reader's own browser, where their password manager matches it by
+    /// host and the app never sees the password (the web app's `UI.signInFromButton`, the other way round). With the Debug tab's
+    /// "Sign in Via Webview" on, a second, warned-against button shows the same page in the Accounts panel's web tab.
+    @ViewBuilder
+    private var browserSignInFields: some View {
+        let host = normalized(state.server)
+        VStack(alignment: .leading, spacing: 8) {
+            // Not for the app's own server: the browser would keep the tap on the return link (same host as the page) in the browser
+            // instead of opening the app, and the form above already gets this host's saved login from the password manager.
+            if host.lowercased() != session.mainHost.lowercased() {
+                Button { Task { await model.signInFromBrowser(host: host) } } label: {
+                    Text("Sign in from \(host)…").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                .buttonStyle(ThemedButtonStyle(look: look, nav: true))
+                .disabled(model.isBusy)
+                Text("Opens your browser to sign in on \(host) itself, then brings you back here.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            // (Nor the web view for the app's own server: with no return link it could never finish -- see the note above.)
+            if session.preferences.signsInViaWebView && host.lowercased() != session.mainHost.lowercased() {
+                Button { Task { await model.signInInWebView(host: host) } } label: {
+                    Text("Sign in Via Webview").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+                .disabled(model.isBusy)
+                Text(WebSignInTab.warning).font(.caption.weight(.semibold)).foregroundStyle(.orange)
+            }
+        }
+        .animation(Motion.smooth, value: session.preferences.signsInViaWebView)
+    }
+
     /// The ways the typed server lets people sign in (just the password until it has said).
     private var methods: [ContactLoginMethod] { methodsByHost[normalized(state.server)] ?? [.password] }
 
@@ -942,10 +996,13 @@ private struct AddAccountOrServer: View {
     @ViewBuilder
     private var passwordFields: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // AutoFill sees only the app's associated hosts, never the Server field, so the fields are offered for filling only while the
+            // typed server is one of them (and the password is dropped when the server changes: see `onChange(of: state.server)`).
+            let fillable = AppConfiguration.loginHosts(ownHost: session.mainHost).contains(normalized(state.server).lowercased())
             TextField("Username", text: $state.username)
-                .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .textContentType(fillable ? .username : nil).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
-            SecureField("Password", text: $state.password).textContentType(.password).textFieldStyle(.roundedBorder)
+            SecureField("Password", text: $state.password).textContentType(fillable ? .password : nil).textFieldStyle(.roundedBorder)
             HStack(spacing: 8) {
                 Button { Task { await signIn(create: false) } } label: {
                     Text("Log In").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)

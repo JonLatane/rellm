@@ -8,6 +8,12 @@ enum AccountError: Error, Equatable {
     case notSignedIn
     /// The session has ended: sign in again.
     case sessionEnded
+    /// A browser sign-in's answer arrived but no sign-in is waiting for one (it was cancelled, or took too long).
+    case noPendingSignIn
+    /// The answer of a browser sign-in could not be used: it isn't for this app's key, or isn't from the server asked.
+    case signInRefused
+    /// The one-time key of a browser sign-in couldn't be saved, so its answer could never be read; nothing was started.
+    case storageFailed
 }
 
 /// The Accounts panel's brain, minus any UI: signs accounts in and out, keeps their tokens fresh and persisted, and
@@ -27,10 +33,15 @@ actor AccountService {
     private(set) var book = AccountBook()
     private let store: any SecretStore
     private let rpc: RellmRPC
+    /// Where a browser sign-in's one-time private key waits while the browser is away (`beginBrowserSignIn`): the Keychain, in the app.
+    private let browserPending: (any SecretStore)?
     let mastodonAPI: MastodonAPI
     let blueskyAPI: BlueskyAPI
     private let now: @Sendable () -> Date
     private let deviceName: String?
+    /// Demo mode (`DemoAccounts`, the App Store screenshot job): the accounts are made-up and hold no real credentials, so nothing is ever
+    /// sent for them -- every token request reads as "no session" -- and nothing marks them signed out.
+    let isDemo: Bool
     /// One refresh at a time per account: concurrent callers wait for it and share its result.
     private var refreshes: [String: (approving: Bool, refreshToken: String, task: Task<String, Error>)] = [:]
     /// What this launch has told each server about the push device (see `syncPush`).
@@ -57,10 +68,12 @@ actor AccountService {
     private var removalsAgain = false
 
     init(
-        store: any SecretStore, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
-        deviceName: String? = nil, now: @escaping @Sendable () -> Date = { Date() }
+        store: any SecretStore, browserPending: (any SecretStore)? = nil, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
+        deviceName: String? = nil, demo: Bool = false, now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.isDemo = demo
         self.store = store
+        self.browserPending = browserPending
         self.rpc = rpc
         self.mastodonAPI = mastodon
         self.blueskyAPI = bluesky
@@ -294,7 +307,7 @@ actor AccountService {
     /// A usable access token for the account, refreshing it first if it is missing or about to expire.
     func accessToken(for accountId: String, approving: Bool = false) async throws -> String {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
-        if account.needsPassword { throw AccountError.sessionEnded }
+        if account.needsPassword || isDemo { throw AccountError.sessionEnded }
         if let token = account.accessToken, let expiry = account.accessTokenExpiresAt,
             expiry.timeIntervalSince(now()) > Self.refreshMargin
         {
@@ -305,6 +318,7 @@ actor AccountService {
 
     func refresh(_ accountId: String, approving: Bool = false) async throws -> String {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
+        if isDemo { throw AccountError.sessionEnded }
         // (Shared only within one session: a refresh that is out for a *replaced* session -- a sign-in has since given the account new
         // credentials -- will be refused when it lands, so a request of the new session never joins it, nor takes its answer.)
         if let running = refreshes[accountId], running.refreshToken == account.refreshToken {
@@ -572,5 +586,98 @@ private final class FirstResult<T: Sendable>: @unchecked Sendable {
         guard let taken else { return }
         taken.resume(returning: value)
         for task in all { task.cancel() }
+    }
+}
+
+// MARK: Sign-in through the server's own web page
+
+/// A browser sign-in in progress: open `url` in the system browser; the app finishes it with the link the page returns.
+struct BrowserSignInRequest: Equatable, Sendable {
+    let server: String
+    let url: URL
+}
+
+private struct PendingBrowserSignIn: Codable {
+    var server: String
+    var privateKey: String
+    var startedAt: Date
+}
+
+private struct FederatedToken: Decodable {
+    var token: String
+    var expiresAt: Double?
+}
+
+private struct FederatedTokens: Decodable {
+    var server: String
+    var refreshToken: FederatedToken
+    var accessToken: FederatedToken
+}
+
+extension AccountService {
+    /// How long a started browser sign-in waits for its answer.
+    static let pendingSignInSeconds: TimeInterval = 15 * 60
+
+    /// Starts signing in to `rawServer` through that server's own web page (`/auth/to`, the web app's "Sign in from <server>"): the person
+    /// types their password into their own browser, at the server's real address, where a password manager matches it by host, and
+    /// never into the app. `returnHost` is where the page sends the answer back to: this app's own host, whose `/auth/app/...` links the
+    /// app claims. A fresh one-time keypair is made and its public half put in the link; the private half is kept (in the Keychain, in
+    /// the app) until `finishBrowserSignIn`, for up to `pendingSignInSeconds`. Starting again replaces an earlier attempt.
+    func beginBrowserSignIn(server rawServer: String, returnHost: String) throws -> BrowserSignInRequest {
+        guard let server = ServerEndpoint(rawServer), let returnTo = ServerEndpoint(returnHost) else { throw AccountError.unknownAccount }
+        let keys = FederatedCrypto.generateKeys()
+        let pending = PendingBrowserSignIn(server: server.host, privateKey: keys.privateKey, startedAt: now())
+        // The key must be safely stored *before* the browser is sent off, or the answer could never be decrypted.
+        do { try browserPending?.write(try JSONEncoder().encode(pending)) } catch { throw AccountError.storageFailed }
+        guard let url = server.url(path: "/auth/to/\(keys.publicKey)@\(returnTo.host)?app=1") else { throw AccountError.unknownAccount }
+        return BrowserSignInRequest(server: server.host, url: url)
+    }
+
+    /// The server a browser sign-in is waiting on (within `pendingSignInSeconds`), if any.
+    func pendingBrowserSignInServer() -> String? { readPendingBrowser()?.server }
+
+    private func readPendingBrowser() -> PendingBrowserSignIn? {
+        guard let data = (try? browserPending?.read()) ?? nil, let pending = try? JSONDecoder().decode(PendingBrowserSignIn.self, from: data)
+        else { return nil }
+        let age = now().timeIntervalSince(pending.startedAt)
+        return age >= 0 && age <= Self.pendingSignInSeconds ? pending : nil
+    }
+
+    /// Forgets a browser sign-in that was started (the person closed the page, or cancelled).
+    func cancelBrowserSignIn() { try? browserPending?.write(nil) }
+
+    /// Completes the sign-in from the link the server's page returned (`https://<this app's host>/auth/app/<payload>`), `payload` being
+    /// the part after `/auth/app/`: decrypts it with the one-time key `beginBrowserSignIn` made, checks it is from the server asked
+    /// for, reads who signed in from that server itself (`GetCurrentUser`) and adds the account. A payload that doesn't decrypt -- one
+    /// made for someone else, a stale tab's, a forged one -- is refused and leaves the waiting sign-in alone; one that does is used up.
+    @discardableResult
+    func finishBrowserSignIn(payload: String) async throws -> RellmAccount {
+        guard let pending = readPendingBrowser() else {
+            try? browserPending?.write(nil)
+            throw AccountError.noPendingSignIn
+        }
+        let tokens: FederatedTokens
+        do {
+            let text = try FederatedCrypto.decrypt(privateKey: pending.privateKey, encoded: payload)
+            tokens = try JSONDecoder().decode(FederatedTokens.self, from: Data(text.utf8))
+        } catch { throw AccountError.signInRefused }
+        // The key is spent from here on, whatever happens next.
+        try? browserPending?.write(nil)
+        guard let host = ServerEndpoint(tokens.server)?.host, host == pending.server,
+            !tokens.refreshToken.token.isEmpty, !tokens.accessToken.token.isEmpty
+        else { throw AccountError.signInRefused }
+        let user: Rellm_User = try await rpc.call(
+            "GetCurrentUser", Google_Protobuf_Empty(), on: try endpoint(host), accessToken: tokens.accessToken.token, approving: true)
+        func expirable(_ token: FederatedToken) -> Rellm_ExpirableToken {
+            var result = Rellm_ExpirableToken()
+            result.token = token.token
+            if let millis = token.expiresAt { result.expiresAt = Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: millis / 1000)) }
+            return result
+        }
+        var response = Rellm_RefreshTokenResponse()
+        response.user = user
+        response.refreshToken = expirable(tokens.refreshToken)
+        response.accessToken = expirable(tokens.accessToken)
+        return try adopt(response, host: host)
     }
 }

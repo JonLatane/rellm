@@ -12,7 +12,7 @@
 # single NAMESPACE, so they're carved out of this guard. (This is what lets `rellm deploy
 # create_ingress` etc. work without `-n`.)
 NAMESPACE_FREE_TARGETS := copy_server_configuration copy_server_cluster_configuration copy_server_vapid_configuration get_all_storage_credentials \
-	generate_vapid_push_key_pair \
+	generate_vapid_push_key_pair native_app_links_plan \
 	create_ingress remove_ingress deploy_ingress_ensure_namespace deploy_ingress_crds deploy_ingress_controller_create deploy_ingress_controller_update deploy_ingress_controller_delete deploy_ingress_monitor_rollout deploy_ingress_restart get_ingress_external_ip list_ingress_domains \
 	create_email update_email restart_email remove_email create_email_admin_secret deploy_email_get_ip deploy_email_restart deploy_email_monitor_rollout deploy_email_admin_port_forward deploy_email_admin_stop_port_forwarding list_email_domains \
 	create_central_storage update_central_storage delete_central_storage restart_central_storage get_central_storage_all wait_central_postgres_ready wait_central_object_storage_ready get_central_postgres_pvc_size get_central_object_storage_pvc_size resize_central_postgres_pvc resize_central_object_storage_pvc \
@@ -151,6 +151,21 @@ monitor_backend_rollout:
 
 restart_backend:
 	kubectl rollout restart deployment rellm -n $(NAMESPACE)
+
+# Tells the server which native apps (iOS App IDs, Android signing keys) may open its links -- creates the
+# `rellm-ios-app` / `rellm-android-app` secrets and restarts the server (native_app_links.sh has the details).
+# TEAMID (your 10-character Apple App ID Prefix) is required; BRAND=<brand> names only that brand's app (default: every
+# brand's); GENERATE_KEYS=1 / INCLUDE_UPLOAD_KEYS=1 pass --generate-keys / --include-upload-keys; KEYS_DIR picks where the
+# key files go (default ~/.rellm/native-app-keys); KUBECTL_FLAGS="--context x" picks the cluster.
+# native_app_links_plan only prints what native_app_links would do (no NAMESPACE needed, nothing touches the cluster).
+NATIVE_APP_LINKS_FLAGS = $(if $(BRAND),--brand '$(BRAND)') $(if $(GENERATE_KEYS),--generate-keys) $(if $(INCLUDE_UPLOAD_KEYS),--include-upload-keys)
+native_app_links:
+	@test -n '$(TEAMID)' || { echo "TEAMID is required (your Apple App ID Prefix), e.g. rellm deploy native_app_links -n $(NAMESPACE) --team-id ABCDE12345" >&2; exit 1; }
+	TEAMID='$(TEAMID)' NAMESPACE='$(NAMESPACE)' bash ./native_app_links.sh --apply $(NATIVE_APP_LINKS_FLAGS)
+
+native_app_links_plan:
+	@test -n '$(TEAMID)' || { echo "TEAMID is required (your Apple App ID Prefix), e.g. rellm deploy native_app_links_plan --team-id ABCDE12345" >&2; exit 1; }
+	TEAMID='$(TEAMID)' bash ./native_app_links.sh $(NATIVE_APP_LINKS_FLAGS)
 
 # Scales the app to 0 so it can't write to Postgres during maintenance (e.g. upgrade_backend_postgres).
 stop_backend:

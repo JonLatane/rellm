@@ -7,7 +7,12 @@ import UIKit
 /// The pages follow the finger as they do under a sideways swipe (`MainTabs`' `TabSwipeRecognizer`), the bar's highlight hops to
 /// the tab the finger has reached, and on release the pages settle on the nearest tab with the usual eased slide.
 ///
-/// The short hold is what keeps the bars' own scrolling (they scroll when there are more tabs than fit): a quick drag is still a
+/// Smooth tab scrolling (the Debug switch, on by default; `startsOnTouch`): the drag starts as soon as the finger has moved a few
+/// points along the bar, with no hold, and the bars' own scrolling is given up to it for as long as scrubbing is possible
+/// (`claimsDrags`, read by the bars as `.scrollDisabled`) -- the bar follows the tab under the finger instead. A tap, which never
+/// moves that far, is still the tab's button.
+///
+/// Off, a short hold is what keeps the bars' own scrolling (they scroll when there are more tabs than fit): a quick drag is still a
 /// scroll, and once the hold has been recognised the scrolling is switched off (`isScrubbing`, read by the bars as
 /// `.scrollDisabled`) before the finger has moved, so the two never fight.
 ///
@@ -21,6 +26,9 @@ final class TabScrub: ObservableObject {
     /// How long a touch is held before the drag moves the pages (long enough that a scroll of the bar, which starts moving at once,
     /// never counts).
     static let holdDuration: TimeInterval = 0.16
+    /// How far (points) a touch moves along the bar before it counts as a drag, with no hold: further than a tap's wobble, less than the
+    /// 10 points after which a scroll view takes a drag for its own.
+    static let touchSlop: CGFloat = 5
 
     /// What the scrub moves, handed over by `MainTabs` on every update (nil while the Debug switch is off).
     struct Driver {
@@ -37,6 +45,10 @@ final class TabScrub: ObservableObject {
 
     /// What the next scrub drives; replaced on every update of `MainTabs` (nil while scrubbing is off or something covers the pages).
     var driver: Driver?
+    /// Smooth tab scrolling is on: a drag starts at once from the touch (see above). Handed over with `driver`.
+    var startsOnTouch = false
+    /// The bars hand their drags to the scrub rather than scrolling: there is something to scrub and it starts on touch.
+    var claimsDrags: Bool { startsOnTouch && driver != nil }
     /// The driver a scrub in progress started with: it is finished through this one even if `driver` is replaced or removed meanwhile
     /// (the tabs changed, the Debug switch went off, a panel opened), so the pages are always put back.
     private var active: Driver?
@@ -130,7 +142,10 @@ private struct TabScrubGesture: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .simultaneousGesture(gesture)
+            // (Both stay attached, so the bar's own view identity -- and its scroll position -- never changes; the mask turns the one
+            // not in use off, leaving the tabs' own buttons alone.)
+            .simultaneousGesture(touchGesture, including: scrub.startsOnTouch ? .all : .subviews)
+            .simultaneousGesture(holdGesture, including: scrub.startsOnTouch ? .subviews : .all)
             .onChange(of: touching) { _, now in
                 // A touch the system took away (a call, a sheet) never reaches `onEnded`; a finished one has by the time this hop
                 // runs, which leaves nothing to cancel.
@@ -139,8 +154,35 @@ private struct TabScrubGesture: ViewModifier {
     }
 
     private func along(_ size: CGSize) -> CGFloat { axis == .horizontal ? size.width : size.height }
+    private func across(_ size: CGSize) -> CGFloat { axis == .horizontal ? size.height : size.width }
 
-    private var gesture: some Gesture {
+    /// Where a drag that lifted ends up: a flick carries a little further than where the finger lifted.
+    private func landing(_ drag: DragGesture.Value) -> CGFloat {
+        let moved = along(drag.translation)
+        let projected = moved + (along(drag.predictedEndTranslation) - moved) * 0.3
+        return CGFloat(startIndex) + projected / max(pitch, 1)
+    }
+
+    /// Smooth tab scrolling: a drag along the bar scrubs from the first few points of movement. One that goes mostly across the
+    /// bar (not along it) is not a scrub, and a tap never gets this far.
+    private var touchGesture: some Gesture {
+        DragGesture(minimumDistance: TabScrub.touchSlop, coordinateSpace: .global)
+            .updating($touching) { _, state, _ in state = true }
+            .onChanged { drag in
+                if !scrub.isScrubbing {
+                    guard abs(along(drag.translation)) > abs(across(drag.translation)), let index = scrub.begin() else { return }
+                    startIndex = index
+                }
+                scrub.move(to: CGFloat(startIndex) + along(drag.translation) / max(pitch, 1))
+            }
+            .onEnded { drag in
+                guard scrub.isScrubbing else { return scrub.cancel() }
+                scrub.end(at: landing(drag))
+            }
+    }
+
+    /// Press, hold, then slide (smooth tab scrolling off).
+    private var holdGesture: some Gesture {
         LongPressGesture(minimumDuration: TabScrub.holdDuration, maximumDistance: 14)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
             .updating($touching) { _, state, _ in state = true }
@@ -154,10 +196,7 @@ private struct TabScrubGesture: ViewModifier {
             }
             .onEnded { value in
                 guard case .second(true, let drag?) = value, scrub.isScrubbing else { return scrub.cancel() }
-                // A flick carries a little further than where the finger lifted.
-                let moved = along(drag.translation)
-                let projected = moved + (along(drag.predictedEndTranslation) - moved) * 0.3
-                scrub.end(at: CGFloat(startIndex) + projected / max(pitch, 1))
+                scrub.end(at: landing(drag))
             }
     }
 }

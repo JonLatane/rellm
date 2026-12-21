@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+
 package org.rellm.app.ui
 
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,6 +89,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalAutofillManager
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -325,6 +332,21 @@ class AccountsController(private val app: AppModel) {
         open(request.authorizeUrl)
     }
 
+    /**
+     * Starts signing in through [server]'s own sign-in page (the web app's "Sign in from <server>"): the page opens in the reader's browser -- the
+     * address is visible and their password manager matches the real host -- and its last link brings the answer back as a link to the app.
+     */
+    suspend fun beginBrowserSignIn(server: String, open: (String) -> Unit) = run { open(app.accounts.beginBrowserSignIn(server, app.endpoint.host).url) }
+
+    /** The same through a view inside the app (the "Sign in Via Webview" debug option): the Accounts panel's web tab loads the page. */
+    suspend fun beginWebSignIn(server: String) = run { app.webSignIn.value = app.accounts.beginBrowserSignIn(server, app.endpoint.host) }
+
+    /** Finishes a browser sign-in from its returned link's payload; the stored one-time key is spent as it is read, so the exchange isn't cancelled half way. */
+    suspend fun finishBrowserSignIn(payload: String): Boolean = run {
+        val account = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { app.accounts.finishBrowserSignIn(payload) }
+        app.accounts.rememberServer(account.host)
+    }
+
     suspend fun finishMastodon(callback: android.net.Uri): Boolean = run {
         val query = callback.queryParameterNames.associateWith { callback.getQueryParameter(it).orEmpty() }
         // The stored request is spent as it is read, so the exchange itself is never cancelled half way (the panel closing, say).
@@ -354,6 +376,8 @@ class AccountsController(private val app: AppModel) {
             AccountError.SESSION_ENDED, AccountError.NOT_SIGNED_IN -> "Sign in again."
             AccountError.UNKNOWN_ACCOUNT -> "That server isn't valid."
             AccountError.NO_PENDING_SIGN_IN -> "That sign-in had expired. Start connecting again."
+            AccountError.SIGN_IN_REFUSED -> "That sign-in couldn't be used here. Start signing in again from this app."
+            AccountError.STORAGE_FAILED -> "The app couldn't save this sign-in on your device, so it wasn't started. Try again."
         }
         is MastodonException -> when (e.kind) {
             MastodonException.Kind.INVALID_INSTANCE -> "That isn't a valid Mastodon server."
@@ -374,9 +398,12 @@ class AccountsController(private val app: AppModel) {
     }
 }
 
-private enum class AccountsTab(val title: String) { ACCOUNTS("Accounts & Servers"), SETTINGS("Settings"), DEBUG("Debug") }
+private enum class AccountsTab(val title: String) { ACCOUNTS("Accounts & Servers"), WEB("\uD83C\uDF10"), SETTINGS("Settings"), DEBUG("Debug") }
 
-/** The Accounts panel's tabs, as the web app's: "Accounts & Servers", "Settings" and -- only while an enabled account is an admin -- "Debug". */
+/**
+ * The Accounts panel's tabs, as the web app's: "Accounts & Servers", "Settings" and -- only while an enabled account is an admin -- "Debug". A web
+ * icon tab joins them, right of the first, only while a sign-in through the server's own page runs inside the app (the "Sign in Via Webview" debug option).
+ */
 @Composable
 fun AccountsPanel() {
     val model = LocalModel.current
@@ -384,22 +411,34 @@ fun AccountsPanel() {
     val theme = LocalAppTheme.current
     val admins by model.adminHosts.collectAsState()
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AccountsTab.ACCOUNTS) }
-    val tabs = if (admins.isNotEmpty()) AccountsTab.entries else listOf(AccountsTab.ACCOUNTS, AccountsTab.SETTINGS)
-    LaunchedEffect(admins) { if (admins.isEmpty() && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
+    val webSignIn by model.webSignIn.collectAsState()
+    // An admin gets Debug; so does a run on the made-up accounts that Debug itself asked for (nobody there is an admin, and the switch that ends it is on that tab).
+    val showsDebug = admins.isNotEmpty() || model.prefs.demoAccounts || model.demoFromSetting
+    val tabs = AccountsTab.entries.filter { (it != AccountsTab.WEB || webSignIn != null) && (it != AccountsTab.DEBUG || showsDebug) }
+    LaunchedEffect(showsDebug) { if (!showsDebug && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
+    // Starting a web sign-in shows its tab; it ends (done, cancelled) back on the accounts.
+    LaunchedEffect(webSignIn != null) { tab = if (webSignIn != null) AccountsTab.WEB else if (tab == AccountsTab.WEB) AccountsTab.ACCOUNTS else tab }
     Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Accounts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("Accounts", style = MaterialTheme.typography.titleMedium)
+            // The Play Store images job's made-up accounts say what they are (`DemoMode`).
+            if (model.demo) {
+                Text("DEMO", Modifier.padding(start = 8.dp).background(Color(0xFFF57C00), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
+                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.weight(1f))
             IconButton({ nav.closePanel() }) { Icon(Icons.Filled.Close, "Close") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            for (t in tabs) Column(Modifier.weight(1f).clickable { tab = t }.padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(t.title, fontSize = 14.sp, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Normal, color = if (tab == t) theme.tint else theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            for (t in tabs) Column(Modifier.weight(if (t == AccountsTab.WEB) 0.4f else 1f).clickable { tab = t }.padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(t.title, fontSize = if (t == AccountsTab.WEB) 16.sp else 14.sp, fontWeight = if (tab == t) FontWeight.SemiBold else FontWeight.Normal, color = if (tab == t) theme.tint else theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Box(Modifier.padding(top = 8.dp).fillMaxWidth().size(width = 0.dp, height = 2.dp).background(if (tab == t) theme.tint else Color.Transparent))
             }
         }
         HorizontalDivider()
         when (tab) {
             AccountsTab.ACCOUNTS -> AccountsAndServers()
+            AccountsTab.WEB -> WebSignInTab()
             AccountsTab.SETTINGS -> SettingsTab()
             AccountsTab.DEBUG -> DebugTab()
         }
@@ -437,6 +476,13 @@ private fun AccountsAndServers() {
         try { if (controller.finishMastodon(uri)) form = form.copy(instance = "", open = false) } finally { model.consumeMastodonCallback() }
     }
 
+    // The finish of a sign-in through the server's own page (in the reader's browser) arrives as a link to the app.
+    val browserSignIn by model.browserSignInLink.collectAsState()
+    LaunchedEffect(browserSignIn) {
+        val payload = browserSignIn ?: return@LaunchedEffect
+        try { if (controller.finishBrowserSignIn(payload)) form = form.copy(password = "", username = "", open = false) } finally { model.consumeBrowserSignInLink() }
+    }
+
     fun lookFor(host: String): ServerLook {
         val branding = if (host == main) model.branding.value else brandings[host] ?: ServerBranding.FALLBACK
         return ServerLook.of(branding, host, dark, branding.squareLogoMediaId(dark)?.let { org.rellm.core.ServerEndpoint(host)?.mediaUrl(it, "small") })
@@ -450,6 +496,10 @@ private fun AccountsAndServers() {
     Column(Modifier.fillMaxWidth()) {
         // Only the servers and accounts scroll: the way to add either stays at the bottom of the panel.
         LazyColumn(Modifier.weight(1f, fill = false), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (model.demo) item("demo") {
+                Text("Demo accounts: made up for this picture. None of them is a real account, and nothing is sent to any server for them.",
+                    color = Color(0xFFF57C00), fontSize = 13.sp)
+            }
             item("servers") {
                 val chips = book.serverChips(main)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -750,7 +800,7 @@ private fun AddAccountOrServer(
                 ) { network ->
                     when (network) {
                         AddNetwork.RELLM -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ClearableField("Server", state.server, { setState(state.copy(server = it)) }, KeyboardType.Uri, !controller.busy, ImeAction.Go) { scope.launch { if (controller.addServer(state.server)) setState(state.copy(server = normalized(state.server))) } }
+                            ClearableField("Server", state.server, { setState(state.copy(server = it, password = if (normalized(it) == normalized(state.server)) state.password else "")) }, KeyboardType.Uri, !controller.busy, ImeAction.Go) { scope.launch { if (controller.addServer(state.server)) setState(state.copy(server = normalized(state.server))) } }
                             if (showsAddServer) ThemedButton(if (controller.busy) "Checking…" else "Add Server", look, Modifier.fillMaxWidth(), nav = true, enabled = !controller.busy) {
                                 scope.launch { if (controller.addServer(state.server)) setState(state.copy(server = normalized(state.server))) }
                             }
@@ -764,14 +814,25 @@ private fun AddAccountOrServer(
                                     setState(state.copy(method = m, code = ""))
                                 }
                             }
+                            if (known) BrowserSignInButtons(controller, server, look)
                             if (known && method != org.rellm.core.accounts.ContactLoginMethod.PASSWORD) CodeSignIn(controller, state, setState, method, server, look)
                             else if (known) {
-                                OutlinedTextField(state.username, { setState(state.copy(username = it)) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false))
-                                OutlinedTextField(state.password, { setState(state.copy(password = it)) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                                val autofill = LocalAutofillManager.current
+                                // The password manager sees only the app's associated sites, never the Server field: so a field is offered for filling only
+                                // while the typed server is one of them (and the password is dropped when the server changes, above).
+                                val fillable = server in org.rellm.app.BuildConfig.LOGIN_HOSTS.split(',')
+                                OutlinedTextField(state.username, { setState(state.copy(username = it)) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().semantics { if (fillable) contentType = ContentType.Username }, keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false))
+                                OutlinedTextField(state.password, { setState(state.copy(password = it)) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().semantics { if (fillable) contentType = ContentType.Password })
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val ready = state.username.isNotEmpty() && state.password.isNotEmpty() && !controller.busy
                                     for (create in listOf(false, true)) ThemedButton(if (create) "Create Account" else "Log In", look, Modifier.weight(1f), filled = !create, enabled = ready) {
-                                        scope.launch { if (controller.signIn(normalized(state.server), state.username, state.password, create)) setState(state.copy(password = "", username = "", open = false)) }
+                                        scope.launch {
+                                            if (controller.signIn(normalized(state.server), state.username, state.password, create)) {
+                                                // Tells the password manager the form was submitted, so it offers to save (or update) the login for this host.
+                                                if (fillable) autofill?.commit()
+                                                setState(state.copy(password = "", username = "", open = false))
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -799,6 +860,148 @@ private fun AddAccountOrServer(
             }
         }
     }
+}
+
+/**
+ * "Sign in from <server>…" (the web app's button of that name): signs in on the server's own page, in the reader's browser, so the password is
+ * typed at the real address and never into the app -- and, with the "Sign in Via Webview" debug option on, a second, warned-against button does it
+ * inside the app (the Accounts panel's web tab).
+ */
+@Composable
+private fun BrowserSignInButtons(controller: AccountsController, server: String, look: ServerLook) {
+    val nav = LocalNav.current
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Not for the app's own server: the browser keeps a tap on the return link (same host as the page) in the browser instead of opening
+        // the app, and the form above already gets this host's saved login from the password manager.
+        if (!server.equals(model.endpoint.host, ignoreCase = true)) {
+            ThemedButton("Sign in from $server…", look, Modifier.fillMaxWidth(), nav = true, enabled = !controller.busy) {
+                scope.launch { controller.beginBrowserSignIn(server) { nav.browserLink = it } }
+            }
+            Text("Opens $server's own sign-in page in your browser, where your password manager knows it, then brings you back here. The app never sees your password.", fontSize = 12.sp, color = LocalAppTheme.current.muted)
+        }
+        // (Nor the web view for the app's own server: with no return link it could never finish -- see the note above.)
+        if (model.prefs.signInViaWebView && !server.equals(model.endpoint.host, ignoreCase = true)) {
+            OutlinedButton(
+                { scope.launch { controller.beginWebSignIn(server) } }, Modifier.fillMaxWidth(), enabled = !controller.busy,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+            ) { Text("Sign in Via Webview") }
+        }
+    }
+}
+
+/** What the web sign-in tab says, in the warning color: typing a password into a view the app itself draws is the one thing this tab asks of the reader. */
+private const val WEBVIEW_WARNING = "Entering important passwords in WebViews is always a bad idea, in any app."
+
+/**
+ * The web tab (only while a "Sign in Via Webview" sign-in is under way): the server's own sign-in page in a `WebView` inside the panel. It loads that
+ * server's pages only, and the page's last link -- `https://<this app's host>/auth/app/<payload>` -- is caught here and finishes the sign-in. Its profile
+ * (cookies, storage) is deleted when the tab goes away.
+ */
+@Composable
+private fun WebSignInTab() {
+    val model = LocalModel.current
+    val theme = LocalAppTheme.current
+    val request by model.webSignIn.collectAsState()
+    val controller = remember { AccountsController(model) }
+    val scope = rememberCoroutineScope()
+    val current = request ?: return
+    val serverAuthority = remember(current.server) { org.rellm.core.ServerEndpoint(current.server)?.host.orEmpty() }
+    val returnHost = model.endpoint.host
+    fun close() { model.accounts.cancelBrowserSignIn(); model.webSignIn.value = null }
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(WEBVIEW_WARNING, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(current.server, Modifier.weight(1f), fontSize = 13.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TextButton({ close() }) { Text("Cancel") }
+        }
+        controller.message?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+        androidx.compose.runtime.key(current.url) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                modifier = Modifier.fillMaxWidth().height(420.dp),
+                factory = { context ->
+                    android.webkit.WebView(context).apply {
+                        // A profile of its own, thrown away with the tab: the cookies, local storage and caches the sign-in page writes (including a browser
+                        // session, if "Also sign in here" is on) live only there, apart from every other `WebView` in the app and from the next sign-in.
+                        tag = isolateInDisposableProfile(this)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.setSupportMultipleWindows(false)
+                        webViewClient = object : android.webkit.WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: android.webkit.WebView, request: android.webkit.WebResourceRequest): Boolean {
+                                val url = request.url.toString()
+                                org.rellm.core.accounts.BrowserSignInLink.payload(url, returnHost)?.let { payload ->
+                                    scope.launch { if (controller.finishBrowserSignIn(payload)) model.webSignIn.value = null }
+                                    return true
+                                }
+                                // Only the server's own pages: nothing else is ever loaded in a view that has a password typed into it.
+                                val own = request.url.scheme == "https" && request.url.authority?.lowercase() == serverAuthority
+                                return !own
+                            }
+                        }
+                        loadUrl(current.url)
+                    }
+                },
+                onRelease = { forgetWebSignIn(it, current.url) },
+            )
+        }
+    }
+}
+
+/**
+ * Puts a sign-in `WebView` in a profile of its own (WebView 110+, `MULTI_PROFILE`) and returns the profile's name, or null where the system has none.
+ * The name is unique per view, so a new sign-in never meets (or races the removal of) an earlier one's data.
+ */
+private fun isolateInDisposableProfile(view: android.webkit.WebView): String? {
+    if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)) return null
+    val name = "web-sign-in-" + java.util.UUID.randomUUID().toString().replace("-", "")
+    return runCatching {
+        androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(name)
+        androidx.webkit.WebViewCompat.setProfile(view, name)
+        name
+    }.getOrNull()
+}
+
+/**
+ * Tears a sign-in `WebView` down and forgets what its page stored. With a disposable profile (see above) the whole profile is deleted -- every cookie
+ * whatever its path or domain, local storage, caches -- and nothing else in the app is touched. Where the system has no profiles (an old WebView) the
+ * page is first asked to empty its own `localStorage`/`sessionStorage` (it can only reach its own origin's), and the cookies the page's address can see
+ * are expired by name on the host and its `Domain=` forms; that fallback shares the app's cookie manager and so cannot reach a cookie scoped to another
+ * path or to a parent domain.
+ */
+private fun forgetWebSignIn(view: android.webkit.WebView, url: String) {
+    val profile = view.tag as? String
+    if (profile != null) {
+        view.destroy()
+        val store = androidx.webkit.ProfileStore.getInstance()
+        // Emptied first, in case the system refuses to delete a profile that is still winding down.
+        runCatching { store.getProfile(profile)?.let { it.cookieManager.removeAllCookies(null); it.webStorage.deleteAllData() } }
+        runCatching { store.deleteProfile(profile) }
+        return
+    }
+    val finish = {
+        view.destroy()
+        forgetWebSignInCookies(url)
+    }
+    runCatching { view.evaluateJavascript("try{localStorage.clear();sessionStorage.clear()}catch(e){}") { finish() } }.onFailure { finish() }
+}
+
+private fun forgetWebSignInCookies(url: String) {
+    val uri = android.net.Uri.parse(url)
+    val host = uri.host ?: return
+    val cookies = android.webkit.CookieManager.getInstance()
+    val origin = "https://${uri.authority ?: host}"
+    val names = cookies.getCookie(origin)?.split(';')?.map { it.substringBefore('=').trim() }?.filter { it.isNotEmpty() }.orEmpty()
+    for (name in names) {
+        for (domain in listOf("", "; Domain=$host", "; Domain=.$host")) {
+            cookies.setCookie(origin, "$name=; Max-Age=0; Path=/$domain")
+        }
+    }
+    cookies.flush()
 }
 
 /** A text field with a clear button (the web app's `fieldClearButton`). */
@@ -871,15 +1074,32 @@ private fun SettingsTab() {
     }
 }
 
-/** Debug (admins): what feeds leave out by default. Lasts until the app closes. */
+/** Debug (admins): what feeds leave out by default (lasts until the app closes), and "Demo Accounts" (kept on the device, applies at the next start). */
 @Composable
 private fun DebugTab() {
-    val prefs = LocalModel.current.prefs
+    val model = LocalModel.current
+    val prefs = model.prefs
     val theme = LocalAppTheme.current
     androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
+            ToggleRow("Demo Accounts", prefs.demoAccounts) { prefs.chooseDemoAccounts(it) }
+            val what = "Replaces your accounts with made-up ones (a Rellm account on this server and another, a Mastodon one and a Bluesky one) so the Accounts panel can be shown or photographed. Nothing is sent to any server for them, your real accounts are not read, changed or signed out, and the panel is labeled \"Demo accounts\" while they are in use. Takes effect the next time the app starts: close it from the recent apps and open it again. Kept on this device."
+            val now = when {
+                model.demo && prefs.demoAccounts -> "Using the made-up accounts now. "
+                model.demo -> "Still using the made-up accounts until the app is restarted. "
+                prefs.demoAccounts -> "Off for now: your own accounts are in use until the app is restarted. "
+                else -> ""
+            }
+            Text(now + what, fontSize = 12.sp, color = theme.muted)
+        }
+        item {
             ToggleRow("Show Posts linked to Custom Tabs", prefs.showFeaturedPosts) { prefs.showFeaturedPosts = it }
             Text("A post a server features in its own tabs, on Home or pinned is left out of that server's feeds, since it has a page of its own. Shown, it appears among the rest.", fontSize = 12.sp, color = theme.muted)
+        }
+        item {
+            ToggleRow("Sign in Via Webview", prefs.signInViaWebView) { prefs.chooseSignInViaWebView(it) }
+            Text("Adds a \"Sign in Via Webview\" button under \"Sign in from <server>…\" that signs in on the server's own page inside the app, in a web tab of this panel. Off by default and kept on this device.", fontSize = 12.sp, color = theme.muted)
+            Text(WEBVIEW_WARNING, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
         }
         item {
             ToggleRow("Show Mastodon/Bluesky posts with sensitive media", prefs.showSensitiveMedia) { prefs.showSensitiveMedia = it }
