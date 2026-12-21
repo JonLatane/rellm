@@ -312,7 +312,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   between the preview's cards closes it. Only midnight-to-midnight events are all-day; an event that runs past midnight (7 PM to 7 PM the next day) is a timed block on each day it
   is on, clipped to the day and grouped per day, and the hours open at the earliest event that starts in the days shown (`TimeGridDay.firstStart`). `:core:test` covers the layout (`CrowdedEventGroupingTests`); the Compose side has only been compiled-by-eye.
 * **My Media choosers**: the profile picture, server logos and a navigation tab's icon are picked from the account's images in one single-select
-  dialog (`MediaChooserDialog`, rules in `MediaChoice`: logos and tab icons must be public); several photos can be picked to upload at once, all go to My Media and the first one picked that the place accepts is the choice. A tab holds an emoji *or* an image.
+  dialog (`MediaChooserDialog`, rules in `MediaChoice`: logos and tab icons must be public); several photos can be picked to upload at once, all go to My Media and the reader taps the one to use (one photo picked is chosen by itself). A tab holds an emoji *or* an image.
 * **Tab scrub**: press and hold the bottom bar for ~0.16 s, slide to preview a tab (the page follows) and lift to open it.
 * **Playback**: one `VideoCenter` / `PlaybackCenter` for the whole app -- inline players that move to a mini player when scrolled away and
   to system Picture in Picture when the app is left, a queue audio player with notification and lock-screen controls, and silent looping

@@ -597,6 +597,8 @@ struct MediaAttachSheet: View {
     @StateObject private var holder = Holder()
     @State private var picks: [PhotosPickerItem] = []
     @State private var staging = false
+    /// How many of the photos last picked couldn't be read from the library (they are not uploaded; said under the button).
+    @State private var unreadable = 0
 
     var body: some View {
         let model = holder.model(session: session, account: account, kind: choice?.kind)
@@ -613,10 +615,14 @@ struct MediaAttachSheet: View {
                     .buttonStyle(.bordered)
                     .disabled(staging || isUploading(uploader.state))
                     if isChoosing {
-                        Text("You can pick several: they all go to My Media, and the first one is used here.")
+                        Text("You can pick several: they all go to My Media, then tap the one to use.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     UploadStatusView(uploader: uploader)
+                    if unreadable > 0 {
+                        Label(unreadable == 1 ? "1 photo couldn't be read and wasn't uploaded." : "\(unreadable) photos couldn't be read and weren't uploaded.", systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(.red)
+                    }
                     if model.items.isEmpty && model.hasLoaded {
                         Text(choice?.kind == .image ? "No images in your media yet." : "Nothing in your media yet.").foregroundStyle(.secondary)
                     }
@@ -649,7 +655,7 @@ struct MediaAttachSheet: View {
                                     }
                             }
                             .buttonStyle(.plain)
-                            .disabled(refusal != nil)
+                            .disabled(refusal != nil || (isChoosing && (staging || isUploading(uploader.state))))
                             .accessibilityLabel(refusal == .notPublic ? "\(item.title), not visible to everyone" : item.title)
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .task { await model.loadMoreIfNeeded(after: item) }
@@ -688,6 +694,7 @@ struct MediaAttachSheet: View {
                     var files: [URL] = []
                     for item in items { if let file = try? await item.loadTransferable(type: PickedFile.self) { files.append(file.url) } }
                     picks = []
+                    unreadable = items.count - files.count
                     guard !files.isEmpty else { return }
                     let uploadedIds = await uploader.uploadReturningIds(files, as: account, removeAfter: true)
                     let ids = Set(uploadedIds)
@@ -697,9 +704,10 @@ struct MediaAttachSheet: View {
                         // What was just uploaded (by its IDs, not "whatever is new") is attached straight away.
                         let fresh = model.items.filter { ids.contains($0.mediaId) }
                         if isChoosing {
-                            // The first one picked that this place accepts is the choice; the others are in My Media for next time.
-                            let ordered = uploadedIds.compactMap { id in fresh.first { $0.mediaId == id } }
-                            if let item = ordered.first(where: { choice?.accepts($0) ?? true }) { choose(item) }
+                            // One photo picked and uploaded is the choice. With several they are all in My Media and the reader taps the one to use:
+                            // the order a picker hands them back in is no promise, and a batch that fell partway must not close the only place its
+                            // error shows.
+                            if items.count == 1, files.count == 1, let item = fresh.first(where: { choice?.accepts($0) ?? true }) { choose(item) }
                             return
                         }
                         for item in fresh where !selected.contains(where: { $0.id == item.id }) { toggle(item) }
