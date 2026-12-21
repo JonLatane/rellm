@@ -492,7 +492,9 @@ private fun MediaLibraryDialog(
             if (ids.isNotEmpty()) { missing = false; pending = pending + ids; media.reload() }
         }
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(if (choosing) 2 else 10)) { upload(if (choosing) it.take(1) else it) }
+    // Choosing one image is one-image picker (the system's own, which won't confirm two); attaching to a post picks several.
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { upload(it) }
+    val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { upload(listOfNotNull(it)) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { upload(it) }
     // Files shared from another app wait for the reader to say so: uploaded media is public on the server, so nothing goes up just
     // because the dialog opened (a draft closed without posting leaves nothing behind).
@@ -504,7 +506,7 @@ private fun MediaLibraryDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val busy = uploader.state is MediaUploader.State.Uploading
                     val request = PickVisualMediaRequest(if (choice?.kind == org.rellm.core.feed.MediaKind.IMAGE) ActivityResultContracts.PickVisualMedia.ImageOnly else ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                    OutlinedButton({ photos.launch(request) }, enabled = !busy) { Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(18.dp)); Text(if (choosing) "  Upload a New Image" else "  Photos") }
+                    OutlinedButton({ if (choosing) photo.launch(request) else photos.launch(request) }, enabled = !busy) { Icon(Icons.Filled.PhotoLibrary, null, Modifier.size(18.dp)); Text(if (choosing) "  Upload a New Image" else "  Photos") }
                     if (!choosing) OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = !busy) { Icon(Icons.Filled.AttachFile, null, Modifier.size(18.dp)); Text("  Files") }
                 }
                 if (shared.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

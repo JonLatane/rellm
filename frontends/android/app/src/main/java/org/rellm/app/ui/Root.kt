@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.semantics.role
@@ -492,7 +493,9 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
     // A pill floating over the page's background rather than a bar across the whole width (the iOS app's floating tab bar). As on iOS every
     // tab is in one strip: few tabs sit in the middle, more than fit scroll sideways (fading at the ends), and the selected one is kept in view.
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    LaunchedEffect(highlighted, stripWidth, spans[highlighted], rtl) {
+    LaunchedEffect(highlighted, stripWidth, spans[highlighted], rtl, scrub.isScrubbing) {
+        // (Not while a finger is scrubbing: the tabs it is matched against must hold still under it. The selected tab is brought into view when it lets go.)
+        if (scrub.isScrubbing) return@LaunchedEffect
         val (x, w) = spans[highlighted] ?: return@LaunchedEffect
         if (stripWidth == 0) return@LaunchedEffect
         // A tab's position is measured from the left; a right-to-left strip scrolls from its right end (0 = scrolled to the start, on the right).
@@ -503,9 +506,9 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
         Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.fillMaxWidth().height(64.dp)) {
             androidx.compose.foundation.layout.BoxWithConstraints(
-                Modifier.fillMaxSize().onGloballyPositioned { stripWidth = it.size.width }
+                Modifier.fillMaxSize().onGloballyPositioned { stripWidth = it.size.width; scrub.stripLeft = it.positionInRoot().x }
                     // (Not under a panel: the bar is still on screen then, but the pages under it aren't the reader's to move.)
-                    .tabScrub(scrub, pageDrag, tabs.size, stripWidth, enabled = nav.panel == null),
+                    .tabScrub(scrub, pageDrag, tabs.size, enabled = nav.panel == null),
             ) {
                 val minWidth = maxWidth
                 Row(
@@ -522,7 +525,10 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
                             val highlight by androidx.compose.animation.animateColorAsState(if (lit) theme.onNav.copy(alpha = 0.16f) else Color.Transparent, tween(220), label = "tab-highlight")
                             Column(
                                 Modifier
-                                    .onGloballyPositioned { spans[index] = it.positionInParent().x.toInt() to it.size.width }
+                                    .onGloballyPositioned {
+                                        spans[index] = it.positionInParent().x.toInt() to it.size.width
+                                        scrub.slots[index] = it.positionInRoot().x to it.size.width.toFloat()
+                                    }
                                     .padding(horizontal = 1.dp)
                                     .clip(RoundedCornerShape(24.dp))
                                     .background(highlight)

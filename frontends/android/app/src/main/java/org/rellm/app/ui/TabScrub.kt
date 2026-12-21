@@ -17,9 +17,6 @@ import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.rellm.core.feed.TabScrub
@@ -34,26 +31,33 @@ class TabScrubState {
     /** A scrub is in progress. */
     var isScrubbing by mutableStateOf(false)
         internal set
+
+    /** Where each tab is on screen (start x and width, in the window), as the bar last laid it out -- what the finger is matched against. Not state: only the gesture reads it. */
+    internal val slots = HashMap<Int, Pair<Float, Float>>()
+
+    /** The bar's left edge in the window, so a touch (relative to the bar) can be compared with [slots]. */
+    internal var stripLeft = 0f
 }
 
 /**
  * Dragging along the bottom tab bar to change tabs (the iOS app's `tabScrub`): press, hold ~0.16 s, then slide. The page leans with the finger
- * ([TabPageDrag], as under a sideways swipe), the bar's highlight hops to the tab the finger has reached, and on release the page lands on the nearest
- * tab. The short hold is what keeps the bar's own scrolling (it scrolls when there are more tabs than fit): a quick drag is still a scroll, and once
- * the hold is recognised the gesture takes every later event first, so the strip never scrolls (nor a tab clicks) under the finger.
+ * ([TabPageDrag], as under a sideways swipe), the bar's highlight hops to the tab under the finger -- matched against where the tabs were actually
+ * laid out ([TabScrubState.slots]), whatever their widths, the gaps between them, which tab is selected or which way the bar runs -- and on release
+ * the page lands on the tab the finger is over (a flick carries a little further). A hold that never leaves its tab is a tap on it, since the hold
+ * has already taken the touch from the tab's own click. The short hold is what keeps the bar's own scrolling (it scrolls when there are more tabs
+ * than fit): a quick drag is still a scroll, and once the hold is recognised the gesture takes every later event first, so the strip never scrolls
+ * under the finger.
  */
 @Composable
-internal fun Modifier.tabScrub(scrub: TabScrubState, drag: TabPageDrag, count: Int, stripWidthPx: Int, enabled: Boolean): Modifier {
+internal fun Modifier.tabScrub(scrub: TabScrubState, drag: TabPageDrag, count: Int, enabled: Boolean): Modifier {
     if (!enabled || count < 2) return this
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val pageWidth = LocalConfiguration.current.screenWidthDp * density.density
-    return pointerInput(count, rtl, stripWidthPx, pageWidth) {
-        // A tab is about this wide and the gap beside it; when the bar scrolls, less, so every tab is within reach of the room it has.
-        val pitch = minOf(68.dp.toPx(), stripWidthPx.toFloat() / count).coerceAtLeast(1f)
+    return pointerInput(count, pageWidth) {
+        fun slots() = List(count) { index -> scrub.slots[index]?.let { (start, width) -> start..(start + width) } }
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             // Held still for the hold time? Lifting, moving off or losing the touch first means this was a tap or a scroll, left to the bar.
@@ -67,35 +71,35 @@ internal fun Modifier.tabScrub(scrub: TabScrubState, drag: TabPageDrag, count: I
             }
             if (brokenOff != null) return@awaitEachGesture
 
-            val start = nav.selectedTab
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            val selected = nav.selectedTab
+            val startTab = TabScrub.tabAt(scrub.stripLeft + down.position.x, slots()) ?: selected
             scrub.isScrubbing = true
-            scrub.preview = start
+            scrub.preview = startTab
             val velocity = VelocityTracker()
             var moved = false
-            var fraction = start.toFloat()
+            var x = scrub.stripLeft + down.position.x
             var lifted = false
             try {
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
                     change.consume()
                     velocity.addPointerInputChange(change)
-                    fraction = TabScrub.fraction(start, change.position.x - down.position.x, pitch, rtl)
-                    if (!moved && kotlin.math.abs(fraction - start) >= TabScrub.MOVE_THRESHOLD) moved = true
+                    x = scrub.stripLeft + change.position.x
+                    val hovered = TabScrub.tabAt(x, slots()) ?: selected
+                    // The hold alone is no scrub: it starts once the finger has left the tab it came down on (and only then does the page lean or the bar buzz).
+                    if (!moved && hovered != startTab) { moved = true; haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                     if (moved) {
-                        scope.launch { drag.offset.snapTo(TabScrub.lean(fraction, start, count) * pageWidth * 0.35f) }
-                        val hovered = TabScrub.nearest(fraction, count)
+                        scope.launch { drag.offset.snapTo(TabScrub.lean(TabScrub.fractionAt(x, slots()), selected, count) * pageWidth * 0.35f) }
                         if (hovered != scrub.preview) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); scrub.preview = hovered }
                     }
                     if (!change.pressed) { lifted = true; break }
                 }
-                if (lifted && moved) {
-                    // A flick carries a little further than where the finger lifted.
-                    val flick = velocity.calculateVelocity().x * (if (rtl) -1f else 1f) * TabScrub.FLICK_SECONDS / pitch
-                    val target = TabScrub.nearest(fraction + flick, count)
+                if (lifted) {
+                    // A flick carries a little further than where the finger lifted; a hold that never left its tab selects that tab.
+                    val target = if (moved) TabScrub.tabAt(x + velocity.calculateVelocity().x * TabScrub.FLICK_SECONDS, slots()) ?: startTab else startTab
                     // (The highlight stays on the target until the selection has changed, so it never falls back to the old tab in between.)
                     scrub.preview = target
-                    if (target != start && nav.selectedTab == start) nav.select(target)
+                    if (target != selected && nav.selectedTab == selected) nav.select(target)
                 }
             } finally {
                 // However it ended -- lifted, taken away, the bar left the screen -- the bar is a bar again and the page comes back.

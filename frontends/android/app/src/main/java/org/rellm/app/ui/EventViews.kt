@@ -274,6 +274,9 @@ private fun EventPreview(events: List<FeedEvent>, request: PreviewRequest, calen
     val pullConnection = remember(density.density) {
         val closeDistance = 110f * density.density
         val fadeDistance = 400f * density.density
+        // Whether this drag began with the card already at its top (null until its first movement says): only such a drag may pull the preview away, so
+        // one that scrolled a long card back up to its top never carries on into closing it. Reset when the drag (and any fling) is over.
+        var startedAtTop: Boolean? = null
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
                 // Once pulled, an upward drag first gives the pull back before the card scrolls.
@@ -285,13 +288,20 @@ private fun EventPreview(events: List<FeedEvent>, request: PreviewRequest, calen
                 return androidx.compose.ui.geometry.Offset.Zero
             }
             override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
-                if (!closing && source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0f) {
+                if (source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && startedAtTop == null) {
+                    // The card has had first call on this movement: a downward one it couldn't use at all means it began at the top; one it scrolled partly
+                    // (or any upward one it scrolled) means it didn't. An upward one it couldn't use (a short card) says nothing yet.
+                    if (consumed.y != 0f) startedAtTop = false
+                    else if (available.y > 0f) startedAtTop = true
+                }
+                if (!closing && startedAtTop == true && source == androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput && available.y > 0f) {
                     pull += available.y
                     return androidx.compose.ui.geometry.Offset(0f, available.y)
                 }
                 return androidx.compose.ui.geometry.Offset.Zero
             }
             override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                startedAtTop = null
                 if (closing || pull <= 0f) return androidx.compose.ui.unit.Velocity.Zero
                 if (pull > closeDistance || available.y > 1500f * density.density) {
                     closing = true
