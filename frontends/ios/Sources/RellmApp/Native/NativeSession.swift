@@ -9,6 +9,9 @@ final class NativeSession: ObservableObject {
     let accounts: AccountService
     let rpc: RellmRPC
     let loader: FeedLoader
+    /// The accounts are the made-up ones of the App Store screenshot job (`DemoAccounts`): nothing is sent for them, and the Accounts
+    /// panel says so.
+    let isDemo: Bool
 
     /// A snapshot of the accounts: refreshed after anything that can change them (`reload()`).
     @Published private(set) var book = AccountBook() {
@@ -76,8 +79,9 @@ final class NativeSession: ObservableObject {
     private var adminRefreshGeneration = 0
     private static let starredKey = "rellm.starred.v1"
 
-    init(endpoint: ServerEndpoint, store: any SecretStore = KeychainSecretStore(), defaults: UserDefaults = .standard) {
+    init(endpoint: ServerEndpoint, store: any SecretStore = KeychainSecretStore(), defaults: UserDefaults = .standard, demo: Bool = false) {
         self.endpoint = endpoint
+        self.isDemo = demo
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.starredKey), let saved = try? JSONDecoder().decode(StarredPosts.self, from: data) {
             starred = saved
@@ -92,7 +96,7 @@ final class NativeSession: ObservableObject {
             let device = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         #endif
         // The device *kind*, never its name (people name their phones after themselves).
-        accounts = AccountService(store: store, rpc: rpc, deviceName: "Rellm app on \(device)")
+        accounts = AccountService(store: store, rpc: rpc, deviceName: "Rellm app on \(device)", demo: demo)
         loader = FeedLoader(accounts: accounts, rpc: rpc, mainHost: endpoint.host)
         inbox.attach(self)
         DestinationTrust.shared.set([endpoint.host])
@@ -103,6 +107,8 @@ final class NativeSession: ObservableObject {
         book = await accounts.book
         storageProblem = await accounts.storageProblem
         isLoaded = true
+        // (Demo accounts have no sessions: nothing below is asked of any server for them, and none of it is wanted in a screenshot.)
+        guard !isDemo else { return }
         onAccountsChanged?()
         inbox.startPolling()
         inbox.syncStreams()
@@ -249,7 +255,7 @@ final class NativeSession: ObservableObject {
     /// Takes up the servers the main server recommends (federated Rellm servers, Mastodon instances, a Bluesky AppView),
     /// once each: one the reader removes later isn't added back, a newly recommended one still arrives.
     func importFederation(_ defaults: FederationDefaults) async {
-        guard !defaults.isEmpty else { return }
+        guard !defaults.isEmpty, !isDemo else { return }
         guard isLoaded else {
             pendingFederation = defaults
             return

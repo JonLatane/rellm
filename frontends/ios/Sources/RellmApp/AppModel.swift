@@ -71,7 +71,12 @@ final class AppModel: ObservableObject {
         self.configuration = configuration
         self.endpoint = configuration.endpoint
         self.client = client
-        self.session = NativeSession(endpoint: configuration.endpoint)
+        // (The screenshot job's made-up accounts replace the Keychain for the whole run -- `ScreenshotMode`, `DemoAccounts`.)
+        let demo = ScreenshotMode.demoAccounts
+        self.session = NativeSession(
+            endpoint: configuration.endpoint,
+            store: demo ? DemoAccounts.store(mainHost: configuration.endpoint.host) : KeychainSecretStore(),
+            demo: demo)
         let cache =
             cache
             ?? BrandingCache(

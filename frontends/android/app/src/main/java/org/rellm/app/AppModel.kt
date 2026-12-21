@@ -48,7 +48,11 @@ class AppModel(context: Context) {
     private val transport = OkHttpTransport()
     val rpc = RellmRpc(transport)
     val serverClient = RellmServerClient(transport)
-    val accounts = AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"))
+    /** The Play Store images job's made-up accounts are in use (a debug build only, see [DemoMode]): nothing is sent for them, the panel says so. */
+    val demo: Boolean = DemoMode.requested(appContext)
+    val accounts =
+        if (demo) AccountService(org.rellm.core.accounts.DemoAccounts.store(endpoint.host), rpc, deviceName = null, isDemo = true)
+        else AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"))
     val loader = FeedLoader(accounts, rpc, endpoint.host)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** Push notifications (Firebase): this device's registration with the servers of the accounts that are on. */
@@ -182,6 +186,7 @@ class AppModel(context: Context) {
         rpc.call("GetServerConfiguration", Empty.getDefaultInstance(), on, null) { ServerBranding.decode(it) }
 
     private fun importFederation(branding: ServerBranding) {
+        if (demo) return // (the demo book is complete as it is)
         accounts.update { it.applying(branding.federation, endpoint.host) }
     }
 
@@ -340,10 +345,13 @@ class AppModel(context: Context) {
         }
         accounts.load()
         // Also when the process was started only to show a push (no activity): Firebase must be set up for its service to run.
-        push.start()
+        // (Not for demo accounts: no permission prompt, no token handed to any server.)
+        if (!demo) push.start()
         refreshStarBadges()
         scope.launch {
             // Keep the tokens fresh (they last 15 minutes) and follow sign-ins, sign-outs and switches.
+            // (Demo accounts have no sessions: nothing is asked of any server for them.)
+            if (demo) return@launch
             launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState(); starredModel.loadServer() } }
             while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens() }
         }

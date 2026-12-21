@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -388,7 +389,13 @@ fun AccountsPanel() {
     LaunchedEffect(admins) { if (admins.isEmpty() && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
     Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Accounts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("Accounts", style = MaterialTheme.typography.titleMedium)
+            // The Play Store images job's made-up accounts say what they are (`DemoMode`).
+            if (model.demo) {
+                Text("DEMO", Modifier.padding(start = 8.dp).background(Color(0xFFF57C00), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
+                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.weight(1f))
             IconButton({ nav.closePanel() }) { Icon(Icons.Filled.Close, "Close") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -450,6 +457,10 @@ private fun AccountsAndServers() {
     Column(Modifier.fillMaxWidth()) {
         // Only the servers and accounts scroll: the way to add either stays at the bottom of the panel.
         LazyColumn(Modifier.weight(1f, fill = false), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (model.demo) item("demo") {
+                Text("Demo accounts: made up for this picture. None of them is a real account, and nothing is sent to any server for them.",
+                    color = Color(0xFFF57C00), fontSize = 13.sp)
+            }
             item("servers") {
                 val chips = book.serverChips(main)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

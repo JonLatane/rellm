@@ -160,6 +160,16 @@ icon-512.png                                         the 512x512 high-res icon, 
   `uiautomator dump`, so a server that renames its tabs ("Happenings" for Events) changes nothing. A shot whose page the server's tab set doesn't
   have is skipped with a warning when it is `optional`. (`tab`, a list of titles, is only the fallback for an app build that doesn't publish its
   tabs' pages.) The first shot is Home. The brand color is read from the app's top bar in the first screenshot (override with `"primary": "#rrggbb"`).
+* **The Accounts panel and its demo accounts** -- the second shot, "Connect to any Rellm, Mastodon or Bluesky server" (`"panel": "accounts"`), shows the Accounts
+  panel. The job has no real account to sign in to (and none should be made on a live server), so that shot is taken with **demo accounts**: made-up ones
+  (`core/.../accounts/DemoAccounts.kt`: a Rellm account on the app's server and another, a Mastodon one, a Bluesky one, all "Demo Dana"). They are turned on
+  by a marker file (`rellm-screenshot-demo`) that `capture.py` creates in the app's private files directory with `run-as` -- possible only on a **debug**
+  build, and `DemoMode` checks `BuildConfig.DEBUG` too, so a release build never has the mode -- after the other shots, with the app restarted. In demo mode the
+  accounts live in an `InMemorySecretStore` (the Keystore is never read or written), hold placeholder credentials that `AccountService(isDemo = true)` never
+  sends (every token request reads as "no session" without marking anyone signed out, so no row flips to "sign in again"), and push, the inbox, media tokens
+  and the server-recommendation import don't start. The app **labels it**: an orange "DEMO" badge in the panel's header and a "Demo accounts: made up for
+  this picture" note at the top; `capture.py` reads the panel's UI dump and drops the shot if neither is on screen, so an unlabeled one is never kept. The
+  Accounts button is found by its resource ID (`accounts-button`, `ACCOUNTS_BUTTON_TAG` in `Root.kt`). The iOS app's twin is `RellmCore/DemoAccounts.swift`.
 * **The look** -- `store/screenshot.html` and `store/feature-graphic.html`: plain HTML/CSS, sized in `rem` (1rem = 1% of the image's width) so one template
   serves every size. Sizes, emulator profiles and rotation are in `scripts/store/storelib.py` (`DEVICES`; `android-store-images.yml`'s `profile:` lines must match -- a
   unit test checks).

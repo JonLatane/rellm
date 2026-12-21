@@ -31,6 +31,9 @@ actor AccountService {
     let blueskyAPI: BlueskyAPI
     private let now: @Sendable () -> Date
     private let deviceName: String?
+    /// Demo mode (`DemoAccounts`, the App Store screenshot job): the accounts are made-up and hold no real credentials, so nothing is ever
+    /// sent for them -- every token request reads as "no session" -- and nothing marks them signed out.
+    let isDemo: Bool
     /// One refresh at a time per account: concurrent callers wait for it and share its result.
     private var refreshes: [String: (approving: Bool, refreshToken: String, task: Task<String, Error>)] = [:]
     /// What this launch has told each server about the push device (see `syncPush`).
@@ -58,8 +61,9 @@ actor AccountService {
 
     init(
         store: any SecretStore, rpc: RellmRPC = RellmRPC(), mastodon: MastodonAPI = MastodonAPI(), bluesky: BlueskyAPI = BlueskyAPI(),
-        deviceName: String? = nil, now: @escaping @Sendable () -> Date = { Date() }
+        deviceName: String? = nil, demo: Bool = false, now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.isDemo = demo
         self.store = store
         self.rpc = rpc
         self.mastodonAPI = mastodon
@@ -294,7 +298,7 @@ actor AccountService {
     /// A usable access token for the account, refreshing it first if it is missing or about to expire.
     func accessToken(for accountId: String, approving: Bool = false) async throws -> String {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
-        if account.needsPassword { throw AccountError.sessionEnded }
+        if account.needsPassword || isDemo { throw AccountError.sessionEnded }
         if let token = account.accessToken, let expiry = account.accessTokenExpiresAt,
             expiry.timeIntervalSince(now()) > Self.refreshMargin
         {
@@ -305,6 +309,7 @@ actor AccountService {
 
     func refresh(_ accountId: String, approving: Bool = false) async throws -> String {
         guard let account = book.rellm.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
+        if isDemo { throw AccountError.sessionEnded }
         // (Shared only within one session: a refresh that is out for a *replaced* session -- a sign-in has since given the account new
         // credentials -- will be refused when it lands, so a request of the new session never joins it, nor takes its answer.)
         if let running = refreshes[accountId], running.refreshToken == account.refreshToken {

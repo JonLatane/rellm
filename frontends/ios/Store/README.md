@@ -41,11 +41,26 @@ Two jobs:
    PNGs are flattened (no alpha channel) when ImageMagick is available. Upload them in App Store Connect by hand: the
    file names sort in display order.
 
+## The Accounts panel and its demo accounts
+
+The `accounts` screen ("Connect to any Rellm, Mastodon or Bluesky server") photographs the Accounts panel on every platform. The job
+has no real account to sign in to (and none should be made on a live server), so that screen -- and only that one -- is captured with
+**demo accounts**: `-RellmScreenshotDemo 1` starts the app on `RellmCore/DemoAccounts.swift`'s made-up book (a Rellm account on the
+app's server and another, a Mastodon one, a Bluesky one, all "Demo Dana") instead of the Keychain, and `-RellmScreenshotPanel
+accounts` opens the panel a few seconds after the tab has settled. Demo mode is safe by construction: the book lives in an
+`InMemorySecretStore` (the Keychain is never read or written), the accounts hold placeholder credentials that `AccountService(demo:
+true)` never sends (every token request reads as "no session" without marking anyone signed out, so no row flips to "sign in
+again"), and the inbox, push, purchases and server-recommendation import don't start. The app **labels it**: an orange "DEMO" badge
+in the panel's header and a "Demo accounts: made up for this picture" note at the top, so the finished image says what it is (and so
+does its description). Only the launch argument turns it on, and only the job passes it. A screen with `"panel": "accounts"` in
+`store.default.json` (or a brand's override) gets demo accounts by default (`"demo": false` turns that off); `screens.sh` hands the
+capture scripts `<name> <tab> <panel|-> <demo 0|1>`.
+
 ## What the screenshots say
 
 `store.default.json` is the default for every brand: a `tagline` (the splash image's line), a `primary` color, and the
 `screens` -- `id` (file name), `tab` (which tab to open: `home` or the tab's path, `events`, `posts`, `people`, `market`...),
-`headline` and `description`. A brand lays `Brands/<brand>/store.json` over it (a shallow merge: its `screens` *replace*
+`headline` and `description`, and optionally `panel` (`accounts`: open the Accounts panel over the tab, with demo accounts -- see above). A brand lays `Brands/<brand>/store.json` over it (a shallow merge: its `screens` *replace*
 the list, its `primary`/`tagline` replace those). Set `primary` to the brand's color (`docs/branding/README.md`); text
 turns black or white to suit.
 

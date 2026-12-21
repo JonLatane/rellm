@@ -9,6 +9,13 @@
       "description": "Upcoming events and the latest posts, together on one Home page."
     },
     {
+      "id": "accounts",
+      "tab": "home",
+      "panel": "accounts",
+      "headline": "Connect to any Rellm, Mastodon or Bluesky server",
+      "description": "Sign in to as many servers as you like and read them all together. (Demo accounts shown.)"
+    },
+    {
       "id": "events",
       "tab": "events",
       "headline": "Never miss what's happening",
