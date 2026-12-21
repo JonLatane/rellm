@@ -70,6 +70,21 @@ private struct CardTopKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+/// Settles the row of cards with one card at rest (`PreviewRowGeometry.restingOffset`).
+private struct PreviewRowSnap: ScrollTargetBehavior {
+    let row: PreviewRowGeometry
+    let count: Int
+    /// A narrow screen moves one card per swipe, however hard the flick.
+    let oneAtATime: Bool
+
+    func updateTarget(_ target: inout ScrollTarget, context: TargetContext) {
+        // (With an anchor, the rect is a view being scrolled to, not the offset the scroll is heading for.)
+        guard target.anchor == nil else { return }
+        target.rect.origin.x = row.restingOffset(
+            for: target.rect.origin.x, count: count, from: oneAtATime ? context.originalTarget.rect.origin.x : nil)
+    }
+}
+
 /// The overlay a tap on a calendar event opens, as the web app's `calendarPreviewModalView`: the event's card in the middle of a
 /// row of its neighbors' cards -- the events before it to the left, after it to the right -- with previous / next buttons and a
 /// slider along the top to move through them, and a close button. It grows out of the chip or block that was tapped (`EventPreview.origin`, the view's frame on the window read when it is tapped -- `FrameCapturingButton` -- with the chip's color as a square that expands into the card's place and fades); tapping outside the cards -- the dimming, or the space beside and between them -- closes it, and so does a swipe down that starts on a card scrolled to its top (`pullDown`: the overlay follows the finger, fading, and closes past 110 pt or a flick, else springs back). The cards are Liquid Glass (iOS 26+,
@@ -97,6 +112,7 @@ struct EventPreviewOverlay: View {
     @State private var pullToken = 0
     @Environment(\.appTheme) private var theme
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     init(preview: EventPreview, safeTop: CGFloat = 0, safeBottom: CGFloat = 0, close: @escaping () -> Void) {
         self.preview = preview
@@ -118,6 +134,7 @@ struct EventPreviewOverlay: View {
         // laid out under it, the cards and the close button went under the strip.)
         GeometryReader { proxy in
             let cardWidth = min(proxy.size.width - 56, 380)
+            let row = PreviewRowGeometry(width: proxy.size.width, cardWidth: cardWidth, startsAtLeading: preview.startsAtLeading)
             // As tall as the screen allows -- under the status bar, above the home indicator, with the navigation row between --
             // so an event's whole card is there before it needs to scroll.
             let chrome: CGFloat = 52 + 10 + 24
@@ -132,7 +149,7 @@ struct EventPreviewOverlay: View {
             let navHeight: CGFloat = 40
             let stackHeight = padTop + navHeight + 10 + cardHeight + padBottom
             let target = CGRect(
-                x: preview.startsAtLeading ? 16 : (proxy.size.width - cardWidth) / 2,
+                x: row.leading,
                 y: center.y - stackHeight / 2 + padTop + navHeight + 10,
                 width: cardWidth, height: cardHeight)
             let startScale = origin.map { min(0.5, max(0.12, $0.width / cardWidth)) } ?? 0.9
@@ -158,7 +175,7 @@ struct EventPreviewOverlay: View {
                 VStack(spacing: 10) {
                     navigation.padding(.horizontal, 16)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 12) {
+                        LazyHStack(alignment: .top, spacing: PreviewRowGeometry.spacing) {
                             ForEach(events) { event in
                                 // A card taller than the overlay scrolls inside it.
                                 ScrollView(.vertical, showsIndicators: true) {
@@ -191,13 +208,14 @@ struct EventPreviewOverlay: View {
                             }
                         }
                         .scrollTargetLayout()
+                        // In the middle: the same room on both sides. At the left: a little there, and room after the last card
+                        // for it to come to the left edge too. (Part of the content, not scroll content margins: see
+                        // `PreviewRowGeometry`.)
+                        .padding(.leading, row.leading)
+                        .padding(.trailing, row.trailing)
                     }
-                    .scrollTargetBehavior(.viewAligned)
-                    .scrollPosition(id: $viewed, anchor: preview.startsAtLeading ? .leading : .center)
-                    // In the middle: the same margin on both sides. At the left: a small one there, and room after the last card
-                    // for it to come to the left edge too.
-                    .contentMargins(.leading, preview.startsAtLeading ? 16 : max(0, (proxy.size.width - cardWidth) / 2), for: .scrollContent)
-                    .contentMargins(.trailing, preview.startsAtLeading ? max(16, proxy.size.width - cardWidth - 16) : max(0, (proxy.size.width - cardWidth) / 2), for: .scrollContent)
+                    .scrollTargetBehavior(PreviewRowSnap(row: row, count: events.count, oneAtATime: sizeClass == .compact))
+                    .scrollPosition(id: $viewed, anchor: UnitPoint(x: row.anchor, y: 0.5))
                     .frame(height: cardHeight)
                     .animation(Motion.smooth, value: viewed)
                     .coordinateSpace(name: "cardRow")
