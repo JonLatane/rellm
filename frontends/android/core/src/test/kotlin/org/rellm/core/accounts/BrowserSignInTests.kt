@@ -94,6 +94,22 @@ class BrowserSignInTests {
         assertEquals(AccountError.NO_PENDING_SIGN_IN, assertFailsWith<AccountException> { s.finishBrowserSignIn(link) }.error)
     }
 
+    @Test fun twoCallbacksAtOnceCannotBothUseTheKey() {
+        repeat(20) {
+            val s = service(MemoryStore())
+            val link = payload(s.beginBrowserSignIn("bullcity.social", "rellm.org").url)
+            val start = java.util.concurrent.CountDownLatch(1)
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+            val results = (1..2).map {
+                pool.submit<Boolean> { start.await(); runCatching { runBlocking { s.finishBrowserSignIn(link) } }.isSuccess }
+            }
+            start.countDown()
+            val signedIn = results.count { it.get() }
+            pool.shutdown()
+            assertEquals(1, signedIn, "exactly one of two simultaneous callbacks signs in")
+        }
+    }
+
     @Test fun aLinkForAnotherKeyIsRefusedAndLeavesTheSignInWaiting() = runBlocking {
         val pending = MemoryStore()
         val s = service(pending)

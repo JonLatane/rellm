@@ -413,21 +413,23 @@ class AccountService(
      * stale tab's, a forged one -- is refused and leaves the waiting sign-in alone; a payload that does is used up (the key is removed).
      */
     suspend fun finishBrowserSignIn(payload: String): RellmAccount {
-        val pending = synchronized(this) {
+        // Reading the key, decrypting with it and spending it are one step under the lock: two callbacks arriving together (the tab's link and the
+        // app link) can't both find the key and both use the payload -- the second finds no pending sign-in.
+        val (pending, tokens) = synchronized(this) {
             val pending = readPendingBrowser()
             if (pending == null) {
                 runCatching { browserPendingStore?.write(null) }
                 throw AccountException(AccountError.NO_PENDING_SIGN_IN)
             }
-            pending
+            val tokens = try {
+                json.decodeFromString(FederatedTokens.serializer(), FederatedCrypto.decrypt(pending.privateKey, payload))
+            } catch (e: Exception) {
+                throw AccountException(AccountError.SIGN_IN_REFUSED)
+            }
+            // The key is spent from here on, whatever happens next.
+            runCatching { browserPendingStore?.write(null) }
+            pending to tokens
         }
-        val tokens = try {
-            json.decodeFromString(FederatedTokens.serializer(), FederatedCrypto.decrypt(pending.privateKey, payload))
-        } catch (e: Exception) {
-            throw AccountException(AccountError.SIGN_IN_REFUSED)
-        }
-        // The key is spent from here on, whatever happens next.
-        runCatching { browserPendingStore?.write(null) }
         val host = ServerEndpoint(tokens.server)?.host
         if (host == null || host != pending.server || tokens.refreshToken.token.isEmpty() || tokens.accessToken.token.isEmpty()) {
             throw AccountException(AccountError.SIGN_IN_REFUSED)
