@@ -47,6 +47,35 @@ final class AccountsModel: ObservableObject {
         }
     }
 
+    /// "Sign in from <server>…": sends the reader to their own browser, at the server's real address, to sign in on the server's page
+    /// (where their password manager matches it by host and the app never sees the password). The page returns to the app through a
+    /// `/auth/app/…` link (`NativeSession.completeBrowserSignIn`).
+    func signInFromBrowser(host: String) async {
+        message = nil
+        session.accountsNotice = nil
+        do {
+            let request = try await session.accounts.beginBrowserSignIn(server: host, returnHost: session.mainHost)
+            if !(await UIApplication.shared.open(request.url)) {
+                await session.accounts.cancelBrowserSignIn()
+                message = "Couldn't open your browser."
+            }
+        } catch {
+            message = Self.describe(error)
+        }
+    }
+
+    /// The same inside the app (Debug "Sign in Via Webview"): the Accounts panel's web tab shows the page.
+    func signInInWebView(host: String) async {
+        message = nil
+        session.accountsNotice = nil
+        do {
+            let request = try await session.accounts.beginBrowserSignIn(server: host, returnHost: session.mainHost)
+            withAnimation(Motion.smooth) { session.webSignIn = request }
+        } catch {
+            message = Self.describe(error)
+        }
+    }
+
     func createAccount(host: String, username: String, password: String) async -> Bool {
         await run {
             guard ServerEndpoint(host) != nil else { throw AccountsFormError.badServer }
@@ -249,6 +278,9 @@ final class AccountsModel: ObservableObject {
             case .verificationRequired: return "This account needs a verification step the app doesn't support yet. Use the website to sign in once."
             case .sessionEnded, .notSignedIn: return "Sign in again."
             case .unknownAccount: return "That server isn't valid."
+            case .noPendingSignIn: return "That sign-in has expired. Start it again from this app."
+            case .signInRefused: return "That sign-in couldn't be used here. Start signing in again from this app."
+            case .storageFailed: return "The app couldn't save this sign-in on your device, so it wasn't started. Try again."
             }
         }
         if let error = error as? MastodonError {

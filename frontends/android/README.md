@@ -241,7 +241,7 @@ notification arrives within seconds, and tapping it opens Messages.
 
 ## App Links (opening the server's links in the app)
 
-The manifest claims `https://<serverHost>/post/*`, `/event/*` and `/messages` with `android:autoVerify="true"`. For Android to make the app the
+The manifest claims `https://<serverHost>/post/*`, `/event/*`, `/auth/app/*` (the end of a browser sign-in, below), `/messages`, the home page and the app's top-level pages (`/events`, `/posts`, `/people`, `/about`, `/market`, `/media`, `/video`, `/videos`, `/audio`, `/images`) with `android:autoVerify="true"`. (An intent filter can't exclude a query, so the app lets a link to one of those pages that carries a query or fragment -- `/events?display=calendar` -- go on to the browser itself: `TabLinks.resolve` doesn't take it.) For Android to make the app the
 default handler (and so skip the "Open with" chooser) the **server** must prove the app is its own: it serves `/.well-known/assetlinks.json` built
 from the `ANDROID_APP_LINKS` environment variable -- comma-separated `<package name>:<SHA-256 signing certificate fingerprint>` entries (repeat a
 package to list several certificates), on Kubernetes the optional secret `rellm-android-app`, key `app-links`:
@@ -252,8 +252,28 @@ kubectl create secret generic rellm-android-app --from-literal=app-links='org.re
 
 The fingerprint is the one of the key Google Play **signs the installed app with**: Play Console -> the app -> *Test and release -> Setup -> App
 signing* -> "App signing key certificate" **SHA-256** (list the *upload* key's too if you sideload builds signed with it, and a debug key's for
-local testing). Unset, the file is a 404 and links just open in the browser. Check it with
+local testing). Unset, the file is a 404 and links just open in the browser (and no password manager is told the app belongs to the server's
+host). The same file carries the `get_login_creds` relation, which is what lets Android's autofill services (Google, 1Password, ...) offer the
+logins saved for the server's host in the app's sign-in form -- and for **every brand's host** (`docs/branding/brands.txt`): the build writes an `asset_statements` resource, declared in the manifest, with a `get_login_creds` statement per brand host, so Google/1Password can offer `bullcity.social`'s login in the Rellm app, *if* each of those servers' `assetlinks.json` names this app (the same `ANDROID_APP_LINKS` on all of them). The match is on the hosts declared at build time, not the typed Server field: a server that isn't on the brand list gets no suggestion, which is what "Sign in from <server>..." is for. A new brand is one line in `brands.txt` (the username and password fields declare `ContentType.Username`/`Password`, and a
+successful sign-in commits the form so the manager offers to save it). Check it with
 `curl https://<serverHost>/.well-known/assetlinks.json` and `adb shell pm get-app-links <package name>` (state `verified` for the server's host).
+
+**Pages the server has no tab for.** A link to one of those pages -- `/audio` on a site with no Audio tab -- shows a *dynamic tab* for it, named after
+the address (`/audio` is "Audio", `/videos` is "Videos"; `TabLinks` in `:core`, `AppModel.openTabLink`): it stays for the session, at most three
+(the oldest goes first), and is dropped once the server has a tab of its own for the page. A link to a server tab's own address (a custom path,
+a pinned post or profile tab) or to the home page selects that tab; any other address stays in the browser, as does a page of *another* server (the tabs are the app's own server's navigation). `/video` and `/videos` are one page, so one tab; tabs keep their pushed pages and the selection by id when the bar changes (`Nav.tabsChanged`, `TabLinks.carryOver`).
+
+**Sign in from the server's own page** (`core/.../accounts/FederatedCrypto.kt`, `AccountService.beginBrowserSignIn`/`finishBrowserSignIn`, `AccountsPanel.kt`;
+the web app's "Sign in from <server>" counterpart, documented under *Federated Authentication* in `protos/rellm.proto`): in the add-account form's Rellm tab a
+known server gets **"Sign in from <server>..."**. It makes a one-time P-256 key, keeps the private half in a Keystore-encrypted store (15 minutes), and opens
+`https://<server>/auth/to/<public key>@<this app's host>?app=1` in the **default browser app itself** (not a Custom Tab), so the password is typed there at the
+server's real address, where the password manager matches it by host, and never reaches the app. The page ends with an "Open the app" link to
+`https://<this app's host>/auth/app/<ciphertext>`, which the manifest's verified link filter delivers to `MainActivity`: the app decrypts it (tested against a
+payload made by the web app's own WebCrypto code, `FederatedCryptoTests`), refuses it unless it names the server asked for, reads who signed in with
+`GetCurrentUser` on that server and adds the account. **"Sign in Via Webview"**, a second button shown only while the admin Debug tab's switch of that name is on
+(off by default, kept on the device), shows the same page in a small `WebView` in a globe tab of the Accounts panel (just right of the first tab, only while a web
+sign-in is under way; only that server's https pages, the return link intercepted, cookies and storage cleared on close) under the warning "Entering important
+passwords in WebViews is always a bad idea, in any app." in the error color. The UI has only been compiled by eye (no Android SDK in the cloud sandbox).
 
 ## Parity with the iOS app
 

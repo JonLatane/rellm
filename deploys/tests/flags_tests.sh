@@ -38,6 +38,10 @@ for SHELL_UNDER_TEST in bash /bin/bash; do
   check_args "--domain=<d>" "add_ingress_domain NAMESPACE=x DOMAIN=a.example.com" add_ingress_domain -n x --domain=a.example.com
   check_args "--confirm <v>" "delete_backend_data_pvcs NAMESPACE=x CONFIRM=x" delete_backend_data_pvcs -n x --confirm x
   check_args "--confirm=<v>" "delete_backend_data_pvcs NAMESPACE=x CONFIRM=x" delete_backend_data_pvcs -n x --confirm=x
+  check_args "--team-id <id>" "native_app_links NAMESPACE=x TEAMID=ABCDE12345" native_app_links -n x --team-id ABCDE12345
+  check_args "--team-id=<id>" "native_app_links NAMESPACE=x TEAMID=ABCDE12345" native_app_links -n x --team-id=ABCDE12345
+  check_args "--brand <b>" "native_app_links NAMESPACE=x BRAND=bullcity" native_app_links -n x --brand bullcity
+  check_args "--brand=<b>" "native_app_links NAMESPACE=x BRAND=bullcity" native_app_links -n x --brand=bullcity
   check_args "--tail" "view_job_logs NAMESPACE=x LOG_TAIL=1" view_job_logs -n x --tail
   check_args "--lines <n>" "view_job_logs NAMESPACE=x LOG_LINES=20" view_job_logs -n x --lines 20
   check_args "--lines=<n>" "view_job_logs NAMESPACE=x LOG_LINES=20" view_job_logs -n x --lines=20
@@ -47,7 +51,7 @@ for SHELL_UNDER_TEST in bash /bin/bash; do
   check_args "make's own long flags (--dry-run) are untouched" "--dry-run NAMESPACE=x get_backend_all" --dry-run -n x get_backend_all
   check_args "no arguments at all (empty array under set -u)" ""
 
-  for flag in -n --namespace --lines --domain --confirm; do
+  for flag in -n --namespace --lines --domain --confirm --team-id --brand; do
     deploy_args view_server_logs "$flag" > /dev/null
     check_nonzero "$flag without a value fails" "$STATUS_SAVED"
     check_contains "$flag without a value says so" "$OUT" "needs a value"

@@ -231,6 +231,12 @@ private struct MainTabs: View {
         .onChange(of: model.tabItems.map(\.id), initial: true) { _, _ in
             if let item = ScreenshotMode.item(in: model.tabItems), selection != item.id { selection = item.id }
         }
+        // A link to one of the server's pages (`/audio`, `/events`...) asked for its tab -- the server's own, or one added for it.
+        .onChange(of: model.requestedTab, initial: true) { _, id in
+            guard let id, model.tabItems.contains(where: { $0.id == id }) else { return }
+            model.requestedTab = nil
+            withAnimation(.smooth) { choose(id) }
+        }
         // ... and, if it asks, with the Accounts panel open (after the tab it chose has settled: choosing a tab closes the panels).
         .task {
             guard ScreenshotMode.opensAccountsPanel else { return }
@@ -725,6 +731,8 @@ private struct TabPage: View {
         .environment(\.barInset, barInset + (playerShown ? 64 : 0))
         .environment(\.openRoute, { router.path.append($0) })
         .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
+        // A link to this tab's page (`/events`) shows the page itself, not what was pushed over it earlier (a tab switch keeps those).
+        .onChange(of: model.tabResets[item.id]) { _, _ in router.path.removeAll() }
         // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
         .onChange(of: session.pendingRoute) { _, _ in consumePendingRoute() }
         // A route set before this tab was on screen (a link that launched the app) has no change to observe: take it on appearing.
@@ -741,6 +749,8 @@ private struct TabPage: View {
                     router.path.append(route)
                     return .handled
                 }
+                // A link to one of the server's top-level pages (`/audio`, `/events`) shows its tab, a new one if the server has none.
+                if model.showTab(for: url) { return .handled }
                 return .systemAction
             })
     }

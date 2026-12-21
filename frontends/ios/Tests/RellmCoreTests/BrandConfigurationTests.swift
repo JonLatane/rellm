@@ -38,4 +38,40 @@ final class BrandConfigurationTests: XCTestCase {
             XCTAssertEqual(endpoint.host, host.lowercased(), "\(brand): '\(host)' isn't a bare host")
         }
     }
+
+    /// `docs/branding/brands.txt`: every brand's host, which each app takes as a place its sign-in form's saved logins may come from
+    /// (`webcredentials:` entitlements, written by `scripts/generate.sh`). The Android app's `BrandListTests` checks the same file.
+    private func listedBrands() throws -> [String: String] {
+        let file = brandsDirectory
+            .deletingLastPathComponent()  // frontends/ios
+            .deletingLastPathComponent()  // frontends
+            .deletingLastPathComponent()  // the repository
+            .appendingPathComponent("docs/branding/brands.txt")
+        var listed: [String: String] = [:]
+        for line in try String(contentsOf: file, encoding: .utf8).split(whereSeparator: \.isNewline) {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            if text.isEmpty || text.hasPrefix("#") { continue }
+            let parts = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            XCTAssertEqual(parts.count, 2, "brands.txt: '\(text)' must be '<brand> <host>'")
+            if parts.count == 2 { listed[parts[0]] = parts[1] }
+        }
+        return listed
+    }
+
+    func testEveryBrandIsInTheSharedBrandListWithItsOwnHost() throws {
+        let listed = try listedBrands()
+        let brands = try FileManager.default.contentsOfDirectory(atPath: brandsDirectory.path).sorted()
+        for brand in brands {
+            let file = brandsDirectory.appendingPathComponent(brand).appendingPathComponent("brand.xcconfig")
+            guard FileManager.default.fileExists(atPath: file.path) else { continue }
+            let host = try XCTUnwrap(setting("BRAND_SERVER_HOST", in: try String(contentsOf: file, encoding: .utf8)))
+            XCTAssertEqual(listed[brand], host, "docs/branding/brands.txt has no (or a different) host for '\(brand)'")
+        }
+        for brand in listed.keys {
+            XCTAssertTrue(
+                FileManager.default.fileExists(atPath: brandsDirectory.appendingPathComponent(brand).appendingPathComponent("brand.xcconfig").path),
+                "brands.txt lists '\(brand)', which has no Brands/\(brand)")
+        }
+        XCTAssertEqual(Set(listed.values).count, listed.count, "two brands share a host")
+    }
 }

@@ -25,6 +25,14 @@ struct AppConfiguration {
         endpoint = host.flatMap { ServerEndpoint($0) } ?? ServerEndpoint(Self.fallbackHost)!
     }
 
+    /// The servers whose saved logins the sign-in form may be filled with (`webcredentials:` in the entitlements, `RellmLoginHosts` in the
+    /// Info.plist): the system's AutoFill sees only these, never the Server field, so the form is tagged for it only while the typed server is one.
+    static func loginHosts(ownHost: String, bundle: Bundle = .main) -> Set<String> {
+        let listed = (bundle.infoDictionary?["RellmLoginHosts"] as? String) ?? ""
+        let hosts = listed.split(whereSeparator: { $0.isWhitespace }).map { $0.lowercased() }
+        return Set(hosts + [ownHost.lowercased().split(separator: ":").first.map(String.init) ?? ownHost.lowercased()])
+    }
+
     /// Sent in the web view's `User-Agent` (`... RellmApp/1.2.3`), so a server can tell its own app from a browser.
     static var userAgentSuffix: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"

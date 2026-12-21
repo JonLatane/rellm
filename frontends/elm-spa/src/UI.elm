@@ -671,7 +671,7 @@ customTabLinks shared currentRoute =
                 tabs =
                     CustomNav.effectiveTabs (Just customTabs)
             in
-            tabs |> List.map (CustomNav.navLinkView shared currentRoute server tabs)
+            withDynamicTab shared currentRoute server tabs
 
         Nothing ->
             [ eventsLink shared currentRoute
@@ -679,6 +679,35 @@ customTabLinks shared currentRoute =
             , peopleLink shared currentRoute
             , aboutLink shared currentRoute
             ]
+                ++ (case mainServer shared of
+                        -- Once the server has answered (an unset `customTabs` is the four links above), a page they don't cover gets its tab.
+                        Just server ->
+                            let
+                                shown : List CustomNav.CustomTab
+                                shown =
+                                    CustomNav.effectiveTabs Nothing
+                                        |> List.filter (\tab -> List.member tab.path [ "events", "posts", "people", "about" ])
+                            in
+                            CustomNav.dynamicTabFor shown currentRoute
+                                |> Maybe.map (\tab -> [ CustomNav.navLinkView shared currentRoute server [ tab ] tab ])
+                                |> Maybe.withDefault []
+
+                        Nothing ->
+                            []
+                   )
+
+
+{-| `tabs`' links, plus -- last -- the tab for the page being viewed when none of `tabs` leads there
+(`CustomNav.dynamicTabFor`: `/audio` on a server with no Audio tab shows an "Audio" tab, highlighted).
+-}
+withDynamicTab : Shared.Model -> Route -> RellmServer -> List CustomNav.CustomTab -> List (Html Shared.Msg)
+withDynamicTab shared currentRoute server tabs =
+    let
+        all : List CustomNav.CustomTab
+        all =
+            tabs ++ (CustomNav.dynamicTabFor tabs currentRoute |> Maybe.map List.singleton |> Maybe.withDefault [])
+    in
+    all |> List.map (CustomNav.navLinkView shared currentRoute server all)
 
 
 {-| Every page's browser tab title, built from `segments` (most-specific

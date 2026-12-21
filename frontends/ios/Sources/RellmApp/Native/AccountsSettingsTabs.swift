@@ -6,10 +6,14 @@ import UIKit
 struct AccountsTabs<Accounts: View>: View {
     enum Tab: String, CaseIterable, Identifiable {
         case accounts = "Accounts & Servers", settings = "Settings", debug = "Debug"
+        /// A sign-in through the server's own page, shown inside the app: only while one is under way (`NativeSession.webSignIn`),
+        /// just right of the first tab.
+        case web = "Web Sign-In"
         var id: String { rawValue }
     }
 
     @ObservedObject var preferences: UserPreferences
+    @EnvironmentObject private var session: NativeSession
     /// This run is on the made-up accounts (`NativeSession.isDemo`): the Debug tab says so beside its "Demo Accounts" switch.
     private let isDemo: Bool
     private let accounts: () -> Accounts
@@ -23,7 +27,9 @@ struct AccountsTabs<Accounts: View>: View {
         self.accounts = accounts
     }
 
-    private var tabs: [Tab] { preferences.showsDebugTab ? Tab.allCases : [.accounts, .settings] }
+    private var tabs: [Tab] {
+        [.accounts] + (session.webSignIn != nil ? [.web] : []) + [.settings] + (preferences.showsDebugTab ? [.debug] : [])
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -32,7 +38,14 @@ struct AccountsTabs<Accounts: View>: View {
             case .accounts: accounts()
             case .settings: SettingsTab(preferences: preferences)
             case .debug: DebugTab(preferences: preferences, isDemo: isDemo)
+            case .web:
+                // (Built only while shown: the web view costs nothing until a web sign-in is under way and its tab is open.)
+                if let request = session.webSignIn { WebSignInTab(request: request) }
             }
+        }
+        // The web tab opens as the sign-in starts and goes when it ends (finished, cancelled or replaced).
+        .onChange(of: session.webSignIn) { _, request in
+            if request != nil { withAnimation(Motion.smooth) { tab = .web } } else if tab == .web { withAnimation(Motion.smooth) { tab = .accounts } }
         }
         // The Debug tab goes when the last admin account does (and no demo run needs it to be turned off).
         .onChange(of: preferences.showsDebugTab) { _, shows in
@@ -46,12 +59,12 @@ struct AccountsTabs<Accounts: View>: View {
                 Button {
                     withAnimation(Motion.smooth) { tab = item }
                 } label: {
-                    Text(item.rawValue)
+                    tabLabel(item)
                         .font(.subheadline.weight(tab == item ? .semibold : .regular))
                         .foregroundStyle(tab == item ? theme.accentAnchor : Color.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
+                        .frame(maxWidth: item == .web ? 48 : .infinity)
                         .padding(.vertical, 8)
                         .overlay(alignment: .bottom) {
                             if tab == item { Rectangle().fill(theme.accentAnchor).frame(height: 2).matchedGeometryEffect(id: "underline", in: underline) }
@@ -60,10 +73,17 @@ struct AccountsTabs<Accounts: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(tab == item ? [.isSelected, .isButton] : .isButton)
+                .accessibilityLabel(item.rawValue)
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 16)
         .overlay(alignment: .bottom) { Divider() }
+        .animation(Motion.smooth, value: tabs)
+    }
+
+    @ViewBuilder private func tabLabel(_ item: Tab) -> some View {
+        if item == .web { Image(systemName: "globe") } else { Text(item.rawValue) }
     }
 }
 
@@ -185,6 +205,11 @@ private struct DebugTab: View {
                     "Show Mastodon/Bluesky posts with sensitive media",
                     isOn: Binding(get: { preferences.showSensitiveMediaPosts }, set: preferences.setShowSensitiveMediaPosts))
                 Text("Posts Mastodon flags \"sensitive\", or Bluesky puts any content label on (porn, sexual, nudity, graphic-media, ...), are hidden from feeds by default. Shown, they carry a notice and a tap to view the media.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Sign in Via Webview", isOn: Binding(get: { preferences.signsInViaWebView }, set: { preferences.setSignsInViaWebView($0) }))
+                Label(WebSignInTab.warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.orange)
+                Text("Off by default. Adds a \"Sign in Via Webview\" button to the add-account form that shows the server's own sign-in page in a web tab here, instead of only sending you to your browser. The web view keeps nothing when it closes and shows only that server's pages. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Drag Between Tabs", isOn: Binding(get: { preferences.scrubsTabs }, set: { preferences.setScrubsTabs($0) }))
                 Text("Sliding along the bottom bar or the Duo's control strip changes tabs: the pages follow your finger, the highlight hops to the tab it is over, and letting go settles on the nearest one. How it starts (from the first touch, or after a press-and-hold with the bar still scrolling) is Smooth Tab Scrolling's. Off, the bars only take taps. Kept on this device.")

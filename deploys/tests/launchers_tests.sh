@@ -28,6 +28,9 @@ for name in linux homebrew; do
   run bash "$launcher" deploy view_server_logs -n my-ns
   check_status "deploy view_server_logs -n my-ns" 0 "$STATUS"
   check_contains "deploy runs the bundled Makefile against kubectl" "$OUT" "[pod/rellm-a/rellm] first from a"
+  run env KEYS_DIR="$SANDBOX/keys" bash "$launcher" deploy native_app_links_plan --team-id ABCDE12345 --brand bullcity
+  check_status "deploy native_app_links_plan --team-id --brand" 0 "$STATUS"
+  check_contains "the flags reach native_app_links.sh" "$OUT" "iOS app IDs:        ABCDE12345.org.rellm.bullcity"
   run bash "$launcher" deploy add_ingress_domain
   check_contains "deploy forwards make's errors (namespace required)" "$OUT" "NAMESPACE is required"
 
@@ -57,7 +60,7 @@ for name in linux homebrew; do
   complete_bash deploy create_ing
   check_eq "deploy cre<TAB> completes targets" "create_ingress" "$OUT"
   complete_bash deploy view_server_logs --
-  check_eq "deploy -- <TAB> completes flags" "--namespace"$'\n'"--domain"$'\n'"--confirm"$'\n'"--tail"$'\n'"--lines" "$OUT"
+  check_eq "deploy -- <TAB> completes flags" "--namespace"$'\n'"--domain"$'\n'"--confirm"$'\n'"--team-id"$'\n'"--brand"$'\n'"--tail"$'\n'"--lines" "$OUT"
   complete_bash help ""
   check_eq "help <TAB> completes topics" "deploys" "$OUT"
   complete_bash dep

@@ -32,6 +32,7 @@ final class UserPreferences: ObservableObject {
     private static let liveActivityGuidesKey = "rellm.prefs.liveActivityGuides.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
+    private static let webSignInKey = "rellm.prefs.signInViaWebView.v1"
     private static let smoothTabScrollingKey = "rellm.prefs.smoothTabScrolling.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
     private static let demoAccountsKey = "rellm.prefs.demoAccounts.v1"
@@ -81,6 +82,11 @@ final class UserPreferences: ObservableObject {
     /// so the Debug tab stays for turning it off even though the made-up accounts are nobody's admin.
     let demoAtLaunch: Bool
 
+    /// Debug "Sign in Via Webview" (starts false, kept on the device): the add-account form also offers to show the server's own
+    /// sign-in page inside the app (a web tab in the Accounts panel) instead of only sending the reader to their browser. Entering a
+    /// password in a web view is a bad idea in any app, so it is off until an admin asks for it, and says so where it is switched on.
+    @Published private(set) var signsInViaWebView: Bool
+
     /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
     @Published private(set) var duoOpenLayout: DuoOpenLayout
@@ -108,6 +114,7 @@ final class UserPreferences: ObservableObject {
         showsLiveActivityGuides = defaults.object(forKey: Self.liveActivityGuidesKey) as? Bool ?? false
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
+        signsInViaWebView = defaults.object(forKey: Self.webSignInKey) as? Bool ?? false
         smoothTabScrolling = defaults.object(forKey: Self.smoothTabScrollingKey) as? Bool ?? true
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
         let demo = Self.demoAccountsRequested(defaults)
@@ -159,6 +166,12 @@ final class UserPreferences: ObservableObject {
         guard on != scrubsTabs else { return }
         scrubsTabs = on
         defaults.set(on, forKey: Self.scrubTabsKey)
+    }
+
+    func setSignsInViaWebView(_ on: Bool) {
+        guard on != signsInViaWebView else { return }
+        signsInViaWebView = on
+        defaults.set(on, forKey: Self.webSignInKey)
     }
 
     func setSmoothTabScrolling(_ on: Bool) {

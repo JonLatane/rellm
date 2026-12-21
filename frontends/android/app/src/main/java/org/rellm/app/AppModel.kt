@@ -22,7 +22,9 @@ import org.rellm.core.RellmRpc
 import org.rellm.core.RellmServerClient
 import org.rellm.core.DestinationPolicy
 import org.rellm.core.DestinationTrust
+import org.rellm.core.NavigationTab
 import org.rellm.core.ServerBranding
+import org.rellm.core.TabLinks
 import org.rellm.core.ServerEndpoint
 import org.rellm.core.OkHttpTransport
 import org.rellm.core.accounts.AccountService
@@ -54,7 +56,7 @@ class AppModel(context: Context) {
     val demoFromSetting: Boolean = prefs.demoAccounts
     val accounts =
         if (demo) AccountService(org.rellm.core.accounts.DemoAccounts.store(endpoint.host), rpc, deviceName = null, isDemo = true)
-        else AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"))
+        else AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"), browserPendingStore = KeystoreSecretStore(appContext, "browser_signin_pending"))
     val loader = FeedLoader(accounts, rpc, endpoint.host)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** Push notifications (Firebase): this device's registration with the servers of the accounts that are on. */
@@ -296,6 +298,16 @@ class AppModel(context: Context) {
     fun mastodonCallback(uri: android.net.Uri) { _mastodonCallback.value = uri }
     fun consumeMastodonCallback() { _mastodonCallback.value = null }
 
+    // Sign-in through the server's own web page (`AccountService.beginBrowserSignIn`): the page's last link, `https://<this server>/auth/app/<payload>`,
+    // reaches the app as a link; the Accounts panel finishes it.
+    private val _browserSignInLink = MutableStateFlow<String?>(null)
+    val browserSignInLink: StateFlow<String?> = _browserSignInLink.asStateFlow()
+    fun browserSignInLink(payload: String) { _browserSignInLink.value = payload }
+    fun consumeBrowserSignInLink() { _browserSignInLink.value = null }
+
+    /** Set while a sign-in is under way in the Accounts panel's web tab (the "Sign in Via Webview" debug option): what that tab loads. */
+    val webSignIn = MutableStateFlow<AccountService.BrowserSignInRequest?>(null)
+
     /** A link to this server's post or event that the system handed to the app (read once by the shell). */
     /** A keyboard shortcut (Ctrl+1...Ctrl+9: a tab, by position; [SHORTCUT_SIDEBAR]: show or hide the wide layout's sidebar). */
     val shortcuts = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 4)
@@ -304,6 +316,32 @@ class AppModel(context: Context) {
     val incomingLink: StateFlow<String?> = _incomingLink.asStateFlow()
     fun openIncomingLink(url: String) { _incomingLink.value = url }
     fun consumeIncomingLink() { _incomingLink.value = null }
+
+    // Tabs for pages the server's navigation has none for (a link to /audio on a site with no Audio tab): kept for the session, at most
+    // `TabLinks.MAX_DYNAMIC_TABS`, and dropped once the server has a tab of its own for the page (see `TabLinks`).
+    private val _dynamicTabs = MutableStateFlow<List<NavigationTab>>(emptyList())
+    val dynamicTabs: StateFlow<List<NavigationTab>> = _dynamicTabs.asStateFlow()
+    private val _requestedTab = MutableStateFlow<String?>(null)
+    /** The id of the tab a link asked to show (read once by the shell, which knows the tab bar's order). */
+    val requestedTab: StateFlow<String?> = _requestedTab.asStateFlow()
+    fun consumeRequestedTab() { _requestedTab.value = null }
+
+    /**
+     * Takes a link to one of the server's pages as a tab (selecting it, adding a dynamic one when the server has none); `false` when it isn't one.
+     * Only the app's own server's links: the tabs are its navigation, so another server's `/events` is not one of them (it opens in the browser).
+     */
+    fun openTabLink(url: String, knownHosts: Set<String>): Boolean {
+        val resolution = TabLinks.resolve(url, endpoint.host, knownHosts + endpoint.host, branding.value.tabs) ?: return false
+        _requestedTab.value = when (resolution) {
+            TabLinks.Resolution.Home -> "home"
+            is TabLinks.Resolution.Existing -> resolution.tab.id
+            is TabLinks.Resolution.Dynamic -> {
+                _dynamicTabs.update { TabLinks.adding(resolution.tab, it) }
+                resolution.tab.id
+            }
+        }
+        return true
+    }
 
     /** What another app shared to this one: text or a link, and/or files to upload. */
     data class SharedContent(val text: String?, val files: List<android.net.Uri>)

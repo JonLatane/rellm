@@ -1710,9 +1710,10 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       credentials on <code>jonline.io</code>.
     </p>
     <p>
-      Elm-only feature (<code>frontends/elm-spa</code>) letting a user sign in to one Rellm server using an account they already
-      have (or are willing to create) on a <em>different</em> Rellm server, without either backend ever seeing a plaintext
-      token that isn't its own. It's pure browser-to-browser: two Elm SPA page routes
+      Feature of the Elm web app (<code>frontends/elm-spa</code>; the native iOS and Android apps use the sending side of it too, see
+      <a href="#native-apps-sign-in-from-the-servers-own-page">Native apps</a> below) letting a user sign in to one Rellm server using
+      an account they already have (or are willing to create) on a <em>different</em> Rellm server, without either backend ever
+      seeing a plaintext token that isn't its own. In a browser it is pure browser-to-browser: two Elm SPA page routes
       (<a href="#authtopublic_keyrequesting_host-sending-side"><code>/auth/to/...</code></a> and
       <a href="#authfromencrypted_account_auth_tokens-receiving-side"><code>/auth/from/...</code></a>) exchange
       an encrypted pair of tokens via a full-page redirect; no gRPC/HTTP endpoint on either backend is involved beyond
@@ -1758,6 +1759,56 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
     <p>
       See the two <a href="#authtopublic_keyrequesting_host-and-authfromencrypted_account_auth_tokens-receiving-side">Web UI</a>
       page routes below for the exact URL/crypto shape.
+    </p>
+    <h5 id="native-apps-sign-in-from-the-servers-own-page"><a class="anchor" aria-hidden="true" tabindex="-1" href="#native-apps-sign-in-from-the-servers-own-page"><span class="octicon octicon-link"></span></a>Native apps: sign in from the server's own page</h5>
+    <p>
+      The iOS and Android apps use the same sending side, <a href="#authtopublic_keyrequesting_host-sending-side"><code>/auth/to</code></a>, so
+      the person types their password into <strong>their own browser</strong>, at the server's real address -- where a password manager
+      matches it by host and the page is the server's own -- and never into the app. The app is the <em>requesting</em> side:
+    </p>
+    <ol>
+      <li>
+        In the add-account form the person types a Rellm server and taps "Sign in from {server}...". The app makes a
+        one-time ECDH (P-256) keypair, keeps the private half (in the Keychain/Keystore, for 15 minutes at most) and opens
+        <code>https://{server}/auth/to/{public_key}@{app_host}?app=1</code> in the system's <strong>default browser</strong> -- never an in-app
+        sheet or Custom Tab -- so the page and the person's saved logins are the browser's own. <code>{app_host}</code> is the host the
+        app itself is a native client of (<code>rellm.org</code>, <code>bullcity.social</code>, ...), the one that names the app in its
+        <code>apple-app-site-association</code> / <code>assetlinks.json</code> files (below).
+      </li>
+      <li>
+        <a href="#authtopublic_keyrequesting_host-sending-side"><code>/auth/to</code></a> behaves as in step 3-5 above, except that <code>app=1</code>
+        makes the "also sign in here" box start unchecked and the page, instead of redirecting, shows "You're signed in"
+        with an <strong>"Open the {app_host} app"</strong> link to <code>https://{app_host}/auth/app/{ciphertext}</code> (the same
+        <code>ephemeral_public_key.iv.ciphertext</code> payload). iOS opens an app from a link only when the person taps it, which is
+        why the page asks for a tap rather than redirecting.
+      </li>
+      <li>
+        <code>/auth/app/*</code> is claimed by the app (a universal link / Android App Link; it is deliberately the only part of this
+        flow that is, and <a href="#authfromencrypted_account_auth_tokens-receiving-side"><code>/auth/from</code></a> is not, since the browser
+        holds a web app's key). The app decrypts the payload with its one-time key, refuses it unless the decrypted
+        server is the one it asked, calls <a href="#grpc-api-GetCurrentUser"><code>GetCurrentUser</code></a> against that server with the
+        decrypted <code>access_token</code>, and adds the account. The key is spent either way, and a payload for another key (a
+        stale tab, a forged link) just fails to decrypt. Where the app is not installed, <code>/auth/app/{ciphertext}</code> is an
+        ordinary Elm page saying the sign-in is meant for an app.
+      </li>
+    </ol>
+    <p>
+      Nothing about the operation needs a new RPC. For a brand's app to open its own server's links (and the return link
+      above, which lives on the app's own host), that server need only name that brand's app (<code>APPLE_APP_IDS</code> and
+      <code>ANDROID_APP_LINKS</code>; <code>docs/branding/brands.txt</code> lists the brands; <code>rellm deploy native_app_links</code> sets them).
+      The apps' saved-password suggestions need more: each app declares every brand's host as a place its sign-in
+      form's saved logins may come from (<code>webcredentials:</code> entitlements on iOS, <code>get_login_creds</code> asset statements on
+      Android), so a password manager can offer the <code>bullcity.social</code> login in the Rellm app -- but only if that server
+      names this app too, i.e. every server names every brand's app. (Which hosts are offered is
+      fixed when the app is built; the system can't match a server typed into the form that isn't on the brand list,
+      which is what the browser sign-in is for.)
+    </p>
+    <p>
+      A developer-facing <strong>Debug option</strong> ("Sign in Via Webview", off by default, kept on the device, admin-only Debug tab)
+      adds a second button that shows the same page in a small web view in the Accounts panel's web tab instead. The web
+      view keeps nothing when it closes, shows only the server's own https pages and hands the returning
+      <code>/auth/app/...</code> link to the app; it carries the warning "Entering important passwords in WebViews is always a bad
+      idea, in any app." in a warning color.
     </p>
     <h5 id="developer-option-signing-in-to-an-unsecure-localhost"><a class="anchor" aria-hidden="true" tabindex="-1" href="#developer-option-signing-in-to-an-unsecure-localhost"><span class="octicon octicon-link"></span></a>Developer option: signing in to an unsecure <code>localhost</code></h5>
     <p>
@@ -2142,7 +2193,9 @@ directory</a> is (<code>{name}</code> denotes a
       <li>
         <strong>Query params</strong>: <code>start_path</code> - the app-relative path the user was on when they clicked "Sign in via ...", so
         they can be dropped back there after the round trip. Percent-encoded; passed through unchanged to the eventual
-        <a href="#authfromencrypted_account_auth_tokens-receiving-side"><code>/auth/from</code></a> redirect.
+        <a href="#authfromencrypted_account_auth_tokens-receiving-side"><code>/auth/from</code></a> redirect. <code>app=1</code> marks a request from a native
+        app (see <a href="#native-apps-sign-in-from-the-servers-own-page">Native apps</a>): the page then ends with an "Open the
+        app" link to <code>https://{requesting_host}/auth/app/{ciphertext}</code> instead of redirecting.
       </li>
       <li>
         <strong>Behavior</strong>: shows a sign-in form for <em>this</em> server (or a "currently signed in as ..." badge, if already
@@ -2182,6 +2235,13 @@ directory</a> is (<code>{name}</code> denotes a
         discarded and a fresh keypair generated, so it's single-use per completed/failed transfer.
       </li>
     </ul>
+    <h5 id="authappencrypted_account_auth_tokens-native-app-return-link"><a class="anchor" aria-hidden="true" tabindex="-1" href="#authappencrypted_account_auth_tokens-native-app-return-link"><span class="octicon octicon-link"></span></a><code>/auth/app/{encrypted_account_auth_tokens}</code>: native app return link</h5>
+    <p>
+      <code>Pages.Auth.App.EncryptedAccountAuthTokens_</code>. The link <a href="#authtopublic_keyrequesting_host-sending-side"><code>/auth/to</code></a>
+      ends an <code>?app=1</code> request with. Where the native app is installed the system opens the app instead of the page
+      (the path is in the app's <code>apple-app-site-association</code> / <code>assetlinks.json</code> claims); the page itself only explains
+      that the sign-in was meant for an app, since a web browser holds no key for it.
+    </p>
     <h3 id="grpc-api"><a class="anchor" aria-hidden="true" tabindex="-1" href="#grpc-api"><span class="octicon octicon-link"></span></a>gRPC API</h3>
     <table>
       <thead>
