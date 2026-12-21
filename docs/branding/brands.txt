@@ -3,9 +3,11 @@
 #
 # Every native app declares ALL of these hosts as places its sign-in form's saved logins may come from (iOS and Mac:
 # `webcredentials:` entitlements; Android: `asset_statements` with the `get_login_creds` relation), so a password manager
-# (iCloud Keychain, 1Password...) offers the logins saved for any brand's host in any brand's app. Each server must in turn
-# name every brand's app: set the SAME `APPLE_APP_IDS` and `ANDROID_APP_LINKS` lists on every server in this file (see
-# backend/.env-example). The apps' own link claims (universal / app links) stay with the brand's own host.
+# (iCloud Keychain, 1Password...) offers the logins saved for any brand's host in any brand's app. For that, a server must in
+# turn name every brand's app (the SAME `APPLE_APP_IDS` and `ANDROID_APP_LINKS` lists everywhere -- the default of
+# `rellm deploy native_app_links`, see deploys/README.md); a server that names only its own brand's app (`--brand`) still opens
+# its links in that app and supports "Sign in from <server>...", it just isn't offered to the other brands' sign-in forms.
+# The apps' own link claims (universal / app links) stay with the brand's own host.
 #
 # Adding a brand: add its line here, give it a Brands/<brand>/brand.xcconfig and brands/<brand>/brand.properties with the
 # same host (a test in each app checks), then add its app IDs to every server's two lists.

@@ -1,0 +1,9 @@
+# The native apps, one line per brand: <brand> <server host> <iOS bundle ID> <Android package>.
+# Read by native_app_links.sh (`rellm deploy native_app_links`), which is why it lives in deploys/: a Homebrew/Linux
+# package bundles only this directory, not docs/branding or frontends/. It is a copy of docs/branding/brands.txt (brand,
+# host), frontends/ios/Brands/<brand>/brand.xcconfig (BRAND_BUNDLE_ID) and frontends/android/brands/<brand>/brand.properties
+# (applicationId); tests/native_apps_tests.sh fails when they drift, so change those first, then this.
+rellm rellm.org org.rellm.app org.rellm.app
+bullcity bullcity.social org.rellm.bullcity org.rellm.bullcity
+oakcity oakcity.social org.rellm.oakcity org.rellm.oakcity
+jonline jonline.io org.rellm.jonline org.rellm.jonline

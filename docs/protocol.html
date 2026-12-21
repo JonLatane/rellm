@@ -1793,11 +1793,13 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       </li>
     </ol>
     <p>
-      Nothing about the operation needs a new RPC. For the apps' links to open, every server must name every brand's app
-      (the same <code>APPLE_APP_IDS</code> and <code>ANDROID_APP_LINKS</code> on all of them; <code>docs/branding/brands.txt</code> lists the brands).
-      The apps' saved-password suggestions work the same way: each app declares every brand's host as a place its sign-in
+      Nothing about the operation needs a new RPC. For a brand's app to open its own server's links (and the return link
+      above, which lives on the app's own host), that server need only name that brand's app (<code>APPLE_APP_IDS</code> and
+      <code>ANDROID_APP_LINKS</code>; <code>docs/branding/brands.txt</code> lists the brands; <code>rellm deploy native_app_links</code> sets them).
+      The apps' saved-password suggestions need more: each app declares every brand's host as a place its sign-in
       form's saved logins may come from (<code>webcredentials:</code> entitlements on iOS, <code>get_login_creds</code> asset statements on
-      Android), so a password manager can offer the <code>bullcity.social</code> login in the Rellm app. (Which hosts are offered is
+      Android), so a password manager can offer the <code>bullcity.social</code> login in the Rellm app -- but only if that server
+      names this app too, i.e. every server names every brand's app. (Which hosts are offered is
       fixed when the app is built; the system can't match a server typed into the form that isn't on the brand list,
       which is what the browser sign-in is for.)
     </p>

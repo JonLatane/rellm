@@ -1023,11 +1023,13 @@ decrypted `access_token`, and adds the account. The key is spent either way, and
 stale tab, a forged link) just fails to decrypt. Where the app is not installed, `/auth/app/{ciphertext}` is an
 ordinary Elm page saying the sign-in is meant for an app.
 
-Nothing about the operation needs a new RPC. For the apps&#39; links to open, every server must name every brand&#39;s app
-(the same `APPLE_APP_IDS` and `ANDROID_APP_LINKS` on all of them; `docs/branding/brands.txt` lists the brands).
-The apps&#39; saved-password suggestions work the same way: each app declares every brand&#39;s host as a place its sign-in
+Nothing about the operation needs a new RPC. For a brand&#39;s app to open its own server&#39;s links (and the return link
+above, which lives on the app&#39;s own host), that server need only name that brand&#39;s app (`APPLE_APP_IDS` and
+`ANDROID_APP_LINKS`; `docs/branding/brands.txt` lists the brands; `rellm deploy native_app_links` sets them).
+The apps&#39; saved-password suggestions need more: each app declares every brand&#39;s host as a place its sign-in
 form&#39;s saved logins may come from (`webcredentials:` entitlements on iOS, `get_login_creds` asset statements on
-Android), so a password manager can offer the `bullcity.social` login in the Rellm app. (Which hosts are offered is
+Android), so a password manager can offer the `bullcity.social` login in the Rellm app -- but only if that server
+names this app too, i.e. every server names every brand&#39;s app. (Which hosts are offered is
 fixed when the app is built; the system can&#39;t match a server typed into the form that isn&#39;t on the brand list,
 which is what the browser sign-in is for.)
 
