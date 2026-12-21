@@ -43,7 +43,8 @@ concurrency:
 jobs:
   # A merge to main starts this workflow on main, which repeats everything the merged PR's own run was checking -- so a
   # PR run still holding a (billed, scarce) macOS runner at that point is wasted. Cancels it as soon as the merge lands.
-  # A run can only be cancelled whole, so the PR run's Linux jobs go too. Does nothing for a push with no merged PR.
+  # A run can only be cancelled whole, so the PR run's Linux jobs would go too: it is cancelled only once its Linux
+  # `Test core (Linux)` job has finished, and left alone before that. Does nothing for a push with no merged PR.
   cancel_merged_pr_runs:
     name: Cancel the merged PR's runs
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -58,7 +59,7 @@ jobs:
       - name: Cancel unfinished runs of the merged PR
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .github/workflows/scripts/cancel_merged_pr_runs.sh ios.yml "$GITHUB_SHA"
+        run: .github/workflows/scripts/cancel_merged_pr_runs.sh ios.yml "$GITHUB_SHA" "Test core (Linux)"
 
   brands:
     name: List brands
