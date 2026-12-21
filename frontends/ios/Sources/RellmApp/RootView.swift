@@ -231,6 +231,12 @@ private struct MainTabs: View {
         .onChange(of: model.tabItems.map(\.id), initial: true) { _, _ in
             if let item = ScreenshotMode.item(in: model.tabItems), selection != item.id { selection = item.id }
         }
+        // ... and, if it asks, with the Accounts panel open (after the tab it chose has settled: choosing a tab closes the panels).
+        .task {
+            guard ScreenshotMode.opensAccountsPanel else { return }
+            try? await Task.sleep(for: .seconds(3))
+            withAnimation(Motion.panel) { session.accountsOpen = true }
+        }
         .onChange(of: selection) { _, new in
             visited.insert(new)
             pendingChoice = nil

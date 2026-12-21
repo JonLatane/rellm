@@ -1,5 +1,5 @@
 {
-  "_comment": "Defaults for every brand's Play Store images. A brand overrides any key by adding store/<brand>.json (shallow merge: a brand's \"shots\" replaces this list). In text, {app} is the brand's appName. Each shot opens a tab, found by the page it opens -- \"page\": the lower-case name of a predefined page (home, events, posts, people, media, video, audio, images, market, about), or a list of them where any will do -- exactly as the iOS app finds its tabs (by target, never by title), so a server that renames its tabs makes no difference. \"tab\" (titles) is only the fallback for an app build that doesn't publish its tabs' pages. A shot whose page the server's tab set doesn't have is skipped with a warning when it is \"optional\". Screenshots are of the brand's live server.",
+  "_comment": "Defaults for every brand's Play Store images. A brand overrides any key by adding store/<brand>.json (shallow merge: a brand's \"shots\" replaces this list). In text, {app} is the brand's appName. Each shot opens a tab, found by the page it opens -- \"page\": the lower-case name of a predefined page (home, events, posts, people, media, video, audio, images, market, about), or a list of them where any will do -- exactly as the iOS app finds its tabs (by target, never by title), so a server that renames its tabs makes no difference. \"tab\" (titles) is only the fallback for an app build that doesn't publish its tabs' pages. A shot whose page the server's tab set doesn't have is skipped with a warning when it is \"optional\". Screenshots are of the brand's live server. A shot with \"panel\": \"accounts\" is the Accounts panel, taken last on a debug build restarted with made-up *demo accounts* (DemoMode; the app labels the panel \"Demo accounts\" and the shot is dropped if it doesn't).",
   "tagline": "Posts, events and people, together.",
   "settle_seconds": 8,
   "min_shots": 2,
@@ -10,6 +10,15 @@
       "tab": null,
       "headline": "Welcome to {app}",
       "body": "Posts, events and people from the servers you follow, all in one app."
+    },
+    {
+      "id": "accounts",
+      "page": "home",
+      "tab": null,
+      "panel": "accounts",
+      "optional": true,
+      "headline": "Connect to any Rellm, Mastodon or Bluesky server",
+      "body": "Sign in to as many servers as you like and read them all together. (Demo accounts shown.)"
     },
     {
       "id": "posts",

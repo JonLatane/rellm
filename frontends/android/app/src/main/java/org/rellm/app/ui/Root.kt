@@ -125,6 +125,9 @@ data class AppTab(val id: String, val title: String, val target: NavigationTab.T
         }
 }
 
+/** The test tag of the Accounts button (the app bar's, or the sidebar's): how the Play Store images job (`scripts/store/capture.py`) finds it. */
+const val ACCOUNTS_BUTTON_TAG = "accounts-button"
+
 /** The test tag (published as an accessibility resource ID, see `Shell`) that names a tab by its page rather than its title. */
 fun tabTagFor(tab: AppTab): String = "tab-${tab.pageKey}"
 
@@ -381,9 +384,9 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
             // With the sidebar open, Accounts lives at its foot instead.
             if (!railShown) {
                 if (signedIn) {
-                    IconButton(onClick = { nav.open(Panel.ACCOUNTS) }) { AccountsMenuIcon(book, model) }
+                    IconButton(onClick = { nav.open(Panel.ACCOUNTS) }, modifier = Modifier.testTag(ACCOUNTS_BUTTON_TAG)) { AccountsMenuIcon(book, model) }
                 } else {
-                    TextButton(onClick = { nav.open(Panel.ACCOUNTS) }) { Text("Login", color = theme.onPrimary) }
+                    TextButton(onClick = { nav.open(Panel.ACCOUNTS) }, modifier = Modifier.testTag(ACCOUNTS_BUTTON_TAG)) { Text("Login", color = theme.onPrimary) }
                 }
             }
         },
@@ -518,7 +521,7 @@ private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppMode
             selected = nav.panel == Panel.ACCOUNTS, onClick = { nav.open(Panel.ACCOUNTS) },
             icon = { if (signedIn) AccountsMenuIcon(book, model) else Icon(Icons.Filled.AccountCircle, null) },
             label = { Text(if (signedIn) "Accounts" else "Login", maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            colors = itemColors, modifier = Modifier.padding(bottom = 8.dp),
+            colors = itemColors, modifier = Modifier.padding(bottom = 8.dp).testTag(ACCOUNTS_BUTTON_TAG),
         )
     }
 }

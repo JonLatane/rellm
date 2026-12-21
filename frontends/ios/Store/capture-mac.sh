@@ -34,8 +34,8 @@ trap cleanup EXIT
 swiftc -O "$here/window-id.swift" -o "$work/window-id"
 mkdir -p "$out/mac"
 captured=0
-while IFS=$'\t' read -r name tab; do
-  "$executable" -RellmScreenshotTab "$tab" -RellmScreenshotWindow "$window_size" >"$work/app.log" 2>&1 &
+while IFS=$'\t' read -r name tab panel demo; do
+  "$executable" -RellmScreenshotTab "$tab" -RellmScreenshotPanel "$panel" -RellmScreenshotDemo "$demo" -RellmScreenshotWindow "$window_size" >"$work/app.log" 2>&1 &
   pid=$!
   window=""
   for _ in $(seq 1 60); do

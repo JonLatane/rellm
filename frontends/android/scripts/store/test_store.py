@@ -117,6 +117,93 @@ class ListingTests(unittest.TestCase):
             self.assertTrue(320 <= min(w, h) and max(w, h) <= 3840 and max(w, h) <= 2 * min(w, h), name)
 
 
+class DemoPanelTests(unittest.TestCase):
+    """The Accounts-panel shot: demo accounts (made-up, labeled in the app), the Accounts button found by its resource ID."""
+
+    BUTTON = node("", (900, 60, 1040, 200), rid="org.example.test:id/accounts-button")
+    PANEL = '<?xml version="1.0"?><hierarchy rotation="0">' + "".join([
+        node("Accounts", (40, 300, 300, 380), clickable="false"),
+        node("DEMO", (310, 310, 400, 370), clickable="false"),
+        node("Demo accounts: made up for this picture. None of them is a real account.", (40, 400, 1040, 520), clickable="false"),
+    ]) + "</hierarchy>"
+
+    def test_the_accounts_button_is_found_by_its_id_and_is_not_a_tab(self):
+        nodes = capture.parse_nodes('<?xml version="1.0"?><hierarchy>' + self.BUTTON + node("Start", (30, 2150, 250, 2300), rid="tab-home") + "</hierarchy>")
+        self.assertEqual(capture.pick_accounts_button(nodes).center, (970, 130))
+        self.assertIsNone(capture.pick_page(nodes, ["accounts-button"]), "the button is not a tab")
+        self.assertEqual([n.rid for n in nodes], ["accounts-button", "tab-home"])
+
+    def test_a_screen_with_only_the_button_has_no_page_ids(self):
+        nodes = capture.parse_nodes('<?xml version="1.0"?><hierarchy>' + self.BUTTON + node("Home", (30, 2150, 250, 2300)) + "</hierarchy>")
+        self.assertFalse(capture.has_page_ids(nodes))
+        self.assertIsNotNone(capture.pick(nodes, ["home"], ["Home"]), "tabs are then found by title as before")
+
+    def test_the_demo_label_is_recognised_and_a_real_panel_has_none(self):
+        self.assertTrue(capture.shows_demo_label(capture.parse_nodes(self.PANEL)))
+        real = '<?xml version="1.0"?><hierarchy>' + node("Accounts", (40, 300, 300, 380)) + node("Alex Demonstrator", (40, 400, 500, 460)) + "</hierarchy>"
+        self.assertFalse(capture.shows_demo_label(capture.parse_nodes(real)))
+
+    def test_the_marker_is_made_and_removed_in_the_apps_private_files(self):
+        adb = StubAdb(["x"], "")
+        self.assertTrue(capture.set_demo(adb, "org.example.test", True))
+        self.assertTrue(capture.set_demo(adb, "org.example.test", False))
+        self.assertIn("run-as org.example.test sh -c 'mkdir -p files && touch files/rellm-screenshot-demo'", adb.commands)
+        self.assertIn("run-as org.example.test rm -f files/rellm-screenshot-demo", adb.commands)
+
+    def run_panel(self, dumps, run_as_ok=True, launched=True):
+        """capture_panel against a stub device whose UI dumps are `dumps` (the last one repeats)."""
+        shot = {"id": "accounts", "panel": "accounts"}
+        device = storelib.DEVICES["phone"]
+
+        class Adb(StubAdb):
+            def shell(self_, command, **kw):
+                result = StubAdb.shell(self_, command, **kw)
+                if command.startswith("run-as") and "touch" in command and not run_as_ok:
+                    result.returncode = 1
+                return result
+
+            def dump(self_, attempts=6, timeout=60):
+                return dumps.pop(0) if len(dumps) > 1 else dumps[0]
+
+            def screenshot(self_):
+                return b"\x89PNG\r\n\x1a\n" + b"\0" * 20
+
+        adb = Adb(["x"], "")
+        real_launch, real_sleep, real_portrait = capture.launch_app, capture.time.sleep, capture.ensure_portrait
+        capture.launch_app, capture.time.sleep, capture.ensure_portrait = (lambda *a: launched), (lambda s: None), (lambda *a: True)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                return adb, capture.capture_panel(adb, "org.example.test", device, shot, "02-accounts", tmp, tmp, 0)
+        finally:
+            capture.launch_app, capture.time.sleep, capture.ensure_portrait = real_launch, real_sleep, real_portrait
+
+    def test_the_panel_is_shot_once_it_says_demo_and_the_marker_is_always_removed(self):
+        home = '<?xml version="1.0"?><hierarchy>' + self.BUTTON + "</hierarchy>"
+        adb, (png, why) = self.run_panel([home, self.PANEL])
+        self.assertIsNotNone(png, why)
+        self.assertEqual(adb.taps, [(970, 130)])
+        self.assertIn("run-as org.example.test rm -f files/rellm-screenshot-demo", adb.commands)
+
+    def test_an_unlabeled_panel_is_never_kept(self):
+        home = '<?xml version="1.0"?><hierarchy>' + self.BUTTON + "</hierarchy>"
+        plain = '<?xml version="1.0"?><hierarchy>' + node("Accounts", (40, 300, 300, 380)) + "</hierarchy>"
+        adb, (png, why) = self.run_panel([home, plain])
+        self.assertIsNone(png)
+        self.assertIn("Demo accounts", why)
+        self.assertIn("run-as org.example.test rm -f files/rellm-screenshot-demo", adb.commands)
+
+    def test_a_build_that_cant_be_written_to_is_skipped_with_a_reason(self):
+        adb, (png, why) = self.run_panel(["<hierarchy/>"], run_as_ok=False)
+        self.assertIsNone(png)
+        self.assertIn("run-as", why)
+
+    def test_the_listing_has_the_accounts_shot_second_and_marks_it_a_panel(self):
+        shots = storelib.load_listing("rellm")["shots"]
+        self.assertEqual([s["id"] for s in shots][:2], ["home", "accounts"])
+        self.assertEqual(shots[1]["panel"], "accounts")
+        self.assertIn("Connect to any Rellm, Mastodon or Bluesky server", shots[1]["headline"])
+
+
 class StripTests(unittest.TestCase):
     def test_locates_the_bar_and_the_rail_and_names_what_is_in_it(self):
         bar = capture.parse_nodes(PHONE)
