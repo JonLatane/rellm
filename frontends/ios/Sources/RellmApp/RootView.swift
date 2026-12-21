@@ -484,7 +484,8 @@ private struct MainTabs: View {
     @ViewBuilder
     private func eventPreviewOverlay(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat) -> some View {
         if let preview = session.eventPreview {
-            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, close: { withAnimation(.smooth) { session.eventPreview = nil } })
+            let id = preview.id
+            EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, close: { closeEventPreview(id) })
                 // (The system's own strip is a side safe-area inset the overlay now respects; a split screen's strip-less half has none,
                 // its column is drawn over `syntheticStrip` of room kept free here.)
                 .padding(stripSide == .leading ? .leading : .trailing, syntheticStrip)
@@ -492,7 +493,7 @@ private struct MainTabs: View {
                     \.openRoute,
                     { route in
                         session.pendingRoute = route
-                        withAnimation(.smooth) { session.eventPreview = nil }
+                        closeEventPreview(id)
                     }
                 )
                 .environment(
@@ -500,15 +501,26 @@ private struct MainTabs: View {
                     OpenURLAction { url in
                         if let route = session.route(for: url) {
                             session.pendingRoute = route
-                            withAnimation(.smooth) { session.eventPreview = nil }
+                            closeEventPreview(id)
                             return .handled
                         }
                         return .systemAction
                     }
                 )
-                // (It grows out of the tapped chip itself on appearing, so it needs no transition then.)
-                .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                // One view per opening: a preview opened while the last is still fading out sits beside it (the "A/B" of the two)
+                // instead of reviving the dying view with its old state.
+                .id(id)
+                // (It grows out of the tapped chip itself on appearing, so it needs no transition then; leaving, it fades and takes
+                // no touches, so the next event can be tapped at once.)
+                .transition(Motion.reduced ? .identity : .asymmetric(insertion: .identity, removal: AnyTransition(EventPreviewDismissal())))
         }
+    }
+
+    /// Closes the preview `id` -- and only that one. The overlay's delayed retries (`finishClosing`) and a link tapped in a card
+    /// that is already fading out must never close the preview opened after it.
+    private func closeEventPreview(_ id: UUID) {
+        guard session.eventPreview?.id == id else { return }
+        withAnimation(Motion.smooth(duration: 0.2)) { session.eventPreview = nil }
     }
 
     private func pages(size: CGSize, barInset: CGFloat) -> some View {
