@@ -724,11 +724,13 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  stale tab, a forged link) just fails to decrypt. Where the app is not installed, `/auth/app/{ciphertext}` is an
  ordinary Elm page saying the sign-in is meant for an app.
 
- Nothing about the operation needs a new RPC. For the apps' links to open, every server must name every brand's app
- (the same `APPLE_APP_IDS` and `ANDROID_APP_LINKS` on all of them; `docs/branding/brands.txt` lists the brands).
- The apps' saved-password suggestions work the same way: each app declares every brand's host as a place its sign-in
+ Nothing about the operation needs a new RPC. For a brand's app to open its own server's links (and the return link
+ above, which lives on the app's own host), that server need only name that brand's app (`APPLE_APP_IDS` and
+ `ANDROID_APP_LINKS`; `docs/branding/brands.txt` lists the brands; `rellm deploy native_app_links` sets them).
+ The apps' saved-password suggestions need more: each app declares every brand's host as a place its sign-in
  form's saved logins may come from (`webcredentials:` entitlements on iOS, `get_login_creds` asset statements on
- Android), so a password manager can offer the `bullcity.social` login in the Rellm app. (Which hosts are offered is
+ Android), so a password manager can offer the `bullcity.social` login in the Rellm app -- but only if that server
+ names this app too, i.e. every server names every brand's app. (Which hosts are offered is
  fixed when the app is built; the system can't match a server typed into the form that isn't on the brand list,
  which is what the browser sign-in is for.)
 
