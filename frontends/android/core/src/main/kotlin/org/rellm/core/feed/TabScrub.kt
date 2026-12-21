@@ -3,13 +3,13 @@ package org.rellm.core.feed
 import kotlin.math.roundToInt
 
 /**
- * The arithmetic of dragging along the tab bar to change tabs -- slide from the first touch (iOS's `TabScrub`, smooth tab scrolling): the finger's distance becomes a
+ * The arithmetic of dragging along the tab bar to change tabs -- press, hold a moment, then slide (iOS's `TabScrub`): the finger's distance becomes a
  * fractional tab index *relative to the selected tab* (`pitch` pixels per tab), the bar highlights the tab nearest it, and on release the pages land on
  * that tab. The gesture itself is `Modifier.tabScrub` in the app.
  */
 object TabScrub {
-    /** How far (dp) a touch moves along the bar before it counts as a drag, with no hold: further than a tap's wobble, less than the strip's own scroll slop. */
-    const val TOUCH_SLOP_DP = 5f
+    /** How long a touch is held before the drag takes over (long enough that a scroll of the bar, which starts moving at once, never counts). */
+    const val HOLD_MILLIS = 160L
 
     /** A finger resting on the bar jitters a little: until it has moved this many tabs it is still a hold. */
     const val MOVE_THRESHOLD = 0.08f
