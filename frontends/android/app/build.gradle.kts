@@ -105,6 +105,8 @@ val generateBrandResources by tasks.registering {
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<resources>\n    <color name=\"ic_launcher_background\">#%06X</color>\n</resources>\n".format(edge),
         )
         // The hosts whose saved logins the sign-in form may be filled with (see `loginHosts`), as Android's `asset_statements` JSON.
+        // The backslashes are meant: this is a string *resource*, where aapt reads `\"` as a double quote (as the Digital Asset Links
+        // documentation's own example does), so the app sees valid JSON. Unescaped quotes would be stripped from it.
         val statements = loginHosts.joinToString(",") {
             """{\"relation\":[\"delegate_permission/common.get_login_creds\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://$it\"}}"""
         }
@@ -148,6 +150,8 @@ android {
         manifestPlaceholders["serverHost"] = brandServerHost
         buildConfigField("String", "SERVER_HOST", "\"$brandServerHost\"")
         buildConfigField("String", "BRAND", "\"$brandName\"")
+        // The hosts the sign-in form's saved logins can come from (`asset_statements`): the form is offered for filling only for these.
+        buildConfigField("String", "LOGIN_HOSTS", "\"${loginHosts.joinToString(",")}\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"$firebaseProjectId\"")
         buildConfigField("String", "FIREBASE_APP_ID", "\"$firebaseAppId\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"$firebaseApiKey\"")

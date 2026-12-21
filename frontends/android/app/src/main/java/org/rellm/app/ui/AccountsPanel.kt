@@ -800,7 +800,7 @@ private fun AddAccountOrServer(
                 ) { network ->
                     when (network) {
                         AddNetwork.RELLM -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ClearableField("Server", state.server, { setState(state.copy(server = it)) }, KeyboardType.Uri, !controller.busy, ImeAction.Go) { scope.launch { if (controller.addServer(state.server)) setState(state.copy(server = normalized(state.server))) } }
+                            ClearableField("Server", state.server, { setState(state.copy(server = it, password = if (normalized(it) == normalized(state.server)) state.password else "")) }, KeyboardType.Uri, !controller.busy, ImeAction.Go) { scope.launch { if (controller.addServer(state.server)) setState(state.copy(server = normalized(state.server))) } }
                             if (showsAddServer) ThemedButton(if (controller.busy) "Checking…" else "Add Server", look, Modifier.fillMaxWidth(), nav = true, enabled = !controller.busy) {
                                 scope.launch { if (controller.addServer(state.server)) setState(state.copy(server = normalized(state.server))) }
                             }
@@ -818,15 +818,18 @@ private fun AddAccountOrServer(
                             if (known && method != org.rellm.core.accounts.ContactLoginMethod.PASSWORD) CodeSignIn(controller, state, setState, method, server, look)
                             else if (known) {
                                 val autofill = LocalAutofillManager.current
-                                OutlinedTextField(state.username, { setState(state.copy(username = it)) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Username }, keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false))
-                                OutlinedTextField(state.password, { setState(state.copy(password = it)) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().semantics { contentType = ContentType.Password })
+                                // The password manager sees only the app's associated sites, never the Server field: so a field is offered for filling only
+                                // while the typed server is one of them (and the password is dropped when the server changes, above).
+                                val fillable = server in org.rellm.app.BuildConfig.LOGIN_HOSTS.split(',')
+                                OutlinedTextField(state.username, { setState(state.copy(username = it)) }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth().semantics { if (fillable) contentType = ContentType.Username }, keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false))
+                                OutlinedTextField(state.password, { setState(state.copy(password = it)) }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().semantics { if (fillable) contentType = ContentType.Password })
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val ready = state.username.isNotEmpty() && state.password.isNotEmpty() && !controller.busy
                                     for (create in listOf(false, true)) ThemedButton(if (create) "Create Account" else "Log In", look, Modifier.weight(1f), filled = !create, enabled = ready) {
                                         scope.launch {
                                             if (controller.signIn(normalized(state.server), state.username, state.password, create)) {
                                                 // Tells the password manager the form was submitted, so it offers to save (or update) the login for this host.
-                                                autofill?.commit()
+                                                if (fillable) autofill?.commit()
                                                 setState(state.copy(password = "", username = "", open = false))
                                             }
                                         }
@@ -878,7 +881,8 @@ private fun BrowserSignInButtons(controller: AccountsController, server: String,
             }
             Text("Opens $server's own sign-in page in your browser, where your password manager knows it, then brings you back here. The app never sees your password.", fontSize = 12.sp, color = LocalAppTheme.current.muted)
         }
-        if (model.prefs.signInViaWebView) {
+        // (Nor the web view for the app's own server: with no return link it could never finish -- see the note above.)
+        if (model.prefs.signInViaWebView && !server.equals(model.endpoint.host, ignoreCase = true)) {
             OutlinedButton(
                 { scope.launch { controller.beginWebSignIn(server) } }, Modifier.fillMaxWidth(), enabled = !controller.busy,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -939,10 +943,31 @@ private fun WebSignInTab() {
                         loadUrl(current.url)
                     }
                 },
-                onRelease = { it.destroy(); android.webkit.CookieManager.getInstance().removeAllCookies(null); android.webkit.WebStorage.getInstance().deleteAllData() },
+                onRelease = { it.destroy(); forgetWebSignIn(current.url) },
             )
         }
     }
+}
+
+/**
+ * Forgets what the sign-in page left in the app's web storage -- only that server's: the cookie manager and web storage are shared by every
+ * `WebView` in the app (the social embeds too), so clearing them whole would sign embeds out of their networks. Each cookie the page's
+ * address can see is expired on its own domain and path, then the origin's site storage is deleted.
+ */
+private fun forgetWebSignIn(url: String) {
+    val uri = android.net.Uri.parse(url)
+    val host = uri.host ?: return
+    val cookies = android.webkit.CookieManager.getInstance()
+    val origin = "https://${uri.authority ?: host}"
+    val names = cookies.getCookie(origin)?.split(';')?.map { it.substringBefore('=').trim() }?.filter { it.isNotEmpty() }.orEmpty()
+    for (name in names) {
+        // A cookie is matched by name + domain + path; the page may have set it for the host or (with a Domain attribute) for the parent.
+        for (domain in listOf("", "; Domain=$host", "; Domain=.$host")) {
+            cookies.setCookie(origin, "$name=; Max-Age=0; Path=/$domain")
+        }
+    }
+    cookies.flush()
+    android.webkit.WebStorage.getInstance().deleteOrigin(origin)
 }
 
 /** A text field with a clear button (the web app's `fieldClearButton`). */

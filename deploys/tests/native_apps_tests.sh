@@ -30,6 +30,11 @@ check_status "native_app_links_plan needs no NAMESPACE and succeeds" 0 "$STATUS"
 check_contains "plan names every brand's iOS app by default" "$OUT" \
   "$TEAM.org.rellm.app,$TEAM.org.rellm.bullcity,$TEAM.org.rellm.oakcity,$TEAM.org.rellm.jonline"
 check_not_contains "plan touches no cluster" "$(stub_calls)" "kubectl"
+check_eq "plan writes nothing at all (no key directory)" "absent" "$([[ -e "$KEYS_DIR" ]] && echo present || echo absent)"
+mk native_app_links_plan TEAMID=$TEAM GENERATE_KEYS=1
+check_status "plan with GENERATE_KEYS succeeds" 0 "$STATUS"
+check_contains "... and only says it would generate keys" "$OUT" "would generate"
+check_eq "... without generating or writing anything" "absent" "$([[ -e "$KEYS_DIR" ]] && echo present || echo absent)"
 
 mk native_app_links_plan TEAMID=$TEAM BRAND=bullcity
 check_status "plan with BRAND=bullcity succeeds" 0 "$STATUS"
@@ -66,5 +71,11 @@ mk native_app_links NAMESPACE=my-site TEAMID=$TEAM
 check_status "applies with a Play key" 0 "$STATUS"
 check_contains "all-brands iOS secret" "$(stub_calls)" "app-ids=$TEAM.org.rellm.app,$TEAM.org.rellm.bullcity,$TEAM.org.rellm.oakcity,$TEAM.org.rellm.jonline"
 check_contains "Android secret holds just the brand that has a key" "$(stub_calls)" "app-links=org.rellm.bullcity:$fp"
+applied_ids="$(cat "$KEYS_DIR/ios-app-ids.txt" 2>/dev/null)"
+check_contains "an apply records what the secrets now hold" "$applied_ids" "$TEAM.org.rellm.jonline"
+# A later dry run for another brand must not overwrite that record: the cluster is untouched.
+mk native_app_links_plan TEAMID=$TEAM BRAND=oakcity
+check_status "a later plan succeeds" 0 "$STATUS"
+check_eq "... and leaves the applied lists as they were" "$applied_ids" "$(cat "$KEYS_DIR/ios-app-ids.txt")"
 
 finish

@@ -224,21 +224,29 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     }
     if (nav.selectedTab >= tabs.size) nav.selectedTab = 0
 
-    // External links open in a Custom Tab; the app's own addresses never get here (Nav.openLink handles them).
+    // External links open in a Custom Tab of the reader's browser; the app's own addresses never get here (Nav.openLink handles them).
+    // The browser is named outright: an unscoped ACTION_VIEW for an address this app claims (`/videos?search_text=...` is one of its
+    // verified paths) would come straight back to the app instead of being shown.
     LaunchedEffect(nav.externalLink) {
         val url = nav.externalLink ?: return@LaunchedEffect
         nav.externalLink = null
-        runCatching { CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(url)) }
-            .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        val browser = defaultBrowserPackage(context)
+        runCatching {
+            val tab = CustomTabsIntent.Builder().build()
+            browser?.let { tab.intent.setPackage(it) }
+            tab.launchUrl(context, Uri.parse(url))
+        }.onFailure {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).apply { browser?.let { setPackage(it) } }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
     }
     // A sign-in through the server's own page opens in the reader's browser app itself (see `Nav.browserLink`), not a Custom Tab.
     LaunchedEffect(nav.browserLink) {
         val url = nav.browserLink ?: return@LaunchedEffect
         nav.browserLink = null
-        val uri = Uri.parse(url)
-        runCatching {
-            context.startActivity(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER).apply { data = uri; addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-        }.onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // An explicit ACTION_VIEW to the default browser (a selector intent would deliver ACTION_MAIN, which a browser may take as a plain launch and ignore the address).
+        runCatching { context.startActivity(Intent(view).apply { defaultBrowserPackage(context)?.let { setPackage(it) } }) }
+            .onFailure { runCatching { context.startActivity(view) } }
     }
     // The finish of that sign-in arrives as a link to the app (even to an app started fresh by it) and opens the Accounts panel, which finishes it.
     val browserSignInLink by model.browserSignInLink.collectAsState()
@@ -580,3 +588,14 @@ private fun routeTitle(route: Route): String = when (route) {
 }
 
 val LocalModel = androidx.compose.runtime.staticCompositionLocalOf<AppModel> { error("no AppModel") }
+
+/**
+ * The package of the reader's default browser (what answers a plain `https://` address), never this app: used to send a link to a browser
+ * explicitly. Null when the system names none (a chooser would show), in which case the link goes out unscoped.
+ */
+internal fun defaultBrowserPackage(context: android.content.Context): String? {
+    val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.example.com/")).addCategory(Intent.CATEGORY_BROWSABLE)
+    val resolved = runCatching { context.packageManager.resolveActivity(probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY) }.getOrNull()
+    val name = resolved?.activityInfo?.packageName ?: return null
+    return name.takeIf { it != context.packageName && it != "android" }
+}

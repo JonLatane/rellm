@@ -146,6 +146,8 @@ if [[ -f "$brands_file" ]]; then
 else
   echo "warning: docs/branding/brands.txt is missing; saved passwords are limited to the brand's own host" >&2
 fi
+# The same hosts, for the app itself: the sign-in form is offered to the password manager only while the typed server is one of them.
+printf 'BRAND_LOGIN_DOMAINS = %s\n' "$login_domains" >> "$gen/Brand.xcconfig"
 expand_entitlements() { # expand_entitlements <template> <output>
   grep -q '@LOGIN_DOMAINS@' "$1" || die "${1#"$root/"} has no webcredentials:@LOGIN_DOMAINS@ placeholder"
   awk -v domains="$login_domains" '

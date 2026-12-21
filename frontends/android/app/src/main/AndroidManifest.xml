@@ -10,6 +10,15 @@
 
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
+    <!-- Package visibility (Android 11+): lets the app see which browser answers a plain web address, to send links to it explicitly. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:name=".RellmApplication"
         android:allowBackup="false"

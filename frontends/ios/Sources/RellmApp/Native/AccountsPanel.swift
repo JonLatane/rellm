@@ -941,7 +941,9 @@ private struct AddAccountOrServer: View {
         .animation(Motion.smooth, value: method)
         .animation(Motion.smooth, value: state.challenge)
         // The code was sent by one server: pointing the form at another abandons that step.
-        .onChange(of: state.server) { _, _ in
+        .onChange(of: state.server) { old, new in
+            // A password typed or filled for one server never goes to another.
+            if normalized(old) != normalized(new) { state.password = "" }
             if let host = state.challengeHost, normalized(state.server) != host {
                 withAnimation(Motion.smooth) { state.resetCode(keepContact: false) }
             }
@@ -972,7 +974,8 @@ private struct AddAccountOrServer: View {
                 Text("Opens your browser to sign in on \(host) itself, then brings you back here.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if session.preferences.signsInViaWebView {
+            // (Nor the web view for the app's own server: with no return link it could never finish -- see the note above.)
+            if session.preferences.signsInViaWebView && host.lowercased() != session.mainHost.lowercased() {
                 Button { Task { await model.signInInWebView(host: host) } } label: {
                     Text("Sign in Via Webview").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                 }
@@ -993,10 +996,13 @@ private struct AddAccountOrServer: View {
     @ViewBuilder
     private var passwordFields: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // AutoFill sees only the app's associated hosts, never the Server field, so the fields are offered for filling only while the
+            // typed server is one of them (and the password is dropped when the server changes: see `onChange(of: state.server)`).
+            let fillable = AppConfiguration.loginHosts(ownHost: session.mainHost).contains(normalized(state.server).lowercased())
             TextField("Username", text: $state.username)
-                .textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .textContentType(fillable ? .username : nil).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .textFieldStyle(.roundedBorder)
-            SecureField("Password", text: $state.password).textContentType(.password).textFieldStyle(.roundedBorder)
+            SecureField("Password", text: $state.password).textContentType(fillable ? .password : nil).textFieldStyle(.roundedBorder)
             HStack(spacing: 8) {
                 Button { Task { await signIn(create: false) } } label: {
                     Text("Log In").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
