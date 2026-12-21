@@ -213,7 +213,7 @@ update shared msg model =
                     else
                         ( { model | status = Submitting }
                         , loginTask server (effectiveUsername shared model) model.password
-                            |> Task.map (\resp -> ( accountAuthTokensFromLogin browsingHost resp, publicKey ))
+                            |> Task.map (\resp -> ( accountAuthTokensFromLogin (payloadServer shared model) resp, publicKey ))
                             |> Task.attempt GotLoginResult
                             |> Effect.fromCmd
                         )
@@ -509,7 +509,7 @@ appReturnView shared model returnUrl =
     let
         sameHostAsApp : Bool
         sameHostAsApp =
-            String.toLower shared.accounts.browsingHost == String.toLower model.requestingHost
+            String.toLower (RellmServers.returnHost shared.accounts.browsingHost shared.accounts.browsingPort) == String.toLower model.requestingHost
     in
     div [ class "auth-to-page" ]
         ([ h2 [] [ text "You're signed in" ]
@@ -665,6 +665,18 @@ ifConnected server =
 
     else
         Just server
+
+
+{-| The `server` a transfer payload names. A native app asked for a server by its full authority (`example.org:8443`) and refuses a payload
+naming any other, so for `?app=1` that is the page's own `host[:port]`; the web's `/auth/from` has always been sent the bare host.
+-}
+payloadServer : Shared.Model -> Model -> String
+payloadServer shared model =
+    if model.viaApp then
+        RellmServers.returnHost shared.accounts.browsingHost shared.accounts.browsingPort
+
+    else
+        shared.accounts.browsingHost
 
 
 {-| The transfer payload's own construction from a fresh `Login` response -- just `server` plus the
