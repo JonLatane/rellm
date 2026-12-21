@@ -25,6 +25,11 @@ BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 
 
 TAB_ID = "tab-"  # the app publishes each tab's target page as the resource ID `tab-<page>` (Root.kt, AppTab.pageKey)
+ACCOUNTS_BUTTON = "accounts-button"  # ... and the Accounts button's (Root.kt, ACCOUNTS_BUTTON_TAG): the app bar's, or the sidebar's
+# The Accounts panel is photographed with made-up demo accounts (`DemoMode`, `core/.../DemoAccounts.kt`). A *debug* build turns them on when
+# this marker file is in its private files directory; the app then labels the panel "Demo accounts" and "DEMO" (checked before the shot is kept).
+DEMO_MARKER = "rellm-screenshot-demo"
+DEMO_LABELS = ("demo accounts", "demo")
 
 
 class Node:
@@ -59,7 +64,7 @@ def parse_nodes(xml_text):
             continue
         text, desc = el.get("text", ""), el.get("content-desc", "")
         rid = el.get("resource-id", "").rsplit("/", 1)[-1]  # "tab-events", or "org.example:id/tab-events" on a build that prefixes it
-        if not rid.startswith(TAB_ID):
+        if not rid.startswith(TAB_ID) and rid != ACCOUNTS_BUTTON:
             rid = ""
         if text or desc or rid:
             nodes.append(Node(text, desc, bounds, el.get("clickable") == "true", rid))
@@ -91,7 +96,21 @@ def pick_tab(nodes, titles):
 
 
 def has_page_ids(nodes):
-    return any(n.rid for n in nodes)
+    return any(n.rid.startswith(TAB_ID) for n in nodes)
+
+
+def pick_accounts_button(nodes):
+    """The Accounts button (the app bar's avatars or "Login", or the sidebar's item), or None when it isn't on screen."""
+    return next((n for n in nodes if n.rid == ACCOUNTS_BUTTON), None)
+
+
+def shows_demo_label(nodes):
+    """Whether the screen says its accounts are demo ones: the panel's "Demo accounts: made up for this picture..." note, or its "DEMO" badge."""
+    for n in nodes:
+        text = (n.text or n.desc or "").strip().lower()
+        if text == "demo" or text.startswith("demo accounts"):
+            return True
+    return False
 
 
 def pick_page(nodes, pages):
@@ -388,7 +407,7 @@ def visible_labels(nodes):
     width, height = strip[2], strip[3]
     near = [n for n in nodes if (n.center[1] > height * 0.8 if strip[0] == "bar" else n.center[0] < width * 0.2)]
     shown = sorted({(n.text or n.desc).split(",")[0].strip() for n in near if (n.text or n.desc)})
-    pages = sorted({n.rid[len(TAB_ID):] for n in near if n.rid})
+    pages = sorted({n.rid[len(TAB_ID):] for n in near if n.rid.startswith(TAB_ID)})
     return shown + [f"page:{p}" for p in pages]
 
 
@@ -430,6 +449,66 @@ def find_with_scroll(adb, pages, titles, timeout, debug_dir, label, strip_state)
                     pan(adb, strip, forward=False)
             return None, seen
         time.sleep(2)
+
+
+def set_demo(adb, package, on):
+    """Turns the app's demo accounts on or off for its next start, by creating or removing the marker file in its private files directory (what
+    `run-as` can do to a debuggable build only). True when the command went through."""
+    command = (f"run-as {package} sh -c 'mkdir -p files && touch files/{DEMO_MARKER}'" if on else f"run-as {package} rm -f files/{DEMO_MARKER}")
+    try:
+        result = adb.shell(command, timeout=30, check=False)
+    except subprocess.TimeoutExpired:
+        return False
+    return result.returncode == 0
+
+
+def capture_panel(adb, package, device, shot, label, raw_dir, debug_dir, settle):
+    """A shot of an app-wide panel (`"panel": "accounts"`), taken with the demo accounts: restarts the app with the demo marker set, taps the Accounts
+    button and waits for the panel to say it is showing demo accounts. Returns (png bytes, None), or (None, why) when it couldn't be taken -- an image
+    that doesn't say "Demo" is never kept. The marker is always taken away again and the app stopped, so nothing later starts in demo mode."""
+    if shot["panel"] != "accounts":
+        return None, f"unknown panel {shot['panel']!r}"
+    demo_dir = os.path.join(debug_dir, "demo")
+    os.makedirs(demo_dir, exist_ok=True)
+    try:
+        if not set_demo(adb, package, True):
+            return None, "the app's files can't be written with run-as (is this a debug build?)"
+        adb.shell(f"am force-stop {package}", check=False)
+        if not launch_app(adb, package, demo_dir):
+            report_failure(adb, demo_dir, label)
+            return None, "the app did not start in demo mode"
+        ensure_portrait(adb, device["rotation"])
+        button = None
+        deadline = time.time() + 150
+        while time.time() < deadline:
+            xml = adb.dump()
+            if xml:
+                with open(os.path.join(demo_dir, f"{label}-button.xml"), "w", encoding="utf-8") as f:
+                    f.write(xml)
+                button = pick_accounts_button(parse_nodes(xml))
+                if button:
+                    break
+            time.sleep(2)
+        if button is None:
+            return None, f"no Accounts button on screen; see debug/{device['dir']}/demo/{label}-button.xml"
+        adb.tap(*button.center)
+        time.sleep(settle)
+        labeled = False
+        for _ in range(8):
+            xml = adb.dump(attempts=2)
+            if xml:
+                with open(os.path.join(demo_dir, f"{label}-panel.xml"), "w", encoding="utf-8") as f:
+                    f.write(xml)
+                if shows_demo_label(parse_nodes(xml)):
+                    labeled = True
+                    break
+            time.sleep(2)
+        if not labeled:
+            return None, f"the panel never said \"Demo accounts\", so the image would pass for real ones; see debug/{device['dir']}/demo/{label}-panel.xml"
+        return adb.screenshot(), None
+    finally:
+        set_demo(adb, package, False)
+        adb.shell(f"am force-stop {package}", check=False)
 
 
 def main():
@@ -477,7 +556,11 @@ def capture(args, adb):
         return 1
     settle = float(listing.get("settle_seconds", 8))
     shots, skipped, first_lookup, strip_state = [], [], True, {"offset": 0}
+    panel_shots = []
     for index, shot in enumerate(listing["shots"], start=1):
+        if shot.get("panel"):
+            panel_shots.append((index, shot))  # taken last, with the demo accounts: the other shots are of the live server as it is
+            continue
         label = f"{index:02d}-{shot['id']}"
         pages = [shot["page"]] if isinstance(shot.get("page"), str) else list(shot.get("page") or [])
         titles = shot["tab"] if shot.get("tab") else ["Home"]
@@ -508,8 +591,35 @@ def capture(args, adb):
         path = os.path.join(raw_dir, f"{shot['id']}.png")
         with open(path, "wb") as f:
             f.write(png)
-        shots.append({"id": shot["id"], "file": f"{shot['id']}.png", "order": len(shots) + 1, "headline": shot["headline"], "body": shot["body"]})
+        shots.append({"id": shot["id"], "file": f"{shot['id']}.png", "at": index, "headline": shot["headline"], "body": shot["body"]})
         print(f"{label}: {width}x{height}")
+
+    for index, shot in panel_shots:
+        label = f"{index:02d}-{shot['id']}"
+        png, why = capture_panel(adb, package, device, shot, label, raw_dir, debug_dir, settle)
+        if png is None:
+            message = f"{label}: not captured ({package}): {why}"
+            if shot.get("optional"):
+                print(f"::warning::{message}")
+                skipped.append(shot["id"])
+                continue
+            print(f"::error::{message}")
+            report_failure(adb, debug_dir, label)
+            return 1
+        width, height = storelib.png_size(png)
+        if height <= width:
+            print(f"::error::{label}: the screenshot is landscape ({width}x{height}) on the {args.device} emulator; the portrait templates would crop it.")
+            return 1
+        with open(os.path.join(raw_dir, f"{shot['id']}.png"), "wb") as f:
+            f.write(png)
+        shots.append({"id": shot["id"], "file": f"{shot['id']}.png", "at": index, "headline": shot["headline"], "body": shot["body"]})
+        print(f"{label}: {width}x{height} (demo accounts)")
+
+    # The images go in the listing's order, whichever order they were taken in.
+    shots.sort(key=lambda s: s["at"])
+    for position, entry in enumerate(shots, start=1):
+        entry["order"] = position
+        del entry["at"]
 
     with open(os.path.join(raw_dir, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump({"brand": args.brand, "device": args.device, "shots": shots, "skipped": skipped}, f, indent=2)

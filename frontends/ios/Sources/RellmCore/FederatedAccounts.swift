@@ -68,7 +68,7 @@ extension AccountService {
     /// `needsReauth` and `AccountError.sessionEnded` is thrown. Other failures -- the network, a 5xx -- change nothing.
     func performMastodon<T: Sendable>(accountId: String, _ body: @Sendable (MastodonAccount) async throws -> T) async throws -> T {
         guard let account = book.mastodon.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
-        if account.needsReauth { throw AccountError.sessionEnded }
+        if account.needsReauth || isDemo { throw AccountError.sessionEnded }
         do {
             return try await body(account)
         } catch MastodonError.unauthorized {
@@ -160,7 +160,7 @@ extension AccountService {
     /// refresh token -- stored at once) and the call retried once; a dead refresh token marks the account `needsReauth`.
     func performBluesky<T: Sendable>(accountId: String, _ body: @Sendable (BlueskyAccount) async throws -> T) async throws -> T {
         guard let account = book.bluesky.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
-        if account.needsReauth { throw AccountError.sessionEnded }
+        if account.needsReauth || isDemo { throw AccountError.sessionEnded }
         do {
             return try await body(account)
         } catch BlueskyError.expiredToken {

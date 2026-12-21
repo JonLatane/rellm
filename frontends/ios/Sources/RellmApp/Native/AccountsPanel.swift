@@ -85,7 +85,7 @@ private struct AccountsPanelContent: View {
         sized(
             VStack(spacing: 0) {
                 header
-                AccountsTabs(preferences: session.preferences) { accountsTab }
+                AccountsTabs(preferences: session.preferences, isDemo: session.isDemo) { accountsTab }
             }
             .modifier(CardWidth(width: availableWidth.map(AccountsCardGeometry.width(available:))))
         )
@@ -136,6 +136,7 @@ private struct AccountsPanelContent: View {
     @ViewBuilder private var accountsTab: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    if session.isDemo { demoBanner }
                     if session.storageProblem {
                         Label("This device's secure storage isn't working, so accounts may be signed out when the app closes.", systemImage: "lock.trianglebadge.exclamationmark")
                             .font(.footnote).foregroundStyle(.orange)
@@ -183,6 +184,11 @@ private struct AccountsPanelContent: View {
     private var header: some View {
         HStack {
             Text("Accounts").font(.headline)
+            if session.isDemo {
+                Text("DEMO").font(.caption2.weight(.heavy)).foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 3).background(Capsule().fill(Color.orange))
+                    .accessibilityLabel("Demo")
+            }
             Spacer()
             Button(action: close) { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary) }
                 .accessibilityLabel("Close")
@@ -190,6 +196,14 @@ private struct AccountsPanelContent: View {
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 8)
+    }
+
+    /// Said at the top of the card while the screenshot job's made-up accounts are in it (`DemoAccounts`).
+    private var demoBanner: some View {
+        Label("Demo accounts: made up for this picture. None of them is a real account, and nothing is sent to any server for them.",
+              systemImage: "theatermasks")
+            .font(.footnote).foregroundStyle(.orange)
+            .accessibilityElement(children: .combine)
     }
 
     // MARK: Looks

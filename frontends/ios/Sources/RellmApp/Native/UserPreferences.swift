@@ -33,7 +33,9 @@ final class UserPreferences: ObservableObject {
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
     private static let webSignInKey = "rellm.prefs.signInViaWebView.v1"
+    private static let smoothTabScrollingKey = "rellm.prefs.smoothTabScrolling.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
+    private static let demoAccountsKey = "rellm.prefs.demoAccounts.v1"
 
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
@@ -66,6 +68,19 @@ final class UserPreferences: ObservableObject {
     /// between tabs (`TabScrub`). It can't be tried without a device, so it ships on, with this switch to turn it off if it
     /// misbehaves. Kept on the device like `detectsLiveActivities`, and not reset when the admin goes.
     @Published private(set) var scrubsTabs: Bool
+    /// Debug "Smooth Tab Scrolling" (starts true): dragging along a tab bar starts scrubbing at once from the touch (no press-and-hold, the bar's
+    /// own scrolling is given up to it), and the pages keep a fixed width while they slide (`PageSafeAreaPin`) instead of being squeezed
+    /// by how far they overhang the window. Neither can be tried without a device, so it ships on, with this switch to go back to the
+    /// hold and the old layout. Kept on the device like `scrubsTabs`.
+    @Published private(set) var smoothTabScrolling: Bool
+
+    /// Debug "Demo Accounts" (starts false): the next launch uses the made-up accounts of `DemoAccounts` in place of the Keychain's
+    /// (`AppModel` reads it through `demoAccountsRequested` before anything else, since the account book is chosen once per launch --
+    /// so a change applies when the app is next started). Kept on the device.
+    @Published private(set) var demoAccounts: Bool
+    /// What `demoAccounts` was when this launch began: the launch *is* a demo (set from Debug, not by the screenshot job) while it is true,
+    /// so the Debug tab stays for turning it off even though the made-up accounts are nobody's admin.
+    let demoAtLaunch: Bool
 
     /// Debug "Sign in Via Webview" (starts false, kept on the device): the add-account form also offers to show the server's own
     /// sign-in page inside the app (a web tab in the Accounts panel) instead of only sending the reader to their browser. Entering a
@@ -100,8 +115,27 @@ final class UserPreferences: ObservableObject {
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
         signsInViaWebView = defaults.object(forKey: Self.webSignInKey) as? Bool ?? false
+        smoothTabScrolling = defaults.object(forKey: Self.smoothTabScrollingKey) as? Bool ?? true
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
+        let demo = Self.demoAccountsRequested(defaults)
+        demoAccounts = demo
+        demoAtLaunch = demo
     }
+
+    /// Whether the Debug tab's "Demo Accounts" is on: read at launch, before the account book is opened.
+    static func demoAccountsRequested(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: demoAccountsKey) as? Bool ?? false
+    }
+
+    func setDemoAccounts(_ on: Bool) {
+        guard on != demoAccounts else { return }
+        demoAccounts = on
+        defaults.set(on, forKey: Self.demoAccountsKey)
+    }
+
+    /// The Debug tab shows for an admin, and for a launch that is on the made-up accounts by this setting (nobody there is an admin, and
+    /// the switch that ends it lives on that tab).
+    var showsDebugTab: Bool { hasAdminAccount || demoAccounts || demoAtLaunch }
 
     func setDuoOpenLayout(_ layout: DuoOpenLayout) {
         guard layout != duoOpenLayout else { return }
@@ -138,6 +172,12 @@ final class UserPreferences: ObservableObject {
         guard on != signsInViaWebView else { return }
         signsInViaWebView = on
         defaults.set(on, forKey: Self.webSignInKey)
+    }
+
+    func setSmoothTabScrolling(_ on: Bool) {
+        guard on != smoothTabScrolling else { return }
+        smoothTabScrolling = on
+        defaults.set(on, forKey: Self.smoothTabScrollingKey)
     }
 
     func setGroupsCrowdedEvents(_ on: Bool) {
