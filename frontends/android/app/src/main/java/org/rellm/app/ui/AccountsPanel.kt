@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -384,11 +385,19 @@ fun AccountsPanel() {
     val theme = LocalAppTheme.current
     val admins by model.adminHosts.collectAsState()
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(AccountsTab.ACCOUNTS) }
-    val tabs = if (admins.isNotEmpty()) AccountsTab.entries else listOf(AccountsTab.ACCOUNTS, AccountsTab.SETTINGS)
-    LaunchedEffect(admins) { if (admins.isEmpty() && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
+    // An admin gets Debug; so does a run on the made-up accounts that Debug itself asked for (nobody there is an admin, and the switch that ends it is on that tab).
+    val showsDebug = admins.isNotEmpty() || model.prefs.demoAccounts || model.demoFromSetting
+    val tabs = if (showsDebug) AccountsTab.entries else listOf(AccountsTab.ACCOUNTS, AccountsTab.SETTINGS)
+    LaunchedEffect(showsDebug) { if (!showsDebug && tab == AccountsTab.DEBUG) tab = AccountsTab.ACCOUNTS }
     Column(Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Accounts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("Accounts", style = MaterialTheme.typography.titleMedium)
+            // The Play Store images job's made-up accounts say what they are (`DemoMode`).
+            if (model.demo) {
+                Text("DEMO", Modifier.padding(start = 8.dp).background(Color(0xFFF57C00), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp),
+                    color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.weight(1f))
             IconButton({ nav.closePanel() }) { Icon(Icons.Filled.Close, "Close") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -450,6 +459,10 @@ private fun AccountsAndServers() {
     Column(Modifier.fillMaxWidth()) {
         // Only the servers and accounts scroll: the way to add either stays at the bottom of the panel.
         LazyColumn(Modifier.weight(1f, fill = false), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (model.demo) item("demo") {
+                Text("Demo accounts: made up for this picture. None of them is a real account, and nothing is sent to any server for them.",
+                    color = Color(0xFFF57C00), fontSize = 13.sp)
+            }
             item("servers") {
                 val chips = book.serverChips(main)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -871,12 +884,24 @@ private fun SettingsTab() {
     }
 }
 
-/** Debug (admins): what feeds leave out by default. Lasts until the app closes. */
+/** Debug (admins): what feeds leave out by default (lasts until the app closes), and "Demo Accounts" (kept on the device, applies at the next start). */
 @Composable
 private fun DebugTab() {
-    val prefs = LocalModel.current.prefs
+    val model = LocalModel.current
+    val prefs = model.prefs
     val theme = LocalAppTheme.current
     androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            ToggleRow("Demo Accounts", prefs.demoAccounts) { prefs.chooseDemoAccounts(it) }
+            val what = "Replaces your accounts with made-up ones (a Rellm account on this server and another, a Mastodon one and a Bluesky one) so the Accounts panel can be shown or photographed. Nothing is sent to any server for them, your real accounts are not read, changed or signed out, and the panel is labeled \"Demo accounts\" while they are in use. Takes effect the next time the app starts: close it from the recent apps and open it again. Kept on this device."
+            val now = when {
+                model.demo && prefs.demoAccounts -> "Using the made-up accounts now. "
+                model.demo -> "Still using the made-up accounts until the app is restarted. "
+                prefs.demoAccounts -> "Off for now: your own accounts are in use until the app is restarted. "
+                else -> ""
+            }
+            Text(now + what, fontSize = 12.sp, color = theme.muted)
+        }
         item {
             ToggleRow("Show Posts linked to Custom Tabs", prefs.showFeaturedPosts) { prefs.showFeaturedPosts = it }
             Text("A post a server features in its own tabs, on Home or pinned is left out of that server's feeds, since it has a page of its own. Shown, it appears among the rest.", fontSize = 12.sp, color = theme.muted)

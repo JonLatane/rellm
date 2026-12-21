@@ -90,6 +90,8 @@ final class PushCenter: ObservableObject {
     }
 
     func accountsChanged() {
+        // The screenshot job's made-up accounts: no permission prompt, no token handed to any server.
+        guard app?.session.isDemo != true else { return }
         Task { await start() }
     }
 

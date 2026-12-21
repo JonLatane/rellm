@@ -243,15 +243,20 @@ enum SVGImageRenderer {
             let string = element.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !string.isEmpty, case .color(let color) = style.fill ?? .color(SVGDocument.Color(red: 0, green: 0, blue: 0)) else { return }
             let x = SVGDocument.length(element["x"]) ?? 0, y = SVGDocument.length(element["y"]) ?? 0
-            // (Verdana, the badges' own face, is not on iOS: the system font, slightly narrower, stretched to `textLength` below.)
-            let font = UIFont.systemFont(ofSize: style.fontSize, weight: style.bold ? .bold : .regular)
-            let text = NSAttributedString(
-                string: string,
-                attributes: [.font: font, .foregroundColor: UIColor(cgColor: cgColor(color, opacity: style.fillOpacity * style.opacity))])
-            let measured = text.size().width
+            // The badges are measured in Verdana, which iOS has; a face the device lacks (DejaVu, Geneva) falls to the system font.
+            let font = Self.font(family: style.fontFamily, size: style.fontSize, bold: style.bold)
+            let uiColor = UIColor(cgColor: cgColor(color, opacity: style.fillOpacity * style.opacity))
+            let plain = NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: uiColor])
+            let measured = plain.size().width
             guard measured > 0 else { return }
-            let stretch = SVGDocument.length(element["textLength"]).map { $0 / measured } ?? 1
-            let width = measured * stretch
+            // `textLength` is met by letter spacing (SVG's default, `lengthAdjust="spacing"`), not by stretching the glyphs.
+            let fit = SVGTextFit.fit(
+                natural: measured, target: SVGDocument.length(element["textLength"]), glyphs: string.count,
+                fontSize: style.fontSize, adjust: element["lengthAdjust"])
+            let text = NSAttributedString(
+                string: string, attributes: [.font: font, .foregroundColor: uiColor, .kern: fit.spacing])
+            let stretch = fit.stretch
+            let width = (measured + fit.spacing * Double(max(string.count - 1, 0))) * stretch
             let left: Double
             switch style.anchor {
             case "middle": left = x - width / 2
@@ -264,6 +269,26 @@ enum SVGImageRenderer {
             context.scaleBy(x: stretch, y: 1)
             text.draw(at: .zero)
             context.restoreGState()
+        }
+
+        /// The first face of a CSS `font-family` list that this device has (Verdana for shields.io), else the system font.
+        private static func font(family: String, size: Double, bold: Bool) -> UIFont {
+            let system = UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
+            let available = UIFont.familyNames
+            for entry in family.split(separator: ",") {
+                let name = entry.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'")))
+                switch name.lowercased() {
+                case "": continue
+                case "sans-serif", "system-ui", "-apple-system": return system
+                case "monospace": return UIFont.monospacedSystemFont(ofSize: size, weight: bold ? .bold : .regular)
+                default:
+                    guard let match = available.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else { continue }
+                    var descriptor = UIFontDescriptor(fontAttributes: [.family: match])
+                    if bold { descriptor = descriptor.withSymbolicTraits(.traitBold) ?? descriptor }
+                    return UIFont(descriptor: descriptor, size: size)
+                }
+            }
+            return system
         }
 
         private mutating func drawImage(_ element: SVGElement) {

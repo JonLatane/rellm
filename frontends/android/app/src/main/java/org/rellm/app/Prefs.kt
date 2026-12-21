@@ -35,6 +35,16 @@ class Prefs(context: Context) {
 
     fun choosePushEnabled(value: Boolean) { pushEnabled = value; prefs.edit().putBoolean("pushEnabled", value).apply() }
 
+    /**
+     * Debug "Demo Accounts" (starts off): the next launch uses the made-up accounts of `DemoAccounts` in place of the Keystore's (`AppModel`
+     * reads it when it is created, since the account book is chosen once per process -- so a change applies when the app is next started).
+     * Kept on the device, unlike the other Debug switches.
+     */
+    var demoAccounts by mutableStateOf(prefs.getBoolean("demoAccounts", false))
+        private set
+
+    fun chooseDemoAccounts(value: Boolean) { demoAccounts = value; prefs.edit().putBoolean("demoAccounts", value).apply() }
+
     // Debug switches last for the session only, as on the web.
     var showFeaturedPosts by mutableStateOf(false)
     var showSensitiveMedia by mutableStateOf(false)

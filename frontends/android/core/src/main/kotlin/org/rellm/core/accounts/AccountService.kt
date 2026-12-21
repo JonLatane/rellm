@@ -56,6 +56,11 @@ class AccountService(
     private val now: () -> Long = System::currentTimeMillis,
     /** Where a Mastodon sign-in waits while the browser is away, so it survives the app's process being ended meanwhile (kept encrypted by the app). */
     private val pendingStore: SecretStore? = null,
+    /**
+     * Demo mode ([DemoAccounts], the Play Store images job): the accounts are made-up and hold no real credentials, so nothing is ever sent for
+     * them -- every token request reads as "no session" -- and nothing marks them signed out.
+     */
+    val isDemo: Boolean = false,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -160,7 +165,7 @@ class AccountService(
     /** [approving]: the reader's own sign-out, which may reach the account's server whatever its approval (`DestinationPolicy`), for this call only. */
     suspend fun accessToken(accountId: String, approving: Boolean = false): String {
         val account = book.rellm.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
-        if (account.needsPassword) throw AccountException(AccountError.SESSION_ENDED)
+        if (account.needsPassword || isDemo) throw AccountException(AccountError.SESSION_ENDED)
         val token = account.accessToken
         val expiry = account.accessTokenExpiresAt
         if (token != null && expiry != null && expiry - now() > REFRESH_MARGIN_MS) return token
@@ -170,6 +175,7 @@ class AccountService(
     internal suspend fun refreshedAccessToken(accountId: String, approving: Boolean = false): String = refresh(accountId, approving)
 
     private suspend fun refresh(accountId: String, approving: Boolean = false): String {
+        if (isDemo) throw AccountException(AccountError.SESSION_ENDED)
         // In flight per *session*, not per account: a request of a newer sign-in never joins -- or inherits the failure or the credential of -- the
         // refresh of the session it replaced.
         val key = accountId + "\u0000" + (book.rellm.firstOrNull { it.id == accountId }?.refreshToken ?: "")
@@ -426,7 +432,7 @@ class AccountService(
 
     suspend fun <T> performMastodon(accountId: String, body: suspend (MastodonAccount) -> T): T {
         val account = book.mastodon.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
-        if (account.needsReauth) throw AccountException(AccountError.SESSION_ENDED)
+        if (account.needsReauth || isDemo) throw AccountException(AccountError.SESSION_ENDED)
         try {
             return body(account)
         } catch (e: MastodonException) {
@@ -500,7 +506,7 @@ class AccountService(
 
     suspend fun <T> performBluesky(accountId: String, body: suspend (BlueskyAccount) -> T): T {
         val account = book.bluesky.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
-        if (account.needsReauth) throw AccountException(AccountError.SESSION_ENDED)
+        if (account.needsReauth || isDemo) throw AccountException(AccountError.SESSION_ENDED)
         try {
             return body(account)
         } catch (e: BlueskyException) {
