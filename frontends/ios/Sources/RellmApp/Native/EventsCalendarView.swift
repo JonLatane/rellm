@@ -18,7 +18,7 @@ struct EventsCalendarView: View {
         @ObservedObject var model: EventsModel
         let strip: Bool
         @ObservedObject var brandings: ServerBrandingStore
-        /// The "Group Crowded Events" setting.
+        /// Holds "Group Crowded Events".
         @ObservedObject var preferences: UserPreferences
         @EnvironmentObject private var session: NativeSession
         @EnvironmentObject private var app: AppModel
@@ -126,7 +126,7 @@ struct EventsCalendarView: View {
         }
 
         /// How many events may sit side by side in a day's column before the ones at about the same time are grouped into one block
-        /// (nil: never, the setting is off): a week's columns are narrow, a day's are not.
+        /// (nil: never, grouping is off): a week's columns are narrow, a day's are not.
         private var groupingLanes: Int? {
             guard preferences.groupsCrowdedEvents else { return nil }
             return model.span == .day ? 4 : 2

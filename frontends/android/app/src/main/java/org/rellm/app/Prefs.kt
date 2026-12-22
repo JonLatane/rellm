@@ -16,7 +16,7 @@ class Prefs(context: Context) {
         private set
 
     /**
-     * "Group Crowded Events" (starts on): the calendar's week and day views fold events at about the same time -- and, on a crowded day,
+     * "Group Crowded Events" (starts on; the layers button beside the Events filter): the calendar's week and day views fold events at about the same time -- and, on a crowded day,
      * those starting in the same stretch -- into one "N events" block that opens all of them (`timeGridDay(groupingAbove = ...)`).
      */
     var groupsCrowdedEvents by mutableStateOf(prefs.getBoolean("groupsCrowdedEvents", true))

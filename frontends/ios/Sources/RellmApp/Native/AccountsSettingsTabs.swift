@@ -136,17 +136,6 @@ private struct SettingsTab: View {
                             .font(.caption.weight(.medium))
                     }
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Calendar").font(.subheadline.weight(.semibold))
-                    Toggle(
-                        "Group Crowded Events",
-                        isOn: Binding(get: { preferences.groupsCrowdedEvents }, set: { preferences.setGroupsCrowdedEvents($0) })
-                    )
-                    .tint(theme.anchor)
-                    .font(.subheadline)
-                    Text("In the calendar's week and day, events at about the same time (starting within minutes of each other, ending within half an hour) become one block that opens all of them. Off, each is its own block, side by side.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Embeds").font(.subheadline.weight(.semibold))
                     Text("Links to posts on these networks show the post itself under the text. Off, they stay plain links.")

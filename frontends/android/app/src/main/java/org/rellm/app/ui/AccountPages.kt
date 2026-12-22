@@ -55,9 +55,6 @@ fun SettingsPage() {
         }
         SectionHeader("Events")
         ToggleRow("Open Events as a calendar", prefs.prefersCalendar) { prefs.choosePrefersCalendar(it) }
-        SectionHeader("Calendar")
-        ToggleRow("Group Crowded Events", prefs.groupsCrowdedEvents) { prefs.chooseGroupsCrowdedEvents(it) }
-        Text("In the calendar's week and day, events at about the same time (starting within minutes of each other, ending within half an hour) become one block that opens all of them. Off, each is its own block, side by side.", fontSize = 12.sp, color = LocalAppTheme.current.muted)
         SectionHeader("Embed Social Links")
         for (network in EmbedNetwork.entries) ToggleRow("Embed ${network.title} links", network !in prefs.disabledEmbeds) { prefs.setEmbedEnabled(network, it) }
         SectionHeader("Debug")

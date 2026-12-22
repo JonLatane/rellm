@@ -443,6 +443,8 @@ type Msg
     | SearchTextChanged String
     | SearchDebounceElapsed Int
     | ClearSearchClicked
+      -- The "Group Crowded Events" button (see `groupCrowdedButtonView`), with the value to switch to
+    | GroupCrowdedEventsToggled Bool
       -- The "hide started events" filter button (see `hideStartedOrLongButtonView`)
       -- toggling `model.hideStartedUpcomingOrLongEvents` -- purely a local
       -- filter over already-fetched data (see `hiddenAsStarted`/
@@ -1696,6 +1698,10 @@ updateInner shared msg model =
 
         HideStartedEventsToggled ->
             ( { model | hideStartedOrLongEvents = not model.hideStartedOrLongEvents } |> syncAnimations, Effect.none )
+
+        GroupCrowdedEventsToggled groups ->
+            -- `update` renders the calendar again once `Main` hands the changed preference back (`groupingInputs`).
+            ( model, Effect.fromShared (Shared.UserPreferencesMsg (UserPreferences.SetGroupsCrowdedEvents groups)) )
 
         ShowSyncSourcesChanged showSyncSources ->
             ( { model | showSyncSources = showSyncSources }, Effect.none )
@@ -3941,6 +3947,46 @@ hideStartedOrLongButtonView model =
         [ text "▽" ]
 
 
+{-| The "Group Crowded Events" toggle, right of `hideStartedOrLongButtonView` wherever that is. Only the calendar
+groups events (its week and day views, see `groupedCalendarEvents`), so it is `hidden` in every other layout. The
+choice is the reader's, persisted in `Shared.UserPreferences.groupsCrowdedEvents` and shared by every listing.
+-}
+groupCrowdedButtonView : Shared.Model -> Model -> Html Msg
+groupCrowdedButtonView shared model =
+    let
+        on : Bool
+        on =
+            shared.userPreferences.groupsCrowdedEvents
+    in
+    button
+        [ classes
+            ("filter-icon-button"
+                :: (if on then
+                        [ "background-color-primary" ]
+
+                    else
+                        []
+                   )
+                ++ (if model.mode == Calendar then
+                        []
+
+                    else
+                        [ "hidden" ]
+                   )
+            )
+        , onClick (GroupCrowdedEventsToggled (not on))
+        , title
+            (if on then
+                "Showing crowded events grouped"
+
+             else
+                "Group crowded events"
+            )
+        , type_ "button"
+        ]
+        [ text "⧉" ]
+
+
 {-| The cutoff `tabsView`'s "Events After" input shows -- `model.endsAfter`,
 except while `UpcomingEvents` is active, where that's just the live clock:
 there it shows the remembered `Shared.UserPreferences.eventsAfter` (if set),
@@ -3984,6 +4030,7 @@ tabsView shared model =
         span [ class "upcoming-events-tab-controls" ]
             [ cacheAlertView shared model
             , hideStartedOrLongButtonView model
+            , groupCrowdedButtonView shared model
             , h3 [] [ text "Upcoming Events" ]
             ]
 
@@ -4000,6 +4047,7 @@ tabsBarView : Shared.Model -> Model -> Html Msg
 tabsBarView shared model =
     div [ class "filter-tabs-bar" ]
         [ hideStartedOrLongButtonView model
+        , groupCrowdedButtonView shared model
         , button
             [ classes
                 ("filter-tab"

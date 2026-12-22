@@ -78,7 +78,7 @@ type alias Model =
     -- selected until a choice is made -- see `RellmServers.serverDefaultPostsSort`.
     , postsSort : Maybe DefaultPostsSort
 
-    -- "Group Crowded Events" (the Accounts Panel's "Preferences" tab; on by default): in the Events calendar's
+    -- "Group Crowded Events" (the ⧉ button beside the Events filter; on by default): in the Events calendar's
     -- week and day views, many events at about the same time are one "N events" block that opens all of them,
     -- and a crowded all-day strip shows its first few with a "+N more" that opens the rest. Off, every event is
     -- its own block, side by side however many there are. See `Components.Pages.EventsPage.CalendarGrouping`.
