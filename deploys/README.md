@@ -434,13 +434,19 @@ Per site (shown for namespace `my-site` and domain `my-site.example.com`; the na
 - **Retiring a site:** delete its namespace (that removes its `rellm-embedding` Secret and vector index with it), then `rellm deploy delete_backend_central_data -n my-site --confirm my-site` to permanently remove its database, bucket and credentials. `rellm deploy remove_ingress_domain -n my-site --domain my-site.example.com` and `rellm deploy remove_email_domain -n my-site --domain my-site.example.com` take it out of Traefik and Stalwart.
 
 ### Choosing the version a namespace runs
-`set_backend_version` changes only the image tags of a namespace's server, jobs, preview generator and vector service:
+To update a namespace to the latest release, however it was set up (external, internal, central storage, ...):
+
+```bash
+rellm deploy update_backend_version -n my_namespace
+```
+
+It and `set_backend_version` change only the image tags of a namespace's server, jobs, preview generator and vector service, so there is nothing to detect about the setup. Manifest changes are not applied; for those see [Rolling out manifest changes](#rolling-out-manifest-changes). `update_backend_version` leaves a deployment alone if it runs a newer build than the latest release. To choose the release:
 
 ```bash
 rellm deploy set_backend_version 0.5.554-20261222134451-d479708 -n my_namespace
 ```
 
-The version is a release tag (its leading `v` is optional). After the version, `<TAB>` lists releases, newest first (in bash older than 4.4, such as macOS's own, oldest first). `-n rellm-storage` sets the cluster's embedding service instead. From a clone: `make -C deploys set_backend_version NAMESPACE=my_namespace VERSION=<version>`. Going back a version does not undo database migrations the newer one applied, so the older server may not work against them.
+The version is a release tag (its leading `v` is optional). After the version, `<TAB>` lists releases, newest first (in bash older than 4.4, such as macOS's own, oldest first). With either command, `-n rellm-storage` sets the cluster's embedding service instead. From a clone: `make -C deploys set_backend_version NAMESPACE=my_namespace VERSION=<version>`. Going back a version does not undo database migrations the newer one applied, so the older server may not work against them.
 
 ### Upgrading your deployed PostgreSQL
 _(This section covers a namespace's own Postgres. [Central storage](./central_storage/README.md)'s shared Postgres has no dump/upgrade targets yet.)_
@@ -575,6 +581,7 @@ Everything routine is a `make` target; the shell scripts under `deploys/` are fo
 * **`deploys/`** -- tasks that may recur, or that other things call:
   * `transition_jonline_namespace_to_central_storage.sh` (`make transition_backend_to_central_data`): moves a namespace onto [central storage](./central_storage/README.md), with downtime, verifying the copy and leaving the old storage untouched.
   * `.github/workflows/scripts/apply_backend_manifests.sh`: what CI runs to deploy -- applies the central-storage server/preview/vector manifests per namespace and the cluster's embedding service manifest at the new image tag. Never writes `replicas`. 
+  * `update_backend_version.sh` (`make update_backend_version`): finds the latest GitHub release and runs the script below.
   * `set_backend_version.sh` (`make set_backend_version`): sets the version a namespace runs (`kubectl set image`, nothing else); see [Choosing the version a namespace runs](#choosing-the-version-a-namespace-runs).
   * `copy_server_configuration.sh` (`make copy_server_configuration`): copies one `server_configurations` column between two namespaces' databases (per-namespace or central). Convenience wrappers: `make copy_server_cluster_configuration` (`cluster_resources`, rewriting its `namespace_id` to the target) and `make copy_server_vapid_configuration` (`web_push_config`). All take `SOURCE=` and `TARGET=`.
   * `native_app_links.sh` (`make native_app_links`, `native_app_links_plan`): see [Letting the native apps open your server's links](#letting-the-native-apps-open-your-servers-links). It reads `native_apps.txt` (not the repo's brand files: packages bundle only `deploys/`).

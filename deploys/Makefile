@@ -151,6 +151,10 @@ delete_backend:
 set_backend_version:
 	@bash ./set_backend_version.sh "$(NAMESPACE)" "$(VERSION)" "$(STORAGE_NAMESPACE)"
 
+# Sets a namespace's deployments to the latest release, however they were set up (see update_backend_version.sh).
+update_backend_version:
+	@bash ./update_backend_version.sh "$(NAMESPACE)" "$(STORAGE_NAMESPACE)"
+
 monitor_backend_rollout:
 	kubectl rollout status deployment/rellm -n $(NAMESPACE) --timeout 2m
 

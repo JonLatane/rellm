@@ -31,6 +31,10 @@ else
   ENTRIES="$REQUIRED rellm-jobs:rellm-jobs rellm-preview-generator:rellm-preview-generator rellm-vector:rellm-vector"
 fi
 
+# With ONLY_NEWER=1 (update_backend_version.sh), a deployment running a later build is left alone.
+# Release and CI image tags carry their commit time: <version>-<YYYYMMDDHHMMSS>-<sha>.
+tag_time() { printf '%s' "$1" | sed -nE 's/.*-([0-9]{14})-[0-9a-f]+$/\1/p'; }
+
 # Look everything up before changing anything.
 CHANGES=()
 for entry in $ENTRIES; do
@@ -45,8 +49,15 @@ for entry in $ENTRIES; do
   fi
   repository="${image%@*}"
   case "${repository##*/}" in *:*) repository="${repository%:*}" ;; esac
+  ours="$(tag_time "$VERSION")"; theirs="$(tag_time "$image")"
+  if [ -n "${ONLY_NEWER:-}" ] && [ -n "$ours" ] && [ -n "$theirs" ] && [ "$theirs" -gt "$ours" ]; then
+    echo "$NAMESPACE/$d: already runs a newer build (${image##*:}) -- leaving it"
+    continue
+  fi
   CHANGES+=("$d $c $image $repository:$VERSION")
 done
+
+[ "${#CHANGES[@]}" -gt 0 ] || exit 0
 
 for change in "${CHANGES[@]}"; do
   read -r d c previous image <<< "$change"

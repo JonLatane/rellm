@@ -38,4 +38,21 @@ for args in "NAMESPACE=my-site VERSION=0.5.553" "NAMESPACE=my-site" "NAMESPACE=m
   check_not_contains "... changing nothing" "$(stub_calls)" "set image"
 done
 
+begin "update_backend_version"
+stub_latest() { printf '#!/bin/bash\nprintf %s\n' "'{\"tag_name\": \"$1\"}'" > "$SANDBOX/bin/curl"; chmod +x "$SANDBOX/bin/curl"; }
+stub_latest v0.5.554-20261222000000-bbbbbbb
+export STUB_DEPLOYMENTS="rellm=docker.io/u/rellm:0.5.554 rellm-jobs=docker.io/u/rellm:0.5.554-20261223000000-ccccccc"
+: > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
+check_status "updates to the latest release" 0 "$STATUS"
+check_contains "server" "$(stub_calls)" "rellm=docker.io/u/rellm:0.5.554-20261222000000-bbbbbbb -n my-site"
+check_not_contains "a newer build is left alone" "$(stub_calls)" "set image deployment/rellm-jobs"
+export STUB_DEPLOYMENTS="rellm=docker.io/u/rellm:0.5.554-20261223000000-ccccccc"
+: > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
+check_status "nothing to do is fine" 0 "$STATUS"
+check_not_contains "... changing nothing" "$(stub_calls)" "set image"
+printf '#!/bin/bash\nexit 22\n' > "$SANDBOX/bin/curl"
+: > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
+check_nonzero "fails without the latest release" "$STATUS"
+check_not_contains "... changing nothing" "$(stub_calls)" "set image"
+
 finish

@@ -33,7 +33,7 @@ for launcher in rellm_homebrew.sh rellm_linux.sh; do
   [ -f "$file" ] || { echo "  (skipping $launcher: not present)"; continue; }
   run bash "$file" help
   check_status "$launcher help" 0 "$STATUS"
-  for word in view_server_logs view_job_logs view_preview_generator_logs view_tmux_logs --namespace --domain --confirm --team-id --brand --tail; do
+  for word in view_server_logs view_job_logs view_preview_generator_logs view_tmux_logs --namespace --domain --confirm --team-id --brand --tail update_backend_version set_backend_version; do
     check_contains "$launcher help mentions $word" "$OUT" "$word"
   done
 done
