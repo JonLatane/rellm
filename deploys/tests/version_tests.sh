@@ -45,6 +45,7 @@ done
 begin "update_backend_version"
 stub_latest() { printf '#!/bin/bash\nprintf %s\n' "'{\"tag_name\": \"$1\"}'" > "$SANDBOX/bin/curl"; chmod +x "$SANDBOX/bin/curl"; }
 stub_latest v0.5.554-20261222000000-bbbbbbb
+export STUB_RUNNING="0.5.554-20261221000000-aaaaaaa"
 export STUB_DEPLOYMENTS="rellm=docker.io/u/rellm:0.5.554 rellm-jobs=docker.io/u/rellm:0.5.554-20261223000000-ccccccc"
 : > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
 check_status "updates to the latest release" 0 "$STATUS"
