@@ -75,7 +75,8 @@ public struct BrowserSession: Codable, Equatable, Sendable {
     /// A tab for a page's new window: always a fresh one, so the page that opened it keeps its own.
     @discardableResult
     public mutating func openWindow() -> String {
-        let tab = BrowserTab()
+        // (Its address until it loads one: it is a page of its own, so never reused as an empty tab.)
+        let tab = BrowserTab(url: "about:blank")
         tabs.append(tab)
         selectedId = tab.id
         return tab.id

@@ -233,7 +233,8 @@ class BrowserModel(private val prefs: Prefs) {
         }
         view.webViewClient = client(id)
         view.webChromeClient = chrome(id)
-        view.setDownloadListener { url, _, _, _, _ -> download = url }
+        // (A question already on screen keeps its file: a second download mustn't change what "Open" opens.)
+        view.setDownloadListener { url, _, _, _, _ -> if (download == null) download = url }
         webViews[id] = view
         return view
     }

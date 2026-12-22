@@ -13,6 +13,9 @@ final class BrowserSessionTests: XCTestCase {
         XCTAssertNotEqual(window, opener)
         XCTAssertEqual(session.tabs.map(\.id), [opener, window])
         XCTAssertEqual(session.selectedId, window)
+        // The window is a page already, so a link opened next gets its own tab.
+        session.open(url: "https://a.example")
+        XCTAssertEqual(session.tabs.count, 3)
     }
 
     func testOpenReusesAnUntouchedEmptyTab() {

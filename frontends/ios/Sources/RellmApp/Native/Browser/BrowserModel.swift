@@ -116,9 +116,14 @@ final class BrowserModel: ObservableObject {
         guard let page = pages[session.selectedId] else { return }
         if page.webView.isLoading {
             page.webView.stopLoading()
-        } else if states[session.selectedId]?.error != nil, let url = page.requested {
+        } else if states[session.selectedId]?.error != nil, let request = page.requested {
             // The load that failed, which the web view (still on the page before it) would not reload.
-            page.webView.load(URLRequest(url: url))
+            if request.httpMethod == "GET" || request.httpBody != nil {
+                page.webView.load(request)
+            } else {
+                // A form whose data WebKit doesn't hand over: back to the page it is on, to be sent again.
+                update(session.selectedId) { $0.error = nil }
+            }
         } else if page.webView.url == nil, let url = session.selected.url {
             page.load(url)
         } else {
@@ -171,10 +176,14 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
     let webView: WKWebView
     private weak var model: BrowserModel?
     private var observations: [NSKeyValueObservation] = []
-    /// The address the main frame last asked for, loaded or not.
-    private(set) var requested: URL?
+    /// What the main frame last asked for, loaded or not.
+    private(set) var requested: URLRequest?
+    /// The secure load that stands in for an `http` one.
+    private var upgrade: WKNavigation?
     /// `http` addresses already asked for securely since the last page finished, so a server that sends them back can't loop.
     private var upgraded: Set<URL> = []
+    /// A download is being asked about.
+    private var askingDownload = false
 
     init(tabId: String, model: BrowserModel, configuration supplied: WKWebViewConfiguration? = nil) {
         self.tabId = tabId
@@ -237,11 +246,18 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        ended(navigation)
         failed(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        ended(navigation)
         failed(error)
+    }
+
+    /// A secure attempt that failed or was stopped is over: the same link tapped again is tried securely again.
+    private func ended(_ navigation: WKNavigation!) {
+        if let upgrade, navigation === upgrade { upgraded = [] }
     }
 
     private func failed(_ error: Error) {
@@ -261,7 +277,7 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
     ) {
         let mainFrame = action.targetFrame?.isMainFrame == true
         if let url = action.request.url, let scheme = url.scheme?.lowercased(), mainFrame, scheme == "http" || scheme == "https" {
-            requested = url
+            requested = action.request
             // A tapped or redirected `http` page is asked for securely (cleartext is blocked); forms are left alone.
             if scheme == "http", action.request.httpMethod == "GET", upgraded.insert(url).inserted,
                 var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
@@ -269,7 +285,7 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
                 parts.scheme = "https"
                 if let secure = parts.url {
                     decisionHandler(.cancel)
-                    webView.load(URLRequest(url: secure))
+                    upgrade = webView.load(URLRequest(url: secure))
                     return
                 }
             }
@@ -291,13 +307,18 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
             return decisionHandler(.allow)
         }
         decisionHandler(.cancel)
+        guard !askingDownload else { return }
+        askingDownload = true
         // A page can start a download by itself, so the reader is asked before it leaves the app.
         let alert = UIAlertController(
             title: "Download this file?", message: "It opens in your system browser, from \(url.host ?? "this page").",
             preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in Browser.open(url) })
-        present(alert) {}
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.askingDownload = false })
+        alert.addAction(UIAlertAction(title: "Open", style: .default) { [weak self] _ in
+            self?.askingDownload = false
+            Browser.open(url)
+        })
+        present(alert) { [weak self] in self?.askingDownload = false }
     }
 
     // MARK: WKUIDelegate
