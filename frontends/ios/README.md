@@ -254,6 +254,9 @@ raster) -- the app asks for the server's `large` converted size and shows the bu
   brand): archives for iOS and for the Mac, signs automatically, uploads both to TestFlight. **Skips itself with a
   notice until the secrets exist.** The Mac upload needs the macOS platform on the App Store Connect app (above); until
   it's there that step reports a warning (the iOS upload is unaffected).
+  Every archive and upload runs through `.github/workflows/scripts/xcodebuild_retry.sh`: up to three attempts, a minute
+  and then two apart, when Apple's signing or upload service times out or answers 5xx (a timeout can read as "No
+  profiles for ... were found"). Other failures stop at once.
 
 Every brand has **its own secrets**, in its own GitHub environment named `ios-<brand>` -- `ios-rellm`, `ios-bullcity`,
 `ios-oakcity`, `ios-jonline`, ... (*Settings -> Environments -> New environment*; the job creates the environment if it doesn't exist,

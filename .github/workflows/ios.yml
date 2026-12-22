@@ -22,10 +22,10 @@ name: iOS
 on:
   push:
     branches: ["main"]
-    paths: ["frontends/ios/**", "docs/branding/**", ".github/workflows/ios.yml"]
+    paths: ["frontends/ios/**", "docs/branding/**", ".github/workflows/ios.yml", ".github/workflows/scripts/xcodebuild_retry.sh"]
   pull_request:
     branches: ["main"]
-    paths: ["frontends/ios/**", "docs/branding/**", ".github/workflows/ios.yml"]
+    paths: ["frontends/ios/**", "docs/branding/**", ".github/workflows/ios.yml", ".github/workflows/scripts/xcodebuild_retry.sh"]
   workflow_dispatch:
     inputs:
       brand:
@@ -278,6 +278,8 @@ jobs:
             exit 1
           fi
 
+      # The archives and uploads below go through xcodebuild_retry.sh, which tries again after a temporary failure of
+      # Apple's signing or upload services rather than failing the brand's release.
       - name: Archive (iOS)
         if: steps.credentials.outputs.ready == 'true'
         working-directory: frontends/ios
@@ -287,7 +289,7 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
         run: |
           set -o pipefail
-          xcodebuild archive \
+          "$GITHUB_WORKSPACE/.github/workflows/scripts/xcodebuild_retry.sh" xcodebuild archive \
             -project Rellm.xcodeproj \
             -scheme Rellm \
             -configuration Release \
@@ -311,7 +313,7 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
         run: |
           set -o pipefail
-          xcodebuild archive \
+          "$GITHUB_WORKSPACE/.github/workflows/scripts/xcodebuild_retry.sh" xcodebuild archive \
             -project Rellm.xcodeproj \
             -scheme Rellm \
             -configuration Release \
@@ -348,7 +350,7 @@ jobs:
           </dict>
           </plist>
           PLIST
-          xcodebuild -exportArchive \
+          "$GITHUB_WORKSPACE/.github/workflows/scripts/xcodebuild_retry.sh" xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Rellm.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export" \
@@ -368,7 +370,7 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.IOS_ASC_ISSUER_ID }}
         run: |
           set -o pipefail
-          if ! xcodebuild -exportArchive \
+          if ! "$GITHUB_WORKSPACE/.github/workflows/scripts/xcodebuild_retry.sh" xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Rellm-macOS.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export-macOS" \
