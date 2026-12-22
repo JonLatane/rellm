@@ -8,20 +8,32 @@ struct PolicyPrompt: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(item: Binding(get: { session.policyUpdate }, set: { _ in })) { update in
-            TermsSheet(
-                title: update.serverName, subtitle: "The policies changed. Accept them to keep using @\(update.username).",
-                sections: update.sections, host: update.host, look: look(update.host),
-                cancelTitle: "Turn Off Account", cancel: { Task { await session.declinePolicies(update) } }
-            ) {
-                Task { await session.acceptPolicies(update) }
-            }
-            .interactiveDismissDisabled()
-            .id(update)
+            PolicySheet(session: session, update: update, look: look(update.host))
+                .interactiveDismissDisabled()
+                .id(update)
         }
     }
 
     private func look(_ host: String) -> ServerLook {
         let branding = host == session.mainHost ? session.mainBranding : (session.serverBrandings.branding(for: host) ?? .fallback)
         return ServerLook(branding: branding, host: host, dark: dark, logoURL: nil)
+    }
+}
+
+/// Observes the session itself, so a failed acceptance shows on the sheet already up.
+private struct PolicySheet: View {
+    @ObservedObject var session: NativeSession
+    let update: PolicyUpdate
+    let look: ServerLook
+
+    var body: some View {
+        TermsSheet(
+            title: update.serverName, subtitle: "The policies changed. Accept them to keep using @\(update.username).",
+            sections: update.sections, host: update.host, look: look,
+            cancelTitle: "Turn Off Account", cancel: { Task { await session.declinePolicies(update) } },
+            error: session.policyError, isBusy: session.isAcceptingPolicies
+        ) {
+            Task { await session.acceptPolicies(update) }
+        }
     }
 }

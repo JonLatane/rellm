@@ -49,6 +49,9 @@ final class NativeSession: ObservableObject {
     var onAccountsChanged: (() -> Void)?
     /// The policy prompt on screen: an account whose server's policies changed (`PolicyPrompt` shows it).
     @Published private(set) var policyUpdate: PolicyUpdate?
+    /// Why the last "Accept and Continue" didn't go through, shown on the prompt; and whether one is being sent.
+    @Published private(set) var policyError: String?
+    @Published private(set) var isAcceptingPolicies = false
     private var policyCheck = 0
     /// What the composer sheet is open for, if it is.
     @Published var composer: ComposerRequest?
@@ -320,6 +323,7 @@ final class NativeSession: ObservableObject {
            book.rellm.contains(where: { $0.id == shown.accountId && $0.enabled && !$0.needsPassword })
         { return }
         policyUpdate = nil
+        policyError = nil
         policyCheck += 1
         let ticket = policyCheck
         let update = await accounts.pendingPolicyUpdate()
@@ -327,10 +331,25 @@ final class NativeSession: ObservableObject {
         policyUpdate = update
     }
 
-    /// "Accept and Continue". A failure (the policy changed again, the server is unreachable) reads the prompt afresh.
+    /// "Accept and Continue". The prompt stays up until the server has the acceptance: a failure says so on it, and one because
+    /// the policy changed again puts the new text up.
     func acceptPolicies(_ update: PolicyUpdate) async {
-        policyUpdate = nil
-        try? await accounts.acceptPolicies(update)
+        guard !isAcceptingPolicies else { return }
+        isAcceptingPolicies = true
+        defer { isAcceptingPolicies = false }
+        policyError = nil
+        do {
+            try await accounts.acceptPolicies(update)
+            policyUpdate = nil
+        } catch {
+            var fresh: PolicyUpdate?
+            if (error as? RPCError)?.message == "policy_changed" { fresh = try? await accounts.policyUpdate(accountId: update.accountId) }
+            // (The prompt may have gone meanwhile: the account was switched off or removed.)
+            if policyUpdate?.accountId == update.accountId {
+                if let fresh { policyUpdate = fresh } else { policyError = "Couldn't save your answer. Check your connection and try again." }
+            }
+        }
+        // (A session found to be over while asking takes the prompt down.)
         await reload()
         await checkPolicies()
     }
@@ -338,6 +357,7 @@ final class NativeSession: ObservableObject {
     /// "Turn Off Account": it stays signed in, and is asked again when switched back on.
     func declinePolicies(_ update: PolicyUpdate) async {
         policyUpdate = nil
+        policyError = nil
         await accounts.setEnabled(false, accountId: update.accountId)
         await reload()
         await checkPolicies()

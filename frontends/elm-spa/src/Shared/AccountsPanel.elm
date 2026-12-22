@@ -3434,8 +3434,12 @@ sendUpdate req msg model =
                                         )
                                         model.pushSubscriptions
                             }
+
+                        -- A prompt for an account the other tab switched off or removed comes down here too.
+                        ( promptedModel, promptCmd ) =
+                            openPolicyPrompt newModel
                     in
-                    ( newModel, Cmd.batch (newServerCmds ++ missingServerCmds) )
+                    ( promptedModel, Cmd.batch (promptCmd :: newServerCmds ++ missingServerCmds) )
 
         BlueskyAccountsBroadcastReceived value ->
             -- Unlike `AccountsAndServersBroadcastReceived`'s `servers`, a `BlueskyAccount` carries no
@@ -4499,9 +4503,18 @@ sendUpdate req msg model =
             case model.policyPrompt of
                 Just prompt ->
                     let
-                        -- Switching the account off keeps it signed in; turning it on again asks again.
+                        closed : Model
+                        closed =
+                            { model | policyPrompt = Nothing }
+
+                        -- Switching the account off keeps it signed in; turning it on again asks again. (Only switching
+                        -- it off: another tab may have done that already.)
                         ( disabledModel, disableCmd ) =
-                            update req (ToggleAccountEnabled prompt.accountId) { model | policyPrompt = Nothing }
+                            if List.any (\a -> rellmAccountId a == prompt.accountId && a.enabled) model.accounts then
+                                update req (ToggleAccountEnabled prompt.accountId) closed
+
+                            else
+                                ( closed, Cmd.none )
 
                         ( promptedModel, promptCmd ) =
                             openPolicyPrompt disabledModel

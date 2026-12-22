@@ -7,6 +7,7 @@ import org.rellm.core.content.MarkdownParser
 import org.rellm.core.accounts.signUpTerms
 import org.rellm.core.accounts.PolicyUpdate
 import org.rellm.core.accounts.acceptPolicies
+import org.rellm.core.accounts.policyUpdate
 import org.rellm.core.accounts.pendingPolicyUpdate
 import org.rellm.core.accounts.SignUpTerms
 import androidx.lifecycle.repeatOnLifecycle
@@ -918,7 +919,8 @@ private class PendingSignUp(val host: String, val username: String, val password
 @Composable
 private fun TermsDialog(
     title: String, subtitle: String, sections: List<SignUpTerms.Section>, host: String, look: ServerLook,
-    cancelTitle: String, onCancel: () -> Unit, dismissible: Boolean = true, onAccept: () -> Unit,
+    cancelTitle: String, onCancel: () -> Unit, dismissible: Boolean = true,
+    error: String? = null, busy: Boolean = false, onAccept: () -> Unit,
 ) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
@@ -947,10 +949,11 @@ private fun TermsDialog(
                     }
                 }
                 HorizontalDivider()
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 if (!reachedEnd) Text("Scroll to the end to continue.", fontSize = 12.sp, color = theme.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ThemedButton(cancelTitle, look, Modifier.weight(1f), filled = false, onClick = onCancel)
-                    ThemedButton("Accept and Continue", look, Modifier.weight(1.6f), enabled = reachedEnd, onClick = onAccept)
+                    ThemedButton("Accept and Continue", look, Modifier.weight(1.6f), enabled = reachedEnd && !busy, onClick = onAccept)
                 }
             }
         }
@@ -972,38 +975,63 @@ fun PolicyPrompt(model: AppModel) {
     var round by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val mainBranding by model.branding.collectAsState()
     val brandings by model.otherBrandings.collectAsState()
+    // Why the last "Accept and Continue" didn't go through, and whether one is being sent.
+    var error by remember { mutableStateOf<String?>(null) }
+    var accepting by remember { mutableStateOf(false) }
     val sessions = book.rellm.map { listOf(it.id, it.refreshToken, it.enabled, it.needsPassword) }
     LaunchedEffect(sessions, round) {
         if (model.demo) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
             val shown = update
             val stillDue = shown != null && model.accounts.book.rellm.any { it.id == shown.accountId && it.enabled && !it.needsPassword }
-            if (!stillDue) update = model.accounts.pendingPolicyUpdate()
+            if (!stillDue) {
+                error = null
+                update = model.accounts.pendingPolicyUpdate()
+            }
         }
     }
     val pending = update ?: return
     val dark = isDark()
     val branding = if (pending.host == model.endpoint.host) mainBranding else brandings[pending.host] ?: ServerBranding.FALLBACK
-    TermsDialog(
-        title = pending.serverName, subtitle = "The policies changed. Accept them to keep using @${pending.username}.",
-        sections = pending.sections, host = pending.host, look = ServerLook.of(branding, pending.host, dark, null),
-        cancelTitle = "Turn Off Account", dismissible = false,
-        onCancel = {
-            update = null
-            model.accounts.setEnabled(false, pending.accountId)
-            round++
-        },
-    ) {
-        update = null
-        scope.launch {
-            // A failure (changed again, the server unreachable) just asks again.
-            try {
-                model.accounts.acceptPolicies(pending)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
+    // (Keyed: a changed policy starts again from its top.)
+    androidx.compose.runtime.key(pending) {
+        TermsDialog(
+            title = pending.serverName, subtitle = "The policies changed. Accept them to keep using @${pending.username}.",
+            sections = pending.sections, host = pending.host, look = ServerLook.of(branding, pending.host, dark, null),
+            cancelTitle = "Turn Off Account", dismissible = false, error = error, busy = accepting,
+            onCancel = {
+                update = null
+                error = null
+                model.accounts.setEnabled(false, pending.accountId)
+                round++
+            },
+        ) {
+            if (!accepting) {
+                accepting = true
+                error = null
+                // The prompt stays up until the server has the acceptance.
+                scope.launch {
+                    try {
+                        model.accounts.acceptPolicies(pending)
+                        update = null
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Changed again while it was on screen: put the new text up.
+                        val fresh = if ((e as? RpcException)?.serverMessage == "policy_changed") {
+                            runCatching { model.accounts.policyUpdate(pending.accountId) }.getOrNull()
+                        } else null
+                        // (The prompt may have gone meanwhile: the account was switched off or removed.)
+                        if (update?.accountId == pending.accountId) {
+                            if (fresh != null) update = fresh else error = "Couldn't save your answer. Check your connection and try again."
+                        }
+                    } finally {
+                        accepting = false
+                    }
+                    // (A session found to be over while asking takes the prompt down.)
+                    round++
+                }
             }
-            round++
         }
     }
 }

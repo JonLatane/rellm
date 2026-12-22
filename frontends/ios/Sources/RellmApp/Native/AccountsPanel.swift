@@ -1232,6 +1232,9 @@ struct TermsSheet: View {
     let look: ServerLook
     var cancelTitle: String
     let cancel: () -> Void
+    /// Why accepting didn't go through, and whether it is being sent.
+    var error: String? = nil
+    var isBusy = false
     let accept: () -> Void
     @State private var reachedEnd = false
     @State private var viewportHeight: CGFloat = 0
@@ -1274,6 +1277,7 @@ struct TermsSheet: View {
             }
             Divider()
             VStack(spacing: 8) {
+                if let error { Text(error).font(.caption).foregroundStyle(.red) }
                 if !reachedEnd { Text("Scroll to the end to continue.").font(.caption).foregroundStyle(.secondary) }
                 HStack(spacing: 8) {
                     Button(action: cancel) {
@@ -1284,7 +1288,7 @@ struct TermsSheet: View {
                         Text("Accept and Continue").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                     }
                     .buttonStyle(ThemedButtonStyle(look: look))
-                    .disabled(!reachedEnd)
+                    .disabled(!reachedEnd || isBusy)
                 }
             }
             .padding()
