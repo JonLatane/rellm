@@ -9,6 +9,10 @@ begin "set_backend_version"
 cat > "$SANDBOX/bin/kubectl" <<'STUB'
 #!/bin/bash
 echo "kubectl $*" >> "$STUB_LOG"
+if [ "$1" = exec ]; then
+  [ -n "$STUB_RUNNING" ] || exit 1
+  echo "$STUB_RUNNING"
+fi
 if [ "$1" = get ] && [ "$2" = deployment ]; then
   for e in $STUB_DEPLOYMENTS; do
     if [ "${e%%=*}" = "$3" ]; then echo "${e#*=}"; fi
@@ -50,6 +54,22 @@ export STUB_DEPLOYMENTS="rellm=docker.io/u/rellm:0.5.554-20261223000000-ccccccc"
 : > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
 check_status "nothing to do is fine" 0 "$STATUS"
 check_not_contains "... changing nothing" "$(stub_calls)" "set image"
+export STUB_DEPLOYMENTS="rellm=docker.io/u/rellm:0.5.554 rellm-preview-generator=docker.io/u/rellm_preview_generator:0.5.554"
+export STUB_RUNNING="0.5.554-20261223000000-ccccccc"
+: > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
+check_status "a moving tag running a newer build" 0 "$STATUS"
+check_not_contains "... is left alone" "$(stub_calls)" "set image"
+export STUB_RUNNING="0.5.554-20261221000000-aaaaaaa"
+: > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
+check_contains "a moving tag running an older build is updated" "$(stub_calls)" "rellm-preview-generator=docker.io/u/rellm_preview_generator:0.5.554-20261222000000-bbbbbbb"
+export STUB_RUNNING=""
+: > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
+check_nonzero "an unknown running build fails" "$STATUS"
+check_not_contains "... changing nothing" "$(stub_calls)" "set image"
+check_contains "... and says how to set it anyway" "$OUT" "rellm deploy set_backend_version 0.5.554-20261222000000-bbbbbbb -n my-site"
+export STUB_DEPLOYMENTS="rellm=docker.io/u/rellm:0.5.554-20261223000000-ccccccc@sha256:abc"
+: > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
+check_not_contains "a newer tag pinned by digest is left alone" "$(stub_calls)" "set image"
 printf '#!/bin/bash\nexit 22\n' > "$SANDBOX/bin/curl"
 : > "$STUB_LOG"; mk update_backend_version NAMESPACE=my-site
 check_nonzero "fails without the latest release" "$STATUS"

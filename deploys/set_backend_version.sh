@@ -32,8 +32,17 @@ else
 fi
 
 # With ONLY_NEWER=1 (update_backend_version.sh), a deployment running a later build is left alone.
-# Release and CI image tags carry their commit time: <version>-<YYYYMMDDHHMMSS>-<sha>.
+# Release and CI image tags carry their commit time: <version>-<YYYYMMDDHHMMSS>-<sha>. A plain <version> tag moves
+# with every build, so there the running server is asked which build it is (the preview generator and vector
+# service are built and deployed with it). What can't be told is left alone.
 tag_time() { printf '%s' "$1" | sed -nE 's/.*-([0-9]{14})-[0-9a-f]+$/\1/p'; }
+
+RUNNING_TIME=""
+if [ -n "${ONLY_NEWER:-}" ] && [ "$NAMESPACE" != "$STORAGE_NAMESPACE" ]; then
+  running="$(kubectl exec deployment/rellm -n "$NAMESPACE" -c rellm -- /opt/rellm --version 2>/dev/null | tail -n 1)" || running=""
+  RUNNING_TIME="$(tag_time "$running")"
+fi
+UNVERIFIED=""
 
 # Look everything up before changing anything.
 CHANGES=()
@@ -49,15 +58,23 @@ for entry in $ENTRIES; do
   fi
   repository="${image%@*}"
   case "${repository##*/}" in *:*) repository="${repository%:*}" ;; esac
-  ours="$(tag_time "$VERSION")"; theirs="$(tag_time "$image")"
-  if [ -n "${ONLY_NEWER:-}" ] && [ -n "$ours" ] && [ -n "$theirs" ] && [ "$theirs" -gt "$ours" ]; then
-    echo "$NAMESPACE/$d: already runs a newer build (${image##*:}) -- leaving it"
-    continue
+  if [ -n "${ONLY_NEWER:-}" ]; then
+    ours="$(tag_time "$VERSION")"; theirs="$(tag_time "${image%@*}")"
+    [ -n "$theirs" ] || theirs="$RUNNING_TIME"
+    if [ -z "$ours" ] || [ -z "$theirs" ]; then
+      echo "$NAMESPACE/$d: can't tell whether $image is newer than $VERSION -- leaving it. To set it anyway: rellm deploy set_backend_version $VERSION -n $NAMESPACE" >&2
+      UNVERIFIED=1
+      continue
+    fi
+    if [ "$theirs" -gt "$ours" ]; then
+      echo "$NAMESPACE/$d: already runs a newer build than $VERSION -- leaving it"
+      continue
+    fi
   fi
   CHANGES+=("$d $c $image $repository:$VERSION")
 done
 
-[ "${#CHANGES[@]}" -gt 0 ] || exit 0
+[ "${#CHANGES[@]}" -gt 0 ] || { [ -z "$UNVERIFIED" ] || exit 1; exit 0; }
 
 for change in "${CHANGES[@]}"; do
   read -r d c previous image <<< "$change"
@@ -69,3 +86,4 @@ for change in "${CHANGES[@]}"; do
   read -r d _ <<< "$change"
   kubectl rollout status "deployment/$d" -n "$NAMESPACE" --timeout 10m
 done
+[ -z "$UNVERIFIED" ] || exit 1

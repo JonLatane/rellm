@@ -229,7 +229,8 @@ Commands:
                              Update a namespace to the latest release, however it was set up
                              (external, internal, central storage, ...). Changes only the image
                              tags, so settings and replica counts stay; manifest changes are not
-                             applied. A newer build already running is left alone.
+                             applied. A newer build already running is left alone, as is one
+                             whose age can't be told (use set_backend_version for that).
 
     deploy set_backend_version <version> -n <ns>
                              The same, for a release you name (also to go back; database
