@@ -42,14 +42,15 @@ tag_time() { printf '%s' "$1" | sed -nE 's/.*-([0-9]{14})-[0-9a-f]+$/\1/p'; }
 running_time() {
   local repo="${3#docker.io/}" ids id digest time latest="" unknown="" tags
   case "${repo%%/*}" in *.*|*:*|localhost) return 1 ;; esac # not Docker Hub
-  ids="$(kubectl get pods -n "$NAMESPACE" -l "app=$1" -o "jsonpath={range .items[*]}{.status.containerStatuses[?(@.name==\"$2\")].imageID}{\"\\n\"}{end}")" || return 1
+  ids="$(kubectl get pods -n "$NAMESPACE" -l "app=$1" -o "jsonpath={range .items[*]}{.metadata.name}{\" \"}{.status.containerStatuses[?(@.name==\"$2\")].imageID}{\"\\n\"}{end}")" || return 1
   [ -n "$ids" ] || return 1
-  tags="$(curl -sSf --max-time 30 "https://hub.docker.com/v2/repositories/$repo/tags?name=$4&page_size=100" | sed 's/{"creator":/\n&/g')" || return 1
+  tags="$(curl -sSf --max-time 30 "https://hub.docker.com/v2/repositories/$repo/tags?name=$4&page_size=100" | awk '{ gsub(/[{]"creator":/, "\n&"); print }')" || return 1 # one result per line (awk: macOS sed has no \n)
   while read -r id; do
     digest="$(printf '%s' "$id" | grep -Eo 'sha256:[0-9a-f]+' | tail -n 1)" || digest=""
     time=""
-    [ -z "$digest" ] || time="$(printf '%s\n' "$tags" | grep -F "\"$digest\"" | grep -Eo '"name": *"[^"]*-[0-9]{14}-[0-9a-f]+"' \
-      | sed -E 's/.*-([0-9]{14})-[0-9a-f]+"$/\1/' | sort | tail -n 1)" || time=""
+    # Only a line that is a single result (one tag name) may speak for the digest.
+    [ -z "$digest" ] || time="$(printf '%s\n' "$tags" | grep -F "\"$digest\"" | awk 'gsub(/"name":/, "&") == 1' \
+      | grep -Eo '"name": *"[^"]*-[0-9]{14}-[0-9a-f]+"' | sed -E 's/.*-([0-9]{14})-[0-9a-f]+"$/\1/' | sort | tail -n 1)" || time=""
     if [ -z "$time" ]; then unknown=1; elif [ -z "$latest" ] || [ "$time" -gt "$latest" ]; then latest="$time"; fi
   done <<< "$ids"
   [ -n "$latest" ] || return 1

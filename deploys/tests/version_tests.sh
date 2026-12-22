@@ -11,7 +11,7 @@ cat > "$SANDBOX/bin/kubectl" <<'STUB'
 echo "kubectl $*" >> "$STUB_LOG"
 if [ "$1" = get ] && [ "$2" = pods ]; then
   app="${6#app=}"
-  for pod in $STUB_PODS; do [ "${pod%%=*}" = "$app" ] && echo "docker.io/u/x@sha256:${pod#*=}"; done
+  for pod in $STUB_PODS; do [ "${pod%%=*}" = "$app" ] && image="${pod#*=}"; echo "$app-pod ${image:+docker.io/u/x@sha256:$image}"; done
 fi
 if [ "$1" = get ] && [ "$2" = deployment ]; then
   for e in $STUB_DEPLOYMENTS; do
@@ -83,6 +83,11 @@ update
 check_nonzero "an unknown replica fails" "$STATUS"
 check_not_contains "... leaving its deployment" "$(stub_calls)" "set image deployment/rellm "
 check_contains "... and says how to set it anyway" "$OUT" "rellm deploy set_backend_version $LATEST -n my-site"
+
+export STUB_PODS="rellm=a1 rellm= rellm-preview-generator=c3"
+update
+check_nonzero "a starting replica listed last is unknown" "$STATUS"
+check_not_contains "... leaving its deployment" "$(stub_calls)" "set image"
 
 export STUB_DEPLOYMENTS="rellm=docker.io/u/rellm:0.5.554-20261223000000-ccccccc@sha256:abc"
 update
