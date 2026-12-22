@@ -15,7 +15,7 @@ struct BrowserPage: View {
         VStack(spacing: 0) {
             BrowserTopBar(model: model, preferences: preferences)
             ZStack {
-                if model.session.selected.url == nil {
+                if model.session.selected.url == nil, !model.hasPage(model.session.selectedId) {
                     BrowserStartPage()
                 } else {
                     BrowserWebView(model: model, tabId: model.session.selectedId)
@@ -38,6 +38,7 @@ struct BrowserPage: View {
             .padding(.bottom, bottomInset)
         }
         .background(theme.background.ignoresSafeArea())
+        .onAppear { model.keepsHistory = { [weak preferences] in preferences?.keepsClosedTabHistory ?? false } }
     }
 }
 

@@ -510,7 +510,7 @@ private struct ServerChipView: View {
                 if disconnected, let reconnect {
                     Button(action: reconnect) { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Reconnect")
                 } else if let external {
-                    Link(destination: external) { Image(systemName: "arrow.up.right.square") }.accessibilityLabel("Open \(look.host)")
+                    BrowserLink(url: external) { Image(systemName: "arrow.up.right.square") }.accessibilityLabel("Open \(look.host)")
                 }
                 if let info {
                     Button(action: info) { Image(systemName: "info.circle") }.accessibilityLabel("\(look.name) server info")
@@ -1194,7 +1194,7 @@ private struct AddAccountOrServer: View {
             SecureField("App Password", text: $state.appPassword).textFieldStyle(.roundedBorder)
             Text("Use an App Password, not your account password.").font(.footnote).foregroundStyle(.secondary)
             if let url = URL(string: "https://bsky.app/settings/app-passwords") {
-                Link("Create an App Password", destination: url).font(.footnote)
+                BrowserLink(url: url) { Text("Create an App Password") }.font(.footnote)
             }
             Button {
                 Task {

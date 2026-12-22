@@ -6,6 +6,15 @@ final class BrowserSessionTests: XCTestCase {
         s.visit(tab: tab, url: url, title: title)
     }
 
+    func testANewWindowNeverReusesTheOpenerTab() {
+        var session = BrowserSession()
+        let opener = session.selectedId
+        let window = session.openWindow()
+        XCTAssertNotEqual(window, opener)
+        XCTAssertEqual(session.tabs.map(\.id), [opener, window])
+        XCTAssertEqual(session.selectedId, window)
+    }
+
     func testOpenReusesAnUntouchedEmptyTab() {
         var s = BrowserSession()
         let first = s.selectedId

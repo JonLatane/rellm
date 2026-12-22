@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -121,6 +122,10 @@ class BrowserModel(private val prefs: Prefs) {
 
     /** Where addresses that aren't pages go (`mailto:`, `tel:`, downloads): out of the app. */
     var openExternally: (String) -> Unit = {}
+    /** A download a page asked for, waiting for the reader to say whether it goes to their browser: a page can start one by itself. */
+    var download by mutableStateOf<String?>(null)
+    /** Per tab, the `http` addresses already asked for securely since the last page finished, so a server that sends them back can't loop. */
+    private val upgraded = HashMap<String, MutableSet<String>>()
     /** The page's file picker, for `<input type="file">`. */
     var chooseFiles: ((Intent, ValueCallback<Array<Uri>>) -> Unit)? = null
 
@@ -197,6 +202,7 @@ class BrowserModel(private val prefs: Prefs) {
     private fun discard(id: String) {
         webViews.remove(id)?.let { view -> (view.parent as? ViewGroup)?.removeView(view); view.destroy() }
         states.remove(id)
+        upgraded.remove(id)
     }
 
     /** The tab's web view, made (and sent to the tab's page) if there isn't one. */
@@ -227,7 +233,7 @@ class BrowserModel(private val prefs: Prefs) {
         }
         view.webViewClient = client(id)
         view.webChromeClient = chrome(id)
-        view.setDownloadListener { url, _, _, _, _ -> openExternally(url) }
+        view.setDownloadListener { url, _, _, _, _ -> download = url }
         webViews[id] = view
         return view
     }
@@ -241,7 +247,16 @@ class BrowserModel(private val prefs: Prefs) {
     private fun client(id: String) = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url.toString()
-            if (BrowserAddress.isWeb(url)) return false
+            if (BrowserAddress.isWeb(url)) {
+                // A tapped or redirected `http` page is asked for securely, as a typed one is (subresources and forms are left alone).
+                if (request.isForMainFrame && request.method == "GET" && url.startsWith("http://", ignoreCase = true)) {
+                    val again = !upgraded.getOrPut(id) { mutableSetOf() }.add(url)
+                    if (again && request.isRedirect) return false
+                    view.loadUrl(secured(url))
+                    return true
+                }
+                return false
+            }
             // Only what the reader tapped leaves the app, and only for these schemes: a page can't launch apps by itself.
             if (request.hasGesture() && request.url.scheme?.lowercase() in listOf("mailto", "tel", "sms", "geo")) openExternally(url)
             return true
@@ -254,6 +269,7 @@ class BrowserModel(private val prefs: Prefs) {
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = record(id, view, url, "")
 
         override fun onPageFinished(view: WebView, url: String?) {
+            upgraded.remove(id)
             record(id, view, url, view.title.orEmpty())
             states[id] = (states[id] ?: BrowserPageState()).copy(progress = 100)
         }
@@ -281,7 +297,7 @@ class BrowserModel(private val prefs: Prefs) {
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
             if (!isUserGesture) return false
             val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
-            save(session.open(null))
+            save(session.openWindow())
             transport.webView = make(view.context, session.selectedId)
             resultMsg.sendToTarget()
             return true
@@ -295,6 +311,17 @@ class BrowserModel(private val prefs: Prefs) {
             return true
         }
     }
+}
+
+/**
+ * Whether a file picker's answer may be handed to a web page. The answering app is whatever the reader picked, so it isn't trusted:
+ * only `content:` addresses, and none served by this app itself (which would hand the page the app's own files).
+ */
+private fun isUploadable(context: Context, uri: Uri): Boolean {
+    if (uri.scheme != "content") return false
+    val authority = uri.authority?.substringAfterLast('@') ?: return false
+    if (authority == context.packageName || authority.startsWith("${context.packageName}.")) return false
+    return context.packageManager.resolveContentProvider(authority, 0)?.packageName != context.packageName
 }
 
 /** The row of open tabs, in place of the app bar's title: tap to switch, tap the current one for its menu, hold and drag to reorder. */
@@ -357,9 +384,11 @@ fun BrowserPage() {
     val state = browser.selectedState
     var history by remember { mutableStateOf(false) }
 
+    val context = LocalContext.current
     var pending by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        pending?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(if (result.data == null) Activity.RESULT_CANCELED else result.resultCode, result.data))
+        val chosen = WebChromeClient.FileChooserParams.parseResult(if (result.data == null) Activity.RESULT_CANCELED else result.resultCode, result.data)
+        pending?.onReceiveValue(chosen?.filter { isUploadable(context, it) }?.toTypedArray()?.takeIf { it.isNotEmpty() })
         pending = null
     }
     DisposableEffect(browser) {
@@ -411,6 +440,15 @@ fun BrowserPage() {
         }
     }
     if (history) BrowserHistory(browser) { history = false }
+    browser.download?.let { url ->
+        AlertDialog(
+            onDismissRequest = { browser.download = null },
+            title = { Text("Download this file?") },
+            text = { Text("It opens in your system browser, from ${Uri.parse(url).host ?: "this page"}.") },
+            confirmButton = { TextButton({ browser.download = null; nav.externalLink = url }) { Text("Open") } },
+            dismissButton = { TextButton({ browser.download = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

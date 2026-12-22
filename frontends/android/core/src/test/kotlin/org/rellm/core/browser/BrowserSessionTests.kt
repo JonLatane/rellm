@@ -64,7 +64,16 @@ class BrowserSessionTests {
         assertEquals(1, BrowserSession.decode("nope").tabs.size)
     }
 
+    @Test fun aNewWindowNeverReusesTheOpenerTab() {
+        val session = BrowserSession.fresh()
+        val next = session.openWindow()
+        assertEquals(2, next.tabs.size)
+        assertEquals(next.tabs.last().id, next.selectedId)
+    }
+
     @Test fun addresses() {
+        assertEquals("https://xn--bcher-kva.de/a?b=1", BrowserAddress.url("https://bücher.de/a?b=1"))
+        assertEquals("https://xn--bcher-kva.de", BrowserAddress.url("bücher.de"))
         assertEquals("https://rellm.org", BrowserAddress.url(" rellm.org "))
         assertEquals("https://rellm.org/about?x=1", BrowserAddress.url("rellm.org/about?x=1"))
         assertEquals("https://localhost:8000", BrowserAddress.url("localhost:8000"))

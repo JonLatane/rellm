@@ -21,6 +21,8 @@ final class BrowserModel: ObservableObject {
     /// By tab id.
     @Published private(set) var states: [String: PageState] = [:]
     private var pages: [String: BrowserWebPage] = [:]
+    /// Whether closed tabs' history is kept, for a tab a page closes itself (`window.close()`).
+    var keepsHistory: () -> Bool = { false }
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -95,6 +97,9 @@ final class BrowserModel: ObservableObject {
         return page.webView
     }
 
+    /// Whether a tab has a web view: a page's new window has one before it has an address.
+    func hasPage(_ id: String) -> Bool { pages[id] != nil }
+
     func goBack() { pages[session.selectedId]?.webView.goBack() }
 
     func goForward() { pages[session.selectedId]?.webView.goForward() }
@@ -111,6 +116,9 @@ final class BrowserModel: ObservableObject {
         guard let page = pages[session.selectedId] else { return }
         if page.webView.isLoading {
             page.webView.stopLoading()
+        } else if states[session.selectedId]?.error != nil, let url = page.requested {
+            // The load that failed, which the web view (still on the page before it) would not reload.
+            page.webView.load(URLRequest(url: url))
         } else if page.webView.url == nil, let url = session.selected.url {
             page.load(url)
         } else {
@@ -143,8 +151,17 @@ final class BrowserModel: ObservableObject {
         }
     }
 
-    /// `target="_blank"` / `window.open`: a new tab.
-    fileprivate func openPopup(_ url: URL) { open(url) }
+    /// `target="_blank"` / `window.open`: a new tab whose view is made with WebKit's configuration, so the window keeps its
+    /// request (a form's data) and its tie to the page that opened it.
+    fileprivate func openPopup(_ configuration: WKWebViewConfiguration) -> WKWebView {
+        var id = ""
+        change { id = $0.openWindow() }
+        let page = BrowserWebPage(tabId: id, model: self, configuration: configuration)
+        pages[id] = page
+        return page.webView
+    }
+
+    fileprivate func closedByPage(_ id: String) { close(id, keepsHistory: keepsHistory()) }
 }
 
 /// One tab's web view and what listens to it.
@@ -154,12 +171,16 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
     let webView: WKWebView
     private weak var model: BrowserModel?
     private var observations: [NSKeyValueObservation] = []
+    /// The address the main frame last asked for, loaded or not.
+    private(set) var requested: URL?
+    /// `http` addresses already asked for securely since the last page finished, so a server that sends them back can't loop.
+    private var upgraded: Set<URL> = []
 
-    init(tabId: String, model: BrowserModel) {
+    init(tabId: String, model: BrowserModel, configuration supplied: WKWebViewConfiguration? = nil) {
         self.tabId = tabId
         self.model = model
-        let configuration = WKWebViewConfiguration()
-        configuration.allowsInlineMediaPlayback = true
+        let configuration = supplied ?? WKWebViewConfiguration()
+        if supplied == nil { configuration.allowsInlineMediaPlayback = true }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.allowsBackForwardNavigationGestures = true
@@ -210,6 +231,7 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        upgraded = []
         report()
         record(finished: true)
     }
@@ -237,6 +259,21 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
+        let mainFrame = action.targetFrame?.isMainFrame == true
+        if let url = action.request.url, let scheme = url.scheme?.lowercased(), mainFrame, scheme == "http" || scheme == "https" {
+            requested = url
+            // A tapped or redirected `http` page is asked for securely (cleartext is blocked); forms are left alone.
+            if scheme == "http", action.request.httpMethod == "GET", upgraded.insert(url).inserted,
+                var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            {
+                parts.scheme = "https"
+                if let secure = parts.url {
+                    decisionHandler(.cancel)
+                    webView.load(URLRequest(url: secure))
+                    return
+                }
+            }
+        }
         guard let url = action.request.url, let scheme = url.scheme?.lowercased(),
             !["http", "https", "about", "blob", "data"].contains(scheme)
         else { return decisionHandler(.allow) }
@@ -253,8 +290,14 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
         guard response.isForMainFrame, !response.canShowMIMEType, let url = response.response.url else {
             return decisionHandler(.allow)
         }
-        Browser.open(url)
         decisionHandler(.cancel)
+        // A page can start a download by itself, so the reader is asked before it leaves the app.
+        let alert = UIAlertController(
+            title: "Download this file?", message: "It opens in your system browser, from \(url.host ?? "this page").",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Open", style: .default) { _ in Browser.open(url) })
+        present(alert) {}
     }
 
     // MARK: WKUIDelegate
@@ -263,8 +306,16 @@ private final class BrowserWebPage: NSObject, WKNavigationDelegate, WKUIDelegate
         _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if let url = action.request.url, BrowserAddress.isWeb(url.absoluteString) { model?.openPopup(url) }
-        return nil
+        // Another app's address (`mailto:` in a new window) is the system's, not a tab.
+        if let url = action.request.url, let scheme = url.scheme?.lowercased(), !["", "http", "https", "about", "blob"].contains(scheme) {
+            if action.navigationType == .linkActivated { UIApplication.shared.open(url) }
+            return nil
+        }
+        return model?.openPopup(configuration)
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        model?.closedByPage(tabId)
     }
 
     func webView(

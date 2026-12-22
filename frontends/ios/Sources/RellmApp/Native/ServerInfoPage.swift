@@ -51,7 +51,7 @@ struct ServerInfoView: View {
                 Section { ProgressView().frame(maxWidth: .infinity) }
             }
             if let url = URL(string: "https://\(host)/") {
-                Section { Link(destination: url) { Label("Open \(host) in browser", systemImage: "safari") } }
+                Section { BrowserLink("Open \(host) in browser", url: url) }
             }
         }
         .contentMargins(.bottom, barInset, for: .scrollContent)

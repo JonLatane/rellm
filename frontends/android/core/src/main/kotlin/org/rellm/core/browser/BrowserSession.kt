@@ -1,5 +1,6 @@
 package org.rellm.core.browser
 
+import java.net.IDN
 import java.net.URI
 import java.net.URLEncoder
 import java.util.UUID
@@ -44,6 +45,9 @@ data class BrowserSession(
     val recentHistory: List<BrowserVisit> get() = history.asReversed()
 
     fun isOpen(id: String): Boolean = tabs.any { it.id == id }
+
+    /** A tab for a page's new window: always a fresh one, so the page that opened it keeps its own. */
+    fun openWindow(): BrowserSession = BrowserTab().let { copy(tabs = tabs + it, selectedId = it.id) }
 
     /** A new tab at the end of the row, selected. An untouched empty tab that is selected is used instead of a second one. */
     fun open(url: String? = null): BrowserSession {
@@ -137,9 +141,22 @@ object BrowserAddress {
     fun url(input: String): String? {
         val text = input.trim()
         if (text.isEmpty()) return null
-        if (isWeb(text) && runCatching { URI(text).host }.getOrNull() != null) return text
-        if (looksLikeHost(text)) return "https://$text"
+        if (isWeb(text)) webAddress(text)?.let { return it }
+        if (looksLikeHost(text)) webAddress("https://$text")?.let { return it }
         return "https://duckduckgo.com/?q=" + URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+    }
+
+    /** `address` with an international host in its ASCII (punycode) form; null when it names no host. */
+    private fun webAddress(address: String): String? {
+        val start = address.indexOf("://") + 3
+        val end = address.indexOfAny(charArrayOf('/', '?', '#'), start).let { if (it < 0) address.length else it }
+        val authority = address.substring(start, end)
+        val userEnd = authority.lastIndexOf('@') + 1
+        val hostPort = authority.substring(userEnd)
+        val host = if (hostPort.startsWith("[")) hostPort.substringBefore(']') + "]" else hostPort.substringBefore(':')
+        if (host.isEmpty() || host.any { it.isWhitespace() }) return null
+        val ascii = if (host.all { it.code < 128 }) host else runCatching { IDN.toASCII(host) }.getOrNull() ?: return null
+        return address.substring(0, start) + authority.substring(0, userEnd) + ascii + hostPort.substring(host.length) + address.substring(end)
     }
 
     private fun looksLikeHost(text: String): Boolean {
