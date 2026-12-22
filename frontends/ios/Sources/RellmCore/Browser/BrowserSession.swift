@@ -125,7 +125,9 @@ public struct BrowserSession: Codable, Equatable, Sendable {
 
     /// Closed tabs' history is no longer wanted (the setting was switched off).
     public mutating func forgetClosedHistory() {
-        history.removeAll { !isOpen($0.tabId) }
+        // (A copy first: `isOpen` inside `removeAll` would read `self` while `history` is being changed.)
+        let open = Set(tabs.map(\.id))
+        history.removeAll { !open.contains($0.tabId) }
     }
 
     public mutating func clearHistory() { history.removeAll() }
