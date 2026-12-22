@@ -3,7 +3,8 @@
 # over it. Used by server_ci_cd.yml, by each job itself: "Re-run failed jobs" keeps the outputs of the jobs it doesn't
 # re-run, so an earlier job's answer can be out of date.
 #
-# Writes to GITHUB_OUTPUT: `superseded`, and with TAG (the release this run makes) `make_latest`.
+# Writes to GITHUB_OUTPUT: `superseded`, and with TAG (the release this run makes) `make_latest` and `held_marker`
+# (for its description).
 # Being superseded is not a failure: it is a warning on the run (and in its summary), and the caller skips its own steps.
 # With DEPLOY_NAMESPACES (space-separated), being superseded
 # also prints the `rellm deploy` commands that would deploy this run's version. Needs GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA. A failed lookup fails rather than guesses.
@@ -37,13 +38,23 @@ if [ "$superseded" = false ] && [ "${HELD_BACK:-}" = true ]; then superseded=tru
 echo "superseded=${superseded}" >>"${GITHUB_OUTPUT:-/dev/null}"
 
 if [ -n "${TAG:-}" ]; then
-  # An existing release stays latest or not, as it is; a new one is latest unless a newer one is out.
+  # An existing release stays latest or not, as it is -- unless it was only left non-latest by a hold, which its
+  # description records (`held_marker`), so a later run that passes can promote it. A new one is latest unless
+  # superseded.
+  marker="<!-- held back: canary not verified -->"
   existing="$(release_tag "tags/${TAG}")"
+  held_before=false
+  if [ -n "$existing" ]; then
+    held_before="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq "(.body // \"\") | contains(\"${marker}\")")"
+  fi
   make_latest=true
-  if { [ "$superseded" = true ] || [ -n "$existing" ]; } && [ "$latest" != "$TAG" ]; then
-    make_latest=false
+  held_marker=""
+  if [ "$latest" != "$TAG" ]; then
+    if [ "$superseded" = true ] || { [ -n "$existing" ] && [ "$held_before" != true ]; }; then make_latest=false; fi
+    if [ "$held_back" = true ] || { [ "$held_before" = true ] && [ "$superseded" = true ]; }; then held_marker="$marker"; fi
   fi
   echo "make_latest=${make_latest}" >>"${GITHUB_OUTPUT:-/dev/null}"
+  echo "held_marker=${held_marker}" >>"${GITHUB_OUTPUT:-/dev/null}"
 fi
 
 if [ "$superseded" = true ]; then

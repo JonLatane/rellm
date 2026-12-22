@@ -1257,6 +1257,7 @@ jobs:
           artifactErrorsFailBuild: false
           body: |-
             # Rellm CI/CD Release
+            ${{ steps.latest.outputs.held_marker }}
 
             ### `v${{ steps.vars.outputs.full_version }}`
 
