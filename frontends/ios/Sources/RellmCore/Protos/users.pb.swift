@@ -473,6 +473,19 @@ nonisolated struct Rellm_User: @unchecked Sendable {
     set {_uniqueStorage()._friendTagModeration = newValue}
   }
 
+  /// The server's policies that changed since this user last accepted them, which a client should show and then accept
+  /// with [`AcceptPolicies`](#grpc-api-AcceptPolicies). Unset when there is nothing to accept. Computed by the server,
+  /// sent only to the user themself (by `Login`, `CreateAccount`, `GetCurrentUser` and `AcceptPolicies`), and ignored by
+  /// [`UpdateUser`](#grpc-api-UpdateUser).
+  var pendingPolicies: Rellm_PendingPolicies {
+    get {_storage._pendingPolicies ?? Rellm_PendingPolicies()}
+    set {_uniqueStorage()._pendingPolicies = newValue}
+  }
+  /// Returns true if `pendingPolicies` has been explicitly set.
+  var hasPendingPolicies: Bool {_storage._pendingPolicies != nil}
+  /// Clears the value of `pendingPolicies`. Subsequent reads from it will return its default value.
+  mutating func clearPendingPolicies() {_uniqueStorage()._pendingPolicies = nil}
+
   /// The time the user was created.
   var createdAt: SwiftProtobuf.Google_Protobuf_Timestamp {
     get {_storage._createdAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
@@ -498,6 +511,39 @@ nonisolated struct Rellm_User: @unchecked Sendable {
   init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// Which of the server's policies are waiting for a user's acceptance. A field is set only if that policy is pending, to
+/// the version pending (`ServerInfo.privacy_policy_updated_at` / `media_policy_updated_at`).
+nonisolated struct Rellm_PendingPolicies: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var privacyPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_privacyPolicyUpdatedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_privacyPolicyUpdatedAt = newValue}
+  }
+  /// Returns true if `privacyPolicyUpdatedAt` has been explicitly set.
+  var hasPrivacyPolicyUpdatedAt: Bool {self._privacyPolicyUpdatedAt != nil}
+  /// Clears the value of `privacyPolicyUpdatedAt`. Subsequent reads from it will return its default value.
+  mutating func clearPrivacyPolicyUpdatedAt() {self._privacyPolicyUpdatedAt = nil}
+
+  var mediaPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_mediaPolicyUpdatedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_mediaPolicyUpdatedAt = newValue}
+  }
+  /// Returns true if `mediaPolicyUpdatedAt` has been explicitly set.
+  var hasMediaPolicyUpdatedAt: Bool {self._mediaPolicyUpdatedAt != nil}
+  /// Clears the value of `mediaPolicyUpdatedAt`. Subsequent reads from it will return its default value.
+  mutating func clearMediaPolicyUpdatedAt() {self._mediaPolicyUpdatedAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _privacyPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _mediaPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// Model for a user's follow of another user.
@@ -993,7 +1039,7 @@ nonisolated extension Rellm_UserListingType: SwiftProtobuf._ProtoNameProviding {
 
 nonisolated extension Rellm_User: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".User"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}username\0\u{3}real_name\0\u{1}email\0\u{1}phone\0\u{1}permissions\0\u{1}avatar\0\u{1}bio\0\u{4}\u{2}media_storage_limit_bytes\0\u{3}media_storage_bytes_used\0\u{2}\u{9}visibility\0\u{1}moderation\0\u{4}\u{9}default_follow_moderation\0\u{3}follower_count\0\u{3}following_count\0\u{3}friend_count\0\u{3}group_count\0\u{3}post_count\0\u{3}response_count\0\u{3}event_count\0\u{3}occasion_count\0\u{4}\u{c}current_user_follow\0\u{3}target_current_user_follow\0\u{3}current_group_membership\0\u{4}\u{1d}federated_profiles\0\u{3}sync_destinations\0\u{3}sync_sources\0\u{3}ai_models\0\u{3}market_subscriptions\0\u{3}has_password\0\u{1}subdomain\0\u{3}friend_tag_moderation\0\u{4}\u{c}created_at\0\u{3}updated_at\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}username\0\u{3}real_name\0\u{1}email\0\u{1}phone\0\u{1}permissions\0\u{1}avatar\0\u{1}bio\0\u{4}\u{2}media_storage_limit_bytes\0\u{3}media_storage_bytes_used\0\u{2}\u{9}visibility\0\u{1}moderation\0\u{4}\u{9}default_follow_moderation\0\u{3}follower_count\0\u{3}following_count\0\u{3}friend_count\0\u{3}group_count\0\u{3}post_count\0\u{3}response_count\0\u{3}event_count\0\u{3}occasion_count\0\u{4}\u{c}current_user_follow\0\u{3}target_current_user_follow\0\u{3}current_group_membership\0\u{4}\u{1d}federated_profiles\0\u{3}sync_destinations\0\u{3}sync_sources\0\u{3}ai_models\0\u{3}market_subscriptions\0\u{3}has_password\0\u{1}subdomain\0\u{3}friend_tag_moderation\0\u{3}pending_policies\0\u{4}\u{b}created_at\0\u{3}updated_at\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -1028,6 +1074,7 @@ nonisolated extension Rellm_User: SwiftProtobuf.Message, SwiftProtobuf._MessageI
     var _hasPassword_p: Bool = false
     var _subdomain: Rellm_UserSubdomain? = nil
     var _friendTagModeration: Rellm_Moderation = .unknown
+    var _pendingPolicies: Rellm_PendingPolicies? = nil
     var _createdAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _updatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 
@@ -1072,6 +1119,7 @@ nonisolated extension Rellm_User: SwiftProtobuf.Message, SwiftProtobuf._MessageI
       _hasPassword_p = source._hasPassword_p
       _subdomain = source._subdomain
       _friendTagModeration = source._friendTagModeration
+      _pendingPolicies = source._pendingPolicies
       _createdAt = source._createdAt
       _updatedAt = source._updatedAt
     }
@@ -1124,6 +1172,7 @@ nonisolated extension Rellm_User: SwiftProtobuf.Message, SwiftProtobuf._MessageI
         case 86: try { try decoder.decodeSingularBoolField(value: &_storage._hasPassword_p) }()
         case 87: try { try decoder.decodeSingularMessageField(value: &_storage._subdomain) }()
         case 88: try { try decoder.decodeSingularEnumField(value: &_storage._friendTagModeration) }()
+        case 89: try { try decoder.decodeSingularMessageField(value: &_storage._pendingPolicies) }()
         case 100: try { try decoder.decodeSingularMessageField(value: &_storage._createdAt) }()
         case 101: try { try decoder.decodeSingularMessageField(value: &_storage._updatedAt) }()
         default: break
@@ -1234,6 +1283,9 @@ nonisolated extension Rellm_User: SwiftProtobuf.Message, SwiftProtobuf._MessageI
       if _storage._friendTagModeration != .unknown {
         try visitor.visitSingularEnumField(value: _storage._friendTagModeration, fieldNumber: 88)
       }
+      try { if let v = _storage._pendingPolicies {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 89)
+      } }()
       try { if let v = _storage._createdAt {
         try visitor.visitSingularMessageField(value: v, fieldNumber: 100)
       } }()
@@ -1281,12 +1333,52 @@ nonisolated extension Rellm_User: SwiftProtobuf.Message, SwiftProtobuf._MessageI
         if _storage._hasPassword_p != rhs_storage._hasPassword_p {return false}
         if _storage._subdomain != rhs_storage._subdomain {return false}
         if _storage._friendTagModeration != rhs_storage._friendTagModeration {return false}
+        if _storage._pendingPolicies != rhs_storage._pendingPolicies {return false}
         if _storage._createdAt != rhs_storage._createdAt {return false}
         if _storage._updatedAt != rhs_storage._updatedAt {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_PendingPolicies: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".PendingPolicies"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}privacy_policy_updated_at\0\u{3}media_policy_updated_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._privacyPolicyUpdatedAt) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._mediaPolicyUpdatedAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._privacyPolicyUpdatedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._mediaPolicyUpdatedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_PendingPolicies, rhs: Rellm_PendingPolicies) -> Bool {
+    if lhs._privacyPolicyUpdatedAt != rhs._privacyPolicyUpdatedAt {return false}
+    if lhs._mediaPolicyUpdatedAt != rhs._mediaPolicyUpdatedAt {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

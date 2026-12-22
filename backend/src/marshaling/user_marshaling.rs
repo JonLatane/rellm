@@ -163,6 +163,7 @@ impl ToProtoUser for models::User {
             market_subscriptions: vec![],
             // Same deal -- populated by `attach_advanced_admin_data`, self-or-Admin gated.
             subdomain: None,
+            pending_policies: None,
             // Only the user themself (or an Admin) learns it; everyone else sees the default.
             friend_tag_moderation: if viewer.map(|v| v.id) == Some(self.id)
                 || validate_permission(viewer, Permission::Admin).is_ok()

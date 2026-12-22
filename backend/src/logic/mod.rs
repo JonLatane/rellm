@@ -35,6 +35,8 @@ pub use sync_destinations::*;
 
 pub mod auth_throttle;
 
+pub mod policies;
+
 pub mod device_names;
 
 mod contact_methods;

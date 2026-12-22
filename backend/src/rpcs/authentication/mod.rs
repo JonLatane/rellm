@@ -7,6 +7,9 @@ pub use login::{login, login_at};
 mod access_token;
 pub use access_token::access_token;
 
+mod accept_policies;
+pub use accept_policies::accept_policies;
+
 mod get_current_user;
 pub use get_current_user::get_current_user;
 

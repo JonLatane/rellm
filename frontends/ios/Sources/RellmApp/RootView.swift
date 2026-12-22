@@ -13,6 +13,7 @@ struct RootView: View {
         ZStack {
             if model.phase == .ready {
                 MediaAuthorization(session: model.session) { MainTabs(palette: palette, dark: dark) }
+                    .modifier(PolicyPrompt(session: model.session, dark: dark))
                     .environmentObject(model.session)
                     .environment(\.appTheme, theme)
                     .transition(.opacity)
@@ -36,6 +37,7 @@ struct RootView: View {
                 Task {
                     await model.refreshIfStale()
                     await model.session.inbox.refresh()
+                    await model.session.checkPolicies()
                 }
             }
         }

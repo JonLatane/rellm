@@ -7,6 +7,7 @@
     - [Rellm](#rellm-Rellm)
   
 - [authentication.proto](#authentication-proto)
+    - [AcceptPoliciesRequest](#rellm-AcceptPoliciesRequest)
     - [AccessTokenRequest](#rellm-AccessTokenRequest)
     - [AccessTokenResponse](#rellm-AccessTokenResponse)
     - [AccountSessions](#rellm-AccountSessions)
@@ -45,6 +46,7 @@
     - [GetUsersRequest](#rellm-GetUsersRequest)
     - [GetUsersResponse](#rellm-GetUsersResponse)
     - [Membership](#rellm-Membership)
+    - [PendingPolicies](#rellm-PendingPolicies)
     - [SaveSubdomainSettingsRequest](#rellm-SaveSubdomainSettingsRequest)
     - [SetUserSubdomainRequest](#rellm-SetUserSubdomainRequest)
     - [User](#rellm-User)
@@ -1415,6 +1417,7 @@ that the sign-in was meant for an app, since a web browser holds no key for it.
 | Login | [LoginRequest](#rellm-LoginRequest) | [RefreshTokenResponse](#rellm-RefreshTokenResponse) | Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or contact method -- answers `too_many_attempts` (even to what would have been right) until it passes. A username that doesn&#39;t exist is limited and answered exactly like one that does. |
 | AccessToken | [AccessTokenRequest](#rellm-AccessTokenRequest) | [AccessTokenResponse](#rellm-AccessTokenResponse) | Gets a new `access_token` (and possibly a new `refresh_token`, which should replace the old one in client storage), given a `refresh_token`. *Publicly accessible.* |
 | GetCurrentUser | [.google.protobuf.Empty](#google-protobuf-Empty) | [User](#rellm-User) | Gets the current user. *Authenticated.* |
+| AcceptPolicies | [AcceptPoliciesRequest](#rellm-AcceptPoliciesRequest) | [User](#rellm-User) | Records that the current user accepts the server&#39;s privacy and/or media policy, naming the version they were shown. A version that is no longer current is refused (`policy_changed`): read the configuration again and show it. Returns the user, whose `pending_policies` says what is still to accept. *Authenticated.* |
 | ResetPassword | [ResetPasswordRequest](#rellm-ResetPasswordRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Resets the current user&#39;s - or, for admins, a given user&#39;s - password. *Authenticated.* Setting one&#39;s own password requires the current one (`current_password`) when the account has one, and then signs the user out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker&#39;s access. Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead (`verification_code`). An Admin resetting someone else&#39;s signs that user out everywhere. |
 | GetCurrentUserRefreshTokens | [.google.protobuf.Empty](#google-protobuf-Empty) | [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse) | Lists the current user&#39;s sessions -- their refresh tokens, one per signed-in device, without the tokens themselves. *Authenticated.* |
 | DeleteRefreshToken | [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Signs out of a session: deletes one of the current user&#39;s refresh tokens (and the access tokens minted from it), the current session&#39;s own by default -- what a client&#39;s &#34;Sign Out&#34; should call before it forgets its tokens, so a copy of them stops working -- or every other session. *Authenticated.* |
@@ -1532,6 +1535,23 @@ that the sign-in was meant for an app, since a web browser holds no key for it.
 
 
 
+<a name="rellm-AcceptPoliciesRequest"></a>
+
+### AcceptPoliciesRequest
+Request for [`AcceptPolicies`](#grpc-api-AcceptPolicies): the versions of the policies the user was shown, from
+`ServerInfo.privacy_policy_updated_at` / `media_policy_updated_at`. An unset field accepts nothing.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| privacy_policy_updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional |  |
+| media_policy_updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional |  |
+
+
+
+
+
+
 <a name="rellm-AccessTokenRequest"></a>
 
 ### AccessTokenRequest
@@ -1622,6 +1642,8 @@ feature enabled, `phone`/`email` are saved *unverified* exactly as before.
 | device_name | [string](#string) | optional | The name of the device being used to create the account, shown in the user&#39;s list of sessions (`GetCurrentUserRefreshTokens`) and renameable there (`UpdateRefreshToken`). See `RefreshTokenMetadata.device_name` for the rules; if unset, the server describes the device from the request&#39;s `User-Agent` (e.g. &#34;Firefox 127 on Android 14&#34;). |
 | phone_verification_code | [string](#string) | optional | Second-phase code sent to `phone` (via SMS) by the first phase of this request. See this message&#39;s own doc. |
 | email_verification_code | [string](#string) | optional | Second-phase code sent to `email` by the first phase of this request. See this message&#39;s own doc. |
+| accepted_privacy_policy_updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The versions of the server&#39;s policies the person was shown and accepted before creating the account: `ServerInfo.privacy_policy_updated_at` and `media_policy_updated_at` as the client read them. Recorded with the account; a policy not echoed here (or changed since) is listed in the new user&#39;s `pending_policies`. |
+| accepted_media_policy_updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional |  |
 
 
 
@@ -2304,6 +2326,23 @@ to reconcile memberships with groups.
 
 
 
+<a name="rellm-PendingPolicies"></a>
+
+### PendingPolicies
+Which of the server&#39;s policies are waiting for a user&#39;s acceptance. A field is set only if that policy is pending, to
+the version pending (`ServerInfo.privacy_policy_updated_at` / `media_policy_updated_at`).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| privacy_policy_updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional |  |
+| media_policy_updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional |  |
+
+
+
+
+
+
 <a name="rellm-SaveSubdomainSettingsRequest"></a>
 
 ### SaveSubdomainSettingsRequest
@@ -2377,6 +2416,7 @@ Model for a Rellm user. This user may have [`Media`](#rellm-Media), [`Group`](#r
 | has_password | [bool](#bool) |  | Whether the account has a password it can sign in with. `false` for an account created without one (a passwordless SMS/email account) until a password is set with [`ResetPassword`](#grpc-api-ResetPassword). While `false`, a sign-in [`ContactMethod`](#rellm-ContactMethod) can&#39;t be turned off, changed or removed. Only sent to the user themselves or an `ADMIN`; `true` for everyone else (so it&#39;s never read as a signal). |
 | subdomain | [UserSubdomain](#rellm-UserSubdomain) | optional | The user&#39;s Rellm Subdomain -- see [`UserSubdomain`](#rellm-UserSubdomain). Gated and populated the same way as `market_subscriptions` (target user themselves, or an Admin, across any [`GetUsers`](#grpc-api-GetUsers) listing type, plus `Login`/`CreateAccount`/`GetCurrentUser`); unset for everyone else, and ignored by [`UpdateUser`](#grpc-api-UpdateUser) -- use [`SaveSubdomainSettings`](#grpc-api-SaveSubdomainSettings) and [`SetUserSubdomain`](#grpc-api-SetUserSubdomain). |
 | friend_tag_moderation | [Moderation](#rellm-Moderation) |  | Whether *friends* (mutual follows) may tag this user in their posts and events without their approval. Only `UNMODERATED` (friends&#39; tags are approved automatically) or `PENDING` (the default: every tag waits for the user&#39;s approval, see [`Tag`](#rellm-Tag)) are valid. Tags from anyone who isn&#39;t a friend always need approval. Only sent to the user themselves or an `ADMIN` (everyone else sees `PENDING`), and only changed by the user themselves (or an `ADMIN`) through [`UpdateUser`](#grpc-api-UpdateUser). |
+| pending_policies | [PendingPolicies](#rellm-PendingPolicies) | optional | The server&#39;s policies that changed since this user last accepted them, which a client should show and then accept with [`AcceptPolicies`](#grpc-api-AcceptPolicies). Unset when there is nothing to accept. Computed by the server, sent only to the user themself (by `Login`, `CreateAccount`, `GetCurrentUser` and `AcceptPolicies`), and ignored by [`UpdateUser`](#grpc-api-UpdateUser). |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | The time the user was created. |
 | updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The time the user was last updated. |
 
@@ -4719,6 +4759,8 @@ User-facing information about the server displayed on the &#34;about&#34; page.
 | colors | [ServerColors](#rellm-ServerColors) | optional | The color scheme for the server. |
 | media_policy | [string](#string) | optional | The media policy for the server. Will be displayed during account creation and on the `/about` page. |
 | disable_countabilibar | [bool](#bool) | optional | If set, the Elm SPA&#39;s &#34;Countabilibar&#34; -- the row under the breadcrumbs counting the posts and events a page shows per server/user, with checkboxes to hide them -- is not shown. (Field 9 was formerly `repeated string recommended_server_hosts`, replaced by `FederationInfo.servers`; stored configurations may still carry that old value, which is ignored.) |
+| privacy_policy_updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When `privacy_policy` was last changed. Set only by the server, when `ConfigureServer` actually changes the text (ignoring line endings and surrounding whitespace); whatever a client sends is ignored. Unset if it hasn&#39;t changed since the server started recording this. It is also the policy&#39;s *version*: what a user accepts, see `User.pending_policies` and `AcceptPolicies`. |
+| media_policy_updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The same for `media_policy`. |
 
 
 

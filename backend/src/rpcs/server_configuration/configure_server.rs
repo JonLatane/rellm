@@ -497,6 +497,21 @@ pub fn configure_server(
     let mut fcm_answer: Option<Option<crate::protos::FcmConfig>> = None;
     let result =
         conn.transaction::<models::ServerConfiguration, diesel::result::Error, _>(|conn| {
+            // One save at a time: each must see the one before it to give a changed policy a version of its own. (Locking
+            // the active row isn't enough -- a save that waited on it wouldn't see the row that replaced it.)
+            diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext('server_configuration'))").execute(conn)?;
+            // The policies' update times are the server's to set, and only move when a policy's text does (users are
+            // asked to accept each new version -- see `logic::policies`).
+            if let Some(mut info) = request.server_info.clone() {
+                let existing_info = server_configurations
+                    .filter(active.eq(true))
+                    .select(server_info)
+                    .first::<serde_json::Value>(conn)
+                    .optional()?
+                    .and_then(|v| serde_json::from_value::<protos::ServerInfo>(v).ok());
+                crate::logic::policies::stamp_policy_updates(existing_info.as_ref(), &mut info, std::time::SystemTime::now());
+                new_config.server_info = serde_json::to_value(info).unwrap();
+            }
             if let Some(apns) = request.apns_config.as_ref() {
                 if let Err(refusal) = crate::web_push::apns_config::save(apns, conn) {
                     apns_refusal = Some(refusal);

@@ -127,11 +127,65 @@ nonisolated struct Rellm_CreateAccountRequest: @unchecked Sendable {
   /// Clears the value of `emailVerificationCode`. Subsequent reads from it will return its default value.
   mutating func clearEmailVerificationCode() {_uniqueStorage()._emailVerificationCode = nil}
 
+  /// The versions of the server's policies the person was shown and accepted before creating the account:
+  /// `ServerInfo.privacy_policy_updated_at` and `media_policy_updated_at` as the client read them. Recorded with the
+  /// account; a policy not echoed here (or changed since) is listed in the new user's `pending_policies`.
+  var acceptedPrivacyPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_storage._acceptedPrivacyPolicyUpdatedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._acceptedPrivacyPolicyUpdatedAt = newValue}
+  }
+  /// Returns true if `acceptedPrivacyPolicyUpdatedAt` has been explicitly set.
+  var hasAcceptedPrivacyPolicyUpdatedAt: Bool {_storage._acceptedPrivacyPolicyUpdatedAt != nil}
+  /// Clears the value of `acceptedPrivacyPolicyUpdatedAt`. Subsequent reads from it will return its default value.
+  mutating func clearAcceptedPrivacyPolicyUpdatedAt() {_uniqueStorage()._acceptedPrivacyPolicyUpdatedAt = nil}
+
+  var acceptedMediaPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_storage._acceptedMediaPolicyUpdatedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._acceptedMediaPolicyUpdatedAt = newValue}
+  }
+  /// Returns true if `acceptedMediaPolicyUpdatedAt` has been explicitly set.
+  var hasAcceptedMediaPolicyUpdatedAt: Bool {_storage._acceptedMediaPolicyUpdatedAt != nil}
+  /// Clears the value of `acceptedMediaPolicyUpdatedAt`. Subsequent reads from it will return its default value.
+  mutating func clearAcceptedMediaPolicyUpdatedAt() {_uniqueStorage()._acceptedMediaPolicyUpdatedAt = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// Request for [`AcceptPolicies`](#grpc-api-AcceptPolicies): the versions of the policies the user was shown, from
+/// `ServerInfo.privacy_policy_updated_at` / `media_policy_updated_at`. An unset field accepts nothing.
+nonisolated struct Rellm_AcceptPoliciesRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var privacyPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_privacyPolicyUpdatedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_privacyPolicyUpdatedAt = newValue}
+  }
+  /// Returns true if `privacyPolicyUpdatedAt` has been explicitly set.
+  var hasPrivacyPolicyUpdatedAt: Bool {self._privacyPolicyUpdatedAt != nil}
+  /// Clears the value of `privacyPolicyUpdatedAt`. Subsequent reads from it will return its default value.
+  mutating func clearPrivacyPolicyUpdatedAt() {self._privacyPolicyUpdatedAt = nil}
+
+  var mediaPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_mediaPolicyUpdatedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_mediaPolicyUpdatedAt = newValue}
+  }
+  /// Returns true if `mediaPolicyUpdatedAt` has been explicitly set.
+  var hasMediaPolicyUpdatedAt: Bool {self._mediaPolicyUpdatedAt != nil}
+  /// Clears the value of `mediaPolicyUpdatedAt`. Subsequent reads from it will return its default value.
+  mutating func clearMediaPolicyUpdatedAt() {self._mediaPolicyUpdatedAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _privacyPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _mediaPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// Request to login to an existing account. Exactly one of the `request` variants must be set.
@@ -1007,7 +1061,7 @@ fileprivate nonisolated let _protobuf_package = "rellm"
 
 nonisolated extension Rellm_CreateAccountRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CreateAccountRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}username\0\u{1}password\0\u{1}email\0\u{1}phone\0\u{3}expires_at\0\u{3}device_name\0\u{3}phone_verification_code\0\u{3}email_verification_code\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}username\0\u{1}password\0\u{1}email\0\u{1}phone\0\u{3}expires_at\0\u{3}device_name\0\u{3}phone_verification_code\0\u{3}email_verification_code\0\u{3}accepted_privacy_policy_updated_at\0\u{3}accepted_media_policy_updated_at\0")
 
   fileprivate class _StorageClass {
     var _username: String = String()
@@ -1018,6 +1072,8 @@ nonisolated extension Rellm_CreateAccountRequest: SwiftProtobuf.Message, SwiftPr
     var _deviceName: String? = nil
     var _phoneVerificationCode: String? = nil
     var _emailVerificationCode: String? = nil
+    var _acceptedPrivacyPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+    var _acceptedMediaPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1036,6 +1092,8 @@ nonisolated extension Rellm_CreateAccountRequest: SwiftProtobuf.Message, SwiftPr
       _deviceName = source._deviceName
       _phoneVerificationCode = source._phoneVerificationCode
       _emailVerificationCode = source._emailVerificationCode
+      _acceptedPrivacyPolicyUpdatedAt = source._acceptedPrivacyPolicyUpdatedAt
+      _acceptedMediaPolicyUpdatedAt = source._acceptedMediaPolicyUpdatedAt
     }
   }
 
@@ -1062,6 +1120,8 @@ nonisolated extension Rellm_CreateAccountRequest: SwiftProtobuf.Message, SwiftPr
         case 6: try { try decoder.decodeSingularStringField(value: &_storage._deviceName) }()
         case 7: try { try decoder.decodeSingularStringField(value: &_storage._phoneVerificationCode) }()
         case 8: try { try decoder.decodeSingularStringField(value: &_storage._emailVerificationCode) }()
+        case 9: try { try decoder.decodeSingularMessageField(value: &_storage._acceptedPrivacyPolicyUpdatedAt) }()
+        case 10: try { try decoder.decodeSingularMessageField(value: &_storage._acceptedMediaPolicyUpdatedAt) }()
         default: break
         }
       }
@@ -1098,6 +1158,12 @@ nonisolated extension Rellm_CreateAccountRequest: SwiftProtobuf.Message, SwiftPr
       try { if let v = _storage._emailVerificationCode {
         try visitor.visitSingularStringField(value: v, fieldNumber: 8)
       } }()
+      try { if let v = _storage._acceptedPrivacyPolicyUpdatedAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+      } }()
+      try { if let v = _storage._acceptedMediaPolicyUpdatedAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1115,10 +1181,51 @@ nonisolated extension Rellm_CreateAccountRequest: SwiftProtobuf.Message, SwiftPr
         if _storage._deviceName != rhs_storage._deviceName {return false}
         if _storage._phoneVerificationCode != rhs_storage._phoneVerificationCode {return false}
         if _storage._emailVerificationCode != rhs_storage._emailVerificationCode {return false}
+        if _storage._acceptedPrivacyPolicyUpdatedAt != rhs_storage._acceptedPrivacyPolicyUpdatedAt {return false}
+        if _storage._acceptedMediaPolicyUpdatedAt != rhs_storage._acceptedMediaPolicyUpdatedAt {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_AcceptPoliciesRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".AcceptPoliciesRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}privacy_policy_updated_at\0\u{3}media_policy_updated_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._privacyPolicyUpdatedAt) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._mediaPolicyUpdatedAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._privacyPolicyUpdatedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._mediaPolicyUpdatedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_AcceptPoliciesRequest, rhs: Rellm_AcceptPoliciesRequest) -> Bool {
+    if lhs._privacyPolicyUpdatedAt != rhs._privacyPolicyUpdatedAt {return false}
+    if lhs._mediaPolicyUpdatedAt != rhs._mediaPolicyUpdatedAt {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

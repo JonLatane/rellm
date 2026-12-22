@@ -113,6 +113,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
         <p><a href="#authentication-proto">authentication.proto</a></p>
         <ul>
           <li>
+            <p><a href="#rellm-AcceptPoliciesRequest">AcceptPoliciesRequest</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-AccessTokenRequest">AccessTokenRequest</a></p>
           </li>
           <li>
@@ -213,6 +216,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
           <li>
             <p><a href="#rellm-Membership">Membership</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-PendingPolicies">PendingPolicies</a></p>
           </li>
           <li>
             <p><a href="#rellm-SaveSubdomainSettingsRequest">SaveSubdomainSettingsRequest</a></p>
@@ -2290,6 +2296,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td>Gets the current user. <em>Authenticated.</em></td>
         </tr>
         <tr>
+          <td>AcceptPolicies</td>
+          <td><a href="#rellm-AcceptPoliciesRequest">AcceptPoliciesRequest</a></td>
+          <td><a href="#rellm-User">User</a></td>
+          <td>Records that the current user accepts the server's privacy and/or media policy, naming the version they were shown. A version that is no longer current is refused (<code>policy_changed</code>): read the configuration again and show it. Returns the user, whose <code>pending_policies</code> says what is still to accept. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
           <td>ResetPassword</td>
           <td><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
@@ -2924,6 +2936,36 @@ directory</a> is (<code>{name}</code> denotes a
     <p><a name="authentication-proto"></a></p>
     <p align="right"><a href="#top">Top</a></p>
     <h2 id="authenticationproto"><a class="anchor" aria-hidden="true" tabindex="-1" href="#authenticationproto"><span class="octicon octicon-link"></span></a>authentication.proto</h2>
+    <p><a name="rellm-AcceptPoliciesRequest"></a></p>
+    <h3 id="acceptpoliciesrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#acceptpoliciesrequest"><span class="octicon octicon-link"></span></a>AcceptPoliciesRequest</h3>
+    <p>
+      Request for <a href="#grpc-api-AcceptPolicies"><code>AcceptPolicies</code></a>: the versions of the policies the user was shown, from
+      <code>ServerInfo.privacy_policy_updated_at</code> / <code>media_policy_updated_at</code>. An unset field accepts nothing.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>privacy_policy_updated_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>media_policy_updated_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-AccessTokenRequest"></a></p>
     <h3 id="accesstokenrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#accesstokenrequest"><span class="octicon octicon-link"></span></a>AccessTokenRequest</h3>
     <p>Request for a new access token using a refresh token.</p>
@@ -3109,6 +3151,18 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#string">string</a></td>
           <td>optional</td>
           <td>Second-phase code sent to <code>email</code> by the first phase of this request. See this message's own doc.</td>
+        </tr>
+        <tr>
+          <td>accepted_privacy_policy_updated_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>The versions of the server's policies the person was shown and accepted before creating the account: <code>ServerInfo.privacy_policy_updated_at</code> and <code>media_policy_updated_at</code> as the client read them. Recorded with the account; a policy not echoed here (or changed since) is listed in the new user's <code>pending_policies</code>.</td>
+        </tr>
+        <tr>
+          <td>accepted_media_policy_updated_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td></td>
         </tr>
       </tbody>
     </table>
@@ -4598,6 +4652,36 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-PendingPolicies"></a></p>
+    <h3 id="pendingpolicies"><a class="anchor" aria-hidden="true" tabindex="-1" href="#pendingpolicies"><span class="octicon octicon-link"></span></a>PendingPolicies</h3>
+    <p>
+      Which of the server's policies are waiting for a user's acceptance. A field is set only if that policy is pending, to
+      the version pending (<code>ServerInfo.privacy_policy_updated_at</code> / <code>media_policy_updated_at</code>).
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>privacy_policy_updated_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>media_policy_updated_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-SaveSubdomainSettingsRequest"></a></p>
     <h3 id="savesubdomainsettingsrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#savesubdomainsettingsrequest"><span class="octicon octicon-link"></span></a>SaveSubdomainSettingsRequest</h3>
     <p>Request for <a href="#grpc-api-SaveSubdomainSettings"><code>SaveSubdomainSettings</code></a>.</p>
@@ -4859,6 +4943,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-Moderation">Moderation</a></td>
           <td></td>
           <td>Whether <em>friends</em> (mutual follows) may tag this user in their posts and events without their approval. Only <code>UNMODERATED</code> (friends' tags are approved automatically) or <code>PENDING</code> (the default: every tag waits for the user's approval, see <a href="#rellm-Tag"><code>Tag</code></a>) are valid. Tags from anyone who isn't a friend always need approval. Only sent to the user themselves or an <code>ADMIN</code> (everyone else sees <code>PENDING</code>), and only changed by the user themselves (or an <code>ADMIN</code>) through <a href="#grpc-api-UpdateUser"><code>UpdateUser</code></a>.</td>
+        </tr>
+        <tr>
+          <td>pending_policies</td>
+          <td><a href="#rellm-PendingPolicies">PendingPolicies</a></td>
+          <td>optional</td>
+          <td>The server's policies that changed since this user last accepted them, which a client should show and then accept with <a href="#grpc-api-AcceptPolicies"><code>AcceptPolicies</code></a>. Unset when there is nothing to accept. Computed by the server, sent only to the user themself (by <code>Login</code>, <code>CreateAccount</code>, <code>GetCurrentUser</code> and <code>AcceptPolicies</code>), and ignored by <a href="#grpc-api-UpdateUser"><code>UpdateUser</code></a>.</td>
         </tr>
         <tr>
           <td>created_at</td>
@@ -10035,6 +10125,18 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
           <td>If set, the Elm SPA's "Countabilibar" -- the row under the breadcrumbs counting the posts and events a page shows per server/user, with checkboxes to hide them -- is not shown. (Field 9 was formerly <code>repeated string recommended_server_hosts</code>, replaced by <code>FederationInfo.servers</code>; stored configurations may still carry that old value, which is ignored.)</td>
+        </tr>
+        <tr>
+          <td>privacy_policy_updated_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>When <code>privacy_policy</code> was last changed. Set only by the server, when <code>ConfigureServer</code> actually changes the text (ignoring line endings and surrounding whitespace); whatever a client sends is ignored. Unset if it hasn't changed since the server started recording this. It is also the policy's <em>version</em>: what a user accepts, see <code>User.pending_policies</code> and <code>AcceptPolicies</code>.</td>
+        </tr>
+        <tr>
+          <td>media_policy_updated_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>The same for <code>media_policy</code>.</td>
         </tr>
       </tbody>
     </table>

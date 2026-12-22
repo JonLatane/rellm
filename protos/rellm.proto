@@ -1135,6 +1135,10 @@ service Rellm {
   rpc AccessToken(AccessTokenRequest) returns (AccessTokenResponse) {}
   // Gets the current user. *Authenticated.*
   rpc GetCurrentUser(google.protobuf.Empty) returns (User) {}
+  // Records that the current user accepts the server's privacy and/or media policy, naming the version they were shown.
+  // A version that is no longer current is refused (`policy_changed`): read the configuration again and show it. Returns
+  // the user, whose `pending_policies` says what is still to accept. *Authenticated.*
+  rpc AcceptPolicies(AcceptPoliciesRequest) returns (User) {}
   // Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
   // Setting one's own password requires the current one (`current_password`) when the account has one, and then signs the user
   // out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.

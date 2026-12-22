@@ -2019,122 +2019,137 @@ nonisolated struct Rellm_EventSettings: Sendable {
 }
 
 /// User-facing information about the server displayed on the "about" page.
-nonisolated struct Rellm_ServerInfo: Sendable {
+nonisolated struct Rellm_ServerInfo: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
   /// Name of the server.
   var name: String {
-    get {_name ?? String()}
-    set {_name = newValue}
+    get {_storage._name ?? String()}
+    set {_uniqueStorage()._name = newValue}
   }
   /// Returns true if `name` has been explicitly set.
-  var hasName: Bool {self._name != nil}
+  var hasName: Bool {_storage._name != nil}
   /// Clears the value of `name`. Subsequent reads from it will return its default value.
-  mutating func clearName() {self._name = nil}
+  mutating func clearName() {_uniqueStorage()._name = nil}
 
   /// Short name of the server. Used in URLs, etc. (Currently unused.)
   var shortName: String {
-    get {_shortName ?? String()}
-    set {_shortName = newValue}
+    get {_storage._shortName ?? String()}
+    set {_uniqueStorage()._shortName = newValue}
   }
   /// Returns true if `shortName` has been explicitly set.
-  var hasShortName: Bool {self._shortName != nil}
+  var hasShortName: Bool {_storage._shortName != nil}
   /// Clears the value of `shortName`. Subsequent reads from it will return its default value.
-  mutating func clearShortName() {self._shortName = nil}
+  mutating func clearShortName() {_uniqueStorage()._shortName = nil}
 
   /// Description of the server.
   var description_p: String {
-    get {_description_p ?? String()}
-    set {_description_p = newValue}
+    get {_storage._description_p ?? String()}
+    set {_uniqueStorage()._description_p = newValue}
   }
   /// Returns true if `description_p` has been explicitly set.
-  var hasDescription_p: Bool {self._description_p != nil}
+  var hasDescription_p: Bool {_storage._description_p != nil}
   /// Clears the value of `description_p`. Subsequent reads from it will return its default value.
-  mutating func clearDescription_p() {self._description_p = nil}
+  mutating func clearDescription_p() {_uniqueStorage()._description_p = nil}
 
   /// The server's privacy policy. Will be displayed during account creation
   /// and on the `/about` page.
   var privacyPolicy: String {
-    get {_privacyPolicy ?? String()}
-    set {_privacyPolicy = newValue}
+    get {_storage._privacyPolicy ?? String()}
+    set {_uniqueStorage()._privacyPolicy = newValue}
   }
   /// Returns true if `privacyPolicy` has been explicitly set.
-  var hasPrivacyPolicy: Bool {self._privacyPolicy != nil}
+  var hasPrivacyPolicy: Bool {_storage._privacyPolicy != nil}
   /// Clears the value of `privacyPolicy`. Subsequent reads from it will return its default value.
-  mutating func clearPrivacyPolicy() {self._privacyPolicy = nil}
+  mutating func clearPrivacyPolicy() {_uniqueStorage()._privacyPolicy = nil}
 
   /// Multi-size logo data for the server.
   var logo: Rellm_ServerLogo {
-    get {_logo ?? Rellm_ServerLogo()}
-    set {_logo = newValue}
+    get {_storage._logo ?? Rellm_ServerLogo()}
+    set {_uniqueStorage()._logo = newValue}
   }
   /// Returns true if `logo` has been explicitly set.
-  var hasLogo: Bool {self._logo != nil}
+  var hasLogo: Bool {_storage._logo != nil}
   /// Clears the value of `logo`. Subsequent reads from it will return its default value.
-  mutating func clearLogo() {self._logo = nil}
+  mutating func clearLogo() {_uniqueStorage()._logo = nil}
 
   /// The web UI to use. Deprecated: the Elm SPA is the only web UI, so this no longer has any effect -- stored
   /// values (including the retired `REACT_TAMAGUI` and `FLUTTER_WEB`) are ignored.
   ///
   /// NOTE: This field was marked as deprecated in the .proto file.
   var webUserInterface: Rellm_WebUserInterface {
-    get {_webUserInterface ?? .flutterWeb}
-    set {_webUserInterface = newValue}
+    get {_storage._webUserInterface ?? .flutterWeb}
+    set {_uniqueStorage()._webUserInterface = newValue}
   }
   /// Returns true if `webUserInterface` has been explicitly set.
-  var hasWebUserInterface: Bool {self._webUserInterface != nil}
+  var hasWebUserInterface: Bool {_storage._webUserInterface != nil}
   /// Clears the value of `webUserInterface`. Subsequent reads from it will return its default value.
-  mutating func clearWebUserInterface() {self._webUserInterface = nil}
+  mutating func clearWebUserInterface() {_uniqueStorage()._webUserInterface = nil}
 
   /// The color scheme for the server.
   var colors: Rellm_ServerColors {
-    get {_colors ?? Rellm_ServerColors()}
-    set {_colors = newValue}
+    get {_storage._colors ?? Rellm_ServerColors()}
+    set {_uniqueStorage()._colors = newValue}
   }
   /// Returns true if `colors` has been explicitly set.
-  var hasColors: Bool {self._colors != nil}
+  var hasColors: Bool {_storage._colors != nil}
   /// Clears the value of `colors`. Subsequent reads from it will return its default value.
-  mutating func clearColors() {self._colors = nil}
+  mutating func clearColors() {_uniqueStorage()._colors = nil}
 
   /// The media policy for the server. Will be displayed during account creation
   /// and on the `/about` page.
   var mediaPolicy: String {
-    get {_mediaPolicy ?? String()}
-    set {_mediaPolicy = newValue}
+    get {_storage._mediaPolicy ?? String()}
+    set {_uniqueStorage()._mediaPolicy = newValue}
   }
   /// Returns true if `mediaPolicy` has been explicitly set.
-  var hasMediaPolicy: Bool {self._mediaPolicy != nil}
+  var hasMediaPolicy: Bool {_storage._mediaPolicy != nil}
   /// Clears the value of `mediaPolicy`. Subsequent reads from it will return its default value.
-  mutating func clearMediaPolicy() {self._mediaPolicy = nil}
+  mutating func clearMediaPolicy() {_uniqueStorage()._mediaPolicy = nil}
 
   /// If set, the Elm SPA's "Countabilibar" -- the row under the breadcrumbs counting the posts and events a
   /// page shows per server/user, with checkboxes to hide them -- is not shown. (Field 9 was formerly
   /// `repeated string recommended_server_hosts`, replaced by `FederationInfo.servers`; stored configurations
   /// may still carry that old value, which is ignored.)
   var disableCountabilibar: Bool {
-    get {_disableCountabilibar ?? false}
-    set {_disableCountabilibar = newValue}
+    get {_storage._disableCountabilibar ?? false}
+    set {_uniqueStorage()._disableCountabilibar = newValue}
   }
   /// Returns true if `disableCountabilibar` has been explicitly set.
-  var hasDisableCountabilibar: Bool {self._disableCountabilibar != nil}
+  var hasDisableCountabilibar: Bool {_storage._disableCountabilibar != nil}
   /// Clears the value of `disableCountabilibar`. Subsequent reads from it will return its default value.
-  mutating func clearDisableCountabilibar() {self._disableCountabilibar = nil}
+  mutating func clearDisableCountabilibar() {_uniqueStorage()._disableCountabilibar = nil}
+
+  /// When `privacy_policy` was last changed. Set only by the server, when `ConfigureServer` actually changes the text
+  /// (ignoring line endings and surrounding whitespace); whatever a client sends is ignored. Unset if it hasn't changed
+  /// since the server started recording this. It is also the policy's *version*: what a user accepts, see
+  /// `User.pending_policies` and `AcceptPolicies`.
+  var privacyPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_storage._privacyPolicyUpdatedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._privacyPolicyUpdatedAt = newValue}
+  }
+  /// Returns true if `privacyPolicyUpdatedAt` has been explicitly set.
+  var hasPrivacyPolicyUpdatedAt: Bool {_storage._privacyPolicyUpdatedAt != nil}
+  /// Clears the value of `privacyPolicyUpdatedAt`. Subsequent reads from it will return its default value.
+  mutating func clearPrivacyPolicyUpdatedAt() {_uniqueStorage()._privacyPolicyUpdatedAt = nil}
+
+  /// The same for `media_policy`.
+  var mediaPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_storage._mediaPolicyUpdatedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._mediaPolicyUpdatedAt = newValue}
+  }
+  /// Returns true if `mediaPolicyUpdatedAt` has been explicitly set.
+  var hasMediaPolicyUpdatedAt: Bool {_storage._mediaPolicyUpdatedAt != nil}
+  /// Clears the value of `mediaPolicyUpdatedAt`. Subsequent reads from it will return its default value.
+  mutating func clearMediaPolicyUpdatedAt() {_uniqueStorage()._mediaPolicyUpdatedAt = nil}
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
-  fileprivate var _name: String? = nil
-  fileprivate var _shortName: String? = nil
-  fileprivate var _description_p: String? = nil
-  fileprivate var _privacyPolicy: String? = nil
-  fileprivate var _logo: Rellm_ServerLogo? = nil
-  fileprivate var _webUserInterface: Rellm_WebUserInterface? = nil
-  fileprivate var _colors: Rellm_ServerColors? = nil
-  fileprivate var _mediaPolicy: String? = nil
-  fileprivate var _disableCountabilibar: Bool? = nil
+  fileprivate var _storage = _StorageClass.defaultInstance
 }
 
 /// Logo data for the server. Built atop Rellm [`Media` APIs](#rellm-Media).
@@ -4358,73 +4373,139 @@ nonisolated extension Rellm_EventSettings: SwiftProtobuf.Message, SwiftProtobuf.
 
 nonisolated extension Rellm_ServerInfo: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ServerInfo"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{3}short_name\0\u{1}description\0\u{3}privacy_policy\0\u{1}logo\0\u{3}web_user_interface\0\u{1}colors\0\u{3}media_policy\0\u{3}disable_countabilibar\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{3}short_name\0\u{1}description\0\u{3}privacy_policy\0\u{1}logo\0\u{3}web_user_interface\0\u{1}colors\0\u{3}media_policy\0\u{3}disable_countabilibar\0\u{3}privacy_policy_updated_at\0\u{3}media_policy_updated_at\0")
+
+  fileprivate class _StorageClass {
+    var _name: String? = nil
+    var _shortName: String? = nil
+    var _description_p: String? = nil
+    var _privacyPolicy: String? = nil
+    var _logo: Rellm_ServerLogo? = nil
+    var _webUserInterface: Rellm_WebUserInterface? = nil
+    var _colors: Rellm_ServerColors? = nil
+    var _mediaPolicy: String? = nil
+    var _disableCountabilibar: Bool? = nil
+    var _privacyPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+    var _mediaPolicyUpdatedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _name = source._name
+      _shortName = source._shortName
+      _description_p = source._description_p
+      _privacyPolicy = source._privacyPolicy
+      _logo = source._logo
+      _webUserInterface = source._webUserInterface
+      _colors = source._colors
+      _mediaPolicy = source._mediaPolicy
+      _disableCountabilibar = source._disableCountabilibar
+      _privacyPolicyUpdatedAt = source._privacyPolicyUpdatedAt
+      _mediaPolicyUpdatedAt = source._mediaPolicyUpdatedAt
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
-    while let fieldNumber = try decoder.nextFieldNumber() {
-      // The use of inline closures is to circumvent an issue where the compiler
-      // allocates stack space for every case branch when no optimizations are
-      // enabled. https://github.com/apple/swift-protobuf/issues/1034
-      switch fieldNumber {
-      case 1: try { try decoder.decodeSingularStringField(value: &self._name) }()
-      case 2: try { try decoder.decodeSingularStringField(value: &self._shortName) }()
-      case 3: try { try decoder.decodeSingularStringField(value: &self._description_p) }()
-      case 4: try { try decoder.decodeSingularStringField(value: &self._privacyPolicy) }()
-      case 5: try { try decoder.decodeSingularMessageField(value: &self._logo) }()
-      case 6: try { try decoder.decodeSingularEnumField(value: &self._webUserInterface) }()
-      case 7: try { try decoder.decodeSingularMessageField(value: &self._colors) }()
-      case 8: try { try decoder.decodeSingularStringField(value: &self._mediaPolicy) }()
-      case 9: try { try decoder.decodeSingularBoolField(value: &self._disableCountabilibar) }()
-      default: break
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._name) }()
+        case 2: try { try decoder.decodeSingularStringField(value: &_storage._shortName) }()
+        case 3: try { try decoder.decodeSingularStringField(value: &_storage._description_p) }()
+        case 4: try { try decoder.decodeSingularStringField(value: &_storage._privacyPolicy) }()
+        case 5: try { try decoder.decodeSingularMessageField(value: &_storage._logo) }()
+        case 6: try { try decoder.decodeSingularEnumField(value: &_storage._webUserInterface) }()
+        case 7: try { try decoder.decodeSingularMessageField(value: &_storage._colors) }()
+        case 8: try { try decoder.decodeSingularStringField(value: &_storage._mediaPolicy) }()
+        case 9: try { try decoder.decodeSingularBoolField(value: &_storage._disableCountabilibar) }()
+        case 10: try { try decoder.decodeSingularMessageField(value: &_storage._privacyPolicyUpdatedAt) }()
+        case 11: try { try decoder.decodeSingularMessageField(value: &_storage._mediaPolicyUpdatedAt) }()
+        default: break
+        }
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    try { if let v = self._name {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 1)
-    } }()
-    try { if let v = self._shortName {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
-    } }()
-    try { if let v = self._description_p {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
-    } }()
-    try { if let v = self._privacyPolicy {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
-    } }()
-    try { if let v = self._logo {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
-    } }()
-    try { if let v = self._webUserInterface {
-      try visitor.visitSingularEnumField(value: v, fieldNumber: 6)
-    } }()
-    try { if let v = self._colors {
-      try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
-    } }()
-    try { if let v = self._mediaPolicy {
-      try visitor.visitSingularStringField(value: v, fieldNumber: 8)
-    } }()
-    try { if let v = self._disableCountabilibar {
-      try visitor.visitSingularBoolField(value: v, fieldNumber: 9)
-    } }()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      try { if let v = _storage._name {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 1)
+      } }()
+      try { if let v = _storage._shortName {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+      } }()
+      try { if let v = _storage._description_p {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+      } }()
+      try { if let v = _storage._privacyPolicy {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+      } }()
+      try { if let v = _storage._logo {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+      } }()
+      try { if let v = _storage._webUserInterface {
+        try visitor.visitSingularEnumField(value: v, fieldNumber: 6)
+      } }()
+      try { if let v = _storage._colors {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 7)
+      } }()
+      try { if let v = _storage._mediaPolicy {
+        try visitor.visitSingularStringField(value: v, fieldNumber: 8)
+      } }()
+      try { if let v = _storage._disableCountabilibar {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 9)
+      } }()
+      try { if let v = _storage._privacyPolicyUpdatedAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+      } }()
+      try { if let v = _storage._mediaPolicyUpdatedAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 11)
+      } }()
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_ServerInfo, rhs: Rellm_ServerInfo) -> Bool {
-    if lhs._name != rhs._name {return false}
-    if lhs._shortName != rhs._shortName {return false}
-    if lhs._description_p != rhs._description_p {return false}
-    if lhs._privacyPolicy != rhs._privacyPolicy {return false}
-    if lhs._logo != rhs._logo {return false}
-    if lhs._webUserInterface != rhs._webUserInterface {return false}
-    if lhs._colors != rhs._colors {return false}
-    if lhs._mediaPolicy != rhs._mediaPolicy {return false}
-    if lhs._disableCountabilibar != rhs._disableCountabilibar {return false}
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._name != rhs_storage._name {return false}
+        if _storage._shortName != rhs_storage._shortName {return false}
+        if _storage._description_p != rhs_storage._description_p {return false}
+        if _storage._privacyPolicy != rhs_storage._privacyPolicy {return false}
+        if _storage._logo != rhs_storage._logo {return false}
+        if _storage._webUserInterface != rhs_storage._webUserInterface {return false}
+        if _storage._colors != rhs_storage._colors {return false}
+        if _storage._mediaPolicy != rhs_storage._mediaPolicy {return false}
+        if _storage._disableCountabilibar != rhs_storage._disableCountabilibar {return false}
+        if _storage._privacyPolicyUpdatedAt != rhs_storage._privacyPolicyUpdatedAt {return false}
+        if _storage._mediaPolicyUpdatedAt != rhs_storage._mediaPolicyUpdatedAt {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

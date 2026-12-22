@@ -32,7 +32,7 @@ actor AccountService {
 
     private(set) var book = AccountBook()
     private let store: any SecretStore
-    private let rpc: RellmRPC
+    let rpc: RellmRPC
     /// Where a browser sign-in's one-time private key waits while the browser is away (`beginBrowserSignIn`): the Keychain, in the app.
     private let browserPending: (any SecretStore)?
     let mastodonAPI: MastodonAPI
@@ -270,12 +270,23 @@ actor AccountService {
         return ContactAuth.loginMethods(features: configuration.authenticationFeatures, protocols: configuration.supportedContactProtocols)
     }
 
+    /// What a new account on `host` agrees to. Asked of the server the reader is about to sign up on, so like `CreateAccount`
+    /// it is one approved call; a server that can't say throws (no account without the terms).
+    func signUpTerms(host: String) async throws -> SignUpTerms {
+        let server = try endpoint(host)
+        let configuration: Rellm_ServerConfiguration = try await rpc.call(
+            "GetServerConfiguration", Google_Protobuf_Empty(), on: server, approving: true)
+        return SignUpTerms(configuration: configuration, host: server.host)
+    }
+
     @discardableResult
-    func createAccount(host: String, username: String, password: String) async throws -> RellmAccount {
+    func createAccount(host: String, username: String, password: String, accepting terms: SignUpTerms? = nil) async throws -> RellmAccount {
         var request = Rellm_CreateAccountRequest()
         request.username = username
         request.password = password
         if let deviceName { request.deviceName = deviceName }
+        if let version = terms?.privacyVersion { request.acceptedPrivacyPolicyUpdatedAt = version }
+        if let version = terms?.mediaVersion { request.acceptedMediaPolicyUpdatedAt = version }
         let response: Rellm_RefreshTokenResponse = try await rpc.call("CreateAccount", request, on: try endpoint(host), approving: true)
         return try adopt(response, host: host)
     }

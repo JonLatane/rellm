@@ -2,6 +2,17 @@
 
 package org.rellm.app.ui
 
+import org.rellm.core.content.withoutImages
+import org.rellm.core.content.MarkdownParser
+import org.rellm.core.accounts.signUpTerms
+import org.rellm.core.accounts.PolicyUpdate
+import org.rellm.core.accounts.acceptPolicies
+import org.rellm.core.accounts.policyUpdate
+import org.rellm.core.accounts.pendingPolicyUpdate
+import org.rellm.core.accounts.SignUpTerms
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.animation.core.animateFloat
@@ -247,12 +258,22 @@ class AccountsController(private val app: AppModel) {
         return try { work(); true } catch (e: CancellationException) { throw e } catch (e: Exception) { message = describe(e); false } finally { busy = false }
     }
 
-    suspend fun signIn(host: String, user: String, password: String, create: Boolean) = run {
+    suspend fun signIn(host: String, user: String, password: String, create: Boolean, accepting: SignUpTerms? = null) = run {
         val endpoint = org.rellm.core.ServerEndpoint(host) ?: throw FormError()
-        if (create) app.accounts.createAccount(endpoint.host, user.trim(), password) else app.accounts.signIn(endpoint.host, user.trim(), password)
+        if (create) app.accounts.createAccount(endpoint.host, user.trim(), password, accepting) else app.accounts.signIn(endpoint.host, user.trim(), password)
         // Only a server that took the login is worth remembering -- listed, not approved: a recommended one counts as approved (DestinationPolicy)
         // only while an account is signed in there.
         app.accounts.rememberServer(endpoint.host)
+    }
+
+    /** What the reader must accept before an account is made; null (with [message] saying why) if the server couldn't say. */
+    suspend fun signUpTerms(host: String): SignUpTerms? {
+        var terms: SignUpTerms? = null
+        run {
+            val endpoint = org.rellm.core.ServerEndpoint(host) ?: throw FormError()
+            terms = app.accounts.signUpTerms(endpoint.host)
+        }
+        return terms
     }
 
     /** The ways each server lets people sign in (password, and text/email codes where it offers them); asked once per server and remembered only when answered. */
@@ -780,8 +801,27 @@ private fun AddAccountOrServer(
 ) {
     val scope = rememberCoroutineScope()
     fun normalized(text: String) = org.rellm.core.ServerEndpoint(text)?.host ?: text.trim().lowercase()
+    // "Create Account" was tapped: the server's terms are up, and only accepting them makes the account.
+    var pendingSignUp by remember { mutableStateOf<PendingSignUp?>(null) }
+    val latestState by androidx.compose.runtime.rememberUpdatedState(state)
     val known = normalized(state.server) in servers
     val showsAddServer = !known && state.server.isNotBlank()
+    val autofillManager = LocalAutofillManager.current
+    pendingSignUp?.let { pending ->
+        TermsDialog(
+            title = pending.terms.serverName, subtitle = "Create ${pending.username} on ${pending.host}",
+            sections = pending.terms.sections, host = pending.host, look = look,
+            cancelTitle = "Cancel", onCancel = { pendingSignUp = null },
+        ) {
+            pendingSignUp = null
+            scope.launch {
+                if (controller.signIn(pending.host, pending.username, pending.password, create = true, accepting = pending.terms)) {
+                    if (pending.fillable) autofillManager?.commit()
+                    setState(latestState.copy(password = "", username = "", open = false))
+                }
+            }
+        }
+    }
     Column(Modifier.animateContentSize(tween(220))) {
         if (!state.open) {
             ThemedButton("Add Account/Server…", look, Modifier.fillMaxWidth()) { setState(state.copy(open = true)) }
@@ -827,7 +867,14 @@ private fun AddAccountOrServer(
                                     val ready = state.username.isNotEmpty() && state.password.isNotEmpty() && !controller.busy
                                     for (create in listOf(false, true)) ThemedButton(if (create) "Create Account" else "Log In", look, Modifier.weight(1f), filled = !create, enabled = ready) {
                                         scope.launch {
-                                            if (controller.signIn(normalized(state.server), state.username, state.password, create)) {
+                                            val host = normalized(state.server)
+                                            if (create) {
+                                                val terms = controller.signUpTerms(host) ?: return@launch
+                                                // Nothing comes up over a form that was changed while the server answered.
+                                                val now = latestState
+                                                if (normalized(now.server) != host || now.username != state.username || now.password != state.password) return@launch
+                                                pendingSignUp = PendingSignUp(host, state.username, state.password, fillable, terms)
+                                            } else if (controller.signIn(host, state.username, state.password, create = false)) {
                                                 // Tells the password manager the form was submitted, so it offers to save (or update) the login for this host.
                                                 if (fillable) autofill?.commit()
                                                 setState(state.copy(password = "", username = "", open = false))
@@ -856,6 +903,146 @@ private fun AddAccountOrServer(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** A sign-up waiting on the reader's acceptance of the server's terms. */
+private class PendingSignUp(val host: String, val username: String, val password: String, val fillable: Boolean, val terms: SignUpTerms)
+
+/**
+ * The server's description, privacy policy and media policy, to be read to the end before "Accept and Continue" creates the account
+ * (the web app's `createAccountConfirmationModal`).
+ */
+@Composable
+private fun TermsDialog(
+    title: String, subtitle: String, sections: List<SignUpTerms.Section>, host: String, look: ServerLook,
+    cancelTitle: String, onCancel: () -> Unit, dismissible: Boolean = true,
+    error: String? = null, busy: Boolean = false, onAccept: () -> Unit,
+) {
+    val theme = LocalAppTheme.current
+    val nav = LocalNav.current
+    // Links in the terms open in the browser, not on a page hidden under this dialog.
+    val actions = remember(nav) { RichActions(openLink = { nav.externalLink = it }, openProfile = {}, openHashtag = {}) }
+    val scroll = rememberScrollState()
+    var reachedEnd by remember(sections) { mutableStateOf(false) }
+    // Before the text is measured there is "more to scroll" (`maxValue` is unknown), so this can't pass early; text that fits passes at once.
+    LaunchedEffect(scroll.canScrollForward, scroll.maxValue) { if (scroll.maxValue != Int.MAX_VALUE && !scroll.canScrollForward) reachedEnd = true }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onCancel,
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible),
+    ) {
+        Surface(shape = RoundedCornerShape(22.dp), color = theme.background, contentColor = theme.text) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column {
+                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(subtitle, fontSize = 12.sp, color = theme.muted)
+                }
+                HorizontalDivider()
+                Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    for (section in sections) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (section.title.isNotEmpty()) Text(section.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        // Images become their alt text: reading a server's terms fetches nothing from a host it chose.
+                        RichText(MarkdownParser(org.rellm.core.ServerEndpoint(host)?.origin ?: "").parse(section.markdown).withoutImages(), actions)
+                    }
+                }
+                HorizontalDivider()
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                if (!reachedEnd) Text("Scroll to the end to continue.", fontSize = 12.sp, color = theme.muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemedButton(cancelTitle, look, Modifier.weight(1f), filled = false, enabled = !busy, onClick = onCancel)
+                    ThemedButton("Accept and Continue", look, Modifier.weight(1.6f), enabled = reachedEnd && !busy, onClick = onAccept)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The policies a signed-in account has yet to accept, asked for whenever the app comes to the front and when the accounts
+ * change. It can't be dismissed: the reader accepts, or turns the account off (it stays signed in, and is asked again when
+ * switched back on).
+ */
+@Composable
+fun PolicyPrompt(model: AppModel) {
+    val book by model.accounts.bookFlow.collectAsState()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val scope = rememberCoroutineScope()
+    var update by remember { mutableStateOf<PolicyUpdate?>(null) }
+    // Bumped to ask again after an answer.
+    var round by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val mainBranding by model.branding.collectAsState()
+    val brandings by model.otherBrandings.collectAsState()
+    // Why the last "Accept and Continue" didn't go through, and whether one is being sent.
+    var error by remember { mutableStateOf<String?>(null) }
+    var accepting by remember { mutableStateOf(false) }
+    val sessions = book.rellm.map { listOf(it.id, it.refreshToken, it.enabled, it.needsPassword) }
+    LaunchedEffect(sessions, round) {
+        if (model.demo) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            val shown = update
+            val stillDue = shown != null && model.accounts.book.rellm.any { it.id == shown.accountId && it.enabled && !it.needsPassword }
+            if (!stillDue) {
+                error = null
+                update = model.accounts.pendingPolicyUpdate()
+            }
+        }
+    }
+    val pending = update ?: return
+    val dark = isDark()
+    val branding = if (pending.host == model.endpoint.host) mainBranding else brandings[pending.host] ?: ServerBranding.FALLBACK
+    // (Keyed: a changed policy starts again from its top.)
+    androidx.compose.runtime.key(pending) {
+        TermsDialog(
+            title = pending.serverName, subtitle = "The policies changed. Accept them to keep using @${pending.username}.",
+            sections = pending.sections, host = pending.host, look = ServerLook.of(branding, pending.host, dark, null),
+            cancelTitle = "Turn Off Account", dismissible = false, error = error, busy = accepting,
+            onCancel = {
+                // Not while an acceptance is on its way: the server may still record it.
+                if (!accepting) {
+                    update = null
+                    error = null
+                    model.accounts.setEnabled(false, pending.accountId)
+                    round++
+                }
+            },
+        ) {
+            if (!accepting) {
+                accepting = true
+                error = null
+                // The prompt stays up until the server has the acceptance.
+                scope.launch {
+                    try {
+                        model.accounts.acceptPolicies(pending)
+                        // Only the prompt this answer was given on: another account's may have taken its place.
+                        if (update == pending) update = null
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Changed again while it was on screen: put the new text up.
+                        var fresh: PolicyUpdate? = null
+                        var nothingLeft = false
+                        if ((e as? RpcException)?.serverMessage == "policy_changed") {
+                            try {
+                                fresh = model.accounts.policyUpdate(pending.accountId)
+                                nothingLeft = fresh == null // the policy was removed
+                            } catch (again: kotlinx.coroutines.CancellationException) {
+                                throw again
+                            } catch (_: Exception) {
+                            }
+                        }
+                        // (The prompt may have gone meanwhile: the account was switched off or removed.)
+                        if (update == pending) {
+                            if (fresh != null || nothingLeft) update = fresh
+                            else error = "Couldn't save your answer. Check your connection and try again."
+                        }
+                    } finally {
+                        accepting = false
+                    }
+                    // (A session found to be over while asking takes the prompt down.)
+                    round++
                 }
             }
         }
