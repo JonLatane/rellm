@@ -4773,7 +4773,11 @@ policyUpdateModal shared =
                     p [] [ text ("The policies changed. Please accept them to keep using @" ++ prompt.username ++ ".") ]
                         :: (case prompt.info of
                                 Nothing ->
-                                    [ p [] [ text "Loading..." ] ]
+                                    if prompt.error == Nothing then
+                                        [ p [] [ text "Loading..." ] ]
+
+                                    else
+                                        []
 
                                 Just info ->
                                     [ policyMarkdown "Privacy Policy" (changed prompt.pending.privacyPolicyUpdatedAt info.privacyPolicy)
@@ -4793,12 +4797,20 @@ policyUpdateModal shared =
                         , disabled prompt.submitting
                         ]
                         [ text "Turn Off Account" ]
-                    , button
-                        [ onClick (Shared.AccountsPanelMsg AccountsPanel.AcceptPoliciesClicked)
-                        , disabled (prompt.info == Nothing || not prompt.reachedBottom || prompt.submitting)
-                        , classes [ hostnameToCSSClass prompt.server.frontendHost, "background-color-primary" ]
-                        ]
-                        [ text "Accept and Continue" ]
+                    , if prompt.info == Nothing && prompt.error /= Nothing then
+                        button
+                            [ onClick (Shared.AccountsPanelMsg AccountsPanel.RetryPolicyLoadClicked)
+                            , classes [ hostnameToCSSClass prompt.server.frontendHost, "background-color-primary" ]
+                            ]
+                            [ text "Try Again" ]
+
+                      else
+                        button
+                            [ onClick (Shared.AccountsPanelMsg AccountsPanel.AcceptPoliciesClicked)
+                            , disabled (prompt.info == Nothing || not prompt.reachedBottom || prompt.submitting)
+                            , classes [ hostnameToCSSClass prompt.server.frontendHost, "background-color-primary" ]
+                            ]
+                            [ text "Accept and Continue" ]
                     ]
                 }
 

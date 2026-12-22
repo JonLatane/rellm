@@ -537,6 +537,7 @@ type Msg
     | GotPolicyModalViewport (Result Dom.Error Dom.Viewport)
     | PolicyModalScrolled Bool
     | AcceptPoliciesClicked
+    | RetryPolicyLoadClicked
     | GotPoliciesAccepted String (Result Grpc.Error ( RellmAccount, User ))
     | DeclinePoliciesClicked
     | GotAuthResult Int (Result Grpc.Error ( Connection, ServerConfiguration, RefreshTokenResponse ))
@@ -829,6 +830,16 @@ noteRefreshedPolicies ( accId, result ) model =
             model
 
 
+{-| Reads the current text of the policies the prompt asks about.
+-}
+loadPolicies : String -> RellmServers.Connection -> Cmd Msg
+loadPolicies accId connection =
+    Grpc.new Rellm.getServerConfiguration {}
+        |> Grpc.setHost (RellmServers.connectionUrl connection)
+        |> Grpc.toTask
+        |> Task.attempt (GotPolicyPromptConfiguration accId)
+
+
 {-| Opens the policy prompt for the first signed-in, enabled account with something to accept,
 unless one is already open for such an account, and reads that server's current policies.
 -}
@@ -882,10 +893,7 @@ openPolicyPrompt model =
                                     , error = Nothing
                                     }
                           }
-                        , Grpc.new Rellm.getServerConfiguration {}
-                            |> Grpc.setHost (RellmServers.connectionUrl connection)
-                            |> Grpc.toTask
-                            |> Task.attempt (GotPolicyPromptConfiguration (rellmAccountId account))
+                        , loadPolicies (rellmAccountId account) connection
                         )
 
                     Nothing ->
@@ -4433,8 +4441,10 @@ sendUpdate req msg model =
 
                 ( Just prompt, Err _ ) ->
                     if prompt.accountId == accId then
-                        -- Nothing to show: ask again after the account's next refresh.
-                        openPolicyPrompt { model | policyPrompt = Nothing, pendingPolicies = Dict.remove accId model.pendingPolicies }
+                        -- Still pending: the prompt stays, and offers to read the policies again.
+                        ( { model | policyPrompt = Just { prompt | error = Just "Couldn't load the policies. Check your connection and try again." } }
+                        , Cmd.none
+                        )
 
                     else
                         ( model, Cmd.none )
@@ -4464,6 +4474,21 @@ sendUpdate req msg model =
                 model
             , Cmd.none
             )
+
+        RetryPolicyLoadClicked ->
+            case model.policyPrompt of
+                Just prompt ->
+                    case RellmServers.connectionOf prompt.server of
+                        Just connection ->
+                            ( { model | policyPrompt = Just { prompt | error = Nothing } }
+                            , loadPolicies prompt.accountId connection
+                            )
+
+                        Nothing ->
+                            ( model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
 
         AcceptPoliciesClicked ->
             case model.policyPrompt of
