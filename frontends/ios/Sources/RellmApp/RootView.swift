@@ -12,7 +12,9 @@ struct RootView: View {
         let theme = AppTheme(branding: model.branding, dark: dark)
         ZStack {
             if model.phase == .ready {
-                MediaAuthorization(session: model.session) { MainTabs(palette: palette, dark: dark) }
+                MediaAuthorization(session: model.session) {
+                    MainTabs(palette: palette, dark: dark, preferences: model.session.preferences)
+                }
                     .modifier(PolicyPrompt(session: model.session, dark: dark))
                     .environmentObject(model.session)
                     .environment(\.appTheme, theme)
@@ -53,6 +55,13 @@ private struct MainTabs: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let palette: BrandPalette
     let dark: Bool
+    /// Observed so that switching "In-App Browser" adds and takes away its page and button at once.
+    @ObservedObject var preferences: UserPreferences
+    /// The last server tab shown, to go to when something is opened from the browser that belongs on a tab.
+    @State private var lastTab = "home"
+
+    /// The pages side by side: the server's tabs, then the in-app browser while it is on.
+    private var pageItems: [AppTabItem] { model.tabItems + (preferences.inAppBrowser ? [AppTabItem.browser] : []) }
 
     /// The audio queue and player, shared by every tab.
     @StateObject private var playback = PlaybackCenter()
@@ -153,6 +162,7 @@ private struct MainTabs: View {
                             // Over the Accounts card only its button stays live (it closes the card); under the Messages/Starred
                             // popover and an event preview nothing in the strip is touched, or read by VoiceOver.
                             tabsEnabled: !session.accountsOpen,
+                            showsBrowser: preferences.inAppBrowser,
                             back: stripBack,
                             scrub: scrub
                         )
@@ -199,6 +209,8 @@ private struct MainTabs: View {
         .environment(\.stripBack, stripBack)
         .environmentObject(playback)
         .environmentObject(video)
+        // Links anywhere outside the tabs' own handlers (the Accounts panel, say) go to the in-app browser too, when it is on.
+        .environment(\.openURL, OpenURLAction { url in model.openInBrowser(url) ? .handled : .systemAction })
         // Anything that starts playing an audio track ends the video (as opening a video ends the audio).
         .onAppear { playback.willStart = { [weak video] in video?.close() } }
         .environmentObject(sidebar)
@@ -225,7 +237,7 @@ private struct MainTabs: View {
         }
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
-            if !ids.contains(selection) { selection = "home" }
+            if !ids.contains(selection) && selection != AppTabItem.browserID { selection = "home" }
             // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
             pushedTabs.formIntersection(ids)
         }
@@ -235,7 +247,7 @@ private struct MainTabs: View {
         }
         // A link to one of the server's pages (`/audio`, `/events`...) asked for its tab -- the server's own, or one added for it.
         .onChange(of: model.requestedTab, initial: true) { _, id in
-            guard let id, model.tabItems.contains(where: { $0.id == id }) else { return }
+            guard let id, pageItems.contains(where: { $0.id == id }) else { return }
             model.requestedTab = nil
             withAnimation(.smooth) { choose(id) }
         }
@@ -245,7 +257,16 @@ private struct MainTabs: View {
             try? await Task.sleep(for: .seconds(3))
             withAnimation(Motion.panel) { session.accountsOpen = true }
         }
+        // "In-App Browser" switched off: its page is gone.
+        .onChange(of: preferences.inAppBrowser) { _, on in
+            if !on && selection == AppTabItem.browserID { selection = "home" }
+        }
+        // Something to push on a tab (a popover's maximize, a notification) while the browser is shown: go back to a tab, which takes it.
+        .onChange(of: session.pendingRoute) { _, route in
+            if route != nil && selection == AppTabItem.browserID { withAnimation(.smooth) { choose(lastTab) } }
+        }
         .onChange(of: selection) { _, new in
+            if new != AppTabItem.browserID { lastTab = new }
             visited.insert(new)
             pendingChoice = nil
             session.accountsOpen = false
@@ -305,7 +326,7 @@ private struct MainTabs: View {
         DispatchQueue.main.async {
             // Only if nothing has decided otherwise meanwhile: a newer choice or selection (`onChange(of: selection)` clears
             // this) or a navigation refresh that took the tab away (its fallback to Home must stand).
-            guard pendingChoice == id, model.tabItems.contains(where: { $0.id == id }) else { return }
+            guard pendingChoice == id, pageItems.contains(where: { $0.id == id }) else { return }
             pendingChoice = nil
             selection = id
         }
@@ -356,6 +377,7 @@ private struct MainTabs: View {
                         items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
                         accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                         toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
+                        showsBrowser: preferences.inAppBrowser,
                         collapse: { withAnimation(.smooth) { sidebar.isExpanded = false } }
                     )
                     .padding(.horizontal, 8)
@@ -452,7 +474,7 @@ private struct MainTabs: View {
                                     withAnimation(Motion.panel) { session.panel = nil }
                                     return .handled
                                 }
-                                return .systemAction
+                                return model.openInBrowser(url) ? .handled : .systemAction
                             }
                         )
                         // (It grows and shrinks with the keyboard instead of jumping.)
@@ -477,6 +499,7 @@ private struct MainTabs: View {
                             items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                             toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
+                            showsBrowser: preferences.inAppBrowser,
                             scrub: scrub
                         )
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
@@ -518,7 +541,7 @@ private struct MainTabs: View {
                             closeEventPreview(id)
                             return .handled
                         }
-                        return .systemAction
+                        return model.openInBrowser(url) ? .handled : .systemAction
                     }
                 )
                 // One view per opening: a preview opened while the last is still fading out sits beside it (the "A/B" of the two)
@@ -538,7 +561,7 @@ private struct MainTabs: View {
     }
 
     private func pages(size: CGSize, barInset: CGFloat) -> some View {
-        let items = model.tabItems
+        let items = pageItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
         // Something laid over the whole app: the page under it is still mounted (and selected), but nobody is reading it.
         let covered = session.panel != nil || session.accountsOpen || session.eventPreview != nil
@@ -589,7 +612,11 @@ private struct MainTabs: View {
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
-                    if visited.contains(item.id) || item.id == selection {
+                    if item.id == AppTabItem.browserID && (visited.contains(item.id) || item.id == selection) {
+                        BrowserPage(model: model.browser, preferences: preferences, bottomInset: barInset + (playback.current != nil ? 64 : 0))
+                            .environment(\.tabIsSelected, item.id == selection)
+                            .environment(\.tabIsFront, item.id == selection && !covered)
+                    } else if item.id != AppTabItem.browserID && (visited.contains(item.id) || item.id == selection) {
                         TabPage(item: item, barInset: barInset, playerShown: playback.current != nil, onPushedChange: { pushed in
                             if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
                         })
@@ -736,6 +763,8 @@ private struct TabPage: View {
         .onChange(of: model.tabResets[item.id]) { _, _ in router.path.removeAll() }
         // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
         .onChange(of: session.pendingRoute) { _, _ in consumePendingRoute() }
+        // Or set while another page (the in-app browser) was shown: take it once this tab is the one selected.
+        .onChange(of: tabIsSelected) { _, _ in consumePendingRoute() }
         // A route set before this tab was on screen (a link that launched the app) has no change to observe: take it on appearing.
         .onAppear { consumePendingRoute() }
         .environment(
@@ -752,6 +781,8 @@ private struct TabPage: View {
                 }
                 // A link to one of the server's top-level pages (`/audio`, `/events`) shows its tab, a new one if the server has none.
                 if model.showTab(for: url) { return .handled }
+                // Everything else: the in-app browser when it is on, else the system's.
+                if model.openInBrowser(url) { return .handled }
                 return .systemAction
             })
     }

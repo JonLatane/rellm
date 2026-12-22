@@ -7,6 +7,10 @@ enum NavBarMetrics {
     static let gap: CGFloat = 8
     static let horizontalPadding: CGFloat = 12
     static let accountsWidth: CGFloat = 76
+    /// The bottom bar's Accounts and browser buttons: narrow and textless, beside the tab strip rather than part of its glass.
+    static let barAccountsWidth: CGFloat = 52
+    static let barBrowserWidth: CGFloat = 40
+    static let barButtonGap: CGFloat = 4
     /// The Accounts button in the control strip is just the avatars (no label), so it is shorter than a row; as wide as ever, to
     /// stay an easy target.
     static let stripAccountsHeight: CGFloat = 44
@@ -169,14 +173,24 @@ struct NativeNavigationBar: View {
     let accountsOpen: Bool
     let signedIn: Bool
     let toggleAccounts: () -> Void
+    /// "In-App Browser" is on: its button sits between the tabs and Accounts.
+    var showsBrowser = false
     /// Dragging along the bar scrubs between tabs (`TabScrub`).
     @ObservedObject var scrub: TabScrub
 
     var body: some View {
         GlassGroup(spacing: NavBarMetrics.gap) {
-            HStack(spacing: NavBarMetrics.gap) {
+            HStack(spacing: NavBarMetrics.barButtonGap) {
                 TabStrip(items: items, selection: $selection, palette: palette, dark: dark, scrub: scrub)
-                AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette)
+                    .padding(.trailing, NavBarMetrics.barButtonGap)
+                if showsBrowser {
+                    BrowserButton(
+                        selection: $selection, scrub: scrub, palette: palette, width: NavBarMetrics.barBrowserWidth,
+                        height: NavBarMetrics.rowHeight)
+                }
+                AccountsButton(
+                    open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette,
+                    width: NavBarMetrics.barAccountsWidth, height: NavBarMetrics.rowHeight, maxShown: 2)
             }
         }
         .padding(.horizontal, NavBarMetrics.horizontalPadding)
@@ -205,6 +219,8 @@ struct NativeSideNavigationBar: View {
     /// False while something modal is over the app (the Accounts card): the tabs then neither take touches nor show to VoiceOver,
     /// and only the Accounts button, which closes the card, stays live.
     var tabsEnabled = true
+    /// "In-App Browser" is on: its button sits just above Accounts.
+    var showsBrowser = false
     /// Pages pushed over the selected tab (`StripBack`): while there are any, a round back button sits above the tabs, which
     /// shift down to make room for it.
     @ObservedObject var back: StripBack
@@ -232,7 +248,8 @@ struct NativeSideNavigationBar: View {
     /// Accounts button.
     private var columnHeight: CGFloat {
         let backRoom = showsBack ? backDiameter + NavBarMetrics.gap : 0
-        return min(contentHeight, max(0, maxHeight - NavBarMetrics.stripAccountsHeight - NavBarMetrics.gap - backRoom))
+        let browserRoom = showsBrowser ? NavBarMetrics.stripAccountsHeight + NavBarMetrics.gap : 0
+        return min(contentHeight, max(0, maxHeight - NavBarMetrics.stripAccountsHeight - NavBarMetrics.gap - backRoom - browserRoom))
     }
 
     var body: some View {
@@ -287,7 +304,14 @@ struct NativeSideNavigationBar: View {
                     }
                 }
                 Spacer(minLength: 0)
-                AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width, compact: true)
+                if showsBrowser {
+                    BrowserButton(
+                        selection: $selection, scrub: scrub, palette: palette, width: width,
+                        height: NavBarMetrics.stripAccountsHeight)
+                    .disabled(!tabsEnabled)
+                    .accessibilityHidden(!tabsEnabled)
+                }
+                AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
             }
             // (The tabs slide down as the button comes in, and back up as it goes.)
             .animation(Motion.smooth, value: showsBack)
@@ -450,61 +474,78 @@ struct TabIconImage: View {
     }
 }
 
-/// Opens and closes the Accounts panel. Reads "Login" until someone is signed in, then "Accounts".
-///
-/// `compact` (the Duo's control strip): no label, just the avatars (or the person placeholder), a shorter button as wide as
-/// before, and no bubble behind it until it is pressed, hovered, or its panel is open.
+/// Opens and closes the Accounts panel. Just the avatars (or the person placeholder), with no label and no glass of its own: a
+/// bubble shows behind it only while it is pressed or hovered over, and the tint capsule while its panel is open.
 private struct AccountsButton: View {
     let open: Bool
     let signedIn: Bool
     let toggle: () -> Void
     let palette: BrandPalette
-    var width: CGFloat = NavBarMetrics.accountsWidth
-    var compact = false
+    var width: CGFloat
+    var height: CGFloat = NavBarMetrics.stripAccountsHeight
+    /// How many avatars fit side by side.
+    var maxShown = 4
     @State private var hovering = false
 
-    @ViewBuilder
     var body: some View {
-        if compact {
-            button
-                .buttonStyle(BubbleOnPressStyle(shown: hovering))
-                .onHover { hovering = $0 }
-        } else {
-            button
-                .buttonStyle(.plain)
-                .glassSurface(in: Capsule(), interactive: true)
-        }
-    }
-
-    private var button: some View {
         Button {
             toggle()
         } label: {
-            VStack(spacing: 2) {
-                // The avatars of the accounts in use (a plain person icon until there are any).
-                AccountsMenuIcon(signedIn: signedIn, symbolSize: 22, avatarSize: 22, singleSize: 30, maxShown: 4)
-                    .frame(height: 30)
-                if !compact {
-                    Text(signedIn ? "Accounts" : "Login")
-                        .font(.caption2)
-                        .lineLimit(1)
+            // The avatars of the accounts in use (a plain person icon until there are any).
+            AccountsMenuIcon(signedIn: signedIn, symbolSize: 22, avatarSize: 22, singleSize: 30, maxShown: maxShown)
+                .frame(height: 30)
+                // (It sits over the pages in the bottom bar, with nothing behind it: a halo keeps it legible.)
+                .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)
+                .frame(width: width, height: height)
+                .background {
+                    if open { Capsule().fill(palette.tint.color.opacity(0.18)).padding(3) }
                 }
-            }
-            .frame(width: width, height: compact ? NavBarMetrics.stripAccountsHeight : NavBarMetrics.rowHeight)
-            .background {
-                if open { Capsule().fill(palette.tint.color.opacity(0.18)).padding(compact ? 3 : 5) }
-            }
-            .foregroundStyle(open ? palette.tint.color : Color.primary)
-            .contentShape(Capsule())
+                .foregroundStyle(open ? palette.tint.color : Color.primary)
+                .contentShape(Capsule())
         }
+        .buttonStyle(BubbleOnPressStyle(shown: hovering))
+        .onHover { hovering = $0 }
         .accessibilityLabel(signedIn ? "Accounts" : "Login")
         .accessibilityAddTraits(open ? .isSelected : [])
     }
 }
 
-/// The control strip's Accounts button: a flat, faint highlight (no Liquid Glass) shows behind it only while it is pressed or
-/// hovered over, fading in and out -- at rest, and while its panel is open (the label's own tint capsule says that), it is just the
-/// avatars.
+/// The in-app browser's button, styled as the Accounts button beside it. Highlighted as a tab is while its page is shown (or
+/// under a scrubbing finger).
+private struct BrowserButton: View {
+    @Binding var selection: String
+    @ObservedObject var scrub: TabScrub
+    let palette: BrandPalette
+    var width: CGFloat
+    var height: CGFloat
+    @State private var hovering = false
+
+    var body: some View {
+        let highlighted = (scrub.preview ?? selection) == AppTabItem.browserID
+        Button {
+            selection = AppTabItem.browserID
+        } label: {
+            Image(systemName: "globe")
+                .font(.system(size: 22))
+                .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)
+                .frame(width: width, height: height)
+                .background {
+                    if highlighted {
+                        Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)).padding(.vertical, height > 50 ? 6 : 3)
+                    }
+                }
+                .foregroundStyle(highlighted ? palette.onPrimary.color : Color.primary)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(BubbleOnPressStyle(shown: hovering))
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Browser")
+        .accessibilityAddTraits(selection == AppTabItem.browserID ? .isSelected : [])
+    }
+}
+
+/// The Accounts and browser buttons' bubble: a flat, faint highlight (no Liquid Glass) behind them only while pressed or hovered
+/// over, fading in and out.
 private struct BubbleOnPressStyle: ButtonStyle {
     let shown: Bool
 
@@ -548,6 +589,8 @@ struct NativeSidebar: View {
     let accountsOpen: Bool
     let signedIn: Bool
     let toggleAccounts: () -> Void
+    /// "In-App Browser" is on: its row sits between the tabs and Accounts.
+    var showsBrowser = false
     let collapse: () -> Void
 
     var body: some View {
@@ -576,6 +619,11 @@ struct NativeSidebar: View {
                 .padding(.vertical, 4)
             }
             Divider().padding(.horizontal, 12)
+            if showsBrowser {
+                row(AppTabItem.browser, index: items.count)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+            }
             accountsRow
                 .padding(8)
         }

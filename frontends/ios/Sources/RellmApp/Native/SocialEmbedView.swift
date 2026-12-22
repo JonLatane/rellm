@@ -18,7 +18,7 @@ struct SocialEmbedView: View {
             framed
             // Always there: the wrapper page finishing doesn't mean the network drew the post (it may refuse to be framed, or answer
             // with an error page inside it), so the way to the original never depends on the embed having worked.
-            BrowserLink(url: embed.link) {
+            Link(destination: embed.link) {
                 Text(embed.linkText).font(.footnote).foregroundStyle(theme.anchor)
             }
         }
@@ -69,6 +69,8 @@ private struct EmbedWebView: UIViewRepresentable {
     let origin: String
     @Binding var height: CGFloat?
     @Binding var loaded: Bool
+    /// As any link in a post: in the app, the in-app browser or the system's.
+    @Environment(\.openURL) var openURL
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -196,7 +198,7 @@ private struct EmbedWebView: UIViewRepresentable {
 
         private func open(_ url: URL?) {
             guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-            UIApplication.shared.open(url)
+            parent.openURL(url)
         }
     }
 }

@@ -72,7 +72,8 @@ struct ExportLinkRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Link(destination: url) {
+            // (The system's, never the in-app browser: a feed or calendar file is for the app that subscribes to it.)
+            BrowserLink(url: url) {
                 Text(url.absoluteString)
                     .font(.footnote)
                     .lineLimit(2)
@@ -155,7 +156,6 @@ struct EventExportButton: View {
     let multipleDates: Bool
     /// The small button for a tile.
     let compact: Bool
-    @Environment(\.openURL) private var openURL
 
     /// A listing's card for one occasion of an event on a Rellm server (nothing for a Mastodon or Bluesky event).
     init?(event: FeedEvent, compact: Bool = false) {
@@ -207,7 +207,8 @@ struct EventExportButton: View {
     }
 
     private func option(_ title: String, symbol: String, url: URL) -> some View {
-        Button { openURL(url) } label: {
+        // (The system's: a calendar file or Google Calendar, not a page for the in-app browser.)
+        Button { Browser.open(url) } label: {
             Label(title, systemImage: symbol).frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.bordered)

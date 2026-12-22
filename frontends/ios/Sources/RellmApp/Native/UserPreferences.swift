@@ -35,7 +35,14 @@ final class UserPreferences: ObservableObject {
     private static let webSignInKey = "rellm.prefs.signInViaWebView.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
     private static let demoAccountsKey = "rellm.prefs.demoAccounts.v1"
+    private static let inAppBrowserKey = "rellm.prefs.inAppBrowser.v1"
+    private static let closedHistoryKey = "rellm.prefs.closedTabHistory.v1"
 
+    /// "In-App Browser" (starts off): a browser page after the last navigation tab, where web links open.
+    @Published private(set) var inAppBrowser: Bool
+    /// "In-App Browser History of Closed Tabs" (starts off): a closed tab's pages stay in the browser's History. Open tabs' history
+    /// is kept either way.
+    @Published private(set) var keepsClosedTabHistory: Bool
     /// "Default Posts Feed": the reader's own choice of the feed Posts starts on; nil (never chosen) follows the main server's
     /// `PostSettings.default_sort`.
     @Published private(set) var postsSort: FeedMode?
@@ -98,6 +105,8 @@ final class UserPreferences: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        inAppBrowser = defaults.object(forKey: Self.inAppBrowserKey) as? Bool ?? false
+        keepsClosedTabHistory = defaults.object(forKey: Self.closedHistoryKey) as? Bool ?? false
         prefersCalendar = defaults.object(forKey: Self.calendarKey) as? Bool ?? true
         postsSort = defaults.string(forKey: Self.sortKey).flatMap(FeedMode.init(rawValue:))
         let saved = (defaults.stringArray(forKey: Self.embedsKey) ?? []).compactMap(EmbedNetwork.init(rawValue:))
@@ -118,6 +127,18 @@ final class UserPreferences: ObservableObject {
     /// Whether the Debug tab's "Demo Accounts" is on: read at launch, before the account book is opened.
     static func demoAccountsRequested(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: demoAccountsKey) as? Bool ?? false
+    }
+
+    func setInAppBrowser(_ on: Bool) {
+        guard on != inAppBrowser else { return }
+        inAppBrowser = on
+        defaults.set(on, forKey: Self.inAppBrowserKey)
+    }
+
+    func setKeepsClosedTabHistory(_ on: Bool) {
+        guard on != keepsClosedTabHistory else { return }
+        keepsClosedTabHistory = on
+        defaults.set(on, forKey: Self.closedHistoryKey)
     }
 
     func setDemoAccounts(_ on: Bool) {
