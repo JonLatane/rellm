@@ -75,12 +75,34 @@ struct URLSessionTransport: HTTPTransport {
     private func checkAddress(of request: URLRequest, route: GuardedNetwork.Route, privateApproved: Bool) async throws {
         guard !privateApproved, route.relay == nil, let url = request.url, let host = url.host else { return }
         let port = url.port ?? (url.scheme == "http" ? 80 : 443)
-        let decision = route.proxied ? await addressGuard.proxiedCheck(host: host, port: port) : await addressGuard.check(host: host, port: port)
+        let (addressGuard, proxied) = (addressGuard, route.proxied)
+        let decision = try await Self.abandonable(after: request.timeoutInterval) {
+            proxied ? await addressGuard.proxiedCheck(host: host, port: port) : await addressGuard.check(host: host, port: port)
+        }
         switch decision {
         case .connect: break
         case .refused: throw RellmClientError.destinationRefused
         case .unresolved: throw URLError(.cannotFindHost)
         }
+    }
+
+    /// Waits for a lookup no longer than the request would wait for its server, and not once the caller has cancelled: this runs
+    /// before there is a URL session task to time out or cancel, and `getaddrinfo` itself can't be interrupted (it is left to finish).
+    private static func abandonable(
+        after seconds: TimeInterval, _ lookup: @escaping @Sendable () async -> PrivateAddressGuard.Decision
+    ) async throws -> PrivateAddressGuard.Decision {
+        let (answers, answer) = AsyncThrowingStream<PrivateAddressGuard.Decision, Error>.makeStream()
+        Task.detached {
+            answer.yield(await lookup())
+            answer.finish()
+        }
+        let deadline = Task.detached {
+            try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
+            answer.finish(throwing: URLError(.timedOut))
+        }
+        defer { deadline.cancel() }
+        for try await decision in answers { return decision }
+        throw URLError(.cancelled)  // a cancelled caller ends the iteration with no answer
     }
 
     /// The relay's refusal reaches the session as a generic proxy failure: it is reported as one only for the connection that

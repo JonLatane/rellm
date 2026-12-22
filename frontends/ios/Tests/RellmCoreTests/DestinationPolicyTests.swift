@@ -153,6 +153,22 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertEqual(literal, .refused)
     }
 
+    func testASlowLookupBeforeSendingEndsAtTheRequestsDeadline() async {
+        let done = DispatchSemaphore(value: 0)
+        let addressGuard = PrivateAddressGuard(trust: DestinationTrust()) { _ in
+            _ = done.wait(timeout: .now() + 10)
+            return nil
+        }
+        defer { done.signal() }
+        let transport = URLSessionTransport(session: .shared, guard: addressGuard)
+        do {
+            _ = try await transport.send(URLRequest(url: URL(string: "https://slow.example/")!, timeoutInterval: 0.2))
+            XCTFail("the lookup never answered")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .timedOut)
+        }
+    }
+
     func testOnlyAnAnonymousReadIsAskedAgainWhereAnApprovedServerRedirects() {
         let get = URLRequest(url: URL(string: "https://old.example/backend_host")!)
         func response(_ status: Int, _ location: String, from url: URL = URL(string: "https://old.example/backend_host")!) -> HTTPURLResponse {
