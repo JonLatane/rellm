@@ -32,7 +32,7 @@ pub fn stamp_policy_updates(existing: Option<&ServerInfo>, incoming: &mut Server
 
 /// Line endings and surrounding whitespace don't make a policy different (a form may rewrite them on every save).
 fn normalized(text: Option<&str>) -> String {
-    text.unwrap_or_default().replace("\r\n", "\n").trim().to_string()
+    text.unwrap_or_default().replace("\r\n", "\n").replace('\r', "\n").trim().to_string()
 }
 
 fn next_version(

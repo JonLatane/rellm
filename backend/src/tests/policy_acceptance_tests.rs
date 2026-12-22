@@ -43,6 +43,10 @@ fn a_policy_gets_a_new_version_only_when_its_text_changes() {
         assert_eq!(same.privacy_policy_updated_at, Some(privacy));
         assert_eq!(same.media_policy_updated_at, Some(media));
 
+        // Bare carriage returns are line endings too.
+        let same = save(conn, &admin, "Privacy.\rLine two.", "Media.");
+        assert_eq!(same.privacy_policy_updated_at, Some(privacy));
+
         let changed = save(conn, &admin, "New privacy.", "Media.");
         assert!(changed.privacy_policy_updated_at.expect("version").seconds > privacy.seconds);
         assert_eq!(changed.media_policy_updated_at, Some(media));
