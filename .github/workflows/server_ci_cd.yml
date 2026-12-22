@@ -973,6 +973,7 @@ jobs:
         id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_NAMESPACES: rellm-storage
         run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
@@ -1023,6 +1024,7 @@ jobs:
         id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_NAMESPACES: jonline
         run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
@@ -1098,6 +1100,7 @@ jobs:
         id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_NAMESPACES: jonline
         run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
@@ -1235,6 +1238,7 @@ jobs:
         id: latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_NAMESPACES: bullcitysocial oakcitysocial ato-band rellm-org neurospicysteve-bullcity-social
           TAG: v${{ steps.vars.outputs.full_version }}
         run: .github/workflows/scripts/check_newer_release.sh
 
@@ -1666,6 +1670,7 @@ jobs:
         id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_NAMESPACES: bullcitysocial
         run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
@@ -1728,6 +1733,7 @@ jobs:
         id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_NAMESPACES: oakcitysocial
         run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
@@ -1790,6 +1796,7 @@ jobs:
         id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_NAMESPACES: ato-band
         run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
@@ -1852,6 +1859,7 @@ jobs:
         id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_NAMESPACES: rellm-org
         run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
@@ -1914,6 +1922,7 @@ jobs:
         id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPLOY_NAMESPACES: neurospicysteve-bullcity-social
         run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data

@@ -5,7 +5,8 @@
 #
 # Writes to GITHUB_OUTPUT: `superseded`, and with TAG (the release this run makes) `make_latest`.
 # Being superseded is not a failure: it is a warning on the run (and in its summary), and the caller skips its own steps.
-# Needs GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA. A failed lookup fails rather than guesses.
+# With DEPLOY_NAMESPACES (space-separated), being superseded
+# also prints the `rellm deploy` commands that would deploy this run's version. Needs GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA. A failed lookup fails rather than guesses.
 set -euo pipefail
 
 errors="$(mktemp)"
@@ -44,4 +45,15 @@ if [ "$superseded" = true ]; then
   message="${latest} is newer than this run: ${GITHUB_JOB:-this job} is not publishing or deploying over it"
   echo "::warning title=Superseded by a newer release::${message}"
   echo "⚠️ ${message}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  if [ -n "${DEPLOY_NAMESPACES:-}" ]; then
+    # This run's version, as its release tag and images are named.
+    version="$(sed -nE 's/^version = "(.*)"/\1/p' backend/Cargo.toml | sed -n 1p)-$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)"
+    commands=""
+    for namespace in $DEPLOY_NAMESPACES; do
+      commands="${commands}rellm deploy set_backend_version ${version} -n ${namespace}"$'\n'
+    done
+    commands="${commands%$'\n'}"
+    echo "::warning title=To deploy ${version} anyway::Update rellm (rellm update, or brew upgrade rellm), then run:%0A${commands//$'\n'/%0A}"
+    printf '\nTo deploy this older version anyway, update `rellm` (`rellm update`, or `brew upgrade rellm`), then run:\n\n```bash\n%s\n```\n' "$commands" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+  fi
 fi

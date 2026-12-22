@@ -9,8 +9,8 @@
 #                deployment/rellm-central-embedding, in the storage namespace)
 #   vector    -> deploys/k8s/vector_search_service_central_data.yaml (a namespace's optional deployment/rellm-vector)
 #
-# This is what CI runs. It replaced set_backend_images.sh (`kubectl set image` only), which stays as
-# the manual one-off. Safety rails, since this touches production:
+# This is what CI runs. (To only change a namespace's version by hand, use
+# `rellm deploy set_backend_version`.) Safety rails, since this touches production:
 #   * `replicas` is NEVER written. It's stripped from the applied manifest and the apply is
 #     server-side, so the live replica count is left exactly as it is: a site parked at 0 for a
 #     storage transition stays parked (it still gets the new manifest and image), and an operator's

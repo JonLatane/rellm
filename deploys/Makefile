@@ -146,6 +146,11 @@ delete_backend:
 	kubectl delete -f k8s/server_external.yaml -n $(NAMESPACE)
 	kubectl delete -f k8s/preview_generator.yaml -n $(NAMESPACE)
 
+# Sets the version a namespace's deployments run, changing only their image tags (see set_backend_version.sh).
+# `rellm deploy set_backend_version <version> -n <ns>`; with make, VERSION=<version>.
+set_backend_version:
+	@bash ./set_backend_version.sh "$(NAMESPACE)" "$(VERSION)" "$(STORAGE_NAMESPACE)"
+
 monitor_backend_rollout:
 	kubectl rollout status deployment/rellm -n $(NAMESPACE) --timeout 2m
 
