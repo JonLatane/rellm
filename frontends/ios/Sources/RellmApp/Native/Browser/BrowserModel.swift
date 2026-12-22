@@ -112,13 +112,20 @@ final class BrowserModel: ObservableObject {
         return forward ? list.forwardList : Array(list.backList.reversed())
     }
 
+    /// Whether the selected tab's failed load can be asked for again: WebKit usually keeps a form's data to itself, and then all
+    /// there is to do is go back to the page and send it from there.
+    var canResend: Bool {
+        guard let request = pages[session.selectedId]?.requested else { return true }
+        return request.httpMethod == "GET" || request.httpBody != nil
+    }
+
     func reloadOrStop() {
         guard let page = pages[session.selectedId] else { return }
         if page.webView.isLoading {
             page.webView.stopLoading()
         } else if states[session.selectedId]?.error != nil, let request = page.requested {
             // The load that failed, which the web view (still on the page before it) would not reload.
-            if request.httpMethod == "GET" || request.httpBody != nil {
+            if canResend {
                 page.webView.load(request)
             } else {
                 // A form whose data WebKit doesn't hand over: back to the page it is on, to be sent again.

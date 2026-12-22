@@ -26,7 +26,7 @@ struct BrowserPage: View {
                         VStack(spacing: 8) {
                             Text("Couldn't open this page").font(.headline)
                             Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            Button("Try Again") { model.reloadOrStop() }.buttonStyle(.bordered)
+                            Button(model.canResend ? "Try Again" : "Back to the Page") { model.reloadOrStop() }.buttonStyle(.bordered)
                         }
                         .padding(24)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
