@@ -4,7 +4,7 @@ import SwiftProtobuf
 /// What someone agrees to before making an account on a server: its description, privacy policy and media policy, as the web
 /// app's Create Account confirmation shows them. A blank one is left out. (The Android twin is `SignUpTerms`.)
 public struct SignUpTerms: Equatable, Sendable {
-    public struct Section: Equatable, Sendable {
+    public struct Section: Hashable, Sendable {
         /// Empty for the description, which has no heading.
         public var title: String
         public var markdown: String

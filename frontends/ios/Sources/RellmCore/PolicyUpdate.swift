@@ -3,7 +3,7 @@ import SwiftProtobuf
 
 /// Policies a signed-in account has yet to accept (`User.pending_policies`): what changed on its server since it last did.
 /// (The Android twin is `PolicyUpdate`.)
-public struct PolicyUpdate: Equatable, Sendable, Identifiable {
+public struct PolicyUpdate: Hashable, Sendable, Identifiable {
     public var accountId: String
     public var host: String
     public var username: String
