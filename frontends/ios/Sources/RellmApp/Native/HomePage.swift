@@ -315,7 +315,7 @@ struct PinnedPostsSection: View {
     }
 }
 
-/// The About tab: the server's description, in full.
+/// The About tab: the server's description, in full, then the "About Rellm" blurb.
 struct AboutPage: View {
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var app: AppModel
@@ -340,6 +340,10 @@ struct AboutPage: View {
                 } else {
                     RichBlocksView(blocks: blocks)
                 }
+                Divider()
+                Text(AboutRellm.title).font(.title2.weight(.bold))
+                RichBlocksView(blocks: MarkdownParser(base: session.endpoint.url(path: "/")).parse(AboutRellm.markdown))
+                Divider()
                 if isAdmin {
                     Button { openRoute(.serverSettings(host: session.mainHost)) } label: {
                         Label("Server Settings", systemImage: "gearshape")

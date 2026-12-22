@@ -1,8 +1,6 @@
 # Rellm Backend
 
-| CI Status | Information |
-|------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------|
-| ![Server Build Badge](https://github.com/jonlatane/rellm/actions/workflows/server_ci_cd.yml/badge.svg)    | [Server CI/CD](https://github.com/jonlatane/rellm/actions/workflows/server_ci_cd.yml)    |
+[![Server CI/CD](https://github.com/JonLatane/rellm/actions/workflows/server_ci_cd.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/server_ci_cd.yml) [![CodeQL](https://github.com/JonLatane/rellm/actions/workflows/codeql.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/codeql.yml) [![Server E2E Videos](https://github.com/JonLatane/rellm/actions/workflows/server_e2e_videos.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/server_e2e_videos.yml)
 
 - [Rellm Backend](#rellm-backend)
   - [gRPC implementation](#grpc-implementation)

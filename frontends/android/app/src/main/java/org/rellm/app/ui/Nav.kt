@@ -170,7 +170,7 @@ val LocalNav = compositionLocalOf<Nav> { error("no Nav") }
 object AppRoutes {
     private val reserved = setOf(
         "", "posts", "events", "people", "about", "market", "media", "video", "videos", "audio", "images", "sessions", "messages", "starred", "calendar.ics", "rss.xml", "atom.xml",
-        "post", "event", "user", "group", "auth", "settings", "login", "create", "search",
+        "post", "event", "user", "group", "auth", "settings", "login", "create", "search", "docs",
     )
 
     /**

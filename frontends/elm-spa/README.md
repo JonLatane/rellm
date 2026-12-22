@@ -1,5 +1,7 @@
 # Rellm's Elm Frontend
 
+[![Server CI/CD](https://github.com/JonLatane/rellm/actions/workflows/server_ci_cd.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/server_ci_cd.yml) [![CodeQL](https://github.com/JonLatane/rellm/actions/workflows/codeql.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/codeql.yml) [![Server E2E Videos](https://github.com/JonLatane/rellm/actions/workflows/server_e2e_videos.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/server_e2e_videos.yml)
+
 Rellm's web frontend, built in Elm. It's the only one: it replaced the React/Tamagui
 and Flutter clients, which were removed. The Rust backend serves it at `/`;
 old `/elm/...` and `/tamagui/...` links redirect to the same path at `/`, and `/flutter/...` to `/`.

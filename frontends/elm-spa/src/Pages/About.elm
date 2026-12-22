@@ -65,7 +65,23 @@ aboutRellmView : Html.Html msg
 aboutRellmView =
     div [ class "about-rellm" ]
         [ h2 [] [ text "About Rellm" ]
-        , p [] [ a [ href "https://rellm.org" ] [ text "Rellm" ], text " is a federated, decentralized social media platform. Privacy-focused and marketing-hostile, it's AGPLv3 code, with a Rust BE and Elm FE (in the past, alternative ", a [ href "/tamagui/about", target "_self" ] [ text "React/Tamagui" ], text " and ", a [ href "/flutter", target "_self" ] [ text "Flutter" ], text " FEs), ", a [ href "https://github.com/JonLatane/rellm" ] [ text "available on GitHub" ], text ", and incredibly easy to run and deploy yourself. Think of it as Mastodon or Bluesky, but for people who preferred Digg, Reddit, and pre-Timeline Facebook in the 00s over Twitter." ]
+        , p []
+            [ a [ href "https://rellm.org" ] [ text "Rellm" ]
+            , text " is a federated, decentralized social media platform and "
+            , a [ href "/docs", target "_self" ] [ text "protocol" ]
+            , text " (built on HTTP and gRPC). Privacy-focused and marketing-hostile, it's AGPLv3 code (meaning people running servers you use have to provide you any changes to the server or app sources), with a "
+            , a [ href "https://github.com/JonLatane/rellm/tree/main/backend" ] [ text "Rust BE" ]
+            , text ", an "
+            , a [ href "https://github.com/JonLatane/rellm/tree/main/frontends/elm-spa" ] [ text "Elm web FE" ]
+            , text ", white-labelable "
+            , a [ href "https://github.com/JonLatane/rellm/tree/main/frontends/ios" ] [ text "iOS/macOS Swift UI" ]
+            , text " and "
+            , a [ href "https://github.com/JonLatane/rellm/tree/main/frontends/android" ] [ text "Android Compose apps" ]
+            , text " (meaning, if you have either developer account, you can have an app with your branding on the App Store and Play Store with minimal effort), "
+            , a [ href "https://github.com/JonLatane/rellm" ] [ text "available on GitHub" ]
+            , text ", and incredibly easy to run and deploy yourself."
+            ]
+        , p [] [ text "Think of it as Mastodon or Bluesky, but for people who preferred Digg, Reddit, and pre-Timeline Facebook in the 00s over Twitter. Unlike other protocols, it offers built-in, first class Audio, Video, and Media handling at the same level as Posts and Events, plus custom theming and navigation, effectively allowing for dozens of instances run by a variety of non-necessarily-technical people to obviate things like Spotify/Tidal/YouTube/imgur/Twitter/Meetup/Reddit/etc. as each server admin prefers their setup to work." ]
         , p [] [ text "\"Rellm\" is short for \"Rust, Elm, LLMs\". This might honestly be the last pair of server and web client languages we ever need (alongside native apps). Rust and Elm are not fun to write as a human (or, perhaps, are a \"Type II\" fun, and certainly worth learning). But their safety makes them ideal in a world of LLMs: Rust, for systems programming/servers, and Elm, for stateful web applications where styling is handled by generated CSS instead of heavier sets of \"components\" from the pre-LLM world. Rellm hopes to provide a model example of this newly-possible application architecture."]
         , p [] [ text "Rellm's client is natively interoperable with Mastodon and Bluesky accounts and servers. It also integrates with Facebook, X (Twitter), RSS, Atom, iCal, and much more, in many configurations (sending data to/from all these platforms)." ]
         , p [] [ text "Its only external requirements are PostgreSQL and an S3-compatible object store. If you have ", pre [] [ text "docker" ], text " and Postgres's ", pre [] [ text "createdb" ], text " it takes about ", a [ href "https://github.com/JonLatane/rellm#2-minute-startup-with-homebrew" ] [ text "2 minutes to set up Rellm on macOS with Homebrew" ], text " or ", a [ href "https://github.com/JonLatane/rellm#3-minute-startup-on-linux" ] [ text "3 minutes to set up Rellm on Linux" ], text ". The Homebrew and Linux server packages also provide a tiny",  pre [] [ text "make" ], text "/",  pre [] [ text "kubectl" ], text "-based deployment tool to get its Docker images running on your Kubernetes cluster in seconds." ]
