@@ -86,6 +86,8 @@ struct URLSessionTransport: HTTPTransport {
         }
     }
 
+    private static let lookupDeadlines = DispatchQueue(label: "rellm.lookup-deadlines")
+
     /// Waits for a lookup no longer than the request would wait for its server, and not once the caller has cancelled: this runs
     /// before there is a URL session task to time out or cancel, and `getaddrinfo` itself can't be interrupted (it is left to finish).
     private static func abandonable(
@@ -96,11 +98,8 @@ struct URLSessionTransport: HTTPTransport {
             answer.yield(await lookup())
             answer.finish()
         }
-        let deadline = Task.detached {
-            try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-            answer.finish(throwing: URLError(.timedOut))
-        }
-        defer { deadline.cancel() }
+        // A queue of its own, so lookups can't hold the deadline up. Finishing an answered stream does nothing.
+        lookupDeadlines.asyncAfter(deadline: .now() + max(0, seconds)) { answer.finish(throwing: URLError(.timedOut)) }
         for try await decision in answers { return decision }
         throw URLError(.cancelled)  // a cancelled caller ends the iteration with no answer
     }
