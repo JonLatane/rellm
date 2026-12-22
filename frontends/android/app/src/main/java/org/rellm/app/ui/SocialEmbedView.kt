@@ -60,7 +60,7 @@ fun SocialEmbedView(embed: SocialEmbed, modifier: Modifier = Modifier) {
                     webViewClient = object : WebViewClient() {
                         // The frame is the only thing that loads here: anything else the page tries to open goes to the browser.
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            if (request.isForMainFrame && request.url.toString() != "about:blank") { nav.externalLink = request.url.toString(); return true }
+                            if (request.isForMainFrame && request.url.toString() != "about:blank") { nav.openWeb(request.url.toString()); return true }
                             return false
                         }
                     }
@@ -69,7 +69,7 @@ fun SocialEmbedView(embed: SocialEmbed, modifier: Modifier = Modifier) {
             },
             onRelease = { it.stopLoading(); it.destroy() },
         )
-        Text("${embed.linkText} ↗︎", color = LocalAppTheme.current.tint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.clickable { nav.externalLink = embed.link })
+        Text("${embed.linkText} ↗︎", color = LocalAppTheme.current.tint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.clickable { nav.openWeb(embed.link) })
     }
 }
 

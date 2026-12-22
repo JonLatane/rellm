@@ -43,6 +43,7 @@ class AppModel(context: Context) {
     val endpoint: ServerEndpoint = ServerEndpoint(BuildConfig.SERVER_HOST) ?: ServerEndpoint("rellm.org")!!
     val appName: String = BuildConfig.APP_NAME
     val prefs = Prefs(appContext)
+    val browser by lazy { org.rellm.app.ui.BrowserModel(prefs) }
     val stars = Stars(appContext)
     val starredModel: org.rellm.app.ui.StarredModel by lazy { org.rellm.app.ui.StarredModel(this) }
     val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs)
