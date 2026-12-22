@@ -5,8 +5,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.MutableContextWrapper
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Message
+import android.os.Process
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
@@ -316,13 +318,16 @@ class BrowserModel(private val prefs: Prefs) {
 
 /**
  * Whether a file picker's answer may be handed to a web page. The answering app is whatever the reader picked, so it isn't trusted:
- * only `content:` addresses, and none served by this app itself (which would hand the page the app's own files).
+ * only `content:` addresses the picker granted this app the reading of, and none served by this app itself (which would hand the
+ * page the app's own files).
  */
 private fun isUploadable(context: Context, uri: Uri): Boolean {
     if (uri.scheme != "content") return false
     val authority = uri.authority?.substringAfterLast('@') ?: return false
     if (authority == context.packageName || authority.startsWith("${context.packageName}.")) return false
-    return context.packageManager.resolveContentProvider(authority, 0)?.packageName != context.packageName
+    if (context.packageManager.resolveContentProvider(authority, 0)?.packageName == context.packageName) return false
+    // What the app could read anyway, but wasn't handed by the picker, isn't the reader's choice.
+    return context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
 }
 
 /** The row of open tabs, in place of the app bar's title: tap to switch, tap the current one for its menu, hold and drag to reorder. */
