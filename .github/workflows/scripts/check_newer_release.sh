@@ -29,21 +29,28 @@ if [ -n "$latest" ]; then
   status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${latest}" --jq .status)"
   if [ "$status" = ahead ]; then superseded=true; fi
 fi
+# HELD_BACK=true: an earlier job of this run was superseded. For the release job that is the Jonline.io canary,
+# which skips when a newer build is already running there -- even one with no release yet -- so this run's build
+# was never verified on it.
+held_back=false
+if [ "$superseded" = false ] && [ "${HELD_BACK:-}" = true ]; then superseded=true held_back=true; fi
 echo "superseded=${superseded}" >>"${GITHUB_OUTPUT:-/dev/null}"
 
 if [ -n "${TAG:-}" ]; then
   # An existing release stays latest or not, as it is; a new one is latest unless a newer one is out.
   existing="$(release_tag "tags/${TAG}")"
   make_latest=true
-  if [ "$superseded" = true ] || { [ -n "$existing" ] && [ "$latest" != "$TAG" ]; }; then
+  if { [ "$superseded" = true ] || [ -n "$existing" ]; } && [ "$latest" != "$TAG" ]; then
     make_latest=false
   fi
   echo "make_latest=${make_latest}" >>"${GITHUB_OUTPUT:-/dev/null}"
 fi
 
 if [ "$superseded" = true ]; then
-  message="${latest} is newer than this run: ${GITHUB_JOB:-this job} is not publishing or deploying over it"
-  echo "::warning title=Superseded by a newer release::${message}"
+  newer="${latest} is newer than this run"
+  if [ "$held_back" = true ]; then newer="An earlier job of this run found a newer build already deployed"; fi
+  message="${newer}: ${GITHUB_JOB:-this job} is not publishing or deploying over it"
+  echo "::warning title=Superseded by a newer build::${message}"
   echo "⚠️ ${message}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
   if [ -n "${DEPLOY_NAMESPACES:-}" ]; then
     # This run's version, as its release tag and images are named.

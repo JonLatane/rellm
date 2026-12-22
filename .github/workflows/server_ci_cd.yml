@@ -1241,6 +1241,7 @@ jobs:
         id: latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HELD_BACK: ${{ needs.deploy_jonlineio_server.outputs.superseded }}
           DEPLOY_NAMESPACES: bullcitysocial oakcitysocial ato-band rellm-org neurospicysteve-bullcity-social
           TAG: v${{ steps.vars.outputs.full_version }}
         run: .github/workflows/scripts/check_newer_release.sh
@@ -1412,6 +1413,7 @@ jobs:
         id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HELD_BACK: ${{ needs.create_github_release.outputs.superseded }}
         run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Upload release asset to v${{ steps.vars.outputs.full_version }}
