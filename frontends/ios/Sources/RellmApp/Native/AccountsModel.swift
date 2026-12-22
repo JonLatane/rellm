@@ -76,6 +76,22 @@ final class AccountsModel: ObservableObject {
         }
     }
 
+    /// What the reader must accept before `createAccount`; nil (with `message` saying why) if the server couldn't say.
+    func signUpTerms(host: String) async -> SignUpTerms? {
+        isBusy = true
+        message = nil
+        defer { isBusy = false }
+        do {
+            guard let server = ServerEndpoint(host)?.host else { throw AccountsFormError.badServer }
+            return try await session.accounts.signUpTerms(host: server)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            message = Self.describe(error)
+            return nil
+        }
+    }
+
     func createAccount(host: String, username: String, password: String) async -> Bool {
         await run {
             guard ServerEndpoint(host) != nil else { throw AccountsFormError.badServer }

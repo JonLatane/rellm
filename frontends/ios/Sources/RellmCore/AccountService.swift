@@ -270,6 +270,15 @@ actor AccountService {
         return ContactAuth.loginMethods(features: configuration.authenticationFeatures, protocols: configuration.supportedContactProtocols)
     }
 
+    /// What a new account on `host` agrees to. Asked of the server the reader is about to sign up on, so like `CreateAccount`
+    /// it is one approved call; a server that can't say throws (no account without the terms).
+    func signUpTerms(host: String) async throws -> SignUpTerms {
+        let server = try endpoint(host)
+        let configuration: Rellm_ServerConfiguration = try await rpc.call(
+            "GetServerConfiguration", Google_Protobuf_Empty(), on: server, approving: true)
+        return SignUpTerms(configuration: configuration, host: server.host)
+    }
+
     @discardableResult
     func createAccount(host: String, username: String, password: String) async throws -> RellmAccount {
         var request = Rellm_CreateAccountRequest()

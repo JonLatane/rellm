@@ -2,6 +2,12 @@
 
 package org.rellm.app.ui
 
+import org.rellm.core.content.withoutImages
+import org.rellm.core.content.MarkdownParser
+import org.rellm.core.accounts.signUpTerms
+import org.rellm.core.accounts.SignUpTerms
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.animation.core.animateFloat
@@ -253,6 +259,16 @@ class AccountsController(private val app: AppModel) {
         // Only a server that took the login is worth remembering -- listed, not approved: a recommended one counts as approved (DestinationPolicy)
         // only while an account is signed in there.
         app.accounts.rememberServer(endpoint.host)
+    }
+
+    /** What the reader must accept before an account is made; null (with [message] saying why) if the server couldn't say. */
+    suspend fun signUpTerms(host: String): SignUpTerms? {
+        var terms: SignUpTerms? = null
+        run {
+            val endpoint = org.rellm.core.ServerEndpoint(host) ?: throw FormError()
+            terms = app.accounts.signUpTerms(endpoint.host)
+        }
+        return terms
     }
 
     /** The ways each server lets people sign in (password, and text/email codes where it offers them); asked once per server and remembered only when answered. */
@@ -780,8 +796,23 @@ private fun AddAccountOrServer(
 ) {
     val scope = rememberCoroutineScope()
     fun normalized(text: String) = org.rellm.core.ServerEndpoint(text)?.host ?: text.trim().lowercase()
+    // "Create Account" was tapped: the server's terms are up, and only accepting them makes the account.
+    var pendingSignUp by remember { mutableStateOf<PendingSignUp?>(null) }
+    val latestState by androidx.compose.runtime.rememberUpdatedState(state)
     val known = normalized(state.server) in servers
     val showsAddServer = !known && state.server.isNotBlank()
+    val autofillManager = LocalAutofillManager.current
+    pendingSignUp?.let { pending ->
+        SignUpTermsDialog(pending, look, onCancel = { pendingSignUp = null }) {
+            pendingSignUp = null
+            scope.launch {
+                if (controller.signIn(pending.host, pending.username, pending.password, create = true)) {
+                    if (pending.fillable) autofillManager?.commit()
+                    setState(latestState.copy(password = "", username = "", open = false))
+                }
+            }
+        }
+    }
     Column(Modifier.animateContentSize(tween(220))) {
         if (!state.open) {
             ThemedButton("Add Account/Server…", look, Modifier.fillMaxWidth()) { setState(state.copy(open = true)) }
@@ -827,7 +858,14 @@ private fun AddAccountOrServer(
                                     val ready = state.username.isNotEmpty() && state.password.isNotEmpty() && !controller.busy
                                     for (create in listOf(false, true)) ThemedButton(if (create) "Create Account" else "Log In", look, Modifier.weight(1f), filled = !create, enabled = ready) {
                                         scope.launch {
-                                            if (controller.signIn(normalized(state.server), state.username, state.password, create)) {
+                                            val host = normalized(state.server)
+                                            if (create) {
+                                                val terms = controller.signUpTerms(host) ?: return@launch
+                                                // Nothing comes up over a form that was changed while the server answered.
+                                                val now = latestState
+                                                if (normalized(now.server) != host || now.username != state.username || now.password != state.password) return@launch
+                                                pendingSignUp = PendingSignUp(host, state.username, state.password, fillable, terms)
+                                            } else if (controller.signIn(host, state.username, state.password, create = false)) {
                                                 // Tells the password manager the form was submitted, so it offers to save (or update) the login for this host.
                                                 if (fillable) autofill?.commit()
                                                 setState(state.copy(password = "", username = "", open = false))
@@ -856,6 +894,49 @@ private fun AddAccountOrServer(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** A sign-up waiting on the reader's acceptance of the server's terms. */
+private class PendingSignUp(val host: String, val username: String, val password: String, val fillable: Boolean, val terms: SignUpTerms)
+
+/**
+ * The server's description, privacy policy and media policy, to be read to the end before "Accept and Continue" creates the account
+ * (the web app's `createAccountConfirmationModal`).
+ */
+@Composable
+private fun SignUpTermsDialog(pending: PendingSignUp, look: ServerLook, onCancel: () -> Unit, onAccept: () -> Unit) {
+    val theme = LocalAppTheme.current
+    val nav = LocalNav.current
+    // Links in the terms open in the browser, not on a page hidden under this dialog.
+    val actions = remember(nav) { RichActions(openLink = { nav.externalLink = it }, openProfile = {}, openHashtag = {}) }
+    val scroll = rememberScrollState()
+    var reachedEnd by remember(pending) { mutableStateOf(false) }
+    // Before the text is measured there is "more to scroll" (`maxValue` is unknown), so this can't pass early; text that fits passes at once.
+    LaunchedEffect(scroll.canScrollForward, scroll.maxValue) { if (scroll.maxValue != Int.MAX_VALUE && !scroll.canScrollForward) reachedEnd = true }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel) {
+        Surface(shape = RoundedCornerShape(22.dp), color = theme.background, contentColor = theme.text) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column {
+                    Text(pending.terms.serverName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Create ${pending.username} on ${pending.host}", fontSize = 12.sp, color = theme.muted)
+                }
+                HorizontalDivider()
+                Column(Modifier.weight(1f, fill = false).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    for (section in pending.terms.sections) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (section.title.isNotEmpty()) Text(section.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        // Images become their alt text: reading a server's terms fetches nothing from a host it chose.
+                        RichText(MarkdownParser(org.rellm.core.ServerEndpoint(pending.host)?.origin ?: "").parse(section.markdown).withoutImages(), actions)
+                    }
+                }
+                HorizontalDivider()
+                if (!reachedEnd) Text("Scroll to the end to continue.", fontSize = 12.sp, color = theme.muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemedButton("Cancel", look, Modifier.weight(1f), filled = false, onClick = onCancel)
+                    ThemedButton("Accept and Continue", look, Modifier.weight(1.6f), enabled = reachedEnd, onClick = onAccept)
                 }
             }
         }

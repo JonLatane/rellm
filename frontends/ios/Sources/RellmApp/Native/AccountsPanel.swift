@@ -837,6 +837,9 @@ private struct AddAccountOrServer: View {
     @EnvironmentObject private var session: NativeSession
     /// The sign-in methods each server offered (`AccountsModel.loginMethods`), asked once per server.
     @State private var methodsByHost: [String: [ContactLoginMethod]] = [:]
+    /// "Create Account" was tapped: the server's terms are up, and only accepting them makes the account.
+    @State private var pendingSignUp: PendingSignUp?
+    @Environment(\.accountsPanelOpen) private var panelOpen
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -857,6 +860,12 @@ private struct AddAccountOrServer: View {
         }
         .animation(Motion.smooth, value: state.open)
         .animation(Motion.smooth, value: state.network)
+        .sheet(item: $pendingSignUp) { pending in
+            SignUpTermsSheet(pending: pending, look: lookFor(pending.host), cancel: { pendingSignUp = nil }) {
+                pendingSignUp = nil
+                Task { await createAccount(pending) }
+            }
+        }
     }
 
     /// The server whose colors tint the form: the one typed in the Server field when it is a known server, else the app's own.
@@ -1004,11 +1013,11 @@ private struct AddAccountOrServer: View {
                 .textFieldStyle(.roundedBorder)
             SecureField("Password", text: $state.password).textContentType(fillable ? .password : nil).textFieldStyle(.roundedBorder)
             HStack(spacing: 8) {
-                Button { Task { await signIn(create: false) } } label: {
+                Button { Task { await signIn() } } label: {
                     Text("Log In").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                 }
                 .buttonStyle(ThemedButtonStyle(look: look))
-                Button { Task { await signIn(create: true) } } label: {
+                Button { Task { await startSignUp() } } label: {
                     Text("Create Account").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                 }
                 .buttonStyle(ThemedButtonStyle(look: look, filled: false))
@@ -1125,16 +1134,29 @@ private struct AddAccountOrServer: View {
         if await model.addServer(state.server) { state.server = normalized(state.server) }
     }
 
-    private func signIn(create: Bool) async {
+    private func signIn() async {
+        if await model.signIn(host: normalized(state.server), username: state.username, password: state.password) { finishPasswordForm() }
+    }
+
+    /// Fetches the server's terms and puts them up (the web app's Create Account confirmation).
+    private func startSignUp() async {
         let host = normalized(state.server)
-        let ok = create
-            ? await model.createAccount(host: host, username: state.username, password: state.password)
-            : await model.signIn(host: host, username: state.username, password: state.password)
-        if ok {
-            state.password = ""
-            state.username = ""
-            withAnimation(Motion.smooth) { state.open = false }
-        }
+        let username = state.username
+        let password = state.password
+        guard let terms = await model.signUpTerms(host: host) else { return }
+        // Nothing comes up over a form that was closed or changed while the server answered.
+        guard panelOpen, state.open, normalized(state.server) == host, state.username == username, state.password == password else { return }
+        pendingSignUp = PendingSignUp(host: host, username: username, password: password, terms: terms)
+    }
+
+    private func createAccount(_ pending: PendingSignUp) async {
+        if await model.createAccount(host: pending.host, username: pending.username, password: pending.password) { finishPasswordForm() }
+    }
+
+    private func finishPasswordForm() {
+        state.password = ""
+        state.username = ""
+        withAnimation(Motion.smooth) { state.open = false }
     }
 
     // MARK: Mastodon
@@ -1185,6 +1207,93 @@ private struct AddAccountOrServer: View {
             .disabled(state.handle.isEmpty || state.appPassword.isEmpty || model.isBusy)
         }
     }
+}
+
+/// A sign-up waiting on the reader's acceptance of the server's terms.
+private struct PendingSignUp: Identifiable {
+    let id = UUID()
+    let host: String
+    let username: String
+    let password: String
+    let terms: SignUpTerms
+}
+
+/// The server's description, privacy policy and media policy, to be read to the end before "Accept and Continue" creates the
+/// account (the web app's `createAccountConfirmationModal`).
+private struct SignUpTermsSheet: View {
+    let pending: PendingSignUp
+    let look: ServerLook
+    let cancel: () -> Void
+    let accept: () -> Void
+    @State private var reachedEnd = false
+    @State private var viewportHeight: CGFloat = 0
+    @State private var contentBottom: CGFloat = .infinity
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 2) {
+                Text(pending.terms.serverName).font(.title3.bold())
+                Text("Create \(pending.username) on \(pending.host)").font(.footnote).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .padding()
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    ForEach(Array(pending.terms.sections.enumerated()), id: \.offset) { _, section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !section.title.isEmpty { Text(section.title).font(.headline) }
+                            // (Images become their alt text: reading a server's terms fetches nothing from a host it chose.)
+                            RichBlocksView(blocks: MarkdownParser(base: URL(string: "https://\(pending.host)/")).parse(section.markdown).withoutImages)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: SignUpTermsBottom.self, value: proxy.frame(in: .named("signUpTerms")).maxY)
+                })
+            }
+            .coordinateSpace(name: "signUpTerms")
+            .background(GeometryReader { proxy in
+                Color.clear
+                    .onAppear { viewportHeight = proxy.size.height; checkEnd() }
+                    .onChange(of: proxy.size.height) { _, height in viewportHeight = height; checkEnd() }
+            })
+            .onPreferenceChange(SignUpTermsBottom.self) { bottom in
+                contentBottom = bottom
+                checkEnd()
+            }
+            Divider()
+            VStack(spacing: 8) {
+                if !reachedEnd { Text("Scroll to the end to continue.").font(.caption).foregroundStyle(.secondary) }
+                HStack(spacing: 8) {
+                    Button(action: cancel) {
+                        Text("Cancel").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                    }
+                    .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+                    Button(action: accept) {
+                        Text("Accept and Continue").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                    }
+                    .buttonStyle(ThemedButtonStyle(look: look))
+                    .disabled(!reachedEnd)
+                }
+            }
+            .padding()
+        }
+        // Links in the terms open in the browser, not on a page hidden under this sheet.
+        .environment(\.openURL, OpenURLAction { _ in .systemAction })
+    }
+
+    /// Once the end has been on screen it stays accepted-able; text that fits without scrolling counts at once.
+    private func checkEnd() {
+        if viewportHeight > 0, contentBottom <= viewportHeight + 2 { reachedEnd = true }
+    }
+}
+
+private struct SignUpTermsBottom: PreferenceKey {
+    static let defaultValue: CGFloat = .infinity
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
 }
 
 /// A text field with a clear button (the web app's `fieldClearButton`).
