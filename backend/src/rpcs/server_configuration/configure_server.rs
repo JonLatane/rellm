@@ -4,7 +4,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::{
-    marshaling::*, models, protos, rpcs::get_server_configuration_model, rpcs::validations::*,
+    marshaling::*, models, protos, rpcs::{get_server_configuration_model, get_server_configuration_proto}, rpcs::validations::*,
 };
 
 pub fn configure_server(
@@ -18,6 +18,13 @@ pub fn configure_server(
     validate_permission(&Some(user), Permission::Admin)?;
     validate_configuration(&request)?;
 
+    // The policies' update times are the server's to set, and only move when a policy's text does (users are asked to
+    // accept each new version -- see `logic::policies`).
+    let mut request = request;
+    if let Some(info) = request.server_info.as_mut() {
+        let existing_info = get_server_configuration_proto(conn)?.server_info;
+        crate::logic::policies::stamp_policy_updates(existing_info.as_ref(), info, std::time::SystemTime::now());
+    }
     let mut new_config = request.to_db();
     // `FacebookAuthConfig.app_secret` is write-only -- `to_proto` always blanks it before it
     // reaches a client (see `ToProtoServerConfiguration`), so an empty incoming value means

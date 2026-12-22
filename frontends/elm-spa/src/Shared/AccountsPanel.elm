@@ -12,6 +12,7 @@ module Shared.AccountsPanel exposing
     , Msg(..)
     , NewAccountType(..)
     , PendingCreateAccount
+    , PolicyPrompt
     , Tab(..)
     , accountRowDomId
     , activeAddAccountServerFormType
@@ -22,6 +23,7 @@ module Shared.AccountsPanel exposing
     , combinedServerFeedItems
     , connectableMastodonServers
     , createAccountModalBodyId
+    , policyModalBodyId
     , currentFocusedAccountContactMethods
     , enabledAccounts
     , enabledServers
@@ -70,7 +72,8 @@ import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
 import Ports
 import Process
-import Proto.Rellm exposing (EmailLoginRequest, SMSLoginRequest, UsernamePasswordLoginRequest, AccessTokenResponse, BlueskyServer, ContactMethod, CustomCSSConfiguration, FederatedServer, GetPushSubscriptionStatusResponse, MastodonServer, PushSubscription, RefreshTokenResponse, ServerConfiguration, ServerInfo, User)
+import Proto.Google.Protobuf exposing (Timestamp)
+import Proto.Rellm exposing (EmailLoginRequest, SMSLoginRequest, UsernamePasswordLoginRequest, AccessTokenResponse, BlueskyServer, ContactMethod, CustomCSSConfiguration, PendingPolicies, FederatedServer, GetPushSubscriptionStatusResponse, MastodonServer, PushSubscription, RefreshTokenResponse, ServerConfiguration, ServerInfo, User, defaultServerInfo)
 import Proto.Rellm.LoginRequest.Request as LoginRequest
 import Proto.Rellm.Rellm as Rellm
 import Proto.Rellm.ContactConsentState exposing (ContactConsentState(..))
@@ -223,6 +226,13 @@ type alias Model =
     -- server/username into `acceptedCreateAccount` and reveals the Password
     -- field; nothing here carries a password -- it doesn't exist yet.
     , createAccountConfirmation : Maybe PendingCreateAccount
+
+    -- By `rellmAccountId`: the server policies each account has yet to accept, as its last
+    -- `Login`/`CreateAccount`/`GetCurrentUser` said (`User.pendingPolicies`). Not persisted.
+    , pendingPolicies : Dict String PendingPolicies
+
+    -- The prompt to accept them, for one account at a time (see `openPolicyPrompt`).
+    , policyPrompt : Maybe PolicyPrompt
 
     -- Set once the policy confirmation modal's been accepted
     -- (`ConfirmCreateAccountClicked`, "Accept and Continue") -- from then on,
@@ -523,6 +533,12 @@ type Msg
     | ConfirmCreateAccountClicked
     | GotCreateAccountAcceptedTime Time.Posix
     | CancelCreateAccountClicked
+    | GotPolicyPromptConfiguration String (Result Grpc.Error ServerConfiguration)
+    | GotPolicyModalViewport (Result Dom.Error Dom.Viewport)
+    | PolicyModalScrolled Bool
+    | AcceptPoliciesClicked
+    | GotPoliciesAccepted String (Result Grpc.Error ( RellmAccount, User ))
+    | DeclinePoliciesClicked
     | GotAuthResult Int (Result Grpc.Error ( Connection, ServerConfiguration, RefreshTokenResponse ))
     | FederatedAccountReceived RellmAccount
     | GotReconnectResult String Bool Bool (Result Grpc.Error ( Connection, ServerConfiguration ))
@@ -761,7 +777,144 @@ type alias AcceptedCreateAccount =
     { server : RellmServer
     , username : String
     , acceptedAt : Maybe Time.Posix
+
+    -- The versions of the policies that were shown, recorded with the new account.
+    , privacyPolicyUpdatedAt : Maybe Timestamp
+    , mediaPolicyUpdatedAt : Maybe Timestamp
     }
+
+
+{-| The "our policies changed" dialog (`UI.policyUpdateModal`). `info` is `Nothing` while the
+server's current policies are still being read.
+-}
+type alias PolicyPrompt =
+    { accountId : String
+    , server : RellmServer
+    , username : String
+    , pending : PendingPolicies
+    , info : Maybe ServerInfo
+    , reachedBottom : Bool
+    , submitting : Bool
+    , error : Maybe String
+    }
+
+
+policyModalBodyId : String
+policyModalBodyId =
+    "policy-update-modal-body"
+
+
+{-| Remembers (or forgets) what `user` says the account has to accept.
+-}
+notePendingPolicies : String -> User -> Model -> Model
+notePendingPolicies accId user model =
+    { model
+        | pendingPolicies =
+            case user.pendingPolicies of
+                Just pending ->
+                    Dict.insert accId pending model.pendingPolicies
+
+                Nothing ->
+                    Dict.remove accId model.pendingPolicies
+    }
+
+
+noteRefreshedPolicies : ( String, Result Grpc.Error ( RellmAccount, User ) ) -> Model -> Model
+noteRefreshedPolicies ( accId, result ) model =
+    case result of
+        Ok ( _, user ) ->
+            notePendingPolicies accId user model
+
+        Err _ ->
+            model
+
+
+{-| Opens the policy prompt for the first signed-in, enabled account with something to accept,
+unless one is already open for such an account, and reads that server's current policies.
+-}
+openPolicyPrompt : Model -> ( Model, Cmd Msg )
+openPolicyPrompt model =
+    let
+        due : RellmAccount -> Bool
+        due account =
+            account.enabled && not account.needsPassword && Dict.member (rellmAccountId account) model.pendingPolicies
+
+        openStillDue : Bool
+        openStillDue =
+            case model.policyPrompt of
+                Just prompt ->
+                    List.any (\a -> rellmAccountId a == prompt.accountId && due a) model.accounts
+
+                Nothing ->
+                    False
+    in
+    if openStillDue then
+        ( model, Cmd.none )
+
+    else
+        let
+            next : Maybe ( RellmAccount, RellmServer, PendingPolicies )
+            next =
+                model.accounts
+                    |> List.filter due
+                    |> List.filterMap
+                        (\account ->
+                            Maybe.map2 (\server pending -> ( account, server, pending ))
+                                (model.servers |> List.filter (\s -> s.frontendHost == account.server && s.connected /= Nothing) |> List.head)
+                                (Dict.get (rellmAccountId account) model.pendingPolicies)
+                        )
+                    |> List.head
+        in
+        case next of
+            Just ( account, server, pending ) ->
+                case RellmServers.connectionOf server of
+                    Just connection ->
+                        ( { model
+                            | policyPrompt =
+                                Just
+                                    { accountId = rellmAccountId account
+                                    , server = server
+                                    , username = account.username
+                                    , pending = pending
+                                    , info = Nothing
+                                    , reachedBottom = False
+                                    , submitting = False
+                                    , error = Nothing
+                                    }
+                          }
+                        , Grpc.new Rellm.getServerConfiguration {}
+                            |> Grpc.setHost (RellmServers.connectionUrl connection)
+                            |> Grpc.toTask
+                            |> Task.attempt (GotPolicyPromptConfiguration (rellmAccountId account))
+                        )
+
+                    Nothing ->
+                        ( { model | policyPrompt = Nothing }, Cmd.none )
+
+            Nothing ->
+                ( { model | policyPrompt = Nothing }, Cmd.none )
+
+
+acceptPolicies : PolicyPrompt -> ServerInfo -> RellmAccount -> Cmd Msg
+acceptPolicies prompt info account =
+    case RellmServers.connectionOf prompt.server of
+        Just connection ->
+            RellmAccounts.performWithRellmAccount
+                connection
+                account
+                (\accessToken ->
+                    Grpc.new Rellm.acceptPolicies
+                        { privacyPolicyUpdatedAt = Maybe.andThen (\_ -> info.privacyPolicyUpdatedAt) prompt.pending.privacyPolicyUpdatedAt
+                        , mediaPolicyUpdatedAt = Maybe.andThen (\_ -> info.mediaPolicyUpdatedAt) prompt.pending.mediaPolicyUpdatedAt
+                        }
+                        |> Grpc.setHost (RellmServers.connectionUrl connection)
+                        |> RellmServers.withAccessToken (Just accessToken)
+                        |> Grpc.toTask
+                )
+                |> Task.attempt (GotPoliciesAccepted prompt.accountId)
+
+        Nothing ->
+            Cmd.none
 
 
 {-| The "Add Server" control's own status -- separate from `AccountForm`'s
@@ -1681,6 +1834,8 @@ init req flags blueskyAccountsFlags mastodonAccountsAndServersFlags =
       , contactAuth = ContactAuth.initial
       , authRequestId = 0
       , createAccountConfirmation = Nothing
+      , pendingPolicies = Dict.empty
+      , policyPrompt = Nothing
       , acceptedCreateAccount = Nothing
       , browsingHost = browsingHost
       , browsingPort = req.url.port_
@@ -2500,6 +2655,8 @@ sendCreateAccount withCodes model =
                         , deviceName = Nothing
                         , phoneVerificationCode = code state.createPhoneCode phone
                         , emailVerificationCode = code state.createEmailCode email
+                        , acceptedPrivacyPolicyUpdatedAt = accepted.privacyPolicyUpdatedAt
+                        , acceptedMediaPolicyUpdatedAt = accepted.mediaPolicyUpdatedAt
                         }
                         |> Grpc.setHost (RellmServers.connectionUrl connection)
                         |> Grpc.toTask
@@ -2724,6 +2881,8 @@ sendUpdate req msg model =
                                 { server = pending.server
                                 , username = pending.username
                                 , acceptedAt = Nothing
+                                , privacyPolicyUpdatedAt = (RellmServers.rellmServerInfoOf pending.server).privacyPolicyUpdatedAt
+                                , mediaPolicyUpdatedAt = (RellmServers.rellmServerInfoOf pending.server).mediaPolicyUpdatedAt
                                 }
                         , newAccountType = Just CreateNewAccount
                       }
@@ -2799,8 +2958,11 @@ sendUpdate req msg model =
                                 , addAccountServerFormType = Nothing
                                 , reauthenticatingAccount = Nothing
                             }
+
+                        ( promptModel, promptCmd ) =
+                            openPolicyPrompt (notePendingPolicies (rellmAccountId account) user newModel)
                     in
-                    ( newModel, persist newModel )
+                    ( promptModel, Cmd.batch [ persist promptModel, promptCmd ] )
 
                 -- First phase of a two-phase SMS/email login or create-account: a code went out, and
                 -- the form now asks for it (`UI.ContactAuthView.codeStep`).
@@ -4234,8 +4396,120 @@ sendUpdate req msg model =
                 newModel : Model
                 newModel =
                     { model | accounts = RellmAccounts.applyPermissionsRefreshResult accId result model.accounts }
+
+                ( promptedModel, promptCmd ) =
+                    openPolicyPrompt (noteRefreshedPolicies ( accId, result ) newModel)
             in
-            ( newModel, persist newModel )
+            ( promptedModel, Cmd.batch [ persist promptedModel, promptCmd ] )
+
+        GotPolicyPromptConfiguration accId result ->
+            case ( model.policyPrompt, result ) of
+                ( Just prompt, Ok config ) ->
+                    if prompt.accountId == accId then
+                        ( { model | policyPrompt = Just { prompt | info = Just (Maybe.withDefault defaultServerInfo config.serverInfo) } }
+                        , Task.attempt GotPolicyModalViewport (Dom.getViewportOf policyModalBodyId)
+                        )
+
+                    else
+                        ( model, Cmd.none )
+
+                ( Just prompt, Err _ ) ->
+                    if prompt.accountId == accId then
+                        -- Nothing to show: ask again after the account's next refresh.
+                        openPolicyPrompt { model | policyPrompt = Nothing, pendingPolicies = Dict.remove accId model.pendingPolicies }
+
+                    else
+                        ( model, Cmd.none )
+
+                ( Nothing, _ ) ->
+                    ( model, Cmd.none )
+
+        GotPolicyModalViewport result ->
+            case result of
+                Ok viewport ->
+                    ( if viewport.scene.height <= viewport.viewport.height + 1 then
+                        { model | policyPrompt = Maybe.map (\p -> { p | reachedBottom = True }) model.policyPrompt }
+
+                      else
+                        model
+                    , Cmd.none
+                    )
+
+                Err _ ->
+                    ( model, Cmd.none )
+
+        PolicyModalScrolled atBottom ->
+            ( if atBottom then
+                { model | policyPrompt = Maybe.map (\p -> { p | reachedBottom = True }) model.policyPrompt }
+
+              else
+                model
+            , Cmd.none
+            )
+
+        AcceptPoliciesClicked ->
+            case model.policyPrompt of
+                Just prompt ->
+                    case
+                        ( prompt.info
+                        , model.accounts |> List.filter (\a -> rellmAccountId a == prompt.accountId) |> List.head
+                        )
+                    of
+                        ( Just info, Just account ) ->
+                            ( { model | policyPrompt = Just { prompt | submitting = True, error = Nothing } }
+                            , acceptPolicies prompt info account
+                            )
+
+                        _ ->
+                            ( model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        GotPoliciesAccepted accId result ->
+            case result of
+                Ok ( _, user ) ->
+                    let
+                        newModel : Model
+                        newModel =
+                            { model
+                                | accounts = RellmAccounts.applyPermissionsRefreshResult accId result model.accounts
+                                , policyPrompt = Nothing
+                            }
+
+                        ( promptedModel, promptCmd ) =
+                            openPolicyPrompt (notePendingPolicies accId user newModel)
+                    in
+                    ( promptedModel, Cmd.batch [ persist promptedModel, promptCmd ] )
+
+                Err err ->
+                    if String.contains "policy_changed" (grpcErrorToString err) then
+                        -- Changed again while it was on screen: read it afresh.
+                        openPolicyPrompt { model | policyPrompt = Nothing }
+
+                    else
+                        ( { model
+                            | policyPrompt =
+                                Maybe.map (\p -> { p | submitting = False, error = Just (grpcErrorToString err) }) model.policyPrompt
+                          }
+                        , Cmd.none
+                        )
+
+        DeclinePoliciesClicked ->
+            case model.policyPrompt of
+                Just prompt ->
+                    let
+                        -- Switching the account off keeps it signed in; turning it on again asks again.
+                        ( disabledModel, disableCmd ) =
+                            update req (ToggleAccountEnabled prompt.accountId) { model | policyPrompt = Nothing }
+
+                        ( promptedModel, promptCmd ) =
+                            openPolicyPrompt disabledModel
+                    in
+                    ( promptedModel, Cmd.batch [ disableCmd, promptCmd ] )
+
+                Nothing ->
+                    ( model, Cmd.none )
 
         GotServerPermissionsRefresh results ->
             let
@@ -4248,6 +4522,12 @@ sendUpdate req msg model =
                                 model.accounts
                                 results
                     }
+
+                ( promptedModel, promptCmd ) =
+                    openPolicyPrompt (List.foldl noteRefreshedPolicies newModel results)
+
+                ( settledModel, settleCmd ) =
+                    settleStartupUnit promptedModel
             in
             -- One `persist` for the whole server (every one of its accounts'
             -- results folded in above) rather than one per account -- see
@@ -4255,7 +4535,7 @@ sendUpdate req msg model =
             -- startup sweep is still in progress, deferred further still, into
             -- the single sweep-wide `persist` -- see `settleStartupUnit`/
             -- `Model.accessTokenRefreshChecked`.
-            settleStartupUnit newModel
+            ( settledModel, Cmd.batch [ settleCmd, promptCmd ] )
 
         MainServerSelected frontendHost ->
             if List.any (\s -> s.frontendHost == frontendHost) model.servers then

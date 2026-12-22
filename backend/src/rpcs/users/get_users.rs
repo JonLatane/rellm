@@ -541,6 +541,10 @@ pub fn attach_own_advanced_data(
 ) {
     attach_own_sync_destinations(proto_user, row_user, &Some(row_user), conn);
     attach_advanced_admin_data(std::slice::from_mut(proto_user), &Some(row_user), conn);
+    proto_user.pending_policies = crate::rpcs::get_server_configuration_proto(conn)
+        .ok()
+        .and_then(|c| c.server_info)
+        .and_then(|info| crate::logic::policies::pending_policies(&info, row_user.id, conn));
 }
 
 fn get_by_username(

@@ -53,6 +53,18 @@ message CreateAccountRequest {
   // Second-phase code sent to `email` by the first phase of this request. See this message's own
   // doc.
   optional string email_verification_code = 8;
+  // The versions of the server's policies the person was shown and accepted before creating the account:
+  // `ServerInfo.privacy_policy_updated_at` and `media_policy_updated_at` as the client read them. Recorded with the
+  // account; a policy not echoed here (or changed since) is listed in the new user's `pending_policies`.
+  optional google.protobuf.Timestamp accepted_privacy_policy_updated_at = 9;
+  optional google.protobuf.Timestamp accepted_media_policy_updated_at = 10;
+}
+
+// Request for [`AcceptPolicies`](#grpc-api-AcceptPolicies): the versions of the policies the user was shown, from
+// `ServerInfo.privacy_policy_updated_at` / `media_policy_updated_at`. An unset field accepts nothing.
+message AcceptPoliciesRequest {
+  optional google.protobuf.Timestamp privacy_policy_updated_at = 1;
+  optional google.protobuf.Timestamp media_policy_updated_at = 2;
 }
 
 // Request to login to an existing account. Exactly one of the `request` variants must be set.

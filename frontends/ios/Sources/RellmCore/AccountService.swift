@@ -32,7 +32,7 @@ actor AccountService {
 
     private(set) var book = AccountBook()
     private let store: any SecretStore
-    private let rpc: RellmRPC
+    let rpc: RellmRPC
     /// Where a browser sign-in's one-time private key waits while the browser is away (`beginBrowserSignIn`): the Keychain, in the app.
     private let browserPending: (any SecretStore)?
     let mastodonAPI: MastodonAPI
@@ -280,11 +280,13 @@ actor AccountService {
     }
 
     @discardableResult
-    func createAccount(host: String, username: String, password: String) async throws -> RellmAccount {
+    func createAccount(host: String, username: String, password: String, accepting terms: SignUpTerms? = nil) async throws -> RellmAccount {
         var request = Rellm_CreateAccountRequest()
         request.username = username
         request.password = password
         if let deviceName { request.deviceName = deviceName }
+        if let version = terms?.privacyVersion { request.acceptedPrivacyPolicyUpdatedAt = version }
+        if let version = terms?.mediaVersion { request.acceptedMediaPolicyUpdatedAt = version }
         let response: Rellm_RefreshTokenResponse = try await rpc.call("CreateAccount", request, on: try endpoint(host), approving: true)
         return try adopt(response, host: host)
     }

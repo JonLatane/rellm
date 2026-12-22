@@ -12,10 +12,15 @@ public struct SignUpTerms: Equatable, Sendable {
 
     public var serverName: String
     public var sections: [Section]
+    /// The versions shown, recorded with the new account.
+    var privacyVersion: Google_Protobuf_Timestamp?
+    var mediaVersion: Google_Protobuf_Timestamp?
 
     init(configuration: Rellm_ServerConfiguration, host: String) {
         let info = configuration.serverInfo
         serverName = info.name.isEmpty ? host : info.name
+        privacyVersion = info.hasPrivacyPolicyUpdatedAt ? info.privacyPolicyUpdatedAt : nil
+        mediaVersion = info.hasMediaPolicyUpdatedAt ? info.mediaPolicyUpdatedAt : nil
         sections = [("", info.description_p), ("Privacy Policy", info.privacyPolicy), ("Media Policy", info.mediaPolicy)]
             .compactMap { title, text in
                 let markdown = text.trimmingCharacters(in: .whitespacesAndNewlines)

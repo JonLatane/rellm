@@ -241,6 +241,7 @@ fn account_request(
         device_name: None,
         phone_verification_code: None,
         email_verification_code: None,
+        ..Default::default()
     }
 }
 

@@ -92,11 +92,11 @@ final class AccountsModel: ObservableObject {
         }
     }
 
-    func createAccount(host: String, username: String, password: String) async -> Bool {
+    func createAccount(host: String, username: String, password: String, accepting terms: SignUpTerms) async -> Bool {
         await run {
             guard ServerEndpoint(host) != nil else { throw AccountsFormError.badServer }
             let server = ServerEndpoint(host)?.host ?? host
-            try await session.accounts.createAccount(host: server, username: username.trimmed, password: password)
+            try await session.accounts.createAccount(host: server, username: username.trimmed, password: password, accepting: terms)
             await session.accounts.rememberServer(ServerEndpoint(host)?.host ?? host)
         }
     }

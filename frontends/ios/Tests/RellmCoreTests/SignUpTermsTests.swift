@@ -24,3 +24,30 @@ final class SignUpTermsTests: XCTestCase {
         XCTAssertEqual(terms.sections.map(\.title), ["Media Policy"])
     }
 }
+
+final class PolicyUpdateTests: XCTestCase {
+    private let account = RellmAccount(host: "bullcity.social", userId: "u1", username: "jon", refreshToken: "r")
+
+    private func configuration() -> Rellm_ServerConfiguration {
+        var configuration = Rellm_ServerConfiguration()
+        configuration.serverInfo.privacyPolicy = "Private."
+        configuration.serverInfo.privacyPolicyUpdatedAt.seconds = 10
+        configuration.serverInfo.mediaPolicy = "Media."
+        configuration.serverInfo.mediaPolicyUpdatedAt.seconds = 20
+        return configuration
+    }
+
+    func testShowsOnlyThePendingPoliciesAndTheirVersions() throws {
+        var pending = Rellm_PendingPolicies()
+        pending.mediaPolicyUpdatedAt.seconds = 20
+        let update = try XCTUnwrap(PolicyUpdate(account: account, pending: pending, configuration: configuration()))
+        XCTAssertEqual(update.sections.map(\.title), ["Media Policy"])
+        XCTAssertNil(update.privacyVersion)
+        XCTAssertEqual(update.mediaVersion?.seconds, 20)
+        XCTAssertEqual(update.serverName, "bullcity.social")
+    }
+
+    func testNothingPendingIsNoPrompt() {
+        XCTAssertNil(PolicyUpdate(account: account, pending: Rellm_PendingPolicies(), configuration: configuration()))
+    }
+}

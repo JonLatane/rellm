@@ -285,6 +285,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
 
     val pageDrag = remember { TabPageDrag() }
     androidx.compose.runtime.CompositionLocalProvider(LocalNav provides nav, LocalModel provides model) {
+        PolicyPrompt(model)
         Scaffold(
             // Test tags become accessibility resource IDs for everything inside: the tabs' `tab-<page>` (see AppTab.pageKey).
             modifier = Modifier.semantics { testTagsAsResourceId = true },

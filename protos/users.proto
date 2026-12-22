@@ -141,10 +141,23 @@ message User {
   // (or an `ADMIN`) through [`UpdateUser`](#grpc-api-UpdateUser).
   Moderation friend_tag_moderation = 88;
 
+  // The server's policies that changed since this user last accepted them, which a client should show and then accept
+  // with [`AcceptPolicies`](#grpc-api-AcceptPolicies). Unset when there is nothing to accept. Computed by the server,
+  // sent only to the user themself (by `Login`, `CreateAccount`, `GetCurrentUser` and `AcceptPolicies`), and ignored by
+  // [`UpdateUser`](#grpc-api-UpdateUser).
+  optional PendingPolicies pending_policies = 89;
+
   // The time the user was created.
   google.protobuf.Timestamp created_at = 100;
   // The time the user was last updated.
   optional google.protobuf.Timestamp updated_at = 101;
+}
+
+// Which of the server's policies are waiting for a user's acceptance. A field is set only if that policy is pending, to
+// the version pending (`ServerInfo.privacy_policy_updated_at` / `media_policy_updated_at`).
+message PendingPolicies {
+  optional google.protobuf.Timestamp privacy_policy_updated_at = 1;
+  optional google.protobuf.Timestamp media_policy_updated_at = 2;
 }
 
 // Model for a user's follow of another user.

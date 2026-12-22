@@ -389,6 +389,13 @@ impl Rellm for RellmService {
         authenticated_rpc!(self, rpcs::get_current_user, request)
     }
 
+    async fn accept_policies(
+        &self,
+        request: Request<AcceptPoliciesRequest>,
+    ) -> Result<Response<User>, Status> {
+        authenticated_rpc!(self, rpcs::accept_policies, request)
+    }
+
     async fn update_user(&self, request: Request<User>) -> Result<Response<User>, Status> {
         session_rpc!(self, rpcs::update_user_for_session, request)
     }

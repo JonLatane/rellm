@@ -678,6 +678,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    user_policy_acceptances (user_id) {
+        user_id -> Int8,
+        privacy_policy_version -> Nullable<Timestamp>,
+        privacy_policy_accepted_at -> Nullable<Timestamp>,
+        media_policy_version -> Nullable<Timestamp>,
+        media_policy_accepted_at -> Nullable<Timestamp>,
+    }
+}
+
+diesel::table! {
     user_posts (id) {
         id -> Int8,
         user_id -> Int8,
@@ -826,6 +836,7 @@ diesel::joinable!(sync_destinations -> users (user_id));
 diesel::joinable!(sync_sources -> users (user_id));
 diesel::joinable!(user_access_tokens -> user_refresh_tokens (refresh_token_id));
 diesel::joinable!(user_devices -> users (user_id));
+diesel::joinable!(user_policy_acceptances -> users (user_id));
 diesel::joinable!(user_posts -> posts (post_id));
 diesel::joinable!(user_posts -> users (user_id));
 diesel::joinable!(user_profile_embeddings -> users (user_id));
@@ -885,6 +896,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     sync_sources,
     user_access_tokens,
     user_devices,
+    user_policy_acceptances,
     user_posts,
     user_profile_embeddings,
     user_refresh_tokens,

@@ -2,6 +2,7 @@ pub mod factories;
 
 mod stripe_refund_tests;
 mod subdomain_tests;
+mod policy_acceptance_tests;
 
 mod auth_token_tests;
 mod login_throttle_tests;

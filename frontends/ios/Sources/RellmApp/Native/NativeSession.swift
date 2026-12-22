@@ -47,6 +47,9 @@ final class NativeSession: ObservableObject {
     @Published var pendingRoute: AppRoute?
     /// Told when accounts were signed in or out or switched on or off, and once the saved ones are loaded (push registration follows them).
     var onAccountsChanged: (() -> Void)?
+    /// The policy prompt on screen: an account whose server's policies changed (`PolicyPrompt` shows it).
+    @Published private(set) var policyUpdate: PolicyUpdate?
+    private var policyCheck = 0
     /// What the composer sheet is open for, if it is.
     @Published var composer: ComposerRequest?
     /// Bumped when the reader creates or deletes something, so the feeds on screen load again.
@@ -118,6 +121,7 @@ final class NativeSession: ObservableObject {
         // (Demo accounts have no sessions: nothing below is asked of any server for them, and none of it is wanted in a screenshot.)
         guard !isDemo else { return }
         onAccountsChanged?()
+        Task { [weak self] in await self?.checkPolicies() }
         inbox.startPolling()
         inbox.syncStreams()
         // Transactions that finished while the app was closed (or outside a purchase) are handed to their servers.
@@ -305,6 +309,38 @@ final class NativeSession: ObservableObject {
         } else if sessionsChanged {
             onAccountsChanged?()
         }
+        if accountsChanged || sessionsChanged { Task { [weak self] in await self?.checkPolicies() } }
+    }
+
+    /// Asks each signed-in account's server whether it has policies to accept (at launch, when the app comes back and when the
+    /// accounts change). A prompt already up stays while its account is still signed in and on.
+    func checkPolicies() async {
+        guard isLoaded, !isDemo else { return }
+        if let shown = policyUpdate,
+           book.rellm.contains(where: { $0.id == shown.accountId && $0.enabled && !$0.needsPassword })
+        { return }
+        policyUpdate = nil
+        policyCheck += 1
+        let ticket = policyCheck
+        let update = await accounts.pendingPolicyUpdate()
+        guard ticket == policyCheck else { return }
+        policyUpdate = update
+    }
+
+    /// "Accept and Continue". A failure (the policy changed again, the server is unreachable) reads the prompt afresh.
+    func acceptPolicies(_ update: PolicyUpdate) async {
+        policyUpdate = nil
+        try? await accounts.acceptPolicies(update)
+        await reload()
+        await checkPolicies()
+    }
+
+    /// "Turn Off Account": it stays signed in, and is asked again when switched back on.
+    func declinePolicies(_ update: PolicyUpdate) async {
+        policyUpdate = nil
+        await accounts.setEnabled(false, accountId: update.accountId)
+        await reload()
+        await checkPolicies()
     }
 
     /// Where "Share" and "Open in browser" send a post: a Rellm post's own page, and a Mastodon or Bluesky post's page on *this app's

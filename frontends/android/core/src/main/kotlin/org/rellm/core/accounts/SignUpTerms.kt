@@ -7,7 +7,13 @@ import rellm.ServerConfigurationOuterClass
  * What someone agrees to before making an account on a server: its description, privacy policy and media policy, as the web app's Create Account
  * confirmation shows them. A blank one is left out. (The iOS twin is `SignUpTerms`.)
  */
-data class SignUpTerms(val serverName: String, val sections: List<Section>) {
+data class SignUpTerms(
+    val serverName: String,
+    val sections: List<Section>,
+    /** The versions shown, recorded with the new account. */
+    val privacyVersion: com.google.protobuf.Timestamp? = null,
+    val mediaVersion: com.google.protobuf.Timestamp? = null,
+) {
     /** [title] is empty for the description, which has no heading. */
     data class Section(val title: String, val markdown: String)
 
@@ -17,7 +23,11 @@ data class SignUpTerms(val serverName: String, val sections: List<Section>) {
             val sections = listOf("" to info.description, "Privacy Policy" to info.privacyPolicy, "Media Policy" to info.mediaPolicy)
                 .filter { it.second.isNotBlank() }
                 .map { Section(it.first, it.second.trim()) }
-            return SignUpTerms(info.name.ifBlank { host }, sections)
+            return SignUpTerms(
+                info.name.ifBlank { host }, sections,
+                info.privacyPolicyUpdatedAt.takeIf { info.hasPrivacyPolicyUpdatedAt() },
+                info.mediaPolicyUpdatedAt.takeIf { info.hasMediaPolicyUpdatedAt() },
+            )
         }
     }
 }

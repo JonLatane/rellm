@@ -861,7 +861,11 @@ private struct AddAccountOrServer: View {
         .animation(Motion.smooth, value: state.open)
         .animation(Motion.smooth, value: state.network)
         .sheet(item: $pendingSignUp) { pending in
-            SignUpTermsSheet(pending: pending, look: lookFor(pending.host), cancel: { pendingSignUp = nil }) {
+            TermsSheet(
+                title: pending.terms.serverName, subtitle: "Create \(pending.username) on \(pending.host)",
+                sections: pending.terms.sections, host: pending.host, look: lookFor(pending.host),
+                cancelTitle: "Cancel", cancel: { pendingSignUp = nil }
+            ) {
                 pendingSignUp = nil
                 Task { await createAccount(pending) }
             }
@@ -1150,7 +1154,7 @@ private struct AddAccountOrServer: View {
     }
 
     private func createAccount(_ pending: PendingSignUp) async {
-        if await model.createAccount(host: pending.host, username: pending.username, password: pending.password) { finishPasswordForm() }
+        if await model.createAccount(host: pending.host, username: pending.username, password: pending.password, accepting: pending.terms) { finishPasswordForm() }
     }
 
     private func finishPasswordForm() {
@@ -1220,9 +1224,13 @@ private struct PendingSignUp: Identifiable {
 
 /// The server's description, privacy policy and media policy, to be read to the end before "Accept and Continue" creates the
 /// account (the web app's `createAccountConfirmationModal`).
-private struct SignUpTermsSheet: View {
-    let pending: PendingSignUp
+struct TermsSheet: View {
+    let title: String
+    let subtitle: String
+    let sections: [SignUpTerms.Section]
+    let host: String
     let look: ServerLook
+    var cancelTitle: String
     let cancel: () -> Void
     let accept: () -> Void
     @State private var reachedEnd = false
@@ -1232,19 +1240,19 @@ private struct SignUpTermsSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 2) {
-                Text(pending.terms.serverName).font(.title3.bold())
-                Text("Create \(pending.username) on \(pending.host)").font(.footnote).foregroundStyle(.secondary)
+                Text(title).font(.title3.bold())
+                Text(subtitle).font(.footnote).foregroundStyle(.secondary)
             }
             .multilineTextAlignment(.center)
             .padding()
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    ForEach(Array(pending.terms.sections.enumerated()), id: \.offset) { _, section in
+                    ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
                         VStack(alignment: .leading, spacing: 6) {
                             if !section.title.isEmpty { Text(section.title).font(.headline) }
                             // (Images become their alt text: reading a server's terms fetches nothing from a host it chose.)
-                            RichBlocksView(blocks: MarkdownParser(base: URL(string: "https://\(pending.host)/")).parse(section.markdown).withoutImages)
+                            RichBlocksView(blocks: MarkdownParser(base: URL(string: "https://\(host)/")).parse(section.markdown).withoutImages)
                         }
                     }
                 }
@@ -1269,7 +1277,7 @@ private struct SignUpTermsSheet: View {
                 if !reachedEnd { Text("Scroll to the end to continue.").font(.caption).foregroundStyle(.secondary) }
                 HStack(spacing: 8) {
                     Button(action: cancel) {
-                        Text("Cancel").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
+                        Text(cancelTitle).font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                     }
                     .buttonStyle(ThemedButtonStyle(look: look, filled: false))
                     Button(action: accept) {

@@ -129,9 +129,11 @@ class AccountService(
         return adopt(response, host)
     }
 
-    suspend fun createAccount(host: String, username: String, password: String): RellmAccount {
+    suspend fun createAccount(host: String, username: String, password: String, accepting: SignUpTerms? = null): RellmAccount {
         val request = Authentication.CreateAccountRequest.newBuilder().setUsername(username).setPassword(password)
         deviceName?.let { request.deviceName = it }
+        accepting?.privacyVersion?.let { request.acceptedPrivacyPolicyUpdatedAt = it }
+        accepting?.mediaVersion?.let { request.acceptedMediaPolicyUpdatedAt = it }
         val response = rpc.call("CreateAccount", request.build(), endpoint(host), approving = true) { Authentication.RefreshTokenResponse.parseFrom(it) }
         return adopt(response, host)
     }

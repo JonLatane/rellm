@@ -88,6 +88,8 @@ layout shared currentRoute toMsg children =
     , Html.map toMsg (headerNav shared currentRoute)
     , Html.map toMsg (createAccountConfirmationBackdrop shared)
     , Html.map toMsg (createAccountConfirmationModal shared)
+    , Html.map toMsg (policyUpdateBackdrop shared)
+    , Html.map toMsg (policyUpdateModal shared)
     , Html.map toMsg (deleteConfirmationBackdrop shared)
     , Html.map toMsg (deleteConfirmationModal shared)
     , Html.map toMsg (createNewPanel shared)
@@ -4727,6 +4729,74 @@ createAccountConfirmationModal shared =
                              else
                                 "Please scroll down to read the rest first"
                             )
+                        ]
+                        [ text "Accept and Continue" ]
+                    ]
+                }
+
+
+
+-- POLICY UPDATE
+
+
+policyUpdateBackdrop : Shared.Model -> Html Shared.Msg
+policyUpdateBackdrop shared =
+    UI.Modal.backdrop (shared.accounts.policyPrompt /= Nothing) (Shared.AccountsPanelMsg AccountsPanel.NoOp)
+
+
+{-| Asks a signed-in account to accept the server policies that changed since it last did. Like
+`createAccountConfirmationModal`, it can only be accepted once it has been scrolled to the end; the
+other way out turns the account off.
+-}
+policyUpdateModal : Shared.Model -> Html Shared.Msg
+policyUpdateModal shared =
+    case shared.accounts.policyPrompt of
+        Nothing ->
+            UI.Modal.view
+                { class = "create-account-modal policy-update-modal", isOpen = False, header = text "", bodyAttrs = [], body = [], buttons = [] }
+
+        Just prompt ->
+            let
+                changed : Maybe a -> Maybe String -> Maybe String
+                changed pending policy =
+                    Maybe.andThen (\_ -> policy) pending
+            in
+            UI.Modal.view
+                { class = "create-account-modal policy-update-modal"
+                , isOpen = True
+                , header = RellmServers.rellmServerNameAndLogo prompt.server RellmServers.RegularServerLogo
+                , bodyAttrs =
+                    [ id AccountsPanel.policyModalBodyId
+                    , on "scroll" (Decode.map (AccountsPanel.PolicyModalScrolled >> Shared.AccountsPanelMsg) scrolledToBottomDecoder)
+                    ]
+                , body =
+                    p [] [ text ("The policies changed. Please accept them to keep using @" ++ prompt.username ++ ".") ]
+                        :: (case prompt.info of
+                                Nothing ->
+                                    [ p [] [ text "Loading..." ] ]
+
+                                Just info ->
+                                    [ policyMarkdown "Privacy Policy" (changed prompt.pending.privacyPolicyUpdatedAt info.privacyPolicy)
+                                    , policyMarkdown "Media Policy" (changed prompt.pending.mediaPolicyUpdatedAt info.mediaPolicy)
+                                    ]
+                           )
+                        ++ (case prompt.error of
+                                Just error ->
+                                    [ p [ class "error" ] [ text error ] ]
+
+                                Nothing ->
+                                    []
+                           )
+                , buttons =
+                    [ button
+                        [ onClick (Shared.AccountsPanelMsg AccountsPanel.DeclinePoliciesClicked)
+                        , disabled prompt.submitting
+                        ]
+                        [ text "Turn Off Account" ]
+                    , button
+                        [ onClick (Shared.AccountsPanelMsg AccountsPanel.AcceptPoliciesClicked)
+                        , disabled (prompt.info == Nothing || not prompt.reachedBottom || prompt.submitting)
+                        , classes [ hostnameToCSSClass prompt.server.frontendHost, "background-color-primary" ]
                         ]
                         [ text "Accept and Continue" ]
                     ]

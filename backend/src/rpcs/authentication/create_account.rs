@@ -491,6 +491,16 @@ fn insert_account(
         }
         Ok(Outcome::Rejected(status)) => Err(status),
         Ok(Outcome::Created(user)) => {
+            if request.accepted_privacy_policy_updated_at.is_some() || request.accepted_media_policy_updated_at.is_some() {
+                let server_info = get_server_configuration_proto(conn)?.server_info.unwrap_or_default();
+                crate::logic::policies::record_signup_acceptance(
+                    &server_info,
+                    user.id,
+                    request.accepted_privacy_policy_updated_at.as_ref(),
+                    request.accepted_media_policy_updated_at.as_ref(),
+                    conn,
+                );
+            }
             let tokens =
                 auth::generate_refresh_and_access_token(
                     user.id,

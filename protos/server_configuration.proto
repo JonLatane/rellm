@@ -865,6 +865,13 @@ message ServerInfo {
   // `repeated string recommended_server_hosts`, replaced by `FederationInfo.servers`; stored configurations
   // may still carry that old value, which is ignored.)
   optional bool disable_countabilibar = 9;
+  // When `privacy_policy` was last changed. Set only by the server, when `ConfigureServer` actually changes the text
+  // (ignoring line endings and surrounding whitespace); whatever a client sends is ignored. Unset if it hasn't changed
+  // since the server started recording this. It is also the policy's *version*: what a user accepts, see
+  // `User.pending_policies` and `AcceptPolicies`.
+  optional google.protobuf.Timestamp privacy_policy_updated_at = 10;
+  // The same for `media_policy`.
+  optional google.protobuf.Timestamp media_policy_updated_at = 11;
 }
 
 // Logo data for the server. Built atop Rellm [`Media` APIs](#rellm-Media).
