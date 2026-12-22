@@ -1382,7 +1382,20 @@ jobs:
       - name: Upload release asset to v${{ steps.vars.outputs.full_version }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "v${{ steps.vars.outputs.full_version }}" "rellm-${{ steps.vars.outputs.full_version }}-macos-arm64.tar.gz" --repo jonlatane/rellm --clobber
+          TAG: v${{ steps.vars.outputs.full_version }}
+          ARCHIVE: rellm-${{ steps.vars.outputs.full_version }}-macos-arm64.tar.gz
+          SUPERSEDED: ${{ needs.create_github_release.outputs.superseded }}
+        # A rebuilt archive has a new checksum. When the formula won't be updated to match (below), one already on the
+        # release stays: the tap may still point at it.
+        run: |
+          if [ "$SUPERSEDED" = true ]; then
+            assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" --jq '.assets[].name')"
+            if grep -qxF "$ARCHIVE" <<< "$assets"; then
+              echo "A newer release is out: keeping the ${ARCHIVE} already on ${TAG}"
+              exit 0
+            fi
+          fi
+          gh release upload "$TAG" "$ARCHIVE" --repo jonlatane/rellm --clobber
 
       - name: Push Formula/rellm.rb to JonLatane/homebrew-rellm
         if: needs.create_github_release.outputs.superseded != 'true'
