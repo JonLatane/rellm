@@ -193,7 +193,8 @@ Liquid Glass on macOS 26 and later and the regular look on macOS 14-15.
   NO`), so in App Store Connect you add the **macOS** platform to the same app record (*the app -> add macOS*): iOS and
   macOS builds then share one listing, and a purchase covers both. CI uploads both from `main` (below).
 * **Sandboxed.** The Mac app runs in the App Sandbox with only what it needs (`Resources/Rellm.macOS.entitlements`:
-  outgoing network connections); it is signed with the hardened runtime. Add a capability there when a feature needs one
+  outgoing network connections, and no incoming ones: the iOS app's loopback address-checking relay is left out, so the Mac
+  app checks each host name's addresses before sending instead); it is signed with the hardened runtime. Add a capability there when a feature needs one
   (posting with photos will want the camera and photo-library entitlements back).
 * **Icons.** macOS draws app icons as they are, with a margin and rounded corners, so the Mac icons come from
   `AppIconMac.png` (`docs/branding`'s `icon-macos.png`), not the iOS icon. A Mac app has no launch screen.

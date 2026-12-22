@@ -7,11 +7,9 @@
 <dict>
   <!-- Required of every Mac App Store app. -->
   <key>com.apple.security.app-sandbox</key><true/>
-  <!-- Talking to the server (HTTPS). -->
+  <!-- Talking to the server (HTTPS). No network.server: App Review rejects it here, so the Mac app doesn't run the iOS app's
+       loopback AddressCheckingRelay (see GuardedNetwork.relay). -->
   <key>com.apple.security.network.client</key><true/>
-  <!-- Listening on 127.0.0.1 only: the app's own connections go through an in-process relay that checks the address each
-       host name resolves to (AddressCheckingRelay), so a public name can't lead the app into the reader's network. -->
-  <key>com.apple.security.network.server</key><true/>
   <!-- Uploading media: the files the person picks in the open panel. -->
   <key>com.apple.security.files.user-selected.read-only</key><true/>
   <!-- Push notifications (the App ID needs the Push Notifications capability; Xcode signs in the right environment). -->
