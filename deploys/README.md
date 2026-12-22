@@ -440,7 +440,7 @@ To update a namespace to the latest release, however it was set up (external, in
 rellm deploy update_backend_version -n my_namespace
 ```
 
-It and `set_backend_version` change only the image tags of a namespace's server, jobs, preview generator and vector service, so there is nothing to detect about the setup. Manifest changes are not applied; for those see [Rolling out manifest changes](#rolling-out-manifest-changes). `update_backend_version` leaves a deployment alone if it runs a newer build than the latest release. For a plain `<version>` image tag it asks the running server which build it is (`kubectl exec`); if that fails, or for the embedding service on such a tag, it changes nothing there and tells you the `set_backend_version` command. To choose the release:
+It and `set_backend_version` change only the image tags of a namespace's server, jobs, preview generator and vector service, so there is nothing to detect about the setup. Manifest changes are not applied; for those see [Rolling out manifest changes](#rolling-out-manifest-changes). `update_backend_version` leaves a deployment alone if it runs a newer build than the latest release. For a plain `<version>` image tag it looks up each running pod's image digest among Docker Hub's dated tags; a deployment it can't tell about is left alone, with the `set_backend_version` command to set it anyway. To choose the release:
 
 ```bash
 rellm deploy set_backend_version 0.5.554-20261222134451-d479708 -n my_namespace

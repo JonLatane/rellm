@@ -33,15 +33,29 @@ fi
 
 # With ONLY_NEWER=1 (update_backend_version.sh), a deployment running a later build is left alone.
 # Release and CI image tags carry their commit time: <version>-<YYYYMMDDHHMMSS>-<sha>. A plain <version> tag moves
-# with every build, so there the running server is asked which build it is (the preview generator and vector
-# service are built and deployed with it). What can't be told is left alone.
+# with every build, so there each running pod's image digest is looked up among Docker Hub's dated tags, which share
+# it. Every pod of every deployment counts; what can't be told is left alone.
 tag_time() { printf '%s' "$1" | sed -nE 's/.*-([0-9]{14})-[0-9a-f]+$/\1/p'; }
 
-RUNNING_TIME=""
-if [ -n "${ONLY_NEWER:-}" ] && [ "$NAMESPACE" != "$STORAGE_NAMESPACE" ]; then
-  running="$(kubectl exec deployment/rellm -n "$NAMESPACE" -c rellm -- /opt/rellm --version 2>/dev/null | tail -n 1)" || running=""
-  RUNNING_TIME="$(tag_time "$running")"
-fi
+# The latest build time among a deployment's pods; fails if there are none or any is unknown and none is later than $5.
+# Usage: running_time <deployment> <container> <repository> <tag> <release time>
+running_time() {
+  local repo="${3#docker.io/}" ids id digest time latest="" unknown="" tags
+  case "${repo%%/*}" in *.*|*:*|localhost) return 1 ;; esac # not Docker Hub
+  ids="$(kubectl get pods -n "$NAMESPACE" -l "app=$1" -o "jsonpath={range .items[*]}{.status.containerStatuses[?(@.name==\"$2\")].imageID}{\"\\n\"}{end}")" || return 1
+  [ -n "$ids" ] || return 1
+  tags="$(curl -sSf --max-time 30 "https://hub.docker.com/v2/repositories/$repo/tags?name=$4&page_size=100" | sed 's/{"creator":/\n&/g')" || return 1
+  while read -r id; do
+    digest="$(printf '%s' "$id" | grep -Eo 'sha256:[0-9a-f]+' | tail -n 1)" || digest=""
+    time=""
+    [ -z "$digest" ] || time="$(printf '%s\n' "$tags" | grep -F "\"$digest\"" | grep -Eo '"name": *"[^"]*-[0-9]{14}-[0-9a-f]+"' \
+      | sed -E 's/.*-([0-9]{14})-[0-9a-f]+"$/\1/' | sort | tail -n 1)" || time=""
+    if [ -z "$time" ]; then unknown=1; elif [ -z "$latest" ] || [ "$time" -gt "$latest" ]; then latest="$time"; fi
+  done <<< "$ids"
+  [ -n "$latest" ] || return 1
+  [ -z "$unknown" ] || [ "$latest" -gt "$5" ] || return 1
+  printf '%s' "$latest"
+}
 UNVERIFIED=""
 
 # Look everything up before changing anything.
@@ -60,7 +74,10 @@ for entry in $ENTRIES; do
   case "${repository##*/}" in *:*) repository="${repository%:*}" ;; esac
   if [ -n "${ONLY_NEWER:-}" ]; then
     ours="$(tag_time "$VERSION")"; theirs="$(tag_time "${image%@*}")"
-    [ -n "$theirs" ] || theirs="$RUNNING_TIME"
+    if [ -z "$theirs" ] && [ -n "$ours" ]; then
+      tag="${image%@*}"; tag="${tag##*/}"; tag="${tag#*:}"
+      theirs="$(running_time "$d" "$c" "$repository" "$tag" "$ours")" || theirs=""
+    fi
     if [ -z "$ours" ] || [ -z "$theirs" ]; then
       echo "$NAMESPACE/$d: can't tell whether $image is newer than $VERSION -- leaving it. To set it anyway: rellm deploy set_backend_version $VERSION -n $NAMESPACE" >&2
       UNVERIFIED=1
