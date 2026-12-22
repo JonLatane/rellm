@@ -92,6 +92,7 @@ private struct SettingsTab: View {
     @ObservedObject var preferences: UserPreferences
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var push: PushCenter
+    @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
 
     var body: some View {
@@ -166,7 +167,11 @@ private struct SettingsTab: View {
                         Text("iPhone Duo: Open Non-Split Navigation Tabs").font(.subheadline.weight(.semibold))
                         Picker(
                             "iPhone Duo: Open Non-Split Navigation Tabs",
-                            selection: Binding(get: { preferences.duoOpenLayout }, set: { preferences.setDuoOpenLayout($0) })
+                            selection: Binding(get: { preferences.duoOpenLayout }, set: { layout in
+                                // Switching to the sidebar shows it, even if it was hidden the last time there was one.
+                                if layout == .sidebar && preferences.duoOpenLayout != layout { sidebar.isExpanded = true }
+                                preferences.setDuoOpenLayout(layout)
+                            })
                         ) {
                             ForEach(DuoOpenLayout.allCases) { layout in Text(layout.title).tag(layout) }
                         }

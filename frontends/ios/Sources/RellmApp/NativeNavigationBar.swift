@@ -522,6 +522,8 @@ private struct BubbleOnPressStyle: ButtonStyle {
 // MARK: - Sidebar (wide windows)
 
 /// Whether the sidebar is open. Closed, it is gone entirely; a button in each page's navigation bar brings it back.
+/// It is open until the reader hides it, and that is remembered between launches -- except that choosing "Sidebar Navigation"
+/// for the open Duo opens it again (`SettingsTab`).
 @MainActor
 final class SidebarState: ObservableObject {
     private static let key = "rellm.sidebar.expanded"
