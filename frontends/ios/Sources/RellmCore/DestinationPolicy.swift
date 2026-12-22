@@ -270,8 +270,18 @@ struct PrivateAddressGuard: Sendable {
 
     func check(host: String, port: Int) async -> Decision {
         let guardian = self
-        return await Task.detached { guardian.decision(host: host, port: port) }.value
+        return await withCheckedContinuation { continuation in
+            Self.lookups.addOperation { continuation.resume(returning: guardian.decision(host: host, port: port)) }
+        }
     }
+
+    /// Where `check` blocks in `getaddrinfo`: not Swift's cooperative pool, which has only a thread per core, so a few stuck
+    /// lookups there would stall every task, a request's deadline included.
+    private static let lookups: OperationQueue = {
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 16
+        return queue
+    }()
 
     /// The rule while a system proxy is configured. Whether a request actually goes through it isn't known here (an exclusion or a
     /// PAC file's `DIRECT` sends it straight out), so a name is still looked up: one that resolves into the reader's network is refused

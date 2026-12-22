@@ -307,8 +307,8 @@ enum RelayError: Error {
     case cannotListen
 }
 
-/// The app's URL sessions. Requests go through the `AddressCheckingRelay` where it can run (Darwin, where `URLSession` takes a
-/// `CONNECT` proxy) and no system proxy is configured (a configured one resolves names itself, and the app must keep using it);
+/// The app's URL sessions. Requests go through the `AddressCheckingRelay` where it can run (iOS, where `URLSession` takes a
+/// `CONNECT` proxy; not the sandboxed Mac app, see `relay`) and no system proxy is configured (a configured one resolves names itself, and the app must keep using it);
 /// otherwise through `direct`, where `URLSessionTransport` checks each name before sending (`PrivateAddressGuard.permits`).
 enum GuardedNetwork {
     struct Route: Sendable {
@@ -319,8 +319,12 @@ enum GuardedNetwork {
         var proxied = false
     }
 
+    /// Not on the Mac: listening, even on loopback, needs the App Sandbox's `com.apple.security.network.server` entitlement,
+    /// which App Review rejects for an app that serves nothing. The Mac app takes `direct` instead, which looks each name up
+    /// before sending; the rebinding window that leaves only reaches a TLS handshake (the app speaks only HTTPS, and a device
+    /// on the reader's network has no certificate for the attacker's name).
     static let relay: AddressCheckingRelay? = {
-        #if canImport(Network)
+        #if canImport(Network) && !targetEnvironment(macCatalyst)
         return try? AddressCheckingRelay()
         #else
         return nil
