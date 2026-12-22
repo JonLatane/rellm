@@ -9,14 +9,12 @@
 //           E2E_REPORT_DRY_RUN=fixture.json -- no network: read {jobs, artifacts, body} from the file and print the new body.
 const fs = require("fs");
 
-// Keep in step with the e2e_videos matrix in server_ci_cd.yml (artifact name: e2e-video-<scenario>-<viewport>-<theme>; the job is named "E2E Video: <title> (<viewport>, <theme>)").
+// Keep in step with the e2e_videos matrix in server_ci_cd.yml (server_e2e_videos.yml's videos aren't reported) (artifact name: e2e-video-<scenario>-<viewport>-<theme>; the job is named "E2E Video: <title> (<viewport>, <theme>)").
 const SCENARIOS = [
   { key: "pure_ci", title: "Pure CI", viewports: ["phone", "desktop"] },
-  { key: "jonlineio_sim", title: "Jonline.io Simulation", viewports: ["phone", "desktop"] },
-  { key: "rellmorg_sim", title: "Rellm.org Simulation", viewports: ["phone", "desktop", "wide"] },
 ];
 const THEMES = [["light", "☀️ Light"], ["dark", "🌙 Dark"]];
-const PREVIEW_WIDTH = { phone: 130, desktop: 250, wide: 280 };
+const PREVIEW_WIDTH = { phone: 130, desktop: 250 };
 const START = "<!-- e2e-videos:start -->";
 const END = "<!-- e2e-videos:end -->";
 
@@ -86,7 +84,7 @@ function buildBlock({ jobs, artifacts, previews }) {
     "## 🎥 End-to-end videos",
     "",
     `Recorded by [this workflow run](https://github.com/${repo}/actions/runs/${runId}) (${status}; updated ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC). ` +
-      "Each is a build artifact of the run (a login is needed to download it); the Jonline.io and Rellm.org simulations are best-effort, against the live servers.",
+      "Each is a build artifact of the run (a login is needed to download it).",
     "",
     `| Scenario | Size | ${THEMES.map(([, label]) => label).join(" | ")} |`,
     `| --- | --- | ${THEMES.map(() => "---").join(" | ")} |`,

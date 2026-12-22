@@ -9,8 +9,8 @@
 #                deployment/rellm-central-embedding, in the storage namespace)
 #   vector    -> deploys/k8s/vector_search_service_central_data.yaml (a namespace's optional deployment/rellm-vector)
 #
-# This is what CI runs. It replaced set_backend_images.sh (`kubectl set image` only), which stays as
-# the manual one-off. Safety rails, since this touches production:
+# This is what CI runs. (To only change a namespace's version by hand, use
+# `rellm deploy set_backend_version`.) Safety rails, since this touches production:
 #   * `replicas` is NEVER written. It's stripped from the applied manifest and the apply is
 #     server-side, so the live replica count is left exactly as it is: a site parked at 0 for a
 #     storage transition stays parked (it still gets the new manifest and image), and an operator's
@@ -20,6 +20,8 @@
 #   * Only manifests for namespaces on CENTRAL storage are applied (every CI namespace is). A namespace
 #     with its own Postgres/object storage uses other manifests -- roll those out by hand
 #     (deploys/README.md, "Rolling out manifest changes").
+#   * It never replaces a newer build with an older one (compared by the image tags' commit times): it
+#     warns and succeeds. Roll back on purpose with `rellm deploy set_backend_version`.
 #   * It only updates what already exists -- the Deployments must have been provisioned by the deploys/
 #     Makefile (server and preview fail if they're missing; embedding and vector are optional and skip).
 #   * Credentials Secrets and PVC contents are never in these manifests; nothing is deleted (no
@@ -67,6 +69,23 @@ for d in $DEPLOYMENTS; do
   PRESENT=$((PRESENT + 1))
 done
 [ "$PRESENT" -gt 0 ] || exit 0
+
+# Never roll back: CI tags carry their commit time (<version>-<YYYYMMDDHHMMSS>-<sha>), so a re-run of an
+# older run is caught by what's actually running, even before the newer build has a GitHub release.
+tag_time() { printf '%s' "$1" | sed -nE 's/.*-([0-9]{14})-[0-9a-f]+$/\1/p'; }
+OURS="$(tag_time "$TAG")"
+for d in $DEPLOYMENTS; do
+  LIVE="$(kubectl get deployment "$d" -n "$NAMESPACE" --ignore-not-found -o 'jsonpath={.spec.template.spec.containers[0].image}')"
+  THEIRS="$(tag_time "$LIVE")"
+  if [ -n "$OURS" ] && [ -n "$THEIRS" ] && [ "$THEIRS" -gt "$OURS" ]; then
+    COMMAND="rellm deploy set_backend_version $TAG -n $NAMESPACE"
+    MESSAGE="$NAMESPACE/$d already runs a newer build (${LIVE##*:}): not deploying $COMPONENT $TAG over it"
+    echo "::warning title=Not rolling back::$MESSAGE. To do it anyway, update rellm, then run: $COMMAND"
+    printf '⚠️ %s. To do it anyway, update `rellm`, then run:\n\n```bash\n%s\n```\n' "$MESSAGE" "$COMMAND" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+    echo "superseded=true" >>"${GITHUB_OUTPUT:-/dev/null}" # CI skips its rollout and post-deploy steps
+    exit 0
+  fi
+done
 
 IMAGE="docker.io/$DOCKERHUB_USER/$IMAGE_NAME:$TAG"
 echo "$NAMESPACE ($COMPONENT): applying $(basename "$FILE") with image $IMAGE (replicas left as they are)"

@@ -26,6 +26,7 @@
 #   --brand <b> | --brand=<b>                                           ->  BRAND=<b>
 #   --tail                                                              ->  LOG_TAIL=1
 #   --lines <n> | --lines=<n>                                           ->  LOG_LINES=<n>
+# and a bare version after set_backend_version becomes VERSION=<version>.
 # --domain only means something to the *_ingress_domain/*_email_domain targets, --confirm to the
 # destructive targets that ask for it (the value must still be the namespace -- it's a typed
 # confirmation, not a yes/no), --team-id/--brand to native_app_links/native_app_links_plan, and --tail/--lines
@@ -38,7 +39,7 @@ _rellm_deploys_run() {
     echo "rellm deploy requires 'make' -- see $deploys_dir/README.md." >&2
     exit 1
   }
-  local make_args=() value
+  local make_args=() value set_version=""
   while [ $# -gt 0 ]; do
     case "$1" in
       -n|--namespace|--lines|--domain|--confirm|--team-id|--brand)
@@ -68,6 +69,13 @@ _rellm_deploys_run() {
         shift
         ;;
       --tail) make_args+=("LOG_TAIL=1"); shift ;;
+      *=*) make_args+=("$1"); shift ;;
+      set_backend_version) set_version=1; make_args+=("$1"); shift ;;
+      # set_backend_version takes its version bare (no VERSION=). No target starts with a digit.
+      [0-9]*|v[0-9]*)
+        if [ -n "$set_version" ]; then make_args+=("VERSION=${1#v}"); else make_args+=("$1"); fi
+        shift
+        ;;
       *) make_args+=("$1"); shift ;;
     esac
   done
@@ -101,6 +109,17 @@ _rellm_deploys_list_targets() {
 _rellm_deploys_list_namespaces() {
   command -v kubectl >/dev/null 2>&1 || return 0
   kubectl get namespaces --request-timeout=3s -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true
+}
+
+# Usage: _rellm_deploys_list_versions
+# Prints released versions, newest first, for `rellm deploy set_backend_version <TAB>`. Quiet and
+# quick like the namespace list: prints nothing if GitHub can't be reached within 3 seconds.
+_rellm_deploys_list_versions() {
+  command -v curl >/dev/null 2>&1 || return 0
+  curl -sf --max-time 3 "https://api.github.com/repos/${RELLM_RELEASES_REPO:-JonLatane/rellm}/releases?per_page=30" 2>/dev/null \
+    | grep -Eo '"tag_name": *"v[0-9][^"]*"' \
+    | sed -E 's/.*"v([^"]*)"$/\1/' \
+    | sort -rV || true
 }
 
 # Whether stdout is a terminal. A function so tests can override it.

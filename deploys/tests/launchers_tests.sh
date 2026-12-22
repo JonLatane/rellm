@@ -19,6 +19,15 @@ complete_bash() {
     printf "%s\n" ${COMPREPLY[@]+"${COMPREPLY[@]}"}' _ "$@"
 }
 
+# GitHub's releases list, deliberately out of order.
+stub_releases() {
+  cat > "$SANDBOX/bin/curl" <<'STUB'
+#!/bin/bash
+printf '[{"tag_name": "v0.5.553-20261201-aaa"},\n {"tag_name": "v0.5.554-20261222-ccc"},\n {"tag_name": "v0.5.554-20261221-bbb"}]\n'
+STUB
+  chmod +x "$SANDBOX/bin/curl"
+}
+
 for name in linux homebrew; do
   if [ "$name" = linux ]; then launcher="$LAUNCHER_LINUX"; else launcher="$LAUNCHER_HOMEBREW"; fi
   use_launcher "$launcher"
@@ -61,6 +70,15 @@ for name in linux homebrew; do
   check_eq "deploy cre<TAB> completes targets" "create_ingress" "$OUT"
   complete_bash deploy view_server_logs --
   check_eq "deploy -- <TAB> completes flags" "--namespace"$'\n'"--domain"$'\n'"--confirm"$'\n'"--team-id"$'\n'"--brand"$'\n'"--tail"$'\n'"--lines" "$OUT"
+  stub_releases
+  complete_bash deploy set_backend_version 0.5.
+  check_eq "set_backend_version <TAB> completes versions, newest first" "0.5.554-20261222-ccc"$'\n'"0.5.554-20261221-bbb"$'\n'"0.5.553-20261201-aaa" "$OUT"
+  complete_bash deploy set_backend_version 0.5.554-20261222-ccc -n my-
+  check_eq "namespaces still complete after a version" "my-site"$'\n'"my-other-site" "$OUT"
+  complete_bash deploy set_backend_version 0.5.554-20261222-ccc monitor_backend_roll
+  check_eq "targets complete again after a version" "monitor_backend_rollout" "$OUT"
+  run bash "$launcher" deploy set_backend_version v0.5.554-20261222-ccc -n my-ns --dry-run
+  check_contains "a bare version becomes VERSION=" "$OUT" 'set_backend_version.sh "my-ns" "0.5.554-20261222-ccc"'
   complete_bash help ""
   check_eq "help <TAB> completes topics" "deploys" "$OUT"
   complete_bash dep

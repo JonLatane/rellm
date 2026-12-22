@@ -1,0 +1,41 @@
+#!/bin/bash
+# `rellm deploy set_backend_version` (set_backend_version.sh): which deployments it re-tags, that it
+# keeps each image's repository, and that it changes nothing when it shouldn't.
+. "$(dirname "$0")/lib.sh"
+sandbox_init
+begin "set_backend_version"
+
+# `get deployment <name>` answers from $STUB_DEPLOYMENTS (space-separated <deployment>=<image>).
+cat > "$SANDBOX/bin/kubectl" <<'STUB'
+#!/bin/bash
+echo "kubectl $*" >> "$STUB_LOG"
+if [ "$1" = get ] && [ "$2" = deployment ]; then
+  for e in $STUB_DEPLOYMENTS; do
+    if [ "${e%%=*}" = "$3" ]; then echo "${e#*=}"; fi
+  done
+fi
+exit 0
+STUB
+chmod +x "$SANDBOX/bin/kubectl"
+
+export STUB_DEPLOYMENTS="rellm=docker.io/u/rellm:0.5.554 rellm-jobs=docker.io/u/rellm:0.5.554 rellm-preview-generator=registry:5000/u/rellm_preview_generator"
+: > "$STUB_LOG"; mk set_backend_version NAMESPACE=my-site VERSION=v0.5.553-x
+check_status "sets a version" 0 "$STATUS"
+check_contains "server" "$(stub_calls)" "kubectl set image deployment/rellm rellm=docker.io/u/rellm:0.5.553-x -n my-site"
+check_contains "jobs" "$(stub_calls)" "kubectl set image deployment/rellm-jobs rellm-jobs=docker.io/u/rellm:0.5.553-x -n my-site"
+check_contains "an untagged image on a registry with a port" "$(stub_calls)" "rellm-preview-generator=registry:5000/u/rellm_preview_generator:0.5.553-x -n my-site"
+check_contains "a missing vector service is skipped" "$OUT" "my-site/rellm-vector: not deployed -- skipping"
+check_contains "waits for the rollout" "$(stub_calls)" "kubectl rollout status deployment/rellm -n my-site"
+
+export STUB_DEPLOYMENTS="rellm-central-embedding=docker.io/u/rellm_embeddings:0.5.554"
+: > "$STUB_LOG"; mk set_backend_version NAMESPACE=rellm-storage VERSION=0.5.553-x
+check_contains "the storage namespace sets the embedding service" "$(stub_calls)" "kubectl set image deployment/rellm-central-embedding embedding=docker.io/u/rellm_embeddings:0.5.553-x -n rellm-storage"
+
+export STUB_DEPLOYMENTS=""
+for args in "NAMESPACE=my-site VERSION=0.5.553" "NAMESPACE=my-site" "NAMESPACE=my-site VERSION=latest"; do
+  : > "$STUB_LOG"; mk set_backend_version $args
+  check_nonzero "refuses: $args" "$STATUS"
+  check_not_contains "... changing nothing" "$(stub_calls)" "set image"
+done
+
+finish

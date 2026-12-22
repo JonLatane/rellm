@@ -65,15 +65,15 @@ Linux treats all of `127.0.0.0/8` as loopback. On macOS only `127.0.0.1` exists 
 
 ## Videos
 
-CI also *records* browser sessions of the same stack, as 14 videos: three scenarios, each at a phone (390x844) and a small
+CI also *records* browser sessions of the same stack: 14 videos in three scenarios, each at a phone (390x844) and a small
 desktop (1024x640) size (the Rellm.org one also at a wide 1440x810), each in light and dark mode. They live in `e2e/video/` and run through the same `run.sh` (same servers, same Elm build), which
 serves the SPA from the first server's address so that server is the page's own ("main") server:
 
 | Scenario | Servers | What it shows |
 |---|---|---|
 | `pure_ci` -- **Pure CI** | 2 | Both servers branded (colors, "🥇CI Server 1" / "🥈CI Server 2"); on CI Server 1 only: the demo admin logs in, edits their profile (picture `docs/branding/rellm/emblem.png`, real name, bio), creates/finds/opens/edits a post and an event, a regular user is created and comments, then the admin (switched back to via the Accounts panel) tags that user in the post and the event; then the live **inbox stream**: another device messages the admin and the ✉️ badge rises by itself, the panel already has the message (no fetch), a second message follows live, reading the thread clears the badge, and moving around the app opens no further stream; then the Sessions page. A *test*: a failing step fails the run. |
-| `jonlineio_sim` -- **Jonline.io Simulation** | 1 CI server + the real Jonline.io | The CI admin turns on the debug option "Switch main server by tapping servers", adds Jonline.io's *backend* server (`jonline.io.getj.online`), taps it to make it the main server, tours its top nav and some posts, creates two throwaway users *at Jonline.io* (primary author, tagee) and repeats the post/event/comment/tag flow. **Cleans up after itself:** the last step (which runs even after a failure) deletes the two throwaway users from the live server -- deleting a user deletes their posts, events, replies and tags with them (an event's container posts are soft-deleted like a post: no author, title, text or tags). A run that is cancelled or crashes can't clean up, so the server binary `ci_cleanup` (`backend/src/bin/ci_cleanup.rs`, shipped in the server image as `/opt/ci_cleanup` and as `rellm ci_cleanup`) sweeps leftovers on the live server: it deletes only `ci_author_<id>`/`ci_tagee_<id>` users that sign in with the CI password and are over 30 minutes old (`--dry-run`; `--all` ignores the age, `--older-than-minutes N` changes it). It also runs as a background job every 30 minutes (random offset, `backend/background_jobs.sh`), so cancelled runs clean up after themselves within the hour. The live servers are added by their *backend* hosts because the frontend hosts sit behind Cloudflare, which can block a GitHub runner's gRPC-web calls. **Best-effort:** Jonline.io is live and runs another protocol version, so a failing step is logged (and shown in the video) and the job never blocks a release. |
-| `rellmorg_sim` -- **Rellm.org Simulation** | 1 CI server + the real rellm.org | The same as the Jonline.io one against Rellm.org (added by its backend server, `backend.rellm.org`), which runs the "Standard Side Navigation" custom CSS theme: from 1000px wide its top bar becomes a side navigation, which the extra **wide** (1440x810) video shows off while touring the tabs. Best-effort too. |
+| `jonlineio_sim` -- **Jonline.io Simulation** | 1 CI server + the real Jonline.io | The CI admin turns on the debug option "Switch main server by tapping servers", adds Jonline.io's *backend* server (`jonline.io.getj.online`), taps it to make it the main server, tours its top nav and some posts, creates two throwaway users *at Jonline.io* (primary author, tagee) and repeats the post/event/comment/tag flow. **Cleans up after itself:** the last step (which runs even after a failure) deletes the two throwaway users from the live server -- deleting a user deletes their posts, events, replies and tags with them (an event's container posts are soft-deleted like a post: no author, title, text or tags). A run that is cancelled or crashes can't clean up, so the server binary `ci_cleanup` (`backend/src/bin/ci_cleanup.rs`, shipped in the server image as `/opt/ci_cleanup` and as `rellm ci_cleanup`) sweeps leftovers on the live server: it deletes only `ci_author_<id>`/`ci_tagee_<id>` users that sign in with the CI password and are over 30 minutes old (`--dry-run`; `--all` ignores the age, `--older-than-minutes N` changes it). It also runs as a background job every 30 minutes (random offset, `backend/background_jobs.sh`), so cancelled runs clean up after themselves within the hour. The live servers are added by their *backend* hosts because the frontend hosts sit behind Cloudflare, which can block a GitHub runner's gRPC-web calls. Jonline.io is live and runs another protocol version, so a step can fail for that reason alone (it is logged and shown in the video); nothing waits for this video. |
+| `rellmorg_sim` -- **Rellm.org Simulation** | 1 CI server + the real rellm.org | The same as the Jonline.io one against Rellm.org (added by its backend server, `backend.rellm.org`), which runs the "Standard Side Navigation" custom CSS theme: from 1000px wide its top bar becomes a side navigation, which the extra **wide** (1440x810) video shows off while touring the tabs. |
 
 ```
 E2E_VIDEO_SCENARIO=pure_ci E2E_VIDEO_VIEWPORT=phone E2E_VIDEO_THEME=dark E2E_VIDEO_DIR=$PWD/e2e-videos E2E_BUILD_ELM=1 ./e2e/run.sh
@@ -84,16 +84,20 @@ E2E_VIDEO_SCENARIO=pure_ci E2E_VIDEO_VIEWPORT=phone E2E_VIDEO_THEME=dark E2E_VID
 `E2E_VIDEO_DIR` as `<scenario>-<viewport>-<theme>.webm` (`pure-ci-phone-light.webm`, ..., `rellmorg-sim-wide-dark.webm`), next to a
 `failed-N.png` screenshot for every step that failed.
 
-In CI (`e2e_videos` in `.github/workflows/server_ci_cd.yml`) the 14 videos are parallel jobs (a matrix, grouped by scenario; each
-records one video via `.github/actions/record-e2e-video`) that only need the build artifacts, so `test_e2e` -- what deploys wait for -- is not slowed down. Each uploads an `e2e-video-<scenario>-<viewport>`
-build artifact (linked in the job summary); the GitHub release waits for all four, attaches the `.webm` files as release
-assets and lists them with links. They run on `main` and on the `claude/awesome-maxwell-5wc7z5`, `claude/charming-keller-fh3cu9` and `claude/messaging-panel-streaming-uxwhor` branches.
+In CI each video is its own parallel job (recorded via `.github/actions/record-e2e-video`), uploading an
+`e2e-video-<scenario>-<viewport>-<theme>` build artifact that is linked in the job summary. Two workflows record them:
 
-On a pull request, every leg also updates a "🎥 End-to-end videos" block in the **PR description** with a link to its artifact
-(`.github/workflows/scripts/e2e_video_report.cjs`, which rebuilds the whole table from the run's jobs and artifacts each time, so
-racing legs just correct each other). When all legs are done, `e2e_video_report` also makes time-lapse GIF previews, publishes
-them on the `e2e-video-previews` branch (artifacts can't be embedded) and embeds them in the table. Without a PR, nothing is
-updated; the release links the videos instead.
+- **`server_ci_cd.yml`: the four Pure CI videos**, on `main` (and the `claude/awesome-maxwell-5wc7z5`, `claude/charming-keller-fh3cu9`
+  and `claude/messaging-panel-streaming-uxwhor` branches). Its `e2e_videos` jobs only need the build artifacts, so `test_e2e` --
+  what deploys wait for -- is not slowed down. The GitHub release waits for them, attaches the `.webm` files as release assets and
+  lists them with links. Re-running a video job re-runs the release job, which keeps the tag and updates the existing release.
+- **`server_e2e_videos.yml` ("Server E2E Videos"): the ten simulation videos**, run by hand only (Actions -> Run workflow, for both
+  simulations or one). They are not attached to releases.
+
+On a pull request from one of those branches, every Pure CI leg also updates a "🎥 End-to-end videos" block in the **PR description**
+with a link to its artifact (`.github/workflows/scripts/e2e_video_report.cjs`, which rebuilds the whole table from the run's jobs and
+artifacts each time, so racing legs just correct each other). When all legs are done, `e2e_video_report` also makes time-lapse GIF
+previews, publishes them on the `e2e-video-previews` branch (artifacts can't be embedded) and embeds them in the table.
 
 `lib.cjs` is the recorder (caption bar and visible cursor drawn into the page, paced `click`/`type`/`say`, the step runner),
 `flows.cjs` the UI flows (selectors are taken from `frontends/elm-spa/src` -- follow UI changes there). Servers are
