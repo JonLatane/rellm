@@ -965,6 +965,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
+      - name: Refuse to deploy over a newer release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh --refuse
+
       - name: Extract Versioning Data
         id: vars
         run: |-
@@ -999,6 +1005,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
+      - name: Refuse to deploy over a newer release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh --refuse
 
       - name: Extract Versioning Data
         id: vars
@@ -1056,6 +1068,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
+      - name: Refuse to deploy over a newer release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh --refuse
 
       - name: Extract Versioning Data
         id: vars
@@ -1188,34 +1206,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.vars.outputs.full_version }}
-        run: |
-          # The tag of the release at releases/$1, or nothing when there is none.
-          release_tag() {
-            local out
-            if out="$(gh api "repos/${GITHUB_REPOSITORY}/releases/$1" --jq .tag_name 2>"${RUNNER_TEMP}/gh-error")"; then
-              echo "$out"
-            elif ! grep -q "HTTP 404" "${RUNNER_TEMP}/gh-error"; then
-              cat "${RUNNER_TEMP}/gh-error" >&2
-              return 1
-            fi
-          }
-          latest="$(release_tag latest)"
-          existing="$(release_tag "tags/${TAG}")"
-          superseded=false
-          if [ -n "$latest" ] && [ "$latest" != "$TAG" ]; then
-            status="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${latest}" --jq .status)"
-            if [ "$status" = ahead ]; then
-              superseded=true
-              echo "::warning::${latest} is newer than ${TAG}: not marking this one latest, publishing Homebrew or deploying"
-            fi
-          fi
-          # An existing release stays latest or not, as it is; a new one is latest unless a newer one is out.
-          make_latest=true
-          if [ "$superseded" = true ] || { [ -n "$existing" ] && [ "$latest" != "$TAG" ]; }; then
-            make_latest=false
-          fi
-          echo "make_latest=${make_latest}" >> "$GITHUB_OUTPUT"
-          echo "superseded=${superseded}" >> "$GITHUB_OUTPUT"
+        run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Create release v${{ steps.vars.outputs.full_version }}
         uses: ncipollo/release-action@v1
@@ -1379,12 +1370,19 @@ jobs:
         id: sha
         run: echo "sha256=$(sha256sum rellm-${{ steps.vars.outputs.full_version }}-macos-arm64.tar.gz | awk '{print $1}')" >> $GITHUB_OUTPUT
 
+      # Asked here too: re-running only this job keeps the release job's earlier answer.
+      - name: Check whether a newer release exists
+        id: newer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh
+
       - name: Upload release asset to v${{ steps.vars.outputs.full_version }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ steps.vars.outputs.full_version }}
           ARCHIVE: rellm-${{ steps.vars.outputs.full_version }}-macos-arm64.tar.gz
-          SUPERSEDED: ${{ needs.create_github_release.outputs.superseded }}
+          SUPERSEDED: ${{ steps.newer.outputs.superseded }}
         # A rebuilt archive has a new checksum. When the formula won't be updated to match (below), one already on the
         # release stays: the tap may still point at it.
         run: |
@@ -1398,7 +1396,7 @@ jobs:
           gh release upload "$TAG" "$ARCHIVE" --repo jonlatane/rellm --clobber
 
       - name: Push Formula/rellm.rb to JonLatane/homebrew-rellm
-        if: needs.create_github_release.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true'
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
@@ -1630,6 +1628,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
+      - name: Refuse to deploy over a newer release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh --refuse
+
       - name: Extract Versioning Data
         id: vars
         run: |-
@@ -1672,6 +1676,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
+      - name: Refuse to deploy over a newer release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh --refuse
 
       - name: Extract Versioning Data
         id: vars
@@ -1716,6 +1726,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
+      - name: Refuse to deploy over a newer release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh --refuse
+
       - name: Extract Versioning Data
         id: vars
         run: |-
@@ -1759,6 +1775,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
+      - name: Refuse to deploy over a newer release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh --refuse
+
       - name: Extract Versioning Data
         id: vars
         run: |-
@@ -1801,6 +1823,12 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
+      - name: Refuse to deploy over a newer release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh --refuse
 
       - name: Extract Versioning Data
         id: vars
