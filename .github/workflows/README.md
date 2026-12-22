@@ -6,7 +6,7 @@ It is skipped when a push/PR changes only `frontends/ios/**`/`.github/workflows/
 
 1. Built the Elm web UI and Rust server binaries concurrently in different jobs and cache their outputs.
    * Also, start tests here. But do not block step 2.
-   * The `e2e_videos` matrix (parallel jobs, grouped by scenario: Pure CI, Jonline.io Simulation, Rellm.org Simulation) (main, the `claude/awesome-maxwell-5wc7z5`, `claude/charming-keller-fh3cu9` and `claude/messaging-panel-streaming-uxwhor` branches only) records 14 videos of the end-to-end run (Pure CI, Jonline.io Simulation and Rellm.org Simulation at phone/desktop (+wide) size, each in light and dark mode; see `e2e/README.md`), and keeps a video table with embedded previews up to date in the PR description (`e2e_video_report`). Nothing deploys on them; only the GitHub release (step 7) waits for them, attaches the videos and links them. The Jonline.io and Rellm.org legs are best-effort (`continue-on-error`).
+   * The `e2e_videos` matrix (main, the `claude/awesome-maxwell-5wc7z5`, `claude/charming-keller-fh3cu9` and `claude/messaging-panel-streaming-uxwhor` branches only) records the four "Pure CI" videos of the end-to-end run (phone/desktop, light/dark; see `e2e/README.md`), and keeps a video table with embedded previews up to date in the PR description (`e2e_video_report`). Nothing deploys on them; only the GitHub release (step 7) waits for them, attaches the videos and links them. Re-running the release job keeps the tag it pushed and updates the existing release.
 2. Assemble the Docker image from the cached build products and push to DockerHub.
 3. Wait for any tests to complete.
 4. Deploy to Jonline.io in a canary run.
@@ -14,6 +14,9 @@ It is skipped when a push/PR changes only `frontends/ios/**`/`.github/workflows/
 6. Deploy the Preview Generator everywhere.
 7. After the GitHub release is created, build a macOS (Apple Silicon) binary release and push an updated `Formula/rellm.rb` to the [jonlatane/homebrew-rellm](https://github.com/jonlatane/homebrew-rellm) tap (`create_homebrew_release`), so `brew install jonlatane/rellm/rellm` stays up to date.
 8. Also build amd64 and arm64 Linux binaries (statically linked against libpq) and assemble/upload a self-updating `rellm-<version>-linux.tar.bz2` release asset (`create_linux_release`), extractable on any Linux machine - see `docs/rellm_linux.sh` for the bundled `bin/rellm` launcher (`update`/`show_latest`/`cleanup_updates` commands).
+
+## Server E2E Videos
+`server_e2e_videos.yml` records the Jonline.io and Rellm.org Simulation videos (10, against the live servers). It is run by hand only (Actions -> "Server E2E Videos" -> Run workflow, for both or one); the videos are artifacts of the run and aren't attached to releases.
 
 ## iOS and macOS App
 `ios.yml` builds the native iOS app in `frontends/ios` -- which is also a Mac app (Mac Catalyst) -- (only when it, `docs/branding` or the workflow changes): the Foundation-only core is tested on Linux, then every white-label brand under `frontends/ios/Brands` is generated and built unsigned for the iOS Simulator and for macOS on macOS. On `main` (and manual runs) a `testflight` job per brand archives both, signs automatically with an App Store Connect API key and uploads them to TestFlight -- it logs a notice and skips itself until the `IOS_*` secrets of the brand's `ios-<brand>` environment are set. See `frontends/ios/README.md` for the secrets and App Store Connect setup.

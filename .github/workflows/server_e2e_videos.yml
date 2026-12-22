@@ -1,0 +1,214 @@
+# Videos of the end-to-end run against the live servers (e2e/README.md, "Videos"): "Jonline.io Simulation" and
+# "Rellm.org Simulation", each at a phone and a small desktop size (plus `wide` for Rellm.org), in light and dark: 10 videos.
+# Run by hand only (Actions -> "Server E2E Videos" -> Run workflow, optionally for one of the two): they talk to live
+# servers, take 5-18 min each and nothing waits for them. Artifacts of the run: `e2e-video-<scenario>-<viewport>-<theme>`,
+# kept 30 days; nothing attaches them to a release. ("Pure CI", which needs no live server, is part of server_ci_cd.yml.)
+# Needs no secrets. The two build jobs mirror server_ci_cd.yml's (whose artifacts last a day) -- keep them in step.
+name: Server E2E Videos
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: "Which simulation to record"
+        type: choice
+        options: ["all", "jonlineio_sim", "rellmorg_sim"]
+        default: "all"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-e2e-videos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build_elm_ui:
+    name: Build Elm SPA Web UI
+    runs-on: ubuntu-26.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Extract Versioning Data
+        id: vars
+        run: |-
+          echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
+          echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
+      - name: Store Versioning Data for release ${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}
+        run: echo ${{ steps.vars.outputs.dated_sha_short }} > deploys/docker/continuous_delivery_hash
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+
+      - name: Cache Elm packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.elm
+          key: rellm-elm-build-${{ runner.os }}-${{ hashFiles('frontends/elm-spa/elm.json') }}
+          restore-keys: |
+            rellm-elm-build-${{ runner.os }}-
+
+      # Elm and elm-spa are pinned in package.json/package-lock.json so CI
+      # can't drift onto a newer Elm than elm.json declares.
+      - working-directory: frontends/elm-spa
+        run: npm ci
+
+      - working-directory: frontends/elm-spa
+        run: make build
+
+      - name: Upload elm-web-build
+        uses: actions/upload-artifact@v7
+        with:
+          name: elm-web-build
+          path: frontends/elm-spa/public
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  build_rust_binaries:
+    name: Build Rust Binaries
+    runs-on: ubuntu-26.04
+    env:
+      CARGO_INCREMENTAL: "0"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Extract Versioning Data
+        id: vars
+        run: |-
+          echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
+          echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
+      - name: Store Versioning Data for release ${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}
+        run: echo ${{ steps.vars.outputs.dated_sha_short }} > deploys/docker/continuous_delivery_hash
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install protoc
+        run: |
+          PROTOC_VERSION=26.1
+          PROTOC_ZIP=protoc-${PROTOC_VERSION}-linux-x86_64.zip
+          curl -LO "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/${PROTOC_ZIP}"
+          sudo unzip -o "$PROTOC_ZIP" -d /usr/local bin/protoc 'include/*'
+          rm "$PROTOC_ZIP"
+          protoc --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (pinned: a moved tag can't change what CI runs)
+        with:
+          workspaces: ./backend -> target
+          key: rellm-build-${{ runner.OS }}-github-build
+          shared-key: rellm-build-${{ runner.OS }}-github-build
+          cache-workspace-crates: true
+
+      # Default features only: no embedding model, ONNX Runtime or USearch code goes into the server or job
+      # binaries (see build_embeddings_binaries for the separate rellm_embeddings image).
+      - working-directory: backend
+        run: cargo build --release
+
+      - name: Pack Rust binaries (tar keeps the executable bits)
+        run: |
+          cd backend/target/release
+          tar -cf "$RUNNER_TEMP/rust-binaries.tar" $(find . -maxdepth 1 -type f -perm -u+x ! -name '*.*' | sed 's|^\./||')
+      - name: Upload rust-binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-binaries
+          path: ${{ runner.temp }}/rust-binaries.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  e2e_videos:
+    name: "E2E Video: ${{ matrix.scenario == 'jonlineio_sim' && 'Jonline.io Simulation' || 'Rellm.org Simulation' }} (${{ matrix.viewport }}, ${{ matrix.theme }})"
+    runs-on: ubuntu-26.04
+    # Legs take 5-18 min; cap a hung one well short of the 6 h default.
+    timeout-minutes: 45
+    needs:
+      - build_rust_binaries
+      - build_elm_ui
+    strategy:
+      fail-fast: false
+      matrix:
+        # One parallel job per video. `wide` (1440x810) shows the Rellm.org theme's side navigation, so it is Rellm.org only.
+        # No `include`: one naming a scenario that wasn't chosen would add a job for it.
+        scenario: ${{ fromJSON(inputs.scenario == 'all' && '["jonlineio_sim","rellmorg_sim"]' || format('["{0}"]', inputs.scenario)) }}
+        viewport: [phone, desktop, wide]
+        theme: [light, dark]
+        exclude:
+          - { scenario: jonlineio_sim, viewport: wide }
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      # psql/createdb (backend/Makefile's local_e2e_db_create, and the scenarios' admin grant) read these.
+      PGHOST: localhost
+      PGUSER: postgres
+      OBJECT_STORAGE_ENDPOINT: http://localhost:9000
+      OBJECT_STORAGE_REGION: ""
+      OBJECT_STORAGE_ACCESS_KEY: ROOTNAME
+      OBJECT_STORAGE_SECRET_KEY: CHANGEME123
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+
+      - name: Download rust-binaries
+        uses: actions/download-artifact@v7
+        with:
+          name: rust-binaries
+          path: ${{ runner.temp }}/rust-binaries
+      - name: Unpack Rust binaries
+        run: |
+          mkdir -p backend/target/release
+          tar -xf "$RUNNER_TEMP/rust-binaries/rust-binaries.tar" -C backend/target/release
+      - name: Download elm-web-build
+        uses: actions/download-artifact@v7
+        with:
+          name: elm-web-build
+          path: frontends/elm-spa/public
+
+      - name: Start Object Storage
+        run: |
+          docker run -d -p 9000:9000 --name rellm-e2e-object-storage \
+            -e "MINIO_ROOT_USER=${OBJECT_STORAGE_ACCESS_KEY}" -e "MINIO_ROOT_PASSWORD=${OBJECT_STORAGE_SECRET_KEY}" \
+            pgsty/silo:latest server /data
+          for i in $(seq 1 30); do
+            curl -sf "${OBJECT_STORAGE_ENDPOINT}/minio/health/live" >/dev/null && exit 0
+            sleep 1
+          done
+          echo "Object storage failed to become healthy in time" >&2
+          docker logs rellm-e2e-object-storage
+          exit 1
+
+      - name: Create e2e databases and buckets
+        run: |
+          cp backend/.env-example backend/.env
+          make -C backend local_e2e_db_create local_e2e_buckets_create
+
+      - name: Allow binding port 80
+        run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
+
+      - name: Install Playwright
+        run: |
+          cd e2e
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+
+      # Records the video and uploads it as its own artifact (also when the scenario failed: how far it got is the most
+      # useful thing to look at).
+      - uses: ./.github/actions/record-e2e-video
+        with:
+          scenario: ${{ matrix.scenario }}
+          title: ${{ matrix.scenario == 'jonlineio_sim' && 'Jonline.io Simulation' || 'Rellm.org Simulation' }}
+          servers: 1
+          viewport: ${{ matrix.viewport }}
+          theme: ${{ matrix.theme }}

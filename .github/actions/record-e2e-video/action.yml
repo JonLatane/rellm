@@ -1,8 +1,8 @@
 name: Record an E2E video
 description: >-
   Boots the e2e servers, records one scenario at one size and color theme (e2e/video/), uploads the video as
-  its own build artifact and, on a pull request, adds its link to the PR description. Used by the e2e_videos job in
-  server_ci_cd.yml (which has already unpacked the Rust binaries and Elm build and started Postgres and object storage).
+  its own build artifact and, on a pull request, adds its link to the PR description. Used by the e2e_videos jobs in
+  server_ci_cd.yml and server_e2e_videos.yml (which has already unpacked the Rust binaries and Elm build and started Postgres and object storage).
 inputs:
   scenario:
     description: pure_ci, jonlineio_sim or rellmorg_sim
@@ -20,8 +20,9 @@ inputs:
     description: The scenario's display title (for the job summary)
     required: true
   github-token:
-    description: Token for the PR description update
-    required: true
+    description: Token for the PR description update (only needed with pr-number)
+    required: false
+    default: ""
   pr-number:
     description: Pull request number (empty outside pull requests)
     required: false

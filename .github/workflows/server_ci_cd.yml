@@ -606,20 +606,17 @@ jobs:
           E2E_BINARY: ./target/release/rellm
         run: ./e2e/run.sh
 
-  # Videos of the end-to-end run (e2e/README.md, "Videos"): the same servers and Elm build as test_e2e, but a browser
-  # session is *recorded* while a scenario drives the real UI -- "Pure CI" (two branded servers, profiles, posts, events,
-  # comments, tags) and "Jonline.io Simulation" (one CI server plus the real Jonline.io), each at a phone and a small
-  # desktop size: four videos. A separate job (and four parallel matrix legs) so test_e2e -- the actual gate on
-  # deploys -- takes no longer; only the GitHub release waits for these, to link the videos. The Jonline.io legs
-  # are best-effort (`continue-on-error`): they talk to a live server whose protocol version differs from the build under
-  # test, so they can fail without blocking the release -- the video of how far they got is published either way.
+  # The "Pure CI" videos of the end-to-end run (e2e/README.md, "Videos"): the same servers and Elm build as test_e2e, but a
+  # browser session is *recorded* while a scenario drives the real UI (two branded servers, profiles, posts, events,
+  # comments, tags), at a phone and a small desktop size, light and dark: four videos. A separate job (and four parallel
+  # matrix legs) so test_e2e -- the actual gate on deploys -- takes no longer; only the GitHub release waits for these, to
+  # attach them. The simulations against live servers are recorded by hand instead (server_e2e_videos.yml).
   # Only on main and on the branch that introduced them, so a PR's videos can be reviewed before merging.
   e2e_videos:
-    name: "E2E Video: ${{ matrix.title }} (${{ matrix.viewport }}, ${{ matrix.theme }})"
+    name: "E2E Video: Pure CI (${{ matrix.viewport }}, ${{ matrix.theme }})"
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/awesome-maxwell-5wc7z5' || github.head_ref == 'claude/awesome-maxwell-5wc7z5' || github.ref == 'refs/heads/claude/charming-keller-fh3cu9' || github.head_ref == 'claude/charming-keller-fh3cu9' || github.ref == 'refs/heads/claude/messaging-panel-streaming-uxwhor' || github.head_ref == 'claude/messaging-panel-streaming-uxwhor'
     runs-on: ubuntu-26.04
-    continue-on-error: ${{ matrix.best_effort }}
-    # Legs take 5-18 min (the simulations talk to live servers); cap a hung one well short of the 6 h default.
+    # Legs take 5-18 min; cap a hung one well short of the 6 h default.
     timeout-minutes: 45
     needs:
       - build_rust_binaries
@@ -632,19 +629,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One parallel job per video, grouped by scenario (Pure CI, Jonline.io Simulation, Rellm.org Simulation): phone and
-        # desktop -- and `wide`, 1440x810, which shows the Rellm.org theme's side navigation, for Rellm.org only -- each in
-        # light and dark: 4 + 4 + 6 = 14. The `include`s add each scenario's title/server count/best-effort flag.
-        scenario: [pure_ci, jonlineio_sim, rellmorg_sim]
-        viewport: [phone, desktop, wide]
+        viewport: [phone, desktop]
         theme: [light, dark]
-        exclude:
-          - { scenario: pure_ci, viewport: wide }
-          - { scenario: jonlineio_sim, viewport: wide }
-        include:
-          - { scenario: pure_ci, title: "Pure CI", servers: 2, best_effort: false }
-          - { scenario: jonlineio_sim, title: "Jonline.io Simulation", servers: 1, best_effort: true }
-          - { scenario: rellmorg_sim, title: "Rellm.org Simulation", servers: 1, best_effort: true }
     services:
       postgres:
         image: postgres:17.6
@@ -717,9 +703,9 @@ jobs:
       # thing to look at) and, on a pull request, adds its link to the PR description.
       - uses: ./.github/actions/record-e2e-video
         with:
-          scenario: ${{ matrix.scenario }}
-          title: ${{ matrix.title }}
-          servers: ${{ matrix.servers }}
+          scenario: pure_ci
+          title: Pure CI
+          servers: 2
           viewport: ${{ matrix.viewport }}
           theme: ${{ matrix.theme }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -761,7 +747,7 @@ jobs:
             id="$(basename "$dir")"
             video="$(find "$dir" -name '*.webm' -print -quit)"
             [ -n "$video" ] || continue
-            case "$id" in *-phone-*) width=260;; *-wide-*) width=560;; *) width=500;; esac
+            case "$id" in *-phone-*) width=260;; *) width=500;; esac
             ffmpeg -v error -y -i "$video" \
               -vf "setpts=PTS/8,fps=4,scale=${width}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse" \
               "previews/${id}.gif" || echo "no preview for $id"
@@ -1106,7 +1092,7 @@ jobs:
       - test_consistency
       - test_rust_binaries
       - test_e2e
-      - e2e_videos # the release links the videos it records (the best-effort Jonline.io legs finish "successfully" even when they fail)
+      - e2e_videos # the release attaches and links the Pure CI videos
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1124,10 +1110,19 @@ jobs:
       - name: Store Versioning Data for release ${{ steps.vars.outputs.full_version }}
         run: echo ${{ steps.vars.outputs.dated_sha_short }} > deploys/docker/continuous_delivery_hash
 
+      # A re-run of this job (say, after re-running a video job) finds the tag it already pushed: keep it, as long as it
+      # is this commit's. The release step below updates an existing release the same way.
       - name: Push tag v${{ steps.vars.outputs.full_version }}
+        env:
+          TAG: v${{ steps.vars.outputs.full_version }}
         run: |
-          git tag "v${{ steps.vars.outputs.full_version }}" "${GITHUB_SHA}"
-          git push origin "refs/tags/v${{ steps.vars.outputs.full_version }}"
+          if tagged="$(git rev-parse --quiet --verify "refs/tags/${TAG}^{commit}")"; then
+            [ "$tagged" = "$GITHUB_SHA" ] || { echo "::error::Tag ${TAG} already exists on ${tagged}, not ${GITHUB_SHA}"; exit 1; }
+            echo "Tag ${TAG} already exists on this commit"
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "refs/tags/$TAG"
+          fi
 
       - name: Extract Changelog
         id: changelog
@@ -1147,11 +1142,11 @@ jobs:
         run: |
           printf 'The string is: \n%s\n' "$CI_CHANGELOG"
 
-      # The four end-to-end videos (e2e_videos): attached to the release as assets, and listed in its body with links.
+      # The four "Pure CI" videos (e2e_videos): attached to the release as assets, and listed in its body with links.
       - name: Download E2E videos
         uses: actions/download-artifact@v7
         with:
-          pattern: e2e-video-*
+          pattern: e2e-video-pure_ci-*
           path: e2e-videos
       - name: List E2E videos
         id: videos
@@ -1159,29 +1154,23 @@ jobs:
           RELEASE_URL: https://github.com/${{ github.repository }}/releases/download/v${{ steps.vars.outputs.full_version }}
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          mkdir -p e2e-videos # (absent when no video job ran at all)
+          mkdir -p e2e-videos # (absent when no video was produced at all)
           delimiter="$(openssl rand -hex 32)"
           {
             echo "videos_md<<${delimiter}"
-            echo "| Video | Size | ☀️ Light | 🌙 Dark |"
-            echo "| --- | --- | --- | --- |"
-            # <file prefix>|<title>|<sizes>   (file names: <prefix>-<size>-<theme>.webm, see e2e/video/)
-            for scenario in "pure-ci|Pure CI|phone desktop" \
-                            "jonlineio-sim|Jonline.io Simulation (best-effort: runs against the live Jonline.io)|phone desktop" \
-                            "rellmorg-sim|Rellm.org Simulation (best-effort: runs against the live Rellm.org; wide shows its side navigation)|phone desktop wide"; do
-              IFS='|' read -r name title viewports <<< "$scenario"
-              for viewport in $viewports; do
-                row="| ${title} | ${viewport} |"
-                for theme in light dark; do
-                  file="${name}-${viewport}-${theme}.webm"
-                  if [ -n "$(find e2e-videos -name "$file" -print -quit)" ]; then
-                    row="${row} [${file}](${RELEASE_URL}/${file}) |"
-                  else
-                    row="${row} _not produced_ |"
-                  fi
-                done
-                echo "$row"
+            echo "| Size | ☀️ Light | 🌙 Dark |"
+            echo "| --- | --- | --- |"
+            for viewport in phone desktop; do # file names: pure-ci-<size>-<theme>.webm, see e2e/video/
+              row="| ${viewport} |"
+              for theme in light dark; do
+                file="pure-ci-${viewport}-${theme}.webm"
+                if [ -n "$(find e2e-videos -name "$file" -print -quit)" ]; then
+                  row="${row} [${file}](${RELEASE_URL}/${file}) |"
+                else
+                  row="${row} _not produced_ |"
+                fi
               done
+              echo "$row"
             done
             echo ""
             echo "The same videos are also build artifacts of [this workflow run](${RUN_URL}#artifacts)."
@@ -1189,12 +1178,28 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           find e2e-videos -type f | sort
 
+      # Re-running an older run's release must not take "latest" (what self-updating Linux installs download) back from a
+      # newer one.
+      - name: Check whether a newer release exists
+        id: latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          make_latest=true
+          if latest="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq .tag_name)" &&
+            newest="$(git rev-parse --quiet --verify "refs/tags/${latest}^{commit}")" &&
+            [ "$newest" != "$GITHUB_SHA" ] && git merge-base --is-ancestor "$GITHUB_SHA" "$newest"; then
+            make_latest=false
+          fi
+          echo "make_latest=${make_latest}" >> "$GITHUB_OUTPUT"
+
       - name: Create release v${{ steps.vars.outputs.full_version }}
         uses: ncipollo/release-action@v1
         with:
           name: "v${{ steps.vars.outputs.full_version }} (CI/CD)"
           tag: "v${{ steps.vars.outputs.full_version }}"
-          makeLatest: true
+          allowUpdates: true # a re-run rewrites the description and replaces the videos; other assets are kept
+          makeLatest: ${{ steps.latest.outputs.make_latest }}
           artifacts: "e2e-videos/*/*.webm"
           artifactErrorsFailBuild: false
           body: |-
@@ -1250,7 +1255,7 @@ jobs:
 
             ## End-to-end videos
 
-            Screen recordings of the end-to-end run's browser sessions (real servers, the real Elm UI), at phone and small-desktop sizes (plus a wide one for Rellm.org's side navigation), in light and dark mode:
+            Screen recordings of the end-to-end run's browser sessions (two real servers, the real Elm UI), at phone and small-desktop sizes, in light and dark mode:
 
             ${{ steps.videos.outputs.videos_md }}
 
