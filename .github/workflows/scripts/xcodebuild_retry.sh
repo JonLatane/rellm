@@ -13,8 +13,9 @@ delay="${XCODEBUILD_RETRY_DELAY:-60}"
 transient='request timed out|operation timed out|network connection was lost|connection appears to be offline'
 transient+='|could not connect to the server|hostname could not be found|an ssl error has occurred'
 transient+='|internal server error|bad gateway|service unavailable|gateway time-?out|status code:? 5[0-9][0-9]'
-# What App Store Connect says of a build number it already has.
-duplicate='redundant binary upload|bundle version has already been used|previously uploaded version'
+# What App Store Connect says of a build number it already has. Not "must be higher than the previously uploaded
+# version": it says that of a number that is too low, too, which was never delivered.
+duplicate='redundant binary upload|bundle version has already been used'
 
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
