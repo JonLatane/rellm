@@ -1284,6 +1284,7 @@ struct TermsSheet: View {
                         Text(cancelTitle).font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                     }
                     .buttonStyle(ThemedButtonStyle(look: look, filled: false))
+                    .disabled(isBusy)
                     Button(action: accept) {
                         Text("Accept and Continue").font(.subheadline.weight(.bold)).frame(maxWidth: .infinity).padding(.vertical, 9)
                     }

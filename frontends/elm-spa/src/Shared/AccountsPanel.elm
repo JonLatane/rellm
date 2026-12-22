@@ -4410,9 +4410,23 @@ sendUpdate req msg model =
             case ( model.policyPrompt, result ) of
                 ( Just prompt, Ok config ) ->
                     if prompt.accountId == accId then
-                        ( { model | policyPrompt = Just { prompt | info = Just (Maybe.withDefault defaultServerInfo config.serverInfo) } }
-                        , Task.attempt GotPolicyModalViewport (Dom.getViewportOf policyModalBodyId)
-                        )
+                        let
+                            info : ServerInfo
+                            info =
+                                Maybe.withDefault defaultServerInfo config.serverInfo
+
+                            hasText : Maybe a -> Maybe String -> Bool
+                            hasText pending policy =
+                                pending /= Nothing && String.trim (Maybe.withDefault "" policy) /= ""
+                        in
+                        if hasText prompt.pending.privacyPolicyUpdatedAt info.privacyPolicy || hasText prompt.pending.mediaPolicyUpdatedAt info.mediaPolicy then
+                            ( { model | policyPrompt = Just { prompt | info = Just info } }
+                            , Task.attempt GotPolicyModalViewport (Dom.getViewportOf policyModalBodyId)
+                            )
+
+                        else
+                            -- Removed since we heard of it: nothing to accept.
+                            openPolicyPrompt { model | policyPrompt = Nothing, pendingPolicies = Dict.remove accId model.pendingPolicies }
 
                     else
                         ( model, Cmd.none )
@@ -4478,7 +4492,14 @@ sendUpdate req msg model =
                         newModel =
                             { model
                                 | accounts = RellmAccounts.applyPermissionsRefreshResult accId result model.accounts
-                                , policyPrompt = Nothing
+
+                                -- Only the prompt this answer was given on: another account's may have taken its place.
+                                , policyPrompt =
+                                    if Maybe.map .accountId model.policyPrompt == Just accId then
+                                        Nothing
+
+                                    else
+                                        model.policyPrompt
                             }
 
                         ( promptedModel, promptCmd ) =
@@ -4487,7 +4508,10 @@ sendUpdate req msg model =
                     ( promptedModel, Cmd.batch [ persist promptedModel, promptCmd ] )
 
                 Err err ->
-                    if String.contains "policy_changed" (grpcErrorToString err) then
+                    if Maybe.map .accountId model.policyPrompt /= Just accId then
+                        ( model, Cmd.none )
+
+                    else if String.contains "policy_changed" (grpcErrorToString err) then
                         -- Changed again while it was on screen: read it afresh.
                         openPolicyPrompt { model | policyPrompt = Nothing }
 

@@ -340,13 +340,26 @@ final class NativeSession: ObservableObject {
         policyError = nil
         do {
             try await accounts.acceptPolicies(update)
-            policyUpdate = nil
+            // Only the prompt this answer was given on: another account's may have taken its place.
+            if policyUpdate == update { policyUpdate = nil }
         } catch {
             var fresh: PolicyUpdate?
-            if (error as? RPCError)?.message == "policy_changed" { fresh = try? await accounts.policyUpdate(accountId: update.accountId) }
+            var nothingLeft = false
+            if (error as? RPCError)?.message == "policy_changed" {
+                do {
+                    fresh = try await accounts.policyUpdate(accountId: update.accountId)
+                    nothingLeft = fresh == nil  // the policy was removed
+                } catch {}
+            }
             // (The prompt may have gone meanwhile: the account was switched off or removed.)
-            if policyUpdate?.accountId == update.accountId {
-                if let fresh { policyUpdate = fresh } else { policyError = "Couldn't save your answer. Check your connection and try again." }
+            if policyUpdate == update {
+                if let fresh {
+                    policyUpdate = fresh
+                } else if nothingLeft {
+                    policyUpdate = nil
+                } else {
+                    policyError = "Couldn't save your answer. Check your connection and try again."
+                }
             }
         }
         // (A session found to be over while asking takes the prompt down.)
@@ -356,6 +369,8 @@ final class NativeSession: ObservableObject {
 
     /// "Turn Off Account": it stays signed in, and is asked again when switched back on.
     func declinePolicies(_ update: PolicyUpdate) async {
+        // Not while an acceptance is on its way: the server may still record it.
+        guard !isAcceptingPolicies else { return }
         policyUpdate = nil
         policyError = nil
         await accounts.setEnabled(false, accountId: update.accountId)

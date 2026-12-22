@@ -952,7 +952,7 @@ private fun TermsDialog(
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                 if (!reachedEnd) Text("Scroll to the end to continue.", fontSize = 12.sp, color = theme.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ThemedButton(cancelTitle, look, Modifier.weight(1f), filled = false, onClick = onCancel)
+                    ThemedButton(cancelTitle, look, Modifier.weight(1f), filled = false, enabled = !busy, onClick = onCancel)
                     ThemedButton("Accept and Continue", look, Modifier.weight(1.6f), enabled = reachedEnd && !busy, onClick = onAccept)
                 }
             }
@@ -1000,10 +1000,13 @@ fun PolicyPrompt(model: AppModel) {
             sections = pending.sections, host = pending.host, look = ServerLook.of(branding, pending.host, dark, null),
             cancelTitle = "Turn Off Account", dismissible = false, error = error, busy = accepting,
             onCancel = {
-                update = null
-                error = null
-                model.accounts.setEnabled(false, pending.accountId)
-                round++
+                // Not while an acceptance is on its way: the server may still record it.
+                if (!accepting) {
+                    update = null
+                    error = null
+                    model.accounts.setEnabled(false, pending.accountId)
+                    round++
+                }
             },
         ) {
             if (!accepting) {
@@ -1013,17 +1016,27 @@ fun PolicyPrompt(model: AppModel) {
                 scope.launch {
                     try {
                         model.accounts.acceptPolicies(pending)
-                        update = null
+                        // Only the prompt this answer was given on: another account's may have taken its place.
+                        if (update == pending) update = null
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         // Changed again while it was on screen: put the new text up.
-                        val fresh = if ((e as? RpcException)?.serverMessage == "policy_changed") {
-                            runCatching { model.accounts.policyUpdate(pending.accountId) }.getOrNull()
-                        } else null
+                        var fresh: PolicyUpdate? = null
+                        var nothingLeft = false
+                        if ((e as? RpcException)?.serverMessage == "policy_changed") {
+                            try {
+                                fresh = model.accounts.policyUpdate(pending.accountId)
+                                nothingLeft = fresh == null // the policy was removed
+                            } catch (again: kotlinx.coroutines.CancellationException) {
+                                throw again
+                            } catch (_: Exception) {
+                            }
+                        }
                         // (The prompt may have gone meanwhile: the account was switched off or removed.)
-                        if (update?.accountId == pending.accountId) {
-                            if (fresh != null) update = fresh else error = "Couldn't save your answer. Check your connection and try again."
+                        if (update == pending) {
+                            if (fresh != null || nothingLeft) update = fresh
+                            else error = "Couldn't save your answer. Check your connection and try again."
                         }
                     } finally {
                         accepting = false
