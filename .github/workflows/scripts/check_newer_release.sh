@@ -4,7 +4,7 @@
 # re-run, so an earlier job's answer can be out of date.
 #
 # Writes to GITHUB_OUTPUT: `superseded`, and with TAG (the release this run makes) `make_latest`.
-# --refuse: exit 1 when superseded (for a job that must not run at all).
+# Being superseded is not a failure: it is a warning on the run (and in its summary), and the caller skips its own steps.
 # Needs GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA. A failed lookup fails rather than guesses.
 set -euo pipefail
 
@@ -41,6 +41,7 @@ if [ -n "${TAG:-}" ]; then
 fi
 
 if [ "$superseded" = true ]; then
-  echo "::warning::${latest} is newer than this run: not publishing or deploying over it"
-  if [ "${1:-}" = --refuse ]; then exit 1; fi
+  message="${latest} is newer than this run: ${GITHUB_JOB:-this job} is not publishing or deploying over it"
+  echo "::warning title=Superseded by a newer release::${message}"
+  echo "⚠️ ${message}" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 fi

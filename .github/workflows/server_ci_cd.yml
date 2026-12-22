@@ -962,33 +962,42 @@ jobs:
       - push_embeddings
     runs-on: ubuntu-26.04
 
+    outputs:
+      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
-      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
-      - name: Refuse to deploy over a newer release
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back:
+      # it passes, with a warning, and skips every step below.
+      - name: Check whether a newer release exists
+        id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh --refuse
+        run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
+        if: steps.newer.outputs.superseded != 'true'
         id: vars
         run: |-
           echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
           echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
-      - uses: digitalocean/action-doctl@v2
+      - if: steps.newer.outputs.superseded != 'true'
+        uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Save DigitalOcean kubeconfig with short-lived credentials
+        if: steps.newer.outputs.superseded != 'true'
         run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 rellm-be
 
       - name: Deploy Embedding Service (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh embedding rellm-storage "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       # The first start of a new pod may re-download the model if the PVC was recreated (~300MB).
       - name: Verify Embedding deployment
+        if: steps.newer.outputs.superseded != 'true'
         run: |
           [ -n "$(kubectl get deployment rellm-central-embedding -n rellm-storage --ignore-not-found -o name)" ] || { echo "Not deployed on this cluster -- nothing to verify."; exit 0; }
           kubectl rollout status deployment/rellm-central-embedding -n rellm-storage --timeout 10m
@@ -1003,26 +1012,33 @@ jobs:
       - push_server
     runs-on: ubuntu-26.04
 
+    outputs:
+      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
-      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
-      - name: Refuse to deploy over a newer release
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back:
+      # it passes, with a warning, and skips every step below.
+      - name: Check whether a newer release exists
+        id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh --refuse
+        run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
+        if: steps.newer.outputs.superseded != 'true'
         id: vars
         run: |-
           echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
           echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
-      - uses: digitalocean/action-doctl@v2
+      - if: steps.newer.outputs.superseded != 'true'
+        uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Save DigitalOcean kubeconfig with short-lived credentials
+        if: steps.newer.outputs.superseded != 'true'
         run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 rellm-be
 
       # If you haven't already integrated with your registry and only want workloads in a particular namespace to be able to pull
@@ -1034,23 +1050,28 @@ jobs:
       #   run: "kubectl patch serviceaccount default -p '{\"imagePullSecrets\": [{\"name\": \"registry-<your-registry-name>`\"}]}'"
 
       - name: Delete stray CronJobs (background jobs moved to the rellm-jobs Deployment)
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl delete cronjob --all -n jonline --ignore-not-found=true
 
       - name: Deploy to Jonline.io via DigitalOcean Kubernetes (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh server jonline "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n jonline --timeout 5m
 
       # Traefik's TLS-passthrough IngressRouteTCP routing (see rellm-https/rellm-grpc)
       # can get wedged pointing at stale backend pod IPs after a rollout replaces pods --
       # this refreshes it so jonline.io doesn't silently start 404ing/hanging post-deploy.
       - name: Bounce Traefik to refresh routing
+        if: steps.newer.outputs.superseded != 'true'
         run: |
           kubectl rollout restart deployment traefik -n traefik-ingress
           kubectl rollout status deployment traefik -n traefik-ingress --timeout 5m
 
       - name: Purge Cloudflare cache
+        if: steps.newer.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_JONLINEIO }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1066,32 +1087,41 @@ jobs:
       - push_embeddings
     runs-on: ubuntu-26.04
 
+    outputs:
+      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
-      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
-      - name: Refuse to deploy over a newer release
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back:
+      # it passes, with a warning, and skips every step below.
+      - name: Check whether a newer release exists
+        id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh --refuse
+        run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
+        if: steps.newer.outputs.superseded != 'true'
         id: vars
         run: |-
           echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
           echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
-      - uses: digitalocean/action-doctl@v2
+      - if: steps.newer.outputs.superseded != 'true'
+        uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Save DigitalOcean kubeconfig with short-lived credentials
+        if: steps.newer.outputs.superseded != 'true'
         run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 rellm-be
 
       - name: Deploy to Jonline.io via DigitalOcean Kubernetes
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview jonline "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector jonline "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
   create_github_release:
@@ -1625,44 +1655,57 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.create_github_release.outputs.superseded != 'true'
     runs-on: ubuntu-26.04
 
+    outputs:
+      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
-      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
-      - name: Refuse to deploy over a newer release
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back:
+      # it passes, with a warning, and skips every step below.
+      - name: Check whether a newer release exists
+        id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh --refuse
+        run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
+        if: steps.newer.outputs.superseded != 'true'
         id: vars
         run: |-
           echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
           echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
-      - uses: digitalocean/action-doctl@v2
+      - if: steps.newer.outputs.superseded != 'true'
+        uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Save DigitalOcean kubeconfig with short-lived credentials
+        if: steps.newer.outputs.superseded != 'true'
         run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 rellm-be
 
       - name: Delete stray CronJobs (background jobs moved to the rellm-jobs Deployment)
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl delete cronjob --all -n bullcitysocial --ignore-not-found=true
 
       - name: Deploy to Bull City Social via DigitalOcean Kubernetes (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh server bullcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n bullcitysocial --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview bullcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector bullcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Purge Cloudflare cache
+        if: steps.newer.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_BULLCITY_SOCIAL }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1674,44 +1717,57 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.create_github_release.outputs.superseded != 'true'
     runs-on: ubuntu-26.04
 
+    outputs:
+      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
-      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
-      - name: Refuse to deploy over a newer release
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back:
+      # it passes, with a warning, and skips every step below.
+      - name: Check whether a newer release exists
+        id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh --refuse
+        run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
+        if: steps.newer.outputs.superseded != 'true'
         id: vars
         run: |-
           echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
           echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
-      - uses: digitalocean/action-doctl@v2
+      - if: steps.newer.outputs.superseded != 'true'
+        uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Save DigitalOcean kubeconfig with short-lived credentials
+        if: steps.newer.outputs.superseded != 'true'
         run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 rellm-be
 
       - name: Delete stray CronJobs (background jobs moved to the rellm-jobs Deployment)
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl delete cronjob --all -n oakcitysocial --ignore-not-found=true
 
       - name: Deploy to Oak City Social via DigitalOcean Kubernetes (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh server oakcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n oakcitysocial --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview oakcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector oakcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Purge Cloudflare cache
+        if: steps.newer.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_OAKCITY_SOCIAL }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1723,44 +1779,57 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.create_github_release.outputs.superseded != 'true'
     runs-on: ubuntu-26.04
 
+    outputs:
+      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
-      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
-      - name: Refuse to deploy over a newer release
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back:
+      # it passes, with a warning, and skips every step below.
+      - name: Check whether a newer release exists
+        id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh --refuse
+        run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
+        if: steps.newer.outputs.superseded != 'true'
         id: vars
         run: |-
           echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
           echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
-      - uses: digitalocean/action-doctl@v2
+      - if: steps.newer.outputs.superseded != 'true'
+        uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Save DigitalOcean kubeconfig with short-lived credentials
+        if: steps.newer.outputs.superseded != 'true'
         run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 rellm-be
 
       - name: Delete stray CronJobs (background jobs moved to the rellm-jobs Deployment)
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl delete cronjob --all -n ato-band --ignore-not-found=true
 
       - name: Deploy to Ato Band via DigitalOcean Kubernetes (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh server ato-band "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n ato-band --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview ato-band "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector ato-band "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Purge Cloudflare cache
+        if: steps.newer.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_ATO_BAND }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1772,44 +1841,57 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.create_github_release.outputs.superseded != 'true'
     runs-on: ubuntu-26.04
 
+    outputs:
+      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
-      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
-      - name: Refuse to deploy over a newer release
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back:
+      # it passes, with a warning, and skips every step below.
+      - name: Check whether a newer release exists
+        id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh --refuse
+        run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
+        if: steps.newer.outputs.superseded != 'true'
         id: vars
         run: |-
           echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
           echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
-      - uses: digitalocean/action-doctl@v2
+      - if: steps.newer.outputs.superseded != 'true'
+        uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Save DigitalOcean kubeconfig with short-lived credentials
+        if: steps.newer.outputs.superseded != 'true'
         run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 rellm-be
 
       - name: Delete stray CronJobs (background jobs moved to the rellm-jobs Deployment)
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl delete cronjob --all -n rellm-org --ignore-not-found=true
 
       - name: Deploy to rellm.org via DigitalOcean Kubernetes (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh server rellm-org "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n rellm-org --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview rellm-org "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector rellm-org "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Purge Cloudflare cache
+        if: steps.newer.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_RELLM_ORG }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1821,38 +1903,49 @@ jobs:
     if: github.ref == 'refs/heads/main' && needs.create_github_release.outputs.superseded != 'true'
     runs-on: ubuntu-26.04
 
+    outputs:
+      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
-      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back.
-      - name: Refuse to deploy over a newer release
+      # A re-run of an older run (of all its jobs, or just this one) must not roll this deployment back:
+      # it passes, with a warning, and skips every step below.
+      - name: Check whether a newer release exists
+        id: newer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh --refuse
+        run: .github/workflows/scripts/check_newer_release.sh
 
       - name: Extract Versioning Data
+        if: steps.newer.outputs.superseded != 'true'
         id: vars
         run: |-
           echo "be_version=$(cat backend/Cargo.toml | grep 'version =' | sed -n 1p | awk '{print $3;}' | sed 's/"//g')" >> $GITHUB_OUTPUT
           echo "dated_sha_short=$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)" >> $GITHUB_OUTPUT
 
-      - uses: digitalocean/action-doctl@v2
+      - if: steps.newer.outputs.superseded != 'true'
+        uses: digitalocean/action-doctl@v2
         with:
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Save DigitalOcean kubeconfig with short-lived credentials
+        if: steps.newer.outputs.superseded != 'true'
         run: doctl kubernetes cluster kubeconfig save --expiry-seconds 600 rellm-be
 
       - name: Deploy to neurospicysteve.bullcity.social via DigitalOcean Kubernetes (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh server neurospicysteve-bullcity-social "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
+        if: steps.newer.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n neurospicysteve-bullcity-social --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview neurospicysteve-bullcity-social "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
+        if: steps.newer.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector neurospicysteve-bullcity-social "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
   bounce_traefik_production:
@@ -1871,7 +1964,11 @@ jobs:
       - deploy_neurospicysteve_bullcity_social
     if: |
       always() && github.ref == 'refs/heads/main' &&
-      (needs.deploy_bullcitysocial.result == 'success' || needs.deploy_oakcitysocial.result == 'success' || needs.deploy_ato_band.result == 'success' || needs.deploy_rellm_org.result == 'success' || needs.deploy_neurospicysteve_bullcity_social.result == 'success')
+      ((needs.deploy_bullcitysocial.result == 'success' && needs.deploy_bullcitysocial.outputs.superseded != 'true') ||
+       (needs.deploy_oakcitysocial.result == 'success' && needs.deploy_oakcitysocial.outputs.superseded != 'true') ||
+       (needs.deploy_ato_band.result == 'success' && needs.deploy_ato_band.outputs.superseded != 'true') ||
+       (needs.deploy_rellm_org.result == 'success' && needs.deploy_rellm_org.outputs.superseded != 'true') ||
+       (needs.deploy_neurospicysteve_bullcity_social.result == 'success' && needs.deploy_neurospicysteve_bullcity_social.outputs.superseded != 'true'))
     runs-on: ubuntu-26.04
 
     steps:
