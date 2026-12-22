@@ -963,7 +963,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     outputs:
-      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
+      superseded: ${{ steps.newer.outputs.superseded == 'true' || steps.apply.outputs.superseded == 'true' }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
@@ -994,11 +994,12 @@ jobs:
 
       - name: Deploy Embedding Service (apply manifests)
         if: steps.newer.outputs.superseded != 'true'
+        id: apply
         run: .github/workflows/scripts/apply_backend_manifests.sh embedding rellm-storage "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       # The first start of a new pod may re-download the model if the PVC was recreated (~300MB).
       - name: Verify Embedding deployment
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: |
           [ -n "$(kubectl get deployment rellm-central-embedding -n rellm-storage --ignore-not-found -o name)" ] || { echo "Not deployed on this cluster -- nothing to verify."; exit 0; }
           kubectl rollout status deployment/rellm-central-embedding -n rellm-storage --timeout 10m
@@ -1014,7 +1015,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     outputs:
-      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
+      superseded: ${{ steps.newer.outputs.superseded == 'true' || steps.apply.outputs.superseded == 'true' }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
@@ -1057,23 +1058,24 @@ jobs:
 
       - name: Deploy to Jonline.io via DigitalOcean Kubernetes (apply manifests)
         if: steps.newer.outputs.superseded != 'true'
+        id: apply
         run: .github/workflows/scripts/apply_backend_manifests.sh server jonline "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n jonline --timeout 5m
 
       # Traefik's TLS-passthrough IngressRouteTCP routing (see rellm-https/rellm-grpc)
       # can get wedged pointing at stale backend pod IPs after a rollout replaces pods --
       # this refreshes it so jonline.io doesn't silently start 404ing/hanging post-deploy.
       - name: Bounce Traefik to refresh routing
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: |
           kubectl rollout restart deployment traefik -n traefik-ingress
           kubectl rollout status deployment traefik -n traefik-ingress --timeout 5m
 
       - name: Purge Cloudflare cache
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_JONLINEIO }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1090,7 +1092,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     outputs:
-      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
+      superseded: ${{ steps.newer.outputs.superseded == 'true' || steps.apply.outputs.superseded == 'true' }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
@@ -1121,10 +1123,11 @@ jobs:
 
       - name: Deploy to Jonline.io via DigitalOcean Kubernetes
         if: steps.newer.outputs.superseded != 'true'
+        id: apply
         run: .github/workflows/scripts/apply_backend_manifests.sh preview jonline "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector jonline "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
   create_github_release:
@@ -1660,7 +1663,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     outputs:
-      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
+      superseded: ${{ steps.newer.outputs.superseded == 'true' || steps.apply.outputs.superseded == 'true' }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
@@ -1695,22 +1698,23 @@ jobs:
 
       - name: Deploy to Bull City Social via DigitalOcean Kubernetes (apply manifests)
         if: steps.newer.outputs.superseded != 'true'
+        id: apply
         run: .github/workflows/scripts/apply_backend_manifests.sh server bullcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n bullcitysocial --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview bullcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector bullcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Purge Cloudflare cache
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_BULLCITY_SOCIAL }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1723,7 +1727,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     outputs:
-      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
+      superseded: ${{ steps.newer.outputs.superseded == 'true' || steps.apply.outputs.superseded == 'true' }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
@@ -1758,22 +1762,23 @@ jobs:
 
       - name: Deploy to Oak City Social via DigitalOcean Kubernetes (apply manifests)
         if: steps.newer.outputs.superseded != 'true'
+        id: apply
         run: .github/workflows/scripts/apply_backend_manifests.sh server oakcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n oakcitysocial --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview oakcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector oakcitysocial "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Purge Cloudflare cache
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_OAKCITY_SOCIAL }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1786,7 +1791,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     outputs:
-      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
+      superseded: ${{ steps.newer.outputs.superseded == 'true' || steps.apply.outputs.superseded == 'true' }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
@@ -1821,22 +1826,23 @@ jobs:
 
       - name: Deploy to Ato Band via DigitalOcean Kubernetes (apply manifests)
         if: steps.newer.outputs.superseded != 'true'
+        id: apply
         run: .github/workflows/scripts/apply_backend_manifests.sh server ato-band "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n ato-band --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview ato-band "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector ato-band "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Purge Cloudflare cache
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_ATO_BAND }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1849,7 +1855,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     outputs:
-      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
+      superseded: ${{ steps.newer.outputs.superseded == 'true' || steps.apply.outputs.superseded == 'true' }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
@@ -1884,22 +1890,23 @@ jobs:
 
       - name: Deploy to rellm.org via DigitalOcean Kubernetes (apply manifests)
         if: steps.newer.outputs.superseded != 'true'
+        id: apply
         run: .github/workflows/scripts/apply_backend_manifests.sh server rellm-org "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n rellm-org --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview rellm-org "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector rellm-org "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Purge Cloudflare cache
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         env:
           CLOUDFLARE_ZONE: ${{ secrets.CLOUDFLARE_ZONE_RELLM_ORG }}
           CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_TOKEN }}
@@ -1912,7 +1919,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     outputs:
-      superseded: ${{ steps.newer.outputs.superseded }} # true: passed without deploying
+      superseded: ${{ steps.newer.outputs.superseded == 'true' || steps.apply.outputs.superseded == 'true' }} # true: passed without deploying
     steps:
       - uses: actions/checkout@v7
 
@@ -1943,18 +1950,19 @@ jobs:
 
       - name: Deploy to neurospicysteve.bullcity.social via DigitalOcean Kubernetes (apply manifests)
         if: steps.newer.outputs.superseded != 'true'
+        id: apply
         run: .github/workflows/scripts/apply_backend_manifests.sh server neurospicysteve-bullcity-social "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Verify Server deployment
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n neurospicysteve-bullcity-social --timeout 5m
 
       - name: Deploy Preview Generator (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh preview neurospicysteve-bullcity-social "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
       - name: Deploy Vector Search Service, if this namespace has one (apply manifests)
-        if: steps.newer.outputs.superseded != 'true'
+        if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: .github/workflows/scripts/apply_backend_manifests.sh vector neurospicysteve-bullcity-social "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
   bounce_traefik_production:

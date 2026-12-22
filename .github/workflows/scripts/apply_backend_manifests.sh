@@ -82,6 +82,7 @@ for d in $DEPLOYMENTS; do
     MESSAGE="$NAMESPACE/$d already runs a newer build (${LIVE##*:}): not deploying $COMPONENT $TAG over it"
     echo "::warning title=Not rolling back::$MESSAGE. To do it anyway, update rellm, then run: $COMMAND"
     printf '⚠️ %s. To do it anyway, update `rellm`, then run:\n\n```bash\n%s\n```\n' "$MESSAGE" "$COMMAND" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+    echo "superseded=true" >>"${GITHUB_OUTPUT:-/dev/null}" # CI skips its rollout and post-deploy steps
     exit 0
   fi
 done

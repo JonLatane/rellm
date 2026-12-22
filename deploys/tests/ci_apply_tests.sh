@@ -74,14 +74,18 @@ done
 
 export STUB_DEPLOYMENTS="rellm:rellm:2 rellm-jobs:rellm-jobs:1"
 export STUB_IMAGE="docker.io/u/rellm:0.5.554-20261222000000-bbbbbbb"
+export GITHUB_OUTPUT="$SANDBOX/github_output"; : > "$GITHUB_OUTPUT"
 run_script server my-site 0.5.554-20261221000000-aaaaaaa u
+check_eq "...and tells the workflow, to skip its later steps" "superseded=true" "$(cat "$GITHUB_OUTPUT")"
 check_status "an older build over a newer one succeeds" 0 "$STATUS"; no_apply "...without applying"
 check_contains "...and says how to do it by hand" "$OUT" "rellm deploy set_backend_version 0.5.554-20261221000000-aaaaaaa -n my-site"
 run_script server my-site 0.5.554-20261222000000-bbbbbbb u
+: > "$GITHUB_OUTPUT"; run_script server my-site 0.5.554-20261222000000-bbbbbbb u
+check_eq "an apply reports no skip" "" "$(cat "$GITHUB_OUTPUT")"
 check_contains "the running build can be re-applied" "$APPLIED" "0.5.554-20261222000000-bbbbbbb"
 run_script server my-site 0.5.554-20261223000000-ccccccc u
 check_contains "a newer build applies" "$APPLIED" "0.5.554-20261223000000-ccccccc"
-unset STUB_IMAGE
+unset STUB_IMAGE GITHUB_OUTPUT
 
 run_script bogus my-site 0.5.554-x u
 check_nonzero "unknown component is rejected" "$STATUS"
