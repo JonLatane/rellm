@@ -1,5 +1,7 @@
 # Rellm for Android
 
+[![Android](https://github.com/JonLatane/rellm/actions/workflows/android.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/android.yml) [![Android Play Store images](https://github.com/JonLatane/rellm/actions/workflows/android-store-images.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/android-store-images.yml)
+
 A **fully native** Android app for a Rellm server -- Kotlin and Jetpack Compose (Material 3), no web views for the app's own
 pages -- and **white-labelable**: one codebase builds the Rellm app, or an app for any single Rellm server under that server's own
 name and icon. It parallels the iOS app in `frontends/ios` feature for feature where Android allows, using Android's own

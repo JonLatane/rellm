@@ -1,5 +1,7 @@
 # Rellm for iOS and macOS
 
+[![iOS](https://github.com/JonLatane/rellm/actions/workflows/ios.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/ios.yml) [![iOS App Store screenshots](https://github.com/JonLatane/rellm/actions/workflows/ios-store-screenshots.yml/badge.svg)](https://github.com/JonLatane/rellm/actions/workflows/ios-store-screenshots.yml)
+
 A **fully native** iOS and macOS app for a Rellm server -- no web views -- with a **Liquid Glass** navigation bar, and
 **white-labelable**: one codebase builds the Rellm app, or an app for any single Rellm server under that server's own
 name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-spa`).

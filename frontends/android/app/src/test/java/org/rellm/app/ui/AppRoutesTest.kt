@@ -15,4 +15,8 @@ class AppRoutesTest {
     @Test fun aPlainUsernameStillOpensAProfile() {
         assertTrue(AppRoutes.parse("https://bullcity.social/jon", "bullcity.social") is Route.Profile)
     }
+
+    @Test fun theProtocolDocsAreAWebPageNotAProfile() {
+        assertNull(AppRoutes.parse("https://bullcity.social/docs", "bullcity.social"))
+    }
 }
