@@ -561,6 +561,7 @@ struct TopPanelCard: View {
                     }
                     .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
                 }
+                .modifier(PanelPageEntrance())
                 // (A different panel is a different stack, not the first one pushed over.)
                 .id(content)
                 .glassNavigationContainer()
@@ -574,7 +575,6 @@ struct TopPanelCard: View {
                 .mediaScope("panel")
                 .environment(\.statusInset, 0)
                 .environment(\.panelActions, PanelActions(maximize: maximizeRoute))
-                .transition(.opacity.combined(with: .offset(y: -8)))
             }
         }
         // (The whole card, page and glass, fades with `isOpen`: `liquidGlassCard`.)
@@ -588,6 +588,18 @@ struct TopPanelCard: View {
         .accessibilityAddTraits(isOpen ? .isModal : [])
         // Escape on a hardware keyboard closes it too (the close button this replaced was its only focusable way out).
         .background(Button("Close", action: close).keyboardShortcut(.escape, modifiers: []).opacity(0).accessibilityHidden(true))
+    }
+}
+
+/// The popover's page fading in and rising into place. Only these two effects are animated: a `transition` on an animated
+/// insertion also handed that animation to everything being laid out for the first time, the navigation bar included.
+private struct PanelPageEntrance: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .animation(Motion.smooth) { page in page.opacity(shown ? 1 : 0).offset(y: shown ? 0 : -8) }
+            .onAppear { shown = true }
     }
 }
 
