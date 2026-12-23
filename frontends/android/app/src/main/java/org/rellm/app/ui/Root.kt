@@ -450,7 +450,10 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
         actions = {
             CountedIcon(Icons.Filled.Email, "Messages", badges.messages, badges.tags, { nav.open(Panel.MESSAGES) }, bottomStart = badges.notes, topStart = badges.adminNotes, busy = book.rellm.any { it.enabled && !it.needsPassword } && !inboxLoaded)
             CountedIcon(Icons.Filled.Star, "Starred", badges.starsHere, badges.starsServer, { nav.open(Panel.STARRED) }, bottomEndMore = badges.starsServerMore, bottomEndBusy = badges.starsLoading && badges.starsServer == 0)
-            IconButton(onClick = { nav.open(Panel.CREATE) }) { Icon(Icons.Filled.Add, "Create") }
+            // Only with an account that can post: the composer's own targets (Rellm, Mastodon or Bluesky).
+            if (book.rellm.any { it.enabled && !it.needsPassword } || book.enabledMastodon.isNotEmpty() || book.enabledBluesky.isNotEmpty()) {
+                IconButton(onClick = { nav.open(Panel.CREATE) }) { Icon(Icons.Filled.Add, "Create") }
+            }
         },
     )
     // What the page pins under the bar (the Countabilibar) sits in the same lifted surface, so it doesn't scroll away.
