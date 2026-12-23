@@ -231,7 +231,11 @@ update shared msg model =
             ( { model | alsoSignInHere = not model.alsoSignInHere }, Effect.none )
 
         SignInClicked ->
-            if selectedMethod shared model /= PasswordMethod then
+            if selectedMethod shared model /= PasswordMethod && model.status == Submitting then
+                -- A second redemption would drop the reply to the first, which has used up the code.
+                ( model, Effect.none )
+
+            else if selectedMethod shared model /= PasswordMethod then
                 case model.contactAuth.loginChallenge of
                     Nothing ->
                         if ContactAuth.loginContactInvalid model.contactAuth then
@@ -357,17 +361,22 @@ update shared msg model =
                     ( { model | status = Errored err }, Effect.none )
 
         ContactFormMsg (AccountsPanel.ContactAuthMsg contactMsg) ->
-            let
-                updated : Model
-                updated =
-                    { model | contactAuth = ContactAuth.update contactMsg model.contactAuth }
-            in
-            if ContactAuth.resetsForm contactMsg then
-                -- Another method, or back from the code step: the request in flight (if any) no longer applies.
-                ( { updated | codeRequestId = model.codeRequestId + 1, status = Idle }, Effect.none )
+            if ContactAuth.resetsForm contactMsg && model.status == Submitting then
+                -- No backing out mid-request: a code being redeemed, or the hand-off being encrypted, still signs in.
+                ( model, Effect.none )
 
             else
-                ( updated, Effect.none )
+                let
+                    updated : Model
+                    updated =
+                        { model | contactAuth = ContactAuth.update contactMsg model.contactAuth }
+                in
+                if ContactAuth.resetsForm contactMsg then
+                    -- Another method, or back from the code step: replies to earlier requests no longer apply.
+                    ( { updated | codeRequestId = model.codeRequestId + 1, status = Idle }, Effect.none )
+
+                else
+                    ( updated, Effect.none )
 
         ContactFormMsg AccountsPanel.SendLoginCodeClicked ->
             -- The first request, and "Resend code".
@@ -730,6 +739,7 @@ codeViews shared model method =
             , button
                 [ type_ "button"
                 , class "contact-code-resend auth-to-code-back"
+                , disabled submitting
                 , onClick (ContactFormMsg (AccountsPanel.ContactAuthMsg ContactAuth.LoginChallengeDismissed))
                 ]
                 [ text
