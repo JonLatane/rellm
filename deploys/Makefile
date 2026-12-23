@@ -151,6 +151,14 @@ delete_backend:
 set_backend_version:
 	@bash ./set_backend_version.sh "$(NAMESPACE)" "$(VERSION)" "$(STORAGE_NAMESPACE)"
 
+# Brings a namespace up to date, however it was set up: its manifests (update_backend_manifest.sh; MANIFEST=<kind> overrides
+# what it detects), then its version.
+update_backend:
+	$(MAKE) --no-print-directory update_backend_manifest
+	$(MAKE) --no-print-directory update_backend_version
+update_backend_manifest:
+	@bash ./update_backend_manifest.sh "$(NAMESPACE)" "$(STORAGE_NAMESPACE)" "$(MANIFEST)"
+
 # Sets a namespace's deployments to the latest release, however they were set up (see update_backend_version.sh).
 update_backend_version:
 	@bash ./update_backend_version.sh "$(NAMESPACE)" "$(STORAGE_NAMESPACE)"
@@ -644,7 +652,7 @@ create_backend_embedding_secret: deploy_ensure_namespace
 # Points this namespace's server(s) and jobs at the cluster's embedding service (restarting them to pick it up).
 create_backend_embedding: create_backend_embedding_secret
 	$(call restart_backend_deployments,rellm rellm-jobs)
-	@kubectl get deployment rellm -n $(NAMESPACE) -o jsonpath='{.spec.template.spec.containers[0].env[*].name}' 2>/dev/null | grep -q RELLM_EMBEDDING_SERVICE_URL || echo "NOTE: this namespace's Deployments predate semantic search support, so they can't read the new Secret yet. Roll out the current manifests first (rellm deploy update_internal_backend / update_external_backend / update_internal_central_data_backend -n $(NAMESPACE); see 'Rolling out manifest changes' in README.md), then re-run this target."
+	@kubectl get deployment rellm -n $(NAMESPACE) -o jsonpath='{.spec.template.spec.containers[0].env[*].name}' 2>/dev/null | grep -q RELLM_EMBEDDING_SERVICE_URL || echo "NOTE: this namespace's Deployments predate semantic search support, so they can't read the new Secret yet. Roll out the current manifests first (rellm deploy update_backend_manifest -n $(NAMESPACE); see 'Rolling out manifest changes' in README.md), then re-run this target."
 # Turns it off for this namespace (and removes its vector index), keeping everything else. Embeddings already stored
 # stay in the database.
 delete_backend_embedding: delete_backend_vector

@@ -262,6 +262,11 @@ Commands:
 
   Deployment (requires `make` -- manage your own Kubernetes cluster):
 
+    deploy update_backend -n <ns>
+                             Both of the next two: the current manifests, then the latest release.
+    deploy update_backend_manifest -n <ns>
+                             Apply the current manifests (new settings, env vars, ...), detecting
+                             how the namespace was set up. Keeps running images and replica counts.
     deploy update_backend_version -n <ns>
                              Update a namespace to the latest release, however it was set up
                              (external, internal, central storage, ...). Changes only the image
