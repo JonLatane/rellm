@@ -54,6 +54,9 @@ enum NavBarMetrics {
         var syntheticWidth: CGFloat = 0
         /// The sidebar, whatever the window's width (the open Duo's "Sidebar Navigation").
         var forcesSidebar = false
+        /// The system's strip is along the top (the open Duo held upright, filling the screen): the top bars' rows sit in it,
+        /// with the bottom bar or the sidebar alike.
+        var stripOnTop = false
     }
 
     /// The navigation for a window: the side strip where the system keeps one (`sideStrip`), and on the open display (a screen at least
@@ -76,7 +79,11 @@ enum NavBarMetrics {
         let window = placement.window
         let split = window.width < placement.screen.width - tolerance || window.height < placement.screen.height - tolerance
         guard split else {
-            return openLayout == .sidebar ? DuoNavigation(stripSide: nil, forcesSidebar: true) : DuoNavigation(stripSide: real)
+            // (Upright, the whole open display has no side strip -- `sideStrip` -- and the system's is along the top.)
+            let onTop = windowSize.height > windowSize.width
+            return openLayout == .sidebar
+                ? DuoNavigation(stripSide: nil, forcesSidebar: true, stripOnTop: onTop)
+                : DuoNavigation(stripSide: real, stripOnTop: onTop && real == nil)
         }
         // A split window with a side inset of its own has the system's strip there, whichever half of the screen the placement says it
         // is in: the column goes in that strip (the blank area at the screen's edge), never at the window's other side. (Only split

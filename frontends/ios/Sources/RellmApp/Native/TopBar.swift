@@ -19,13 +19,18 @@ enum TopBarMetrics {
 }
 
 private struct BarsInTopStripKey: EnvironmentKey { static let defaultValue = false }
+private struct SidebarButtonInTopStripKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
-    /// The system's strip is along the top (the open Duo held upright, with the sidebar): the top bars put their row in it,
-    /// with the sidebar's fold button, instead of below it.
+    /// The system's strip is along the top (the open Duo held upright): the top bars put their row in it instead of below it.
     var barsInTopStrip: Bool {
         get { self[BarsInTopStripKey.self] }
         set { self[BarsInTopStripKey.self] = newValue }
+    }
+    /// ...and with the sidebar (not the bottom bar) that row also carries the sidebar's fold button.
+    var sidebarButtonInTopStrip: Bool {
+        get { self[SidebarButtonInTopStripKey.self] }
+        set { self[SidebarButtonInTopStripKey.self] = newValue }
     }
 }
 
@@ -269,14 +274,14 @@ struct NativeTopBar: View {
     }
 }
 
-/// The sidebar's fold button, in a top bar that sits in the system's top strip (`barsInTopStrip`); elsewhere the sidebar has
-/// its own and this is nothing.
+/// The sidebar's fold button, in a top bar that sits in the system's top strip beside a sidebar (`sidebarButtonInTopStrip`);
+/// elsewhere the sidebar has its own, or there is none, and this is nothing.
 struct SidebarBarButton: View {
-    @Environment(\.barsInTopStrip) private var inStrip
+    @Environment(\.sidebarButtonInTopStrip) private var shown
     @EnvironmentObject private var sidebar: SidebarState
 
     var body: some View {
-        if inStrip {
+        if shown {
             Button { withAnimation(Motion.smooth) { sidebar.toggle() } } label: { BarGlyph(systemName: "sidebar.left") }
                 .buttonStyle(.plain)
                 .keyboardShortcut("s", modifiers: [.command, .control])
