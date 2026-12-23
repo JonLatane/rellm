@@ -41,8 +41,8 @@ final class NativeSession: ObservableObject {
     @Published var accountsOpen = false
     /// Which of the popovers that drop from the top bar (Messages, Starred) is open, if one is.
     @Published var panel: TopPanelKind?
-    /// The Events calendar's preview overlay (a tapped event and its neighbors), over the whole app; nil when closed.
-    @Published var eventPreview: EventPreview?
+    /// The Events calendar's preview overlays (a tapped event and its neighbors), over the whole app; ones tapped through to a page wait, hidden.
+    @Published var eventPreviews = PageOverlays<EventPreview>()
     /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
     @Published var pendingRoute: AppRoute?
     /// Told when accounts were signed in or out or switched on or off, and once the saved ones are loaded (push registration follows them).

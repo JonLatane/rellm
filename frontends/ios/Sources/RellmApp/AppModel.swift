@@ -195,12 +195,12 @@ final class AppModel: ObservableObject {
         return true
     }
 
-    /// Everything laid over the pages goes (the Accounts card, a popover, a calendar preview).
+    /// Everything laid over the pages goes (the Accounts card, a popover, a calendar preview). A preview waiting under a page stays.
     private func closeOverlays() {
         withAnimation(Motion.panel) {
             session.panel = nil
             session.accountsOpen = false
-            session.eventPreview = nil
+            session.eventPreviews.removeShown()
         }
     }
 
