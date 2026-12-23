@@ -1,6 +1,7 @@
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 #endif
 
 /// What the Events calendar's overlay shows: the event that was tapped and its neighbors in time order (`EventCalendar.previewWindow`).
@@ -85,7 +86,17 @@ private final class CardScrolls {
     }
 }
 
-/// Put in a card's scroll content: finds the scroll view around it and remembers where it was when its own pan began.
+/// Reports a touch landing and nothing else: it fails at once, so it never competes with or delays any other gesture or control.
+private final class TouchDownObserver: UIGestureRecognizer {
+    var onTouchDown: (() -> Void)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        onTouchDown?()
+        state = .failed
+    }
+}
+
+/// Put in a card's scroll content: finds the scroll view around it and remembers where it was when a touch landed on it.
 private struct CardScrollProbe: UIViewRepresentable {
     let scrolls: CardScrolls
 
@@ -99,8 +110,9 @@ private struct CardScrollProbe: UIViewRepresentable {
 
     final class ProbeView: UIView {
         private(set) weak var scroll: UIScrollView?
-        /// Set for the length of a pan: by the time the overlay's drag has moved far enough to be judged, the card has scrolled.
+        /// As of the latest touch-down: once a drag is moving -- even as the scroll view's own pan begins -- the card may have scrolled.
         private(set) var startedAtTop: Bool?
+        private let observer = TouchDownObserver()
 
         var isAtTop: Bool {
             guard let scroll else { return true }
@@ -111,6 +123,12 @@ private struct CardScrollProbe: UIViewRepresentable {
             super.init(frame: frame)
             isUserInteractionEnabled = false
             backgroundColor = .clear
+            observer.cancelsTouchesInView = false
+            observer.delaysTouchesEnded = false
+            observer.onTouchDown = { [weak self] in
+                guard let self else { return }
+                self.startedAtTop = self.isAtTop
+            }
         }
 
         required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -118,7 +136,7 @@ private struct CardScrollProbe: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window == nil {
-                scroll?.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
+                scroll?.removeGestureRecognizer(observer)
                 scroll = nil
                 startedAtTop = nil
             } else {
@@ -132,15 +150,7 @@ private struct CardScrollProbe: UIViewRepresentable {
             var current = superview
             while let candidate = current, !(candidate is UIScrollView) { current = candidate.superview }
             scroll = current as? UIScrollView
-            scroll?.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
-        }
-
-        @objc private func panned(_ gesture: UIPanGestureRecognizer) {
-            switch gesture.state {
-            case .began: startedAtTop = isAtTop
-            case .ended, .cancelled, .failed: startedAtTop = nil
-            default: break
-            }
+            scroll?.addGestureRecognizer(observer)
         }
     }
 }
