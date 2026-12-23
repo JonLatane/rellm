@@ -244,11 +244,27 @@ fun SmallButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
 }
 
 @Composable
-fun SectionHeader(title: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+fun SectionHeader(title: String, modifier: Modifier = Modifier, wholeTitleOnly: Boolean = false, trailing: @Composable () -> Unit = {}) {
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (wholeTitleOnly) WholeTitle(title, Modifier.weight(1f))
+        else Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }
+}
+
+/**
+ * A heading shown whole or not at all: where the controls beside it leave it too little room it is left transparent
+ * rather than cut to a letter or two. Give it the row's leftover width (`weight(1f)`); screen readers still read it.
+ */
+@Composable
+fun WholeTitle(title: String, modifier: Modifier = Modifier) {
+    var fits by remember(title) { mutableStateOf(true) }
+    Text(
+        title, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+        onTextLayout = { fits = !it.hasVisualOverflow },
+        // Read while drawing, which follows layout, so a title that doesn't fit is never painted for a frame.
+        modifier = modifier.drawWithContent { if (fits) drawContent() },
+    )
 }
 
 /** Installs the theme of the server a page's content is from, as the page's colors and the system tint (a profile on another server wears that server's look). */
