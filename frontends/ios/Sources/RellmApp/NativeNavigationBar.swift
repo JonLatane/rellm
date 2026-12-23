@@ -1,4 +1,3 @@
-import RellmCore
 import SwiftUI
 
 /// Sizes of the bottom bar, and where that puts the content above it.
