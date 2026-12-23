@@ -396,7 +396,7 @@ fun ProfilePage(ref: ProfileRef) {
                     EventsBody(events, Modifier.fillMaxWidth().height(460.dp))
                 }
             }
-            SectionHeader("Posts") { if (ref is ProfileRef.Rellm) PostsExportButton(FeedExportTarget.of(true, host, profile.userId, model.endpoint.host)) }
+            SectionHeader("Posts", wholeTitleOnly = true) { if (ref is ProfileRef.Rellm) PostsExportButton(FeedExportTarget.of(true, host, profile.userId, model.endpoint.host)) }
         }
         CompositionLocalProvider(LocalUnverifiedAuthors provides (posts.filter?.unverifiedKeys ?: emptySet())) {
             PostsList(posts, showHeader = false, extraHeader = { header() }, onRefresh = { federated?.load(force = true); if (ref is ProfileRef.Rellm) events.reload(); posts.reload() })

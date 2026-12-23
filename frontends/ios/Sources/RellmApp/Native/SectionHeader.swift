@@ -81,8 +81,10 @@ struct SectionHeader<Trailing: View>: View {
                 ViewThatFits(in: .horizontal) {
                     Text(title).font(.title3.weight(.bold)).fixedSize()
                     Text(title).font(.headline.weight(.bold)).fixedSize()
+                    // Takes whatever room is left (the spacer's, so nothing moves), giving VoiceOver something to focus.
                     Color.clear
-                        .frame(width: 0, height: 0)
+                        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 34, maxHeight: 34)
+                        .contentShape(Rectangle())
                         .accessibilityElement()
                         .accessibilityLabel(title)
                 }
