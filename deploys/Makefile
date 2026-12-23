@@ -165,7 +165,7 @@ restart_backend:
 # `rellm-ios-app` / `rellm-android-app` secrets and restarts the server (native_app_links.sh has the details).
 # TEAMID (your 10-character Apple App ID Prefix) is required; BRAND=<brand> names only that brand's app (default: every
 # brand's); GENERATE_KEYS=1 / INCLUDE_UPLOAD_KEYS=1 pass --generate-keys / --include-upload-keys; KEYS_DIR picks where the
-# key files go (default ~/.rellm-native-app-keys); KUBECTL_FLAGS="--context x" picks the cluster.
+# key files go (default ~/.rellm/native-app-keys); KUBECTL_FLAGS="--context x" picks the cluster.
 # native_app_links_plan only prints what native_app_links would do (no NAMESPACE needed, nothing touches the cluster).
 NATIVE_APP_LINKS_FLAGS = $(if $(BRAND),--brand '$(BRAND)') $(if $(GENERATE_KEYS),--generate-keys) $(if $(INCLUDE_UPLOAD_KEYS),--include-upload-keys)
 native_app_links:

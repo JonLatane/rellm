@@ -91,6 +91,35 @@ for name in linux homebrew; do
   fi
 done
 
+# --- ~/.rellm: the config file becomes ~/.rellm/config ---
+begin "launchers: ~/.rellm migration"
+migration_block() { sed -n '/^# >>> rellm home migration/,/^# <<< rellm home migration/p' "$1"; }
+block="$(migration_block "$REPO_ROOT/docs/rellm_linux.sh")"
+check_contains "the Linux launcher has the migration" "$block" "rellm_migrate_home()"
+check_eq "... as does the Homebrew one" "$block" "$(migration_block "$REPO_ROOT/docs/rellm_homebrew.sh")"
+check_eq "... and native_app_links.sh" "$block" "$(migration_block "$DEPLOYS_SRC/native_app_links.sh")"
+saved_home="$HOME"
+for launcher in "$LAUNCHER_LINUX" "$LAUNCHER_HOMEBREW"; do
+  export HOME="$SANDBOX/migrate"; rm -rf "$HOME"; mkdir -p "$HOME"
+  run bash "$launcher" environment
+  check_contains "a new install gets ~/.rellm/config" "$(cat "$HOME/.rellm/config")" "DATABASE_URL="
+  rm -rf "$HOME/.rellm"; echo "DATABASE_URL=postgres://mine" > "$HOME/.rellm"
+  run bash "$launcher" environment
+  check_status "runs with a ~/.rellm file" 0 "$STATUS"
+  check_eq "... which moves to ~/.rellm/config" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm/config")"
+  check_contains "... and is what's loaded" "$OUT" "postgres://mine"
+  # A move interrupted half way is finished, not replaced by the default config.
+  mv "$HOME/.rellm/config" "$HOME/.rellm-config.migrating"
+  run bash "$launcher" environment
+  check_eq "an interrupted move is finished" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm/config")"
+  # A relative link (dotfiles) still resolves afterwards.
+  rm -rf "$HOME/.rellm"; echo "DATABASE_URL=postgres://linked" > "$HOME/dotfile"; ln -s dotfile "$HOME/.rellm"
+  run bash "$launcher" environment
+  check_eq "a linked config stays a link to the same file" "present DATABASE_URL=postgres://linked" \
+    "$([[ -L "$HOME/.rellm/config" ]] && echo present) $(cat "$HOME/.rellm/config")"
+done
+export HOME="$saved_home"
+
 # --- Outside a release package (no server binary to ask), help points at the main branch ---
 begin "rellm help without a release"
 rm -f "$SANDBOX"/linux_pkg/rellm-server-* "$SANDBOX/etc/rellm/rellm-server"

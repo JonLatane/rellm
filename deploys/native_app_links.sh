@@ -25,8 +25,9 @@
 # brand.xcconfig files and the Android brand.properties files). `rellm-ios-app` / `app-ids` = `<TEAMID>.<bundle id>` entries and
 # `rellm-android-app` / `app-links` = `<package>:<SHA-256>` entries, comma-separated.
 #
-# Files (uniform names, one directory per brand, mode 600/700, in $KEYS_DIR -- default ~/.rellm-native-app-keys, outside any
-# checkout or package; not under ~/.rellm, which is the Linux/Homebrew launcher's environment *file*):
+# Files (uniform names, one directory per brand, mode 600/700, in $KEYS_DIR -- default ~/.rellm/native-app-keys, outside any
+# checkout or package. ~/.rellm was once the launcher's config *file*: --apply moves such a file to ~/.rellm/config, and a
+# ~/.rellm-native-app-keys directory to ~/.rellm/native-app-keys):
 #   <KEYS_DIR>/<brand>/upload.jks            the Android upload keystore (only with --generate-keys *and* --apply, only if missing; or put your own
 #                                            here with upload.storepass)
 #   <KEYS_DIR>/<brand>/upload.storepass      its password (alias `upload`; the key shares the store's password)
@@ -71,15 +72,58 @@ done
 : "${TEAMID:?set TEAMID (or --team-id) to your Apple App ID Prefix: 10 letters/digits, from the App ID page in the developer portal}"
 [[ "$TEAMID" =~ ^[A-Za-z0-9]{10}$ ]] || { echo "TEAMID must be 10 letters/digits, got '$TEAMID'" >&2; exit 2; }
 if (( apply )); then : "${NAMESPACE:?set NAMESPACE (or --namespace): the namespace of the server; there is deliberately no default}"; fi
-keys_dir="${KEYS_DIR:-$HOME/.rellm-native-app-keys}"
-# The default used to be inside ~/.rellm, possible only where that isn't the launcher's environment file. Keys already there
-# stay in use rather than being silently replaced or left out.
-if [[ -z "${KEYS_DIR:-}" && ! -e "$keys_dir" && -d "$HOME/.rellm/native-app-keys" ]]; then
-  keys_dir="$HOME/.rellm/native-app-keys"
-  echo "Using the keys in $keys_dir (the old default). Move them to $HOME/.rellm-native-app-keys: ~/.rellm is the launcher's environment file."
-fi
 kubectl_flags=(${KUBECTL_FLAGS:-})
+# >>> rellm home migration (identical in docs/rellm_linux.sh, docs/rellm_homebrew.sh and deploys/native_app_links.sh)
+# ~/.rellm is a directory (`config`, native app keys). It used to be the config file itself, which this moves to
+# ~/.rellm/config. Safe to run twice, or from two processes at once: unlike `mv`, `ln` and `rm -f` leave a directory alone.
+rellm_migrate_home() {
+  local home_dir="$HOME/.rellm" moving="$HOME/.rellm-config.migrating" target
+  if [ -L "$home_dir" ] && [ -f "$home_dir" ]; then
+    # A linked config (dotfiles) stays a link; a relative one is made absolute, as it moves a directory down.
+    target="$(readlink "$home_dir" || true)"
+    case "$target" in /*) ;; *) target="$HOME/$target" ;; esac
+    ln -s "$target" "$moving" 2>/dev/null || true
+  elif [ -f "$home_dir" ]; then
+    ln "$home_dir" "$moving" 2>/dev/null || true
+  fi
+  if [ "$home_dir" -ef "$moving" ]; then
+    rm -f "$home_dir" 2>/dev/null || true
+  fi
+  if [ -f "$home_dir" ]; then
+    echo "Could not move $home_dir to $home_dir/config (is $moving in the way?). Please move it by hand." >&2
+    return 1
+  fi
+  if [ ! -d "$home_dir" ]; then
+    mkdir -p "$home_dir"
+    chmod 700 "$home_dir"
+  fi
+  if [ -e "$moving" ] || [ -L "$moving" ]; then
+    if [ -e "$home_dir/config" ]; then
+      echo "Both $home_dir/config and $moving exist; using the former. Check the latter, then delete it." >&2
+    elif mv "$moving" "$home_dir/config" 2>/dev/null; then
+      if [ ! -L "$home_dir/config" ]; then chmod 600 "$home_dir/config"; fi
+      echo "Moved $home_dir to $home_dir/config." >&2
+    fi
+  fi
+}
+# <<< rellm home migration
+
 umask 077
+keys_dir="${KEYS_DIR:-$HOME/.rellm/native-app-keys}"
+old_keys_dir="$HOME/.rellm-native-app-keys"
+if (( apply )); then
+  rellm_migrate_home
+  if [[ -z "${KEYS_DIR:-}" && -d "$old_keys_dir" ]]; then
+    if [[ ! -e "$keys_dir" ]]; then
+      mv "$old_keys_dir" "$keys_dir"
+      echo "Moved $old_keys_dir to $keys_dir."
+    else
+      echo "Using $keys_dir; $old_keys_dir also exists: merge anything you need from it, then delete it." >&2
+    fi
+  fi
+elif [[ -z "${KEYS_DIR:-}" && ! -e "$keys_dir" && -d "$old_keys_dir" ]]; then
+  keys_dir="$old_keys_dir"   # a dry run moves nothing
+fi
 if (( apply )); then mkdir -p "$keys_dir"; chmod 700 "$keys_dir"; fi
 
 brands=(); hosts=(); bundles=(); packages=()
