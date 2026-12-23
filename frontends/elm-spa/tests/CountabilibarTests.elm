@@ -209,15 +209,6 @@ suite =
                                 )
                            )
                         |> Expect.equal ( True, False )
-            , test "hiddenAuthorIds lists a server's hidden users in a stable order" <|
-                \_ ->
-                    counted
-                        [ CountPosts "a.example" [ ( bob, "p1" ), ( alice, "p2" ) ]
-                        , HideAuthor "a.example" bob
-                        , HideAuthor "a.example" alice
-                        ]
-                        |> (\model -> Countabilibar.hiddenAuthorIds (Countabilibar.hidden model) "a.example")
-                        |> Expect.equal [ "alice", "bob" ]
             ]
         , describe "going back to a page"
             [ test "what a page had unchecked comes back when the reader returns to it" <|

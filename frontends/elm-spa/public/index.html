@@ -1620,7 +1620,13 @@
             return true;
           },
           // Switching between month, week and day swaps in that view's list of events.
-          datesSet: function () { if (entry.calendar) { rellmShowCalendarEvents(entry); } }
+          // Also tells Elm which days are showing, so it can load further back ahead of the reader.
+          datesSet: function (info) {
+            if (app.ports.calendarRangeChanged) {
+              app.ports.calendarRangeChanged.send({ start: info.start.getTime(), end: info.end.getTime() });
+            }
+            if (entry.calendar) { rellmShowCalendarEvents(entry); }
+          }
         });
         entry.calendar = calendar;
         calendar.render();

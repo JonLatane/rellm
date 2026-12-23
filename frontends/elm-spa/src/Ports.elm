@@ -9,6 +9,7 @@ port module Ports exposing
     , broadcastPushSubscriptionChange
     , calendarEventClicked
     , calendarGroupClicked
+    , calendarRangeChanged
     , checkPushSubscription
     , clearFederatedAuthKeyPair
     , controlAudioPlayer
@@ -294,6 +295,12 @@ and the one to start on (`null`: the first). `public/index.html`'s `renderCalend
 `eventClick`/`moreLinkClick`. See `Components.Pages.EventsPage.CalendarGroupClicked`.
 -}
 port calendarGroupClicked : ({ keys : List String, selected : Maybe String } -> msg) -> Sub msg
+
+
+{-| The days the calendar is showing (milliseconds, `end` exclusive), raised by FullCalendar's `datesSet` -- on its
+first render and every move or view change. See `Components.Pages.EventsPage.widenCalendar`.
+-}
+port calendarRangeChanged : ({ start : Int, end : Int } -> msg) -> Sub msg
 
 
 {-| A post card's audio asked to carry on in the audio bar -- playing when its page was navigated away from, or its "play in

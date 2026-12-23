@@ -25,7 +25,6 @@ feed host accountId postIds =
     { posts = List.map (\id -> { defaultPost | id = id }) postIds
     , accountId = accountId
     , host = host
-    , excludedAuthorIds = []
     , next = Nothing
     , rankBase = 1
     , fetchedAt = Just (Time.millisToPosix 1000)

@@ -358,6 +358,10 @@ type alias Model =
     -- the loaded events (`rsvpModels`), so those events are out of date and stay out of `Shared.EventsCache`
     -- snapshots until a fetch lands for them (`snapshotOf`).
     , rsvpdHosts : Set String
+
+    -- The earliest instant the calendar has made the `UpcomingEvents` query reach back to (milliseconds), beyond the
+    -- usual lookback -- see `widenCalendar`.
+    , calendarFrom : Maybe Int
     }
 
 
@@ -372,6 +376,8 @@ type Msg
       -- `Shared.EventsCache` are not fetched again), where every later one -- a `Poll`, a tab switch -- refetches.
     | GotStartNow Time.Posix
     | Poll Time.Posix
+      -- The days the calendar is showing (milliseconds, `end` exclusive) -- `widenCalendar`.
+    | CalendarRangeChanged { start : Int, end : Int }
       -- Opens/closes `cacheAlertView`'s popover.
     | CacheAlertClicked
     | CacheAlertClosed
@@ -581,10 +587,7 @@ type alias ServerFeed =
     -- share one server).
     , host : String
 
-    -- The `GetEventsRequest.excluded_author_user_ids` the fetch behind `status` was sent with, and
-    -- whether a fetch is in flight right now -- mirror `Components.Pages.PostsPage.ServerFeed`'s fields
-    -- of the same names.
-    , excludedAuthorIds : List String
+    -- Whether a fetch is in flight right now -- mirrors `Components.Pages.PostsPage.ServerFeed.refreshing`.
     , refreshing : Bool
 
     -- The id of the newest fetch of this feed (see `Model.nextRequestId`); a reply carrying any other is
@@ -807,6 +810,7 @@ init shared author navKey path query fragment embeddedPage syncsCalendarPreferen
             , now = Nothing
             , cachePopoverOpen = False
             , rsvpdHosts = Set.empty
+            , calendarFrom = Nothing
             }
 
         -- Going back to this feed (see `Shared.EventsCache`): its events come back as they were, without being
@@ -864,17 +868,8 @@ init shared author navKey path query fragment embeddedPage syncsCalendarPreferen
     )
 
 
-{-| Unlike `Components.Pages.PostsPage.subscriptions`/`Components.Pages.UsersPage.subscriptions`
-(whose 30s `Poll` is just a distrustful account-change fallback, see
-`PostsPage.fetchNewServers`'s own doc -- normally a no-op), this page's `Poll`
-does real work every time on the default `UpcomingEvents` tab: it's what
-advances `model.endsAfter` to the live "now" (via `GotNow`) so the listing
-keeps dropping events as they pass, which also re-fetches every relevant
-server (see `GotNow`/`refetchServers`). 60s (rather than 30s) is deliberately
-slower here since that's a real, visible, unavoidable-per-tick network
-round-trip rather than a cheap local check -- see `refetchServers`'s own doc
-for how the same-account `status`-preserving departure it already has keeps
-even this from flickering the list.
+{-| The 60s `Poll` advances `model.endsAfter` to the live "now" on the `UpcomingEvents` tab, so the listing keeps
+dropping events as they pass, and re-fetches only the sources whose events have gone stale (`staleSources`).
 -}
 subscriptions : Model -> Sub Msg
 subscriptions model =
@@ -884,6 +879,7 @@ subscriptions model =
         , UI.Flip.subscription Animate (List.map .flip (Dict.values model.eventAnimations) ++ List.map .flip (Dict.values model.calendarAnimations))
         , UI.Flip.moveSubscription AnimateMove (List.map .move (Dict.values model.eventAnimations))
         , Ports.calendarEventClicked CalendarEventClicked
+        , Ports.calendarRangeChanged CalendarRangeChanged
         , Ports.calendarGroupClicked (\group -> CalendarGroupClicked group.keys group.selected)
 
         -- Esc closes `calendarPreviewModalView`'s modal, left/right step through its events --
@@ -1044,7 +1040,8 @@ update shared msg model =
 
         Nothing ->
             let
-                ( hiddenModel, hiddenEffect ) =
+                hiddenModel : Model
+                hiddenModel =
                     applyHidden shared { model | groupingInputs = groupingInputsOf shared }
 
                 ( newModel, effect ) =
@@ -1052,8 +1049,7 @@ update shared msg model =
             in
             ( newModel
             , Effect.batch
-                [ hiddenEffect
-                , effect
+                [ effect
                 , storeEffect msg newModel
                 , setBreadcrumbsRoot shared newModel
                 , calendarRenderEffect shared model newModel
@@ -1064,11 +1060,10 @@ update shared msg model =
 
 
 {-| Brings `model.hidden` up to date with `Shared.Countabilibar`'s (checked on every `update`, so it
-doesn't matter which message caused the change) -- mirrors `Components.Pages.PostsPage.applyHidden`: hidden
-events fade out right away (`syncAnimations`), hidden servers stop being fetched and servers with
-newly hidden/unhidden users are refetched without/with them.
+doesn't matter which message caused the change). Only what is shown changes (`isHidden`): nothing is fetched, so
+checking something back on is instant.
 -}
-applyHidden : Shared.Model -> Model -> ( Model, Effect Msg )
+applyHidden : Shared.Model -> Model -> Model
 applyHidden shared model =
     let
         current : Countabilibar.Hidden
@@ -1080,11 +1075,10 @@ applyHidden shared model =
                 Countabilibar.hidden shared.countabilibar
     in
     if current == model.hidden then
-        ( model, Effect.none )
+        model
 
     else
-        fetchNewServers shared { model | hidden = current }
-            |> Tuple.mapFirst syncAnimations
+        syncAnimations { model | hidden = current }
 
 
 {-| Keeps `Shared.Countabilibar`'s counts in step with what this page is showing -- mirrors
@@ -1131,7 +1125,7 @@ shownEvents shared model =
                                     (Maybe.withDefault [] existing
                                         ++ List.filterMap
                                             (\( event, occasion ) ->
-                                                if hiddenInListing model occasion || isHiddenAuthor model feed.host event then
+                                                if hiddenInListing model occasion || isHidden model feed.host event then
                                                     Nothing
 
                                                 else
@@ -1184,16 +1178,18 @@ pendingHosts model =
         |> Set.fromList
 
 
-{-| Whether `event`'s author is one `Shared.Countabilibar` has hidden on `host`.
+{-| Whether `Shared.Countabilibar` has hidden `event`: its server, or its author on that server.
 -}
-isHiddenAuthor : Model -> String -> Event -> Bool
-isHiddenAuthor model host event =
-    case event.post |> Maybe.andThen .author of
-        Just author ->
-            Countabilibar.isAuthorHidden model.hidden host author.userId
+isHidden : Model -> String -> Event -> Bool
+isHidden model host event =
+    Countabilibar.isHostHidden model.hidden host
+        || (case event.post |> Maybe.andThen .author of
+                Just author ->
+                    Countabilibar.isAuthorHidden model.hidden host author.userId
 
-        Nothing ->
-            False
+                Nothing ->
+                    False
+           )
 
 
 updateInner : Shared.Model -> Msg -> Model -> ( Model, Effect Msg )
@@ -1305,7 +1301,7 @@ updateInner shared msg model =
         GotServerEvents frontendHost _ _ (Err _) ->
             ( { model
                 | eventsByServer =
-                    Dict.update frontendHost (Maybe.map (\feed -> { feed | status = Failed, refreshing = False, fromCache = False })) model.eventsByServer
+                    Dict.update frontendHost (Maybe.map (afterFailedFetch model.searchText)) model.eventsByServer
               }
                 |> syncAnimations
             , Effect.none
@@ -1363,16 +1359,21 @@ updateInner shared msg model =
             ( { model | cachePopoverOpen = False }, Effect.none )
 
         Poll now ->
-            if model.tab == UpcomingEvents then
-                -- Refreshes the live cutoff first (via `GotNow`, which
-                -- itself refetches) rather than just re-fetching with
-                -- whatever `endsAfter` was captured last -- otherwise
-                -- "upcoming" would silently stop advancing after the
-                -- initial load.
-                ( { model | now = Just now }, Task.perform GotNow Time.now |> Effect.fromCmd )
+            if model.tab == UpcomingEvents && model.endsAfter /= Nothing then
+                -- Moves the live cutoff along (dropping what has ended from the cards) and asks again only for what
+                -- has gone stale -- see `staleSources`.
+                let
+                    clocked : Model
+                    clocked =
+                        syncAnimations { model | now = Just now, endsAfter = Just now }
+                in
+                refetchServers shared clocked (staleSources shared now clocked)
 
             else
                 fetchNewServers shared { model | now = Just now }
+
+        CalendarRangeChanged range ->
+            widenCalendar shared range model
 
         Animate animMsg ->
             let
@@ -2098,8 +2099,8 @@ relevantServers shared model =
                 |> Maybe.withDefault []
 
         Nothing ->
+            -- Hidden servers are fetched too: unchecking one only filters what is shown, so checking it again is instant.
             AccountsPanel.enabledServers shared.accounts
-                |> List.filter (\server -> not (Countabilibar.isHostHidden model.hidden server.frontendHost))
 
 
 {-| Every `EventSource` this page should ever fetch: one per `relevantServers` entry (scoped to
@@ -2197,19 +2198,96 @@ against a cutoff that isn't "today" to begin with.
 queryEndsAfter : Shared.Model -> Model -> Time.Posix -> Time.Posix
 queryEndsAfter shared model endsAfter =
     if model.tab == UpcomingEvents then
-        Time.millisToPosix (Time.posixToMillis endsAfter - calendarLookbackDays shared * 24 * 60 * 60 * 1000)
+        let
+            lookback : Int
+            lookback =
+                Time.posixToMillis endsAfter - calendarLookbackDays shared * dayMillis
+        in
+        Time.millisToPosix (min lookback (Maybe.withDefault lookback model.calendarFrom))
 
     else
         endsAfter
 
 
-{-| The users `source`'s server should leave out of its response -- `Shared.Countabilibar`'s hidden ones
-on that server. Mirrors `Components.Pages.PostsPage.feedSourceExcludedAuthorIds`: hiding someone makes
-room in the (size-limited) response for everyone else's events, which filtering the loaded ones couldn't.
+dayMillis : Int
+dayMillis =
+    24 * 60 * 60 * 1000
+
+
+{-| How long a source's events are used before `Poll` asks for them again.
 -}
-sourceExcludedAuthorIds : Model -> EventSource -> List String
-sourceExcludedAuthorIds model source =
-    Countabilibar.hiddenAuthorIds model.hidden source.server.frontendHost
+freshForMillis : Int
+freshForMillis =
+    5 * 60 * 1000
+
+
+{-| The sources `Poll` has to ask: the new ones, and those whose events are missing, failed, cut short or older than
+`freshForMillis`. Never one already being asked.
+-}
+staleSources : Shared.Model -> Time.Posix -> Model -> List EventSource
+staleSources shared now model =
+    relevantSources shared model
+        |> List.filter
+            (\source ->
+                case Dict.get source.key model.eventsByServer of
+                    Nothing ->
+                        True
+
+                    Just feed ->
+                        not feed.refreshing
+                            && (feed.status
+                                    == Failed
+                                    || feed.incomplete
+                                    || (feed.fetchedAt
+                                            |> Maybe.map (\at -> Time.posixToMillis now - Time.posixToMillis at >= freshForMillis)
+                                            |> Maybe.withDefault True
+                                       )
+                               )
+            )
+
+
+{-| A feed whose fetch failed. What it already showed stays (marked stale, so `Poll` tries again) -- except under a
+search, where the old events may not match what was asked for.
+-}
+afterFailedFetch : String -> ServerFeed -> ServerFeed
+afterFailedFetch searchText feed =
+    case ( feed.status, String.isEmpty (String.trim searchText) ) of
+        ( Loaded _, True ) ->
+            { feed | refreshing = False, fetchedAt = Nothing, incomplete = True }
+
+        _ ->
+            { feed | status = Failed, refreshing = False, fromCache = False }
+
+
+{-| The calendar now shows `range`. Everything from the cutoff onward is already loaded, so only going back needs more:
+once the page before this one isn't covered, the query is widened well past it, ahead of the reader. It only ever
+widens, so going back and forth asks nothing again.
+-}
+widenCalendar : Shared.Model -> { start : Int, end : Int } -> Model -> ( Model, Effect Msg )
+widenCalendar shared range model =
+    let
+        now : Time.Posix
+        now =
+            Maybe.withDefault shared.time.now model.now
+
+        covered : Int
+        covered =
+            Time.posixToMillis (queryEndsAfter shared model (Maybe.withDefault now model.endsAfter))
+
+        span : Int
+        span =
+            range.end - range.start
+    in
+    if model.tab /= UpcomingEvents || range.start - span >= covered then
+        ( model, Effect.none )
+
+    else
+        let
+            widened : Model
+            widened =
+                { model | calendarFrom = Just (range.start - max (60 * dayMillis) (2 * span)) }
+        in
+        refetchServers shared widened (relevantSources shared widened)
 
 
 {-| The `GetEvents` fetch (as an `Effect`, ready to batch/return directly)
@@ -2228,7 +2306,6 @@ fetchServerEffect shared model endsAfter requestId source =
         , source.server.frontendHost
         )
         source.authorId
-        (sourceExcludedAuthorIds model source)
         model.searchText
         (queryEndsAfter shared model endsAfter)
         model.anonymousAuthTokens
@@ -2304,7 +2381,6 @@ refetchServers shared model serversToFetch =
                         { status = Maybe.withDefault Loading statusIfSameAccount
                         , accountId = accountId
                         , host = source.server.frontendHost
-                        , excludedAuthorIds = sourceExcludedAuthorIds model source
                         , refreshing = True
                         , requestId = requestId
 
@@ -2416,7 +2492,7 @@ fetchNewServers shared model =
                                 True
 
                             Just feed ->
-                                feed.accountId /= currentAccountId source || feed.excludedAuthorIds /= sourceExcludedAuthorIds model source
+                                feed.accountId /= currentAccountId source
                     )
     in
     refetchServers shared model serversToFetch
@@ -2456,7 +2532,6 @@ snapshotOf model =
                                     , { events = events
                                       , accountId = feed.accountId
                                       , host = feed.host
-                                      , excludedAuthorIds = feed.excludedAuthorIds
                                       , fetchedAt = feed.fetchedAt
                                       }
                                     )
@@ -2470,7 +2545,7 @@ snapshotOf model =
         Nothing
 
     else
-        Just { feeds = feeds, settings = settingsOf model, endsAfter = model.endsAfter }
+        Just { feeds = feeds, settings = settingsOf model, endsAfter = model.endsAfter, calendarFrom = model.calendarFrom }
 
 
 {-| The inverse of `snapshotOf`: `model` showing what the snapshot did, with every card already at rest -- coming
@@ -2487,7 +2562,6 @@ seedFromSnapshot snapshot model =
                         , accountId = cached.accountId
                         , host = cached.host
                         , requestId = -1
-                        , excludedAuthorIds = cached.excludedAuthorIds
                         , refreshing = False
                         , fetchedAt = cached.fetchedAt
                         , fromCache = True
@@ -2501,6 +2575,7 @@ seedFromSnapshot snapshot model =
 
                 else
                     model.endsAfter
+            , calendarFrom = snapshot.calendarFrom
         }
 
 
@@ -2741,7 +2816,7 @@ syncAnimationsWith atRest model =
                                     pairs
                                         |> List.filter
                                             (\( event, occasion ) ->
-                                                not (hiddenAsStarted model occasion) && not (hiddenAsEnded model occasion) && not (isHiddenAuthor model feed.host event)
+                                                not (hiddenAsStarted model occasion) && not (hiddenAsEnded model occasion) && not (isHidden model feed.host event)
                                             )
                                         |> List.map (\( event, occasion ) -> ( eventAnimationKey feed.host occasion, ( feed.host, event, occasion ) ))
 
@@ -2991,7 +3066,7 @@ calendarEvents model =
                 case feed.status of
                     Loaded pairs ->
                         pairs
-                            |> List.filter (\( event, occasion ) -> not (hiddenAsLong model occasion) && not (isHiddenAuthor model feed.host event))
+                            |> List.filter (\( event, occasion ) -> not (hiddenAsLong model occasion) && not (isHidden model feed.host event))
                             |> List.map (\( event, occasion ) -> ( feed.host, event, occasion ))
 
                     _ ->
