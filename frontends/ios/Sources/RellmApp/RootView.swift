@@ -367,33 +367,19 @@ private struct MainTabs: View {
             let sidebarShown = wide
             let sidebarWidth = sidebar.isExpanded ? NavBarMetrics.sidebarWidth : NavBarMetrics.sidebarCollapsedWidth
             let column: CGFloat = sidebarShown ? sidebarWidth + 16 : 0
-            let pageSize = CGSize(width: proxy.size.width - column - syntheticStrip, height: proxy.size.height)
+            // (The pages run under the sidebar, so their top bars don't move with it: `sideColumn`.)
+            let pageSize = CGSize(width: proxy.size.width - syntheticStrip, height: proxy.size.height)
+            // Where the sidebar starts: under the top bars' row.
+            let barBottom = (topStrip ? TopBarMetrics.stripRowTop(statusInset: safeTop) : safeTop) + TopBarMetrics.height
             // What the bottom of a scrolling page leaves free: the floating bar (narrow) or just the home indicator.
             let inset = bottomClear ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
             let lift = bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom) + 8
             // The Accounts card's side margins, and so the room it has: the pages' width less both.
             let cardMargin: CGFloat = wide ? 8 : NavBarMetrics.horizontalPadding
-            HStack(spacing: 0) {
-                if sidebarShown {
-                    NativeSidebar(
-                        items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
-                        accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
-                        toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
-                        showsBrowser: preferences.inAppBrowser,
-                        expanded: sidebar.isExpanded,
-                        showsToggle: !topStrip,
-                        toggle: { withAnimation(.smooth) { sidebar.toggle() } }
-                    )
-                    .padding(.horizontal, 8)
-                    .padding(.top, 4 + safeTop)
-                    .padding(.bottom, max(safeBottom, 8))
-                    .disabled(session.eventPreview != nil)
-                    // (Nor reachable by VoiceOver under a preview or the Messages/Starred popover, which is modal.)
-                    .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-                }
+            ZStack(alignment: .topLeading) {
                 ZStack(alignment: wide ? .bottomLeading : .bottom) {
-                    pages(size: pageSize, barInset: inset)
+                    pages(size: pageSize, barInset: inset, column: column)
+                        .environment(\.sideColumn, column)
                     // (Always built, and shown by fading and scaling, so opening it is just that animation.)
                     let accountsOpen = session.accountsOpen
                     Color.black.opacity(accountsOpen ? 0.25 : 0)
@@ -410,7 +396,7 @@ private struct MainTabs: View {
                             // With the keyboard up: the room between the status bar and the keyboard -- the card may need more (see `LiftedCardLayout`) and reach past the top.
                             keyboardRoom: keyboardHeight > 0 ? max(0, proxy.size.height - keyboardHeight - 8 - safeTop - 12) : nil,
                             // (Never wider than the pages: the Duo's closed screen upright is only ~357 pt of room beside its strip.)
-                            availableWidth: max(0, pageSize.width - 2 * cardMargin),
+                            availableWidth: max(0, pageSize.width - column - 2 * cardMargin),
                             isOpen: accountsOpen
                         ) {
                             withAnimation(Motion.panel) { session.accountsOpen = false }
@@ -418,6 +404,7 @@ private struct MainTabs: View {
                         if cardLeading { Spacer(minLength: 0) }
                     }
                     .padding(.horizontal, cardMargin)
+                    .padding(.leading, column)
                     // (The keyboard covers the bar; the card -- its fields and buttons are pinned at the bottom -- rides above it.)
                     .padding(.bottom, keyboardHeight > 0 ? keyboardHeight + 8 : lift)
                     .animation(.smooth(duration: 0.25), value: keyboardHeight)
@@ -484,7 +471,7 @@ private struct MainTabs: View {
                         // (It grows and shrinks with the keyboard instead of jumping.)
                         .animation(Motion.smooth(duration: 0.25), value: keyboardHeight)
                         .padding(.top, top)
-                        .padding(.leading, PanelMargins.leading)
+                        .padding(.leading, PanelMargins.leading + column)
                         .padding(.trailing, 12)
                         // Beside the buttons, which are at the right: the card hangs from them.
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -496,6 +483,7 @@ private struct MainTabs: View {
                     if playback.current != nil && !session.accountsOpen {
                         AudioMiniPlayer(playback: playback)
                             .padding(.horizontal, wide ? 12 : NavBarMetrics.horizontalPadding)
+                            .padding(.leading, column)
                             .padding(.bottom, lift)
                     }
                     if !wide && !sideBar {
@@ -510,6 +498,22 @@ private struct MainTabs: View {
                     }
                 }
                 .frame(width: pageSize.width, height: pageSize.height)
+                if sidebarShown {
+                    NativeSidebar(
+                        items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
+                        accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
+                        toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
+                        showsBrowser: preferences.inAppBrowser,
+                        expanded: sidebar.isExpanded
+                    )
+                    .padding(.horizontal, 8)
+                    .padding(.top, barBottom + 4)
+                    .padding(.bottom, max(safeBottom, 8))
+                    .disabled(session.eventPreview != nil)
+                    // (Nor reachable by VoiceOver under a preview or the Messages/Starred popover, which is modal.)
+                    .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                }
             }
             // (Room for the column of a split screen's strip-less half: the column itself is drawn over it, in the overlay.)
             .padding(stripSide == .leading ? .leading : .trailing, syntheticStrip)
@@ -517,7 +521,7 @@ private struct MainTabs: View {
             // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
             .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom, stripSide: stripSide, syntheticStrip: syntheticStrip) }
             .environment(\.barsInTopStrip, topStrip)
-            .environment(\.sidebarButtonInTopStrip, topStrip && sidebarShown)
+            .environment(\.showsSidebarButton, sidebarShown)
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
             .animation(reduceMotion ? nil : .smooth, value: sidebar.isExpanded)
         }
@@ -566,7 +570,7 @@ private struct MainTabs: View {
         withAnimation(Motion.smooth(duration: 0.2)) { session.eventPreview = nil }
     }
 
-    private func pages(size: CGSize, barInset: CGFloat) -> some View {
+    private func pages(size: CGSize, barInset: CGFloat, column: CGFloat) -> some View {
         let items = pageItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
         // Something laid over the whole app: the page under it is still mounted (and selected), but nobody is reading it.
@@ -654,6 +658,7 @@ private struct MainTabs: View {
                     session.panel == nil && !session.accountsOpen && session.eventPreview == nil && !pushedTabs.contains(selection)
                 },
                 reservedBottom: barInset + (playback.current != nil ? 64 : 0),
+                reservedLeading: column,
                 began: {
                     // The pages either side may never have been shown: have them ready as they slide in.
                     for neighbor in [selected - 1, selected + 1] where items.indices.contains(neighbor) {
@@ -712,6 +717,7 @@ private struct TabPage: View {
     @Environment(\.appTheme) private var theme
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.tabIsSelected) private var tabIsSelected
+    @Environment(\.barsInTopStrip) private var barsInTopStrip
     @StateObject private var router = TabRouter()
     /// The tab's first page has been scrolled under its top bar.
     @State private var scrolled = false
@@ -743,10 +749,11 @@ private struct TabPage: View {
     var body: some View {
         NavigationStack(path: $router.path) {
             page
+                .clearingSideColumn()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.background.ignoresSafeArea())
                 // The page keeps one width while it slides in from off the screen (`PageSafeAreaPin`).
-                .background { PageSafeAreaPin(isOn: true).ignoresSafeArea() }
+                .background { PageSafeAreaPin(isOn: true, cancelsTop: barsInTopStrip).ignoresSafeArea() }
                 .navigationTitle(item.id == "home" ? model.shortName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }

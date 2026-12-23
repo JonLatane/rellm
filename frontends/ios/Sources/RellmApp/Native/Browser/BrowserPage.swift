@@ -36,6 +36,7 @@ struct BrowserPage: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, bottomInset)
+            .clearingSideColumn()
         }
         .background(theme.background.ignoresSafeArea())
         .onAppear { model.keepsHistory = { [weak preferences] in preferences?.keepsClosedTabHistory ?? false } }
@@ -94,6 +95,7 @@ private struct BrowserTopBar: View {
             .statusBarRoom()
             addressRow
                 .padding(.horizontal, 10)
+                .clearingSideColumn()
         }
         .padding(.bottom, TopBarMetrics.fade)
         .background(TopBarBackdrop())

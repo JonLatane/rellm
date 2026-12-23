@@ -33,6 +33,21 @@ enum NavBarMetrics {
     /// not on what the pages are left with.
     static let sideStripMaxPortraitScreenWidth: CGFloat = 600
 
+    /// The strip's width until one has been measured (third-party guides' figure; the measured one wins).
+    static let duoDefaultStripWidth: CGFloat = 84
+    /// No iPhone is this wide or wider short of the open Duo (669 pt), and the smallest iPad is 744 pt.
+    static let duoOpenScreenShortSides: Range<CGFloat> = sideStripMaxPortraitScreenWidth..<700
+
+    /// Whether the *screen* (never a window, which a split view or a resize changes) can only be the open Duo's -- so the app
+    /// knows it is on one before it has ever seen the side strip. Never on a Mac, whose scaled displays can be any size.
+    static func isOpenDuoScreen(_ screen: CGSize) -> Bool {
+        #if targetEnvironment(macCatalyst) || os(macOS)
+            return false
+        #else
+            return !ProcessInfo.processInfo.isiOSAppOnMac && duoOpenScreenShortSides.contains(min(screen.width, screen.height))
+        #endif
+    }
+
     /// Which edge of the screen the strip is at.
     enum StripSide { case leading, trailing }
 
@@ -63,7 +78,7 @@ enum NavBarMetrics {
     /// `sideStripMaxPortraitScreenWidth` across) also
     /// - **split screen** (the window narrower than the screen): the column on the window's outer edge -- the left one for the app at the
     ///   left, the right one for the app at the right. The half beside the system's strip already has its inset; the other half has none,
-    ///   so it makes room itself, `knownStrip` wide (what the strip measured when last seen), once the app knows it is on a Duo;
+    ///   so it makes room itself, `knownStrip` wide (what the strip measured when last seen, else `duoDefaultStripWidth`);
     /// - **the whole display**: the bottom bar held upright and the strip in landscape, or -- "Sidebar Navigation" -- the sidebar either way.
     /// With no `placement` (the system wouldn't say) the window is taken to fill the screen, which leaves the strip as it was.
     static func navigation(
@@ -72,6 +87,7 @@ enum NavBarMetrics {
     ) -> DuoNavigation {
         let real = sideStrip(windowSize: windowSize, leadingInset: leadingInset, trailingInset: trailingInset)
         let isDuo = max(leadingInset, trailingInset) >= sideStripMinInset || knownStrip != nil
+            || placement.map { isOpenDuoScreen($0.screen) } == true
         guard isDuo, let placement, min(placement.screen.width, placement.screen.height) >= sideStripMaxPortraitScreenWidth else {
             return DuoNavigation(stripSide: real)
         }
@@ -95,8 +111,7 @@ enum NavBarMetrics {
         let atRight = window.maxX >= placement.screen.width - tolerance
         guard atLeft != atRight else { return DuoNavigation(stripSide: real) }
         let side: StripSide = atLeft ? .leading : .trailing
-        guard let knownStrip else { return DuoNavigation(stripSide: real) }
-        return DuoNavigation(stripSide: side, syntheticWidth: knownStrip)
+        return DuoNavigation(stripSide: side, syntheticWidth: knownStrip ?? duoDefaultStripWidth)
     }
     /// A column inside a split-screen window has no status area above it (the system's is at the screen's strip, in the other half or
     /// beside this one), so it keeps just the margins.
@@ -604,9 +619,6 @@ struct NativeSidebar: View {
     var showsBrowser = false
     /// Names beside the icons, or the icons alone.
     let expanded: Bool
-    /// Off where the top bar has the fold button (the open Duo held upright).
-    var showsToggle = true
-    let toggle: () -> Void
 
     /// A row's width with the names showing. They are laid out at it whatever the column's width, so folding uncovers and
     /// covers them rather than re-truncating them on every frame.
@@ -616,22 +628,6 @@ struct NativeSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsToggle {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    Button(action: toggle) {
-                        Image(systemName: "sidebar.left")
-                            .font(.system(size: 17))
-                            .frame(width: expanded ? 36 : NavBarMetrics.sidebarCollapsedWidth - 16, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut("s", modifiers: [.command, .control])
-                    .accessibilityLabel(expanded ? "Collapse Sidebar" : "Expand Sidebar")
-                }
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
-            }
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in

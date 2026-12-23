@@ -83,22 +83,27 @@ extension View {
     /// Replaces the system navigation bar on a page pushed over a tab with the same tinted Liquid Glass bar the tab's first
     /// page has (top margin, tint, and the Messages, Starred and Create buttons), with a back button and the page's title.
     /// Inside the Messages / Starred popover, which has a bar of its own, the system bar stays.
-    func pageBar(_ enabled: Bool = true) -> some View { modifier(PageBarModifier(enabled: enabled)) }
+    func pageBar() -> some View { modifier(PageBarModifier()) }
 }
 
 private struct PageBarModifier: ViewModifier {
-    let enabled: Bool
     @Environment(\.panelActions) private var panel
+    @Environment(\.appTheme) private var theme
+    @Environment(\.barsInTopStrip) private var barsInTopStrip
     @State private var title: String?
     @State private var actions: AnyView?
     @State private var scrolled = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if panel != nil || !enabled {
+        if panel != nil {
             content
         } else {
             content
+                .clearingSideColumn()
+                .background(theme.background.ignoresSafeArea())
+                // (The tab's root page does this too, but can't while this one is over it: the screen may turn meanwhile.)
+                .background { PageSafeAreaPin(isOn: true, cancelsTop: barsInTopStrip).ignoresSafeArea() }
                 .onPreferenceChange(PageBarTitleKey.self) { title = $0 }
                 .onPreferenceChange(PageBarActionsKey.self) { actions = $0?.view }
                 .toolbar(.hidden, for: .navigationBar)
