@@ -78,4 +78,16 @@ mk native_app_links_plan TEAMID=$TEAM BRAND=oakcity
 check_status "a later plan succeeds" 0 "$STATUS"
 check_eq "... and leaves the applied lists as they were" "$applied_ids" "$(cat "$KEYS_DIR/ios-app-ids.txt")"
 
+# The default key directory stays clear of ~/.rellm, the launcher's environment file.
+unset KEYS_DIR
+real_home="$HOME"; export HOME="$SANDBOX/home"; mkdir -p "$HOME"; echo "# env" > "$HOME/.rellm"
+mk native_app_links NAMESPACE=my-site TEAMID=$TEAM
+check_status "applies with ~/.rellm a file" 0 "$STATUS"
+check_eq "... keeping its keys beside it" "present" "$([[ -d "$HOME/.rellm-native-app-keys" ]] && echo present || echo absent)"
+# Keys under the old default are still used.
+export HOME="$SANDBOX/old-home"; mkdir -p "$HOME/.rellm/native-app-keys/bullcity"; echo "$fp" > "$HOME/.rellm/native-app-keys/bullcity/play-signing.sha256"
+mk native_app_links_plan TEAMID=$TEAM
+check_contains "keys in the old default directory are still read" "$OUT" "org.rellm.bullcity:$fp"
+export HOME="$real_home"
+
 finish

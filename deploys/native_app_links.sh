@@ -25,8 +25,8 @@
 # brand.xcconfig files and the Android brand.properties files). `rellm-ios-app` / `app-ids` = `<TEAMID>.<bundle id>` entries and
 # `rellm-android-app` / `app-links` = `<package>:<SHA-256>` entries, comma-separated.
 #
-# Files (uniform names, one directory per brand, mode 600/700, in $KEYS_DIR -- default ~/.rellm/native-app-keys, outside any
-# checkout or package):
+# Files (uniform names, one directory per brand, mode 600/700, in $KEYS_DIR -- default ~/.rellm-native-app-keys, outside any
+# checkout or package; not under ~/.rellm, which is the Linux/Homebrew launcher's environment *file*):
 #   <KEYS_DIR>/<brand>/upload.jks            the Android upload keystore (only with --generate-keys *and* --apply, only if missing; or put your own
 #                                            here with upload.storepass)
 #   <KEYS_DIR>/<brand>/upload.storepass      its password (alias `upload`; the key shares the store's password)
@@ -71,7 +71,13 @@ done
 : "${TEAMID:?set TEAMID (or --team-id) to your Apple App ID Prefix: 10 letters/digits, from the App ID page in the developer portal}"
 [[ "$TEAMID" =~ ^[A-Za-z0-9]{10}$ ]] || { echo "TEAMID must be 10 letters/digits, got '$TEAMID'" >&2; exit 2; }
 if (( apply )); then : "${NAMESPACE:?set NAMESPACE (or --namespace): the namespace of the server; there is deliberately no default}"; fi
-keys_dir="${KEYS_DIR:-$HOME/.rellm/native-app-keys}"
+keys_dir="${KEYS_DIR:-$HOME/.rellm-native-app-keys}"
+# The default used to be inside ~/.rellm, possible only where that isn't the launcher's environment file. Keys already there
+# stay in use rather than being silently replaced or left out.
+if [[ -z "${KEYS_DIR:-}" && ! -e "$keys_dir" && -d "$HOME/.rellm/native-app-keys" ]]; then
+  keys_dir="$HOME/.rellm/native-app-keys"
+  echo "Using the keys in $keys_dir (the old default). Move them to $HOME/.rellm-native-app-keys: ~/.rellm is the launcher's environment file."
+fi
 kubectl_flags=(${KUBECTL_FLAGS:-})
 umask 077
 if (( apply )); then mkdir -p "$keys_dir"; chmod 700 "$keys_dir"; fi
