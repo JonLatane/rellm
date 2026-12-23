@@ -56,6 +56,12 @@ class Nav(val tabCount: () -> Int) {
 
     /** A page to open in the reader's own browser app (never a Custom Tab): where a password is typed, the address bar and the password manager are theirs. */
     var browserLink by mutableStateOf<String?>(null)
+    /** Takes a web address into the in-app browser (the shell sets it; `false` while the browser is off). */
+    var browse: ((String) -> Boolean)? = null
+
+    /** A web address out of a post or profile: the in-app browser when it is on, else the reader's own. ("Open in Browser" buttons set [externalLink].) */
+    fun openWeb(url: String) { if (browse?.invoke(url) != true) externalLink = url }
+
     var mainHost: String = ""
     /** Hosts of the reader's own Rellm accounts: a link to Messages is only taken from the main server or one of these. */
     var accountHosts: Set<String> = emptySet()
@@ -155,7 +161,7 @@ class Nav(val tabCount: () -> Int) {
             route != null -> push(route)
             // A link to Messages (a push notification's tap): the Messages panel, which shows every account's conversations.
             AppRoutes.isMessagesLink(url, setOf(mainHost) + accountHosts) -> open(Panel.MESSAGES)
-            else -> externalLink = url
+            else -> openWeb(url)
         }
     }
 

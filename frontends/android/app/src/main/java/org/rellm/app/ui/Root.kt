@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -79,7 +80,6 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -202,17 +202,28 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     val dynamicTabs by model.dynamicTabs.collectAsState()
     val tabs = remember(branding, dynamicTabs) { tabsOf(branding, dynamicTabs) }
     val accountBook by model.accounts.bookFlow.collectAsState()
+    // The pages side by side: the server's tabs, then the in-app browser while it is on.
+    val browserOn = model.prefs.inAppBrowser
+    val pages = if (browserOn) tabs + browserTab else tabs
     // The tab being read survives the system killing the app in the background (the pages' own state doesn't).
-    val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<Nav, Int>(save = { it.selectedTab }, restore = { saved -> Nav { tabs.size }.also { it.selectedTab = saved } })) { Nav { tabs.size } }
-        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") }; it.tabLink = { url -> model.openTabLink(url, setOf(it.mainHost)) } }
+    val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<Nav, Int>(save = { it.selectedTab }, restore = { saved -> Nav { pages.size }.also { it.selectedTab = saved } })) { Nav { pages.size } }
+        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") }; it.tabLink = { url -> model.openTabLink(url, setOf(it.mainHost)) }
+            it.browse = { url ->
+                if (browserOn && org.rellm.core.browser.BrowserAddress.isWeb(url)) {
+                    model.browser.open(url)
+                    it.clearStack(tabs.size)
+                    it.select(tabs.size)
+                    true
+                } else false
+            }
+        }
     // The tabs' pushed pages and the selection are kept by position: when the bar changes (a dynamic tab added, moved or dropped, the server's
     // navigation updated) they move with their tab, else one tab would show another's pages.
-    val tabTracker = remember { object { var ids = tabs.map { it.id } } }
-    tabs.map { it.id }.let { ids -> if (ids != tabTracker.ids) { nav.tabsChanged(tabTracker.ids, ids); tabTracker.ids = ids } }
+    val tabTracker = remember { object { var ids = pages.map { it.id } } }
+    pages.map { it.id }.let { ids -> if (ids != tabTracker.ids) { nav.tabsChanged(tabTracker.ids, ids); tabTracker.ids = ids } }
     val context = LocalContext.current
     // A wide window (a tablet, a phone on its side, a desktop window) gets a sidebar in place of the bottom bar -- from 700 dp, the iOS app's width.
     val wide = LocalConfiguration.current.screenWidthDp >= 700
-    val railShown = wide && model.prefs.sidebarExpanded
     val currentWide by androidx.compose.runtime.rememberUpdatedState(wide)
     val tabCount by androidx.compose.runtime.rememberUpdatedState(tabs.size)
     LaunchedEffect(model) {
@@ -223,7 +234,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             }
         }
     }
-    if (nav.selectedTab >= tabs.size) nav.selectedTab = 0
+    if (nav.selectedTab >= pages.size) nav.selectedTab = 0
 
     // External links open in a Custom Tab of the reader's browser; the app's own addresses never get here (Nav.openLink handles them).
     // The browser is named outright: an unscoped ACTION_VIEW for an address this app claims (`/videos?search_text=...` is one of its
@@ -291,16 +302,16 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             modifier = Modifier.semantics { testTagsAsResourceId = true },
             containerColor = theme.background,
             contentWindowInsets = WindowInsets(0),
-            topBar = { AppTopBar(model, branding, tabs, wide = wide, railShown = railShown) },
-            bottomBar = { Column { AudioMiniPlayer(); if (!wide) AppBottomBar(branding, tabs, model, pageDrag) } },
+            topBar = { AppTopBar(model, branding, pages) },
+            bottomBar = { Column { AudioMiniPlayer(); if (!wide) AppBottomBar(branding, tabs, model, pageDrag, browserOn) } },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
-                androidx.compose.animation.AnimatedVisibility(
-                    railShown, enter = androidx.compose.animation.expandHorizontally() + androidx.compose.animation.fadeIn(),
-                    exit = androidx.compose.animation.shrinkHorizontally() + androidx.compose.animation.fadeOut(),
-                ) { AppRail(branding, tabs, model) }
+                // A wide window always has the sidebar, open (icons and names) or folded to its icons.
+                if (wide) AppRail(branding, tabs, model, browserOn)
                 Box(Modifier.weight(1f).fillMaxSize()) {
-                    Content(tabs, Modifier.tabSwipe(tabs.size, pageDrag))
+                    // (A web page keeps its own sideways drags: swiping back to the tabs starts from the bars.)
+                    val pageDrags = browserOn && nav.selectedTab == tabs.size && nav.current.isEmpty() && model.browser.session.selected.url != null
+                    Content(pages, Modifier.tabSwipe(pages.size, pageDrag, enabled = !pageDrags))
                     // A video whose post has scrolled away carries on in a small window over the page.
                     VideoMiniPlayer(Modifier.align(Alignment.BottomEnd))
                 }
@@ -339,7 +350,7 @@ private fun Content(tabs: List<AppTab>, modifier: Modifier = Modifier) {
     ) { (route, tabIndex) ->
         val tab = tabs[tabIndex.coerceIn(0, tabs.lastIndex)]
         androidx.compose.runtime.CompositionLocalProvider(LocalMediaScope provides (route?.let { "route:$it" } ?: "tab:${tab.id}")) {
-            if (route != null) RouteContent(route) else TabContent(tab)
+            if (route != null) RouteContent(route) else if (tab.id == BROWSER_TAB_ID) BrowserPage() else TabContent(tab)
         }
     }
 }
@@ -357,12 +368,12 @@ class TabPageDrag {
  * page or while a panel is open.
  */
 @Composable
-private fun Modifier.tabSwipe(count: Int, drag: TabPageDrag): Modifier {
+private fun Modifier.tabSwipe(count: Int, drag: TabPageDrag, enabled: Boolean = true): Modifier {
     val nav = LocalNav.current
     val offset = drag.offset
     val scope = rememberCoroutineScope()
     val width = LocalConfiguration.current.screenWidthDp * LocalDensity.current.density
-    val enabled = count > 1 && nav.current.isEmpty() && nav.panel == null
+    val swipes = enabled && count > 1 && nav.current.isEmpty() && nav.panel == null
     val state = androidx.compose.foundation.gestures.rememberDraggableState { delta ->
         val tab = nav.selectedTab
         val next = offset.value + delta
@@ -371,7 +382,7 @@ private fun Modifier.tabSwipe(count: Int, drag: TabPageDrag): Modifier {
     }
     return this
         .draggable(
-            state, androidx.compose.foundation.gestures.Orientation.Horizontal, enabled = enabled,
+            state, androidx.compose.foundation.gestures.Orientation.Horizontal, enabled = swipes,
             onDragStopped = { velocity ->
                 val tab = nav.selectedTab
                 val shift = offset.value
@@ -389,7 +400,7 @@ private fun Modifier.tabSwipe(count: Int, drag: TabPageDrag): Modifier {
 }
 
 @Composable
-private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppTab>, wide: Boolean = false, railShown: Boolean = false) {
+private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppTab>) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val badges by model.badges.collectAsState()
@@ -403,6 +414,8 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
         else -> branding.shortDisplayName(model.appName)
     }
     val logo = branding.squareLogoMediaId(theme.dark)?.let { model.endpoint.mediaUrl(it, "small") }
+    // On the browser's page its tabs take the title's place.
+    val browsing = route == null && tab?.id == BROWSER_TAB_ID
     val scrolled = nav.scrolledPx > with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
     val barColor by androidx.compose.animation.animateColorAsState(if (scrolled) androidx.compose.ui.graphics.lerp(theme.primary, theme.background, 0.07f) else theme.primary, tween(200), label = "bar")
     val lift by androidx.compose.animation.core.animateDpAsState(if (scrolled) 4.dp else 0.dp, tween(200), label = "lift")
@@ -411,12 +424,12 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
         // Panels drop from just under the title row, over the pinned Countabilibar (as on iOS), so only the row is measured.
         modifier = Modifier.onGloballyPositioned { nav.barBottomPx = it.boundsInWindow().bottom.toInt() },
         colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor, titleContentColor = theme.onPrimary, actionIconContentColor = theme.onPrimary, navigationIconContentColor = theme.onPrimary),
-        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
+        title = { if (browsing) BrowserTabRow(model.browser) else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
         navigationIcon = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-            // With the sidebar folded away, its button comes back here (as on iOS).
-            if (wide && !railShown) IconButton(onClick = { model.prefs.chooseSidebarExpanded(true) }) { Icon(Icons.AutoMirrored.Filled.MenuOpen, "Show sidebar") }
-            if (route != null) {
+            if (browsing) {
+                // (The row of tabs needs the room an icon would take.)
+            } else if (route != null) {
                 IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             } else if (tab != null && tab.id != "home") {
                 // A tab's first page wears the tab's own icon (the server's emoji or image, else the page's symbol); Home wears the server's logo.
@@ -429,18 +442,9 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
             }
         },
         actions = {
-            val signedIn = book.rellm.any { it.enabled && !it.needsPassword } || book.enabledMastodon.isNotEmpty() || book.enabledBluesky.isNotEmpty()
             CountedIcon(Icons.Filled.Email, "Messages", badges.messages, badges.tags, { nav.open(Panel.MESSAGES) }, bottomStart = badges.notes, topStart = badges.adminNotes, busy = book.rellm.any { it.enabled && !it.needsPassword } && !inboxLoaded)
             CountedIcon(Icons.Filled.Star, "Starred", badges.starsHere, badges.starsServer, { nav.open(Panel.STARRED) }, bottomEndMore = badges.starsServerMore, bottomEndBusy = badges.starsLoading && badges.starsServer == 0)
             IconButton(onClick = { nav.open(Panel.CREATE) }) { Icon(Icons.Filled.Add, "Create") }
-            // With the sidebar open, Accounts lives at its foot instead.
-            if (!railShown) {
-                if (signedIn) {
-                    IconButton(onClick = { nav.open(Panel.ACCOUNTS) }, modifier = Modifier.testTag(ACCOUNTS_BUTTON_TAG)) { AccountsMenuIcon(book, model) }
-                } else {
-                    TextButton(onClick = { nav.open(Panel.ACCOUNTS) }, modifier = Modifier.testTag(ACCOUNTS_BUTTON_TAG)) { Text("Login", color = theme.onPrimary) }
-                }
-            }
         },
     )
     // What the page pins under the bar (the Countabilibar) sits in the same lifted surface, so it doesn't scroll away.
@@ -481,7 +485,7 @@ private fun CountedIcon(
 }
 
 @Composable
-private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: AppModel, pageDrag: TabPageDrag) {
+private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: AppModel, pageDrag: TabPageDrag, browserOn: Boolean) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val scroll = androidx.compose.foundation.rememberScrollState()
@@ -504,12 +508,20 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
         val fromStart = if (rtl) scroll.maxValue + stripWidth - center else center
         scroll.animateScrollTo((fromStart - stripWidth / 2).coerceIn(0, scroll.maxValue))
     }
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp)) {
-        Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+    val book by model.accounts.bookFlow.collectAsState()
+    val signedIn = book.rellm.any { it.enabled && !it.needsPassword } || book.enabledMastodon.isNotEmpty() || book.enabledBluesky.isNotEmpty()
+    // The browser's page, after the tabs: under a scrubbing finger it is one more of them.
+    val pageCount = if (browserOn) tabs.size + 1 else tabs.size
+    val plain = MaterialTheme.colorScheme.onBackground
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.weight(1f).height(64.dp)) {
             androidx.compose.foundation.layout.BoxWithConstraints(
                 Modifier.fillMaxSize().onGloballyPositioned { stripWidth = it.size.width; scrub.stripLeft = it.positionInRoot().x }
                     // (Not under a panel: the bar is still on screen then, but the pages under it aren't the reader's to move.)
-                    .tabScrub(scrub, pageDrag, tabs.size, enabled = nav.panel == null),
+                    .tabScrub(scrub, pageDrag, pageCount, enabled = nav.panel == null, stripCount = tabs.size),
             ) {
                 val minWidth = maxWidth
                 Row(
@@ -553,11 +565,26 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
                 }
             }
         }
+        if (browserOn) BrowserNavButton(
+            selected = highlighted == tabs.size,
+            modifier = Modifier.onGloballyPositioned { scrub.slots[tabs.size] = it.positionInRoot().x to it.size.width.toFloat() },
+        ) { nav.select(tabs.size) }
+        // Accounts: narrow and textless, and no part of the tabs' pill.
+        Box(
+            Modifier.size(width = 52.dp, height = 52.dp).clip(RoundedCornerShape(20.dp))
+                .background(if (nav.panel == Panel.ACCOUNTS) theme.tint.copy(alpha = 0.18f) else Color.Transparent)
+                .testTag(ACCOUNTS_BUTTON_TAG)
+                .clickable(onClickLabel = "Accounts") { nav.open(Panel.ACCOUNTS) },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (signedIn) AccountsMenuIcon(book, model, maxShown = 2, ring = theme.background)
+            else Icon(Icons.Filled.AccountCircle, "Login", tint = plain)
+        }
     }
 }
 
 @Composable
-private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppModel) {
+private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppModel, browserOn: Boolean) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val book by model.accounts.bookFlow.collectAsState()
@@ -566,28 +593,48 @@ private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppMode
         selectedIconColor = theme.onNav, selectedTextColor = theme.onNav, unselectedIconColor = theme.onNav.copy(alpha = 0.65f), unselectedTextColor = theme.onNav.copy(alpha = 0.65f),
         indicatorColor = theme.onNav.copy(alpha = 0.16f),
     )
-    // The iOS sidebar's counterpart: a button at the top folds it away, the tabs scroll when there are more than fit, and Accounts sits at its foot.
+    // The iOS sidebar's counterpart: a button at the top folds it to its icons, the tabs scroll when there are more than fit, and Accounts sits at its foot.
     // At most a narrow column, whatever the server names its tabs or the reader's font scale: a long title is cut short, never the page.
+    val expanded = model.prefs.sidebarExpanded
+    val width by androidx.compose.animation.core.animateDpAsState(if (expanded) 88.dp else 64.dp, tween(220), label = "rail-width")
+    // A name under its icon while the rail is open; folded, the icon alone (still named for accessibility).
+    fun label(title: String): @Composable () -> Unit = {
+        androidx.compose.animation.AnimatedVisibility(
+            expanded, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+        ) { Text(title, maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+    }
+    fun named(title: String) = if (expanded) Modifier else Modifier.semantics { contentDescription = title }
     NavigationRail(
-        modifier = Modifier.widthIn(max = 96.dp),
+        modifier = Modifier.width(width),
         containerColor = theme.nav, contentColor = theme.onNav,
-        header = { IconButton(onClick = { model.prefs.chooseSidebarExpanded(false) }) { Icon(Icons.AutoMirrored.Filled.MenuOpen, "Hide sidebar", Modifier.graphicsLayer { scaleX = -1f }) } },
+        header = {
+            IconButton(onClick = { model.prefs.chooseSidebarExpanded(!expanded) }) {
+                Icon(Icons.AutoMirrored.Filled.MenuOpen, if (expanded) "Collapse sidebar" else "Expand sidebar", Modifier.graphicsLayer { scaleX = if (expanded) -1f else 1f })
+            }
+        },
     ) {
         Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             tabs.forEachIndexed { index, tab ->
                 NavigationRailItem(
                     selected = nav.selectedTab == index, onClick = { nav.select(index) },
-                    icon = { TabIcon(tab, model) }, label = { Text(tab.title, maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                    colors = itemColors, modifier = Modifier.testTag(tabTagFor(tab)),
+                    icon = { TabIcon(tab, model) }, label = label(tab.title),
+                    colors = itemColors, modifier = named(tab.title).testTag(tabTagFor(tab)),
                 )
             }
         }
         HorizontalDivider(Modifier.width(56.dp).padding(vertical = 4.dp), color = theme.onNav.copy(alpha = 0.2f))
+        if (browserOn) NavigationRailItem(
+            selected = nav.selectedTab == tabs.size, onClick = { nav.select(tabs.size) },
+            icon = { Icon(browserTab.icon, null) }, label = label(browserTab.title),
+            colors = itemColors, modifier = named(browserTab.title),
+        )
         NavigationRailItem(
             selected = nav.panel == Panel.ACCOUNTS, onClick = { nav.open(Panel.ACCOUNTS) },
-            icon = { if (signedIn) AccountsMenuIcon(book, model) else Icon(Icons.Filled.AccountCircle, null) },
-            label = { Text(if (signedIn) "Accounts" else "Login", maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            colors = itemColors, modifier = Modifier.padding(bottom = 8.dp).testTag(ACCOUNTS_BUTTON_TAG),
+            // Folded there is room for one avatar.
+            icon = { if (signedIn) AccountsMenuIcon(book, model, maxShown = if (expanded) 3 else 1) else Icon(Icons.Filled.AccountCircle, null) },
+            label = label(if (signedIn) "Accounts" else "Login"),
+            colors = itemColors, modifier = named(if (signedIn) "Accounts" else "Login").padding(bottom = 8.dp).testTag(ACCOUNTS_BUTTON_TAG),
         )
     }
 }

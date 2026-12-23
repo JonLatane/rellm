@@ -126,6 +126,7 @@ struct PushedTopBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
+            SidebarBarButton()
             PushedLeading(stripBack: stripBack, item: tabItem, dark: scheme == .dark, dismiss: { dismiss() })
             Text(title)
                 .font(.title3.weight(.medium))

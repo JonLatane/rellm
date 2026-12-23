@@ -43,6 +43,7 @@ class AppModel(context: Context) {
     val endpoint: ServerEndpoint = ServerEndpoint(BuildConfig.SERVER_HOST) ?: ServerEndpoint("rellm.org")!!
     val appName: String = BuildConfig.APP_NAME
     val prefs = Prefs(appContext)
+    val browser by lazy { org.rellm.app.ui.BrowserModel(prefs) }
     val stars = Stars(appContext)
     val starredModel: org.rellm.app.ui.StarredModel by lazy { org.rellm.app.ui.StarredModel(this) }
     val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs)
@@ -309,7 +310,7 @@ class AppModel(context: Context) {
     val webSignIn = MutableStateFlow<AccountService.BrowserSignInRequest?>(null)
 
     /** A link to this server's post or event that the system handed to the app (read once by the shell). */
-    /** A keyboard shortcut (Ctrl+1...Ctrl+9: a tab, by position; [SHORTCUT_SIDEBAR]: show or hide the wide layout's sidebar). */
+    /** A keyboard shortcut (Ctrl+1...Ctrl+9: a tab, by position; [SHORTCUT_SIDEBAR]: open or fold the wide layout's sidebar). */
     val shortcuts = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 4)
 
     private val _incomingLink = MutableStateFlow<String?>(null)

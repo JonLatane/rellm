@@ -351,7 +351,7 @@ struct AboutPage: View {
                     .buttonStyle(.bordered)
                 }
                 if let url = session.endpoint.url(path: "/") {
-                    Link(destination: url) { Label("Open \(session.mainHost) in browser", systemImage: "safari") }
+                    BrowserLink("Open \(session.mainHost) in browser", url: url)
                 }
             }
             .padding(16)
@@ -422,7 +422,7 @@ struct UnavailablePage: View {
         } description: {
             Text("This page isn't in the app yet. You can open it on the web.")
         } actions: {
-            if let url = session.endpoint.url(path: path) { Link("Open in browser", destination: url) }
+            if let url = session.endpoint.url(path: path) { BrowserLink("Open in browser", url: url) }
         }
     }
 }

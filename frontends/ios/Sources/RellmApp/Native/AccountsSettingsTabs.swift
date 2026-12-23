@@ -98,6 +98,26 @@ private struct SettingsTab: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("In-App Browser").font(.subheadline.weight(.semibold))
+                    onOff(
+                        "In-App Browser", preferences.inAppBrowser,
+                        set: { on in
+                            preferences.setInAppBrowser(on)
+                            if !on { app.browser.unload() }
+                        })
+                    Text("A browser with its own tabs, one swipe past the last navigation tab. Web links open there.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("In-App Browser History of Closed Tabs").font(.subheadline.weight(.semibold)).padding(.top, 6)
+                    onOff(
+                        "In-App Browser History of Closed Tabs", preferences.keepsClosedTabHistory,
+                        set: { on in
+                            preferences.setKeepsClosedTabHistory(on)
+                            if !on { app.browser.forgetClosedHistory() }
+                        })
+                    Text("On: the pages of closed tabs are kept, and the browser has a History button. Off: closing a tab forgets its pages. Kept on this device.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Notifications").font(.subheadline.weight(.semibold))
                     Toggle(
                         "Push Notifications",
@@ -171,6 +191,18 @@ private struct SettingsTab: View {
             .padding(16)
         }
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func onOff(_ label: String, _ value: Bool, set: @escaping (Bool) -> Void) -> some View {
+        Picker(label, selection: Binding(get: { value }, set: { on in withAnimation(Motion.smooth) { set(on) } })) {
+            Text("Off").tag(false)
+            Text("On").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(maxWidth: 160)
+        // (A sideways drag on it is its own, not a tab swipe.)
+        .blocksTabSwipe()
     }
 }
 

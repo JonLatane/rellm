@@ -17,6 +17,13 @@ struct AppTabItem: Identifiable {
     let image: UIImage?
     /// The same for dark mode, where the server has a separate (dark) logo.
     let darkImage: UIImage?
+
+    /// The in-app browser's place after the server's tabs: not in their scrolling strip (it has a button of its own), but a page
+    /// like theirs for swiping and scrubbing. (No server tab has this ID.)
+    static let browserID = "rellm.in-app-browser"
+    static var browser: AppTabItem {
+        AppTabItem(id: browserID, title: "Browser", target: nil, path: "", systemImage: "globe", image: nil, darkImage: nil)
+    }
 }
 
 /// App-wide state: which server this is, and what that server says it looks like.
@@ -58,6 +65,8 @@ final class AppModel: ObservableObject {
     @Published var tabResets: [String: Int] = [:]
     /// The accounts and what the pages read through (see `NativeSession`).
     let session: NativeSession
+    /// The in-app browser's tabs and web views (used only while "In-App Browser" is on).
+    let browser = BrowserModel()
 
     private let client: RellmServerClient
     private let cache: BrandingCache
@@ -166,9 +175,24 @@ final class AppModel: ObservableObject {
         }
         // One of the server's top-level pages (`/events`, `/audio`, the home page): its tab, a dynamic one when the server has none.
         if showTab(for: url) { return }
+        if openInBrowser(url) { return }
         // (Not the app's own scheme, and an https address the app can't open itself goes where the system would have sent it.)
         guard url.scheme == "https" || url.scheme == "http" else { return }
         UIApplication.shared.open(url)
+    }
+
+    /// Opens a web link in the in-app browser, when it is on; `false` leaves it to the system.
+    func openInBrowser(_ url: URL) -> Bool {
+        guard session.preferences.inAppBrowser, BrowserAddress.isWeb(url.absoluteString) else { return false }
+        // (Managing App Store subscriptions is the system's.)
+        guard url.host != "apps.apple.com" else { return false }
+        // Under a sheet or cover the browser would open out of sight.
+        let root = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+        guard root?.presentedViewController == nil else { return false }
+        closeOverlays()
+        browser.open(url)
+        requestedTab = AppTabItem.browserID
+        return true
     }
 
     /// Everything laid over the pages goes (the Accounts card, a popover, a calendar preview).

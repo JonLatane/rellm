@@ -214,14 +214,14 @@ private fun TopPanel(target: Panel?, onDismiss: () -> Unit, content: @Composable
 
 /** The avatars of the accounts that are signed in and switched on, overlapped (the web app's account menu). */
 @Composable
-fun AccountsMenuIcon(book: AccountBook, model: AppModel) {
-    val rows = book.menuAccounts.take(3)
+fun AccountsMenuIcon(book: AccountBook, model: AppModel, maxShown: Int = 3, ring: Color = LocalAppTheme.current.onPrimary) {
+    val rows = book.menuAccounts.take(maxShown)
     Row(horizontalArrangement = Arrangement.spacedBy((-10).dp)) {
         for (row in rows.reversed()) {
             when (row) {
-                is AccountRow.Rellm -> book.rellm.firstOrNull { it.id == row.key }?.let { Avatar(it.avatarMediaId?.let { id -> org.rellm.core.ServerEndpoint(it.host)?.mediaUrl(id, "small")?.let(model::authorize) }, it.shownName, 28.dp, Modifier.border(1.5.dp, LocalAppTheme.current.onPrimary.copy(alpha = 0.8f), CircleShape)) }
-                is AccountRow.Mastodon -> book.mastodon.firstOrNull { it.id == row.key }?.let { Avatar(it.avatarUrl, it.displayName ?: it.username, 28.dp, Modifier.border(1.5.dp, LocalAppTheme.current.onPrimary.copy(alpha = 0.8f), CircleShape)) }
-                is AccountRow.Bluesky -> book.bluesky.firstOrNull { it.id == row.key }?.let { Avatar(it.avatarUrl, it.displayName ?: it.handle, 28.dp, Modifier.border(1.5.dp, LocalAppTheme.current.onPrimary.copy(alpha = 0.8f), CircleShape)) }
+                is AccountRow.Rellm -> book.rellm.firstOrNull { it.id == row.key }?.let { Avatar(it.avatarMediaId?.let { id -> org.rellm.core.ServerEndpoint(it.host)?.mediaUrl(id, "small")?.let(model::authorize) }, it.shownName, 28.dp, Modifier.border(1.5.dp, ring.copy(alpha = 0.8f), CircleShape)) }
+                is AccountRow.Mastodon -> book.mastodon.firstOrNull { it.id == row.key }?.let { Avatar(it.avatarUrl, it.displayName ?: it.username, 28.dp, Modifier.border(1.5.dp, ring.copy(alpha = 0.8f), CircleShape)) }
+                is AccountRow.Bluesky -> book.bluesky.firstOrNull { it.id == row.key }?.let { Avatar(it.avatarUrl, it.displayName ?: it.handle, 28.dp, Modifier.border(1.5.dp, ring.copy(alpha = 0.8f), CircleShape)) }
             }
         }
     }
@@ -1227,6 +1227,15 @@ private fun SettingsTab() {
     val current = prefs.defaultFeed ?: branding.defaultFeedMode
     androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item { NotificationsSetting() }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Browser", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                ToggleRow("In-App Browser", prefs.inAppBrowser) { on -> prefs.chooseInAppBrowser(on); if (!on) model.browser.unload() }
+                Text("Links open in a browser inside the app, one swipe past the last tab.", fontSize = 12.sp, color = theme.muted)
+                ToggleRow("In-App Browser History of Closed Tabs", prefs.keepsClosedTabHistory) { on -> prefs.chooseKeepsClosedTabHistory(on); if (!on) model.browser.forgetClosedHistory() }
+                Text("Adds a History button listing the pages open and closed tabs have been to. Off, a tab's history goes when it is closed.", fontSize = 12.sp, color = theme.muted)
+            }
+        }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Default Posts Feed", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)

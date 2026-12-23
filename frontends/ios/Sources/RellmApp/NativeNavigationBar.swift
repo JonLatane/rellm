@@ -7,12 +7,22 @@ enum NavBarMetrics {
     static let gap: CGFloat = 8
     static let horizontalPadding: CGFloat = 12
     static let accountsWidth: CGFloat = 76
+    /// The bottom bar's Accounts and browser buttons: narrow and textless, beside the tab strip rather than part of its glass.
+    static let barAccountsWidth: CGFloat = 52
+    static let barBrowserWidth: CGFloat = 40
+    static let barButtonGap: CGFloat = 4
     /// The Accounts button in the control strip is just the avatars (no label), so it is shorter than a row; as wide as ever, to
     /// stay an easy target.
     static let stripAccountsHeight: CGFloat = 44
     /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
     static let sidebarWidth: CGFloat = 248
+    /// Folded, the sidebar is just the icons.
+    static let sidebarCollapsedWidth: CGFloat = 64
+    /// Held upright with the sidebar, the open Duo's system strip is along the top and the top bar's row sits in it: the room left
+    /// at its trailing end for the system's own clock and battery. An estimate, not read from the system (nothing says how wide
+    /// they are).
+    static let topStripStatusWidth: CGFloat = 120
     /// A side safe-area inset this wide is the iPhone Duo's strip, which the system keeps for its own status (the clock, the
     /// battery) and the app is not drawn in. It is at the right edge in one landscape orientation and at the left in the other
     /// (and at the right in portrait). A phone's landscape notch side is at most ~62 pt, and an iPad or a Mac window has no side
@@ -169,14 +179,24 @@ struct NativeNavigationBar: View {
     let accountsOpen: Bool
     let signedIn: Bool
     let toggleAccounts: () -> Void
+    /// "In-App Browser" is on: its button sits between the tabs and Accounts.
+    var showsBrowser = false
     /// Dragging along the bar scrubs between tabs (`TabScrub`).
     @ObservedObject var scrub: TabScrub
 
     var body: some View {
         GlassGroup(spacing: NavBarMetrics.gap) {
-            HStack(spacing: NavBarMetrics.gap) {
+            HStack(spacing: NavBarMetrics.barButtonGap) {
                 TabStrip(items: items, selection: $selection, palette: palette, dark: dark, scrub: scrub)
-                AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette)
+                    .padding(.trailing, NavBarMetrics.barButtonGap)
+                if showsBrowser {
+                    BrowserButton(
+                        selection: $selection, scrub: scrub, palette: palette, width: NavBarMetrics.barBrowserWidth,
+                        height: NavBarMetrics.rowHeight)
+                }
+                AccountsButton(
+                    open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette,
+                    width: NavBarMetrics.barAccountsWidth, height: NavBarMetrics.rowHeight, maxShown: 2)
             }
         }
         .padding(.horizontal, NavBarMetrics.horizontalPadding)
@@ -205,6 +225,8 @@ struct NativeSideNavigationBar: View {
     /// False while something modal is over the app (the Accounts card): the tabs then neither take touches nor show to VoiceOver,
     /// and only the Accounts button, which closes the card, stays live.
     var tabsEnabled = true
+    /// "In-App Browser" is on: its button sits just above Accounts.
+    var showsBrowser = false
     /// Pages pushed over the selected tab (`StripBack`): while there are any, a round back button sits above the tabs, which
     /// shift down to make room for it.
     @ObservedObject var back: StripBack
@@ -232,7 +254,8 @@ struct NativeSideNavigationBar: View {
     /// Accounts button.
     private var columnHeight: CGFloat {
         let backRoom = showsBack ? backDiameter + NavBarMetrics.gap : 0
-        return min(contentHeight, max(0, maxHeight - NavBarMetrics.stripAccountsHeight - NavBarMetrics.gap - backRoom))
+        let browserRoom = showsBrowser ? NavBarMetrics.stripAccountsHeight + NavBarMetrics.gap : 0
+        return min(contentHeight, max(0, maxHeight - NavBarMetrics.stripAccountsHeight - NavBarMetrics.gap - backRoom - browserRoom))
     }
 
     var body: some View {
@@ -287,7 +310,14 @@ struct NativeSideNavigationBar: View {
                     }
                 }
                 Spacer(minLength: 0)
-                AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width, compact: true)
+                if showsBrowser {
+                    BrowserButton(
+                        selection: $selection, scrub: scrub, palette: palette, width: width,
+                        height: NavBarMetrics.stripAccountsHeight)
+                    .disabled(!tabsEnabled)
+                    .accessibilityHidden(!tabsEnabled)
+                }
+                AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
             }
             // (The tabs slide down as the button comes in, and back up as it goes.)
             .animation(Motion.smooth, value: showsBack)
@@ -450,61 +480,78 @@ struct TabIconImage: View {
     }
 }
 
-/// Opens and closes the Accounts panel. Reads "Login" until someone is signed in, then "Accounts".
-///
-/// `compact` (the Duo's control strip): no label, just the avatars (or the person placeholder), a shorter button as wide as
-/// before, and no bubble behind it until it is pressed, hovered, or its panel is open.
+/// Opens and closes the Accounts panel. Just the avatars (or the person placeholder), with no label and no glass of its own: a
+/// bubble shows behind it only while it is pressed or hovered over, and the tint capsule while its panel is open.
 private struct AccountsButton: View {
     let open: Bool
     let signedIn: Bool
     let toggle: () -> Void
     let palette: BrandPalette
-    var width: CGFloat = NavBarMetrics.accountsWidth
-    var compact = false
+    var width: CGFloat
+    var height: CGFloat = NavBarMetrics.stripAccountsHeight
+    /// How many avatars fit side by side.
+    var maxShown = 4
     @State private var hovering = false
 
-    @ViewBuilder
     var body: some View {
-        if compact {
-            button
-                .buttonStyle(BubbleOnPressStyle(shown: hovering))
-                .onHover { hovering = $0 }
-        } else {
-            button
-                .buttonStyle(.plain)
-                .glassSurface(in: Capsule(), interactive: true)
-        }
-    }
-
-    private var button: some View {
         Button {
             toggle()
         } label: {
-            VStack(spacing: 2) {
-                // The avatars of the accounts in use (a plain person icon until there are any).
-                AccountsMenuIcon(signedIn: signedIn, symbolSize: 22, avatarSize: 22, singleSize: 30, maxShown: 4)
-                    .frame(height: 30)
-                if !compact {
-                    Text(signedIn ? "Accounts" : "Login")
-                        .font(.caption2)
-                        .lineLimit(1)
+            // The avatars of the accounts in use (a plain person icon until there are any).
+            AccountsMenuIcon(signedIn: signedIn, symbolSize: 22, avatarSize: 22, singleSize: 30, maxShown: maxShown)
+                .frame(height: 30)
+                // (It sits over the pages in the bottom bar, with nothing behind it: a halo keeps it legible.)
+                .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)
+                .frame(width: width, height: height)
+                .background {
+                    if open { Capsule().fill(palette.tint.color.opacity(0.18)).padding(3) }
                 }
-            }
-            .frame(width: width, height: compact ? NavBarMetrics.stripAccountsHeight : NavBarMetrics.rowHeight)
-            .background {
-                if open { Capsule().fill(palette.tint.color.opacity(0.18)).padding(compact ? 3 : 5) }
-            }
-            .foregroundStyle(open ? palette.tint.color : Color.primary)
-            .contentShape(Capsule())
+                .foregroundStyle(open ? palette.tint.color : Color.primary)
+                .contentShape(Capsule())
         }
+        .buttonStyle(BubbleOnPressStyle(shown: hovering))
+        .onHover { hovering = $0 }
         .accessibilityLabel(signedIn ? "Accounts" : "Login")
         .accessibilityAddTraits(open ? .isSelected : [])
     }
 }
 
-/// The control strip's Accounts button: a flat, faint highlight (no Liquid Glass) shows behind it only while it is pressed or
-/// hovered over, fading in and out -- at rest, and while its panel is open (the label's own tint capsule says that), it is just the
-/// avatars.
+/// The in-app browser's button, styled as the Accounts button beside it. Highlighted as a tab is while its page is shown (or
+/// under a scrubbing finger).
+private struct BrowserButton: View {
+    @Binding var selection: String
+    @ObservedObject var scrub: TabScrub
+    let palette: BrandPalette
+    var width: CGFloat
+    var height: CGFloat
+    @State private var hovering = false
+
+    var body: some View {
+        let highlighted = (scrub.preview ?? selection) == AppTabItem.browserID
+        Button {
+            selection = AppTabItem.browserID
+        } label: {
+            Image(systemName: "globe")
+                .font(.system(size: 22))
+                .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)
+                .frame(width: width, height: height)
+                .background {
+                    if highlighted {
+                        Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)).padding(.vertical, height > 50 ? 6 : 3)
+                    }
+                }
+                .foregroundStyle(highlighted ? palette.onPrimary.color : Color.primary)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(BubbleOnPressStyle(shown: hovering))
+        .onHover { hovering = $0 }
+        .accessibilityLabel("Browser")
+        .accessibilityAddTraits(selection == AppTabItem.browserID ? .isSelected : [])
+    }
+}
+
+/// The Accounts and browser buttons' bubble: a flat, faint highlight (no Liquid Glass) behind them only while pressed or hovered
+/// over, fading in and out.
 private struct BubbleOnPressStyle: ButtonStyle {
     let shown: Bool
 
@@ -521,12 +568,10 @@ private struct BubbleOnPressStyle: ButtonStyle {
 
 // MARK: - Sidebar (wide windows)
 
-/// Whether the sidebar is open. Closed, it is gone entirely; a button in each page's navigation bar brings it back.
+/// Whether the sidebar is open (icons and names) or folded (icons only). It is there either way.
 @MainActor
 final class SidebarState: ObservableObject {
     private static let key = "rellm.sidebar.expanded"
-    /// The window is wide enough for a sidebar at all.
-    @Published var isAvailable = false
     @Published var isExpanded: Bool {
         didSet { UserDefaults.standard.set(isExpanded, forKey: Self.key) }
     }
@@ -539,7 +584,7 @@ final class SidebarState: ObservableObject {
 }
 
 /// The wide layout's navigation: the server's tabs from the top, the Login/Accounts button at the bottom, in a
-/// floating Liquid Glass column that can be collapsed (the button at its top; ⌃⌘S).
+/// floating Liquid Glass column that folds to just its icons (the button at its top; ⌃⌘S).
 struct NativeSidebar: View {
     let items: [AppTabItem]
     @Binding var selection: String
@@ -548,24 +593,38 @@ struct NativeSidebar: View {
     let accountsOpen: Bool
     let signedIn: Bool
     let toggleAccounts: () -> Void
-    let collapse: () -> Void
+    /// "In-App Browser" is on: its row sits between the tabs and Accounts.
+    var showsBrowser = false
+    /// Names beside the icons, or the icons alone.
+    let expanded: Bool
+    /// Off where the top bar has the fold button (the open Duo held upright).
+    var showsToggle = true
+    let toggle: () -> Void
+
+    /// A row's width with the names showing. They are laid out at it whatever the column's width, so folding uncovers and
+    /// covers them rather than re-truncating them on every frame.
+    private static let rowWidth = NavBarMetrics.sidebarWidth - 16
+    /// Where a row's name starts: its padding, the icon's room and the gap.
+    private static let labelLeading: CGFloat = 48
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button(action: collapse) {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 17))
-                        .frame(width: 36, height: 32)
-                        .contentShape(Rectangle())
+            if showsToggle {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Button(action: toggle) {
+                        Image(systemName: "sidebar.left")
+                            .font(.system(size: 17))
+                            .frame(width: expanded ? 36 : NavBarMetrics.sidebarCollapsedWidth - 16, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+                    .accessibilityLabel(expanded ? "Collapse Sidebar" : "Expand Sidebar")
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut("s", modifiers: [.command, .control])
-                .accessibilityLabel("Hide Sidebar")
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -576,11 +635,33 @@ struct NativeSidebar: View {
                 .padding(.vertical, 4)
             }
             Divider().padding(.horizontal, 12)
+            if showsBrowser {
+                row(AppTabItem.browser, index: items.count)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+            }
             accountsRow
                 .padding(8)
         }
-        .frame(width: NavBarMetrics.sidebarWidth)
+        .frame(width: expanded ? NavBarMetrics.sidebarWidth : NavBarMetrics.sidebarCollapsedWidth)
         .glassSurface(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+
+    /// An icon with its name to the right, the name showing only while the sidebar is open.
+    private func label<Icon: View>(_ title: String, height: CGFloat, @ViewBuilder icon: () -> Icon) -> some View {
+        icon()
+            .frame(width: 24)
+            .padding(.leading, 12)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+            .overlay(alignment: .leading) {
+                Text(title)
+                    .lineLimit(1)
+                    .padding(.leading, Self.labelLeading)
+                    .padding(.trailing, 12)
+                    .frame(width: Self.rowWidth, alignment: .leading)
+                    .opacity(expanded ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
     }
 
     private func row(_ item: AppTabItem, index: Int) -> some View {
@@ -588,22 +669,20 @@ struct NativeSidebar: View {
         let button = Button {
             selection = item.id
         } label: {
-            HStack(spacing: 12) {
+            label(item.title, height: 40) {
                 TabIconImage(item: item, dark: dark, size: 18)
                     .frame(width: 24, height: 24)
-                Text(item.title)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 40)
             .background {
                 if selected { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)) }
             }
             .foregroundStyle(selected ? palette.onPrimary.color : Color.primary)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        .help(item.title)
+        .accessibilityLabel(item.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         // ⌘1...⌘9 for the first nine tabs.
         return Group {
@@ -617,21 +696,22 @@ struct NativeSidebar: View {
 
     private var accountsRow: some View {
         Button(action: toggleAccounts) {
-            HStack(spacing: 12) {
-                AccountsMenuIcon(signedIn: signedIn, symbolSize: 20, avatarSize: 22, singleSize: 26, maxShown: 3)
+            label(signedIn ? "Accounts" : "Login", height: 44) {
+                // Folded there is room for one avatar.
+                AccountsMenuIcon(signedIn: signedIn, symbolSize: 20, avatarSize: 22, singleSize: 26, maxShown: expanded ? 3 : 1)
                     .frame(minWidth: 24, minHeight: 26)
-                Text(signedIn ? "Accounts" : "Login")
-                Spacer(minLength: 0)
+                    .fixedSize()
+                    .frame(width: 24, alignment: expanded ? .leading : .center)
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
             .background {
                 if accountsOpen { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.tint.color.opacity(0.18)) }
             }
             .foregroundStyle(accountsOpen ? palette.tint.color : Color.primary)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        .help(signedIn ? "Accounts" : "Login")
         .accessibilityLabel(signedIn ? "Accounts" : "Login")
         .accessibilityAddTraits(accountsOpen ? .isSelected : [])
     }

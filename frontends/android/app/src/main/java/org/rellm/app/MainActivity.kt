@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         // A video is paused when the app goes behind others (its place is kept) unless it is in the Picture in Picture window.
         if (!isInPictureInPictureMode) model.video.onAppStopped()
+        model.browser.pause()
     }
 
     override fun onNewIntent(intent: Intent) {

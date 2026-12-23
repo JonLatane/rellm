@@ -49,7 +49,7 @@ class TabScrubState {
  * under the finger.
  */
 @Composable
-internal fun Modifier.tabScrub(scrub: TabScrubState, drag: TabPageDrag, count: Int, enabled: Boolean): Modifier {
+internal fun Modifier.tabScrub(scrub: TabScrubState, drag: TabPageDrag, count: Int, enabled: Boolean, stripCount: Int = count): Modifier {
     if (!enabled || count < 2) return this
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
@@ -57,7 +57,15 @@ internal fun Modifier.tabScrub(scrub: TabScrubState, drag: TabPageDrag, count: I
     val density = LocalDensity.current
     val pageWidth = LocalConfiguration.current.screenWidthDp * density.density
     return pointerInput(count, pageWidth) {
-        fun slots() = List(count) { index -> scrub.slots[index]?.let { (start, width) -> start..(start + width) } }
+        // A tab scrolled out of the strip mustn't claim the finger over what is beside it (the browser's button, tab `stripCount`).
+        fun slots() = List(count) { index ->
+            scrub.slots[index]?.let { (start, width) ->
+                if (index >= stripCount || stripCount == count) return@let start..(start + width)
+                val from = maxOf(start, scrub.stripLeft)
+                val to = minOf(start + width, scrub.stripLeft + size.width)
+                if (to > from) from..to else null
+            }
+        }
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             // Held still for the hold time? Lifting, moving off or losing the touch first means this was a tap or a scroll, left to the bar.

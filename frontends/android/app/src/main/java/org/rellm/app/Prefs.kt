@@ -55,6 +55,23 @@ class Prefs(context: Context) {
 
     fun chooseDemoAccounts(value: Boolean) { demoAccounts = value; prefs.edit().putBoolean("demoAccounts", value).apply() }
 
+    /** "In-App Browser" (starts off): links open in the app's own browser, a page after the last tab. */
+    var inAppBrowser by mutableStateOf(prefs.getBoolean("inAppBrowser", false))
+        private set
+
+    fun chooseInAppBrowser(value: Boolean) { inAppBrowser = value; prefs.edit().putBoolean("inAppBrowser", value).apply() }
+
+    /** "In-App Browser History of Closed Tabs" (starts off): kept, a closed tab's pages stay in the browser's History. */
+    var keepsClosedTabHistory by mutableStateOf(prefs.getBoolean("closedTabHistory", false))
+        private set
+
+    fun chooseKeepsClosedTabHistory(value: Boolean) { keepsClosedTabHistory = value; prefs.edit().putBoolean("closedTabHistory", value).apply() }
+
+    /** The browser's tabs and history (`BrowserSession`), as saved. */
+    var browserSession: String?
+        get() = prefs.getString("browserSession", null)
+        set(value) { prefs.edit().putString("browserSession", value).apply() }
+
     // Debug switches last for the session only, as on the web.
     var showFeaturedPosts by mutableStateOf(false)
     var showSensitiveMedia by mutableStateOf(false)
@@ -63,7 +80,7 @@ class Prefs(context: Context) {
     var homePinnedCollapsed by mutableStateOf(prefs.getBoolean("homePinnedCollapsed", false))
         private set
 
-    /** Whether the wide layout's sidebar is open (it can be folded away completely; the choice is remembered, as on iOS). */
+    /** Whether the wide layout's sidebar is open (names beside its icons) or folded to the icons; the choice is remembered, as on iOS. */
     var sidebarExpanded by mutableStateOf(prefs.getBoolean("sidebarExpanded", true))
         private set
 
