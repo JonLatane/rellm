@@ -143,7 +143,7 @@ private struct MainTabs: View {
                     ? NavBarMetrics.splitStripRoom(safeBottom: safeBottom)
                     : NavBarMetrics.sideStripRoom(screen: screen, side: $0, safeBottom: safeBottom, statusExtent: statusArea.extent)
             }
-            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, keyboardHeight: keyboardHeight, stripSide: stripSide, syntheticStrip: nav.syntheticWidth, forcesSidebar: nav.forcesSidebar)
+            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, keyboardHeight: keyboardHeight, stripSide: stripSide, syntheticStrip: nav.syntheticWidth, forcesSidebar: nav.forcesSidebar, topStrip: nav.stripOnTop)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
                 // (This overlay is the container's frame -- the safe area -- not the full-bleed one the content above is laid out
@@ -354,7 +354,7 @@ private struct MainTabs: View {
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
     /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
-    private func content(safeTop: CGFloat, safeBottom: CGFloat, keyboardHeight: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat, forcesSidebar: Bool) -> some View {
+    private func content(safeTop: CGFloat, safeBottom: CGFloat, keyboardHeight: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat, forcesSidebar: Bool, topStrip: Bool) -> some View {
         GeometryReader { proxy in
             let sideBar = stripSide != nil
             // (The Duo's side strip stands in for the sidebar at any width, so it is never "wide".)
@@ -367,8 +367,6 @@ private struct MainTabs: View {
             let sidebarShown = wide
             let sidebarWidth = sidebar.isExpanded ? NavBarMetrics.sidebarWidth : NavBarMetrics.sidebarCollapsedWidth
             let column: CGFloat = sidebarShown ? sidebarWidth + 16 : 0
-            // The open Duo held upright with the sidebar: the system's strip is along the top, and the top bars' rows sit in it.
-            let topStrip = forcesSidebar && proxy.size.height > proxy.size.width
             let pageSize = CGSize(width: proxy.size.width - column - syntheticStrip, height: proxy.size.height)
             // What the bottom of a scrolling page leaves free: the floating bar (narrow) or just the home indicator.
             let inset = bottomClear ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
@@ -519,6 +517,7 @@ private struct MainTabs: View {
             // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
             .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom, stripSide: stripSide, syntheticStrip: syntheticStrip) }
             .environment(\.barsInTopStrip, topStrip)
+            .environment(\.sidebarButtonInTopStrip, topStrip && sidebarShown)
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
             .animation(reduceMotion ? nil : .smooth, value: sidebar.isExpanded)
         }
