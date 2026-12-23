@@ -281,7 +281,8 @@ struct MediaThumbnail: View {
             if let url = item.thumbnailURL {
                 MediaImage(url: url) { phase in
                     switch phase {
-                    case .success(let image): image.resizable().aspectRatio(contentMode: contentMode)
+                    case .success(let image):
+                        if contentMode == .fill { image.filling() } else { image.resizable().scaledToFit() }
                     default: glyph
                     }
                 }
@@ -1300,7 +1301,7 @@ struct InlineVideoPlayer: View {
                 if let preview = item.thumbnailURL {
                     MediaImage(url: preview) { phase in
                         if case .success(let image) = phase {
-                            image.resizable().scaledToFill()
+                            image.filling()
                         } else {
                             Color.secondary.opacity(0.2)
                         }
