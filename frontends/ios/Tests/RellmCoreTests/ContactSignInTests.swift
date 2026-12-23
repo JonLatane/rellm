@@ -154,3 +154,16 @@ final class AccountSessionsTests: XCTestCase {
         XCTAssertEqual(fake.calls("GetAccountSessions").map(\.authorization), ["admin-token"])
     }
 }
+
+final class PasswordSignInTests: XCTestCase {
+    func testOnlyTheAppsOwnServerIsOfferedAPassword() {
+        XCTAssertTrue(PasswordSignIn.isOffered(server: "rellm.org", ownHost: "rellm.org", otherHostsAllowed: false))
+        XCTAssertTrue(PasswordSignIn.isOffered(server: "Rellm.org", ownHost: "rellm.org", otherHostsAllowed: false))
+        XCTAssertFalse(PasswordSignIn.isOffered(server: "oakcity.social", ownHost: "rellm.org", otherHostsAllowed: false))
+        XCTAssertFalse(PasswordSignIn.isOffered(server: "rellm.org.example.com", ownHost: "rellm.org", otherHostsAllowed: false))
+    }
+
+    func testTheDebugSwitchOffersItEverywhere() {
+        XCTAssertTrue(PasswordSignIn.isOffered(server: "oakcity.social", ownHost: "rellm.org", otherHostsAllowed: true))
+    }
+}

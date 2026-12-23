@@ -96,6 +96,9 @@ final class UserPreferences: ObservableObject {
     /// split screen away from the system's strip has no inset -- and how wide a strip to draw there.
     @Published private(set) var duoStripWidth: CGFloat?
 
+    /// Debug "Sign into other hosts with username/password" (starts false, lasts until the app closes, as on the web): the add-account
+    /// form offers a password or code for any server, not only the app's own (`PasswordSignIn`).
+    @Published private(set) var passwordSignInOnOtherHosts = false
     /// Debug: show the posts a server features through its own tabs, Home and pins (hidden from its feed by default).
     @Published private(set) var showCustomNavPosts = false
     /// Debug: show Mastodon/Bluesky posts flagged sensitive that carry media (hidden from feeds by default).
@@ -180,6 +183,10 @@ final class UserPreferences: ObservableObject {
         guard on != scrubsTabs else { return }
         scrubsTabs = on
         defaults.set(on, forKey: Self.scrubTabsKey)
+    }
+
+    func setPasswordSignInOnOtherHosts(_ on: Bool) {
+        passwordSignInOnOtherHosts = on
     }
 
     func setSignsInViaWebView(_ on: Bool) {

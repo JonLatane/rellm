@@ -14,11 +14,14 @@ extension NativeSession {
             await accounts.rememberServer(account.host)
             accountsNotice = nil
             withAnimation(Motion.smooth) { webSignIn = nil }
+            await reload()
+            // The new account is in the list: the form that started the sign-in is done with.
+            browserSignIns += 1
         } catch {
             accountsNotice = AccountsModel.describe(error)
             withAnimation(Motion.smooth) { webSignIn = nil }
+            await reload()
         }
-        await reload()
         // The Accounts card shows the new account (or why there isn't one).
         withAnimation(Motion.panel) { accountsOpen = true }
     }

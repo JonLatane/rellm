@@ -792,14 +792,16 @@ data class AddFormState(
 
 /**
  * The form the web app's panel has under its accounts: a button that opens it, then Rellm / Mastodon / Bluesky tabs with a back arrow.
- * Rellm: the Server field first (with a clear button); a server the app doesn't know yet offers "Add Server", one it knows opens the
- * Username and Password fields and the Log In / Create Account buttons -- tinted with that server's own colors.
+ * Rellm: the Server field first (with a clear button); a server the app doesn't know yet offers "Add Server", one it knows opens
+ * "Sign in from <server>" and -- for the app's own server only ([org.rellm.core.accounts.PasswordSignIn]) -- the Username and Password
+ * fields and the Log In / Create Account buttons, tinted with that server's own colors.
  */
 @Composable
 private fun AddAccountOrServer(
     controller: AccountsController, state: AddFormState, setState: (AddFormState) -> Unit, servers: List<String>, look: ServerLook, hasAccounts: Boolean, openUrl: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val model = LocalModel.current
     fun normalized(text: String) = org.rellm.core.ServerEndpoint(text)?.host ?: text.trim().lowercase()
     // "Create Account" was tapped: the server's terms are up, and only accepting them makes the account.
     var pendingSignUp by remember { mutableStateOf<PendingSignUp?>(null) }
@@ -848,15 +850,17 @@ private fun AddAccountOrServer(
                             LaunchedEffect(server, known) { if (known) controller.discoverLoginMethods(server) }
                             val methods = controller.loginMethods[server] ?: listOf(org.rellm.core.accounts.ContactLoginMethod.PASSWORD)
                             val method = if (state.method in methods) state.method else org.rellm.core.accounts.ContactLoginMethod.PASSWORD
-                            if (known && methods.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            // A password or code is typed here only for the app's own server (or with the Debug switch on).
+                            val offersPassword = known && org.rellm.core.accounts.PasswordSignIn.isOffered(server, model.endpoint.host, model.prefs.passwordSignInOnOtherHosts)
+                            if (offersPassword && methods.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 for (m in methods) ThemedButton(m.label, look, Modifier.weight(1f), filled = method == m, enabled = !controller.busy) {
                                     controller.clearChallenge()
                                     setState(state.copy(method = m, code = ""))
                                 }
                             }
                             if (known) BrowserSignInButtons(controller, server, look)
-                            if (known && method != org.rellm.core.accounts.ContactLoginMethod.PASSWORD) CodeSignIn(controller, state, setState, method, server, look)
-                            else if (known) {
+                            if (offersPassword && method != org.rellm.core.accounts.ContactLoginMethod.PASSWORD) CodeSignIn(controller, state, setState, method, server, look)
+                            else if (offersPassword) {
                                 val autofill = LocalAutofillManager.current
                                 // The password manager sees only the app's associated sites, never the Server field: so a field is offered for filling only
                                 // while the typed server is one of them (and the password is dropped when the server changes, above).
@@ -1289,6 +1293,10 @@ private fun DebugTab() {
             ToggleRow("Sign in Via Webview", prefs.signInViaWebView) { prefs.chooseSignInViaWebView(it) }
             Text("Adds a \"Sign in Via Webview\" button under \"Sign in from <server>…\" that signs in on the server's own page inside the app, in a web tab of this panel. Off by default and kept on this device.", fontSize = 12.sp, color = theme.muted)
             Text(WEBVIEW_WARNING, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+        }
+        item {
+            ToggleRow("Sign into other hosts with username/password", prefs.passwordSignInOnOtherHosts) { prefs.passwordSignInOnOtherHosts = it }
+            Text("Off by default, and until the app closes. Other servers are signed in to through their own page (\"Sign in from <server>…\"); on, the add-account form also takes a password or code for them.", fontSize = 12.sp, color = theme.muted)
         }
         item {
             ToggleRow("Show Mastodon/Bluesky posts with sensitive media", prefs.showSensitiveMedia) { prefs.showSensitiveMedia = it }

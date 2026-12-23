@@ -295,7 +295,9 @@ private struct MainTabs: View {
             panelContentTask = Task {
                 if panelContent == nil { try? await Task.sleep(for: .milliseconds(90)) }
                 guard !Task.isCancelled else { return }
-                withAnimation(Motion.smooth) { panelContent = panel }
+                // (Never inside `withAnimation`: a new page's first layout would animate too, its header sliding in from the
+                // left. The card fades the finished page in itself, `PanelPageEntrance`.)
+                panelContent = panel
             }
         } else {
             panelContentTask = Task {

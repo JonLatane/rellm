@@ -75,6 +75,8 @@ class Prefs(context: Context) {
     // Debug switches last for the session only, as on the web.
     var showFeaturedPosts by mutableStateOf(false)
     var showSensitiveMedia by mutableStateOf(false)
+    /** "Sign into other hosts with username/password": the add-account form offers a password or code for any server, not only the app's own. */
+    var passwordSignInOnOtherHosts by mutableStateOf(false)
 
     /** Whether Home's pinned posts are folded away. */
     var homePinnedCollapsed by mutableStateOf(prefs.getBoolean("homePinnedCollapsed", false))

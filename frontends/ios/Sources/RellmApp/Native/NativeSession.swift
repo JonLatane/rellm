@@ -83,6 +83,8 @@ final class NativeSession: ObservableObject {
     @Published var webSignIn: BrowserSignInRequest?
     /// What the last browser sign-in came to when it went wrong (shown in the Accounts panel).
     @Published var accountsNotice: String?
+    /// Bumped when a browser (or web view) sign-in adds its account, so the Accounts panel closes its add-account form.
+    @Published var browserSignIns = 0
     private let defaults: UserDefaults
     /// (Published: a page that shows something only to admins -- the Sessions page's Admin tab -- redraws when a lookup lands.)
     @Published private var viewers: [String: Viewer] = [:]

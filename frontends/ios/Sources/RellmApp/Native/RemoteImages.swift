@@ -84,6 +84,18 @@ struct MediaImage<Content: View>: View {
     var body: some View { AsyncImage(url: authorizer.authorize(url), content: content) }
 }
 
+extension Image {
+    /// The picture cropped to fill exactly the space it is offered. Use this, never a bare `scaledToFill()`: that reports its
+    /// overflowing size to layout, and `clipShape`/`clipped` hide only the drawing, so a wide banner made its card wider than
+    /// its slot and it overlapped its neighbors. The picture takes no hits; the frame does, so a button around it stays tappable.
+    func filling() -> some View {
+        Color.clear
+            .overlay { resizable().scaledToFill().allowsHitTesting(false) }
+            .clipped()
+            .contentShape(Rectangle())
+    }
+}
+
 /// An avatar: the image in a circle, or the first letter of the name until (or if) it loads.
 struct AvatarView: View {
     let url: URL?
@@ -95,7 +107,7 @@ struct AvatarView: View {
             if let url {
                 MediaImage(url: url) { phase in
                     switch phase {
-                    case .success(let image): image.resizable().scaledToFill()
+                    case .success(let image): image.filling()
                     default: placeholder
                     }
                 }
