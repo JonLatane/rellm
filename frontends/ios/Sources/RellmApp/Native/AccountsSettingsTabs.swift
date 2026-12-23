@@ -89,6 +89,7 @@ struct AccountsTabs<Accounts: View>: View {
 
 /// Settings: notifications, the feed Posts starts on, how the calendar treats crowded days, and which networks' links embed.
 private struct SettingsTab: View {
+    @EnvironmentObject private var statusArea: StatusAreaProbe
     @ObservedObject var preferences: UserPreferences
     @EnvironmentObject private var app: AppModel
     @EnvironmentObject private var push: PushCenter
@@ -169,8 +170,8 @@ private struct SettingsTab: View {
                         .font(.subheadline)
                     }
                 }
-                // Only once the app has seen the Duo's strip (`UserPreferences.duoStripWidth`): no one else has the choice.
-                if preferences.duoStripWidth != nil {
+                // Only on a Duo, known by its strip (`UserPreferences.duoStripWidth`) or its open screen: no one else has the choice.
+                if preferences.duoStripWidth != nil || statusArea.placement.map({ NavBarMetrics.isOpenDuoScreen($0.screen) }) == true {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("iPhone Duo: Open Non-Split Navigation Tabs").font(.subheadline.weight(.semibold))
                         Picker(
