@@ -63,6 +63,18 @@ enum JSON: Equatable, Sendable, Decodable {
     var array: [JSON] { if case .array(let items) = self { return items } else { return [] } }
     var object: [String: JSON]? { if case .object(let fields) = self { return fields } else { return nil } }
 
+    /// The value as `JSONSerialization` takes it, for writing a record back: whole numbers stay integers (AT Protocol has no floats).
+    var foundation: Any {
+        switch self {
+        case .object(let fields): return fields.mapValues(\.foundation)
+        case .array(let items): return items.map(\.foundation)
+        case .string(let value): return value
+        case .number(let value): return value == value.rounded() && abs(value) < 9e15 ? Int(value) as Any : value
+        case .bool(let value): return value
+        case .null: return NSNull()
+        }
+    }
+
     /// An ISO-8601 timestamp, with or without fractional seconds.
     var date: Date? { string.flatMap(JSON.parseDate) }
 

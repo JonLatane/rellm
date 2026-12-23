@@ -18,6 +18,8 @@ module Shared.Federation.Bluesky exposing
     , feedPageDecoder
     , deletePost
     , editPost
+    , fetchEditSource
+    , withinEditWindow
     , richText
     , fetchActorProfile
     , graphemeCount
@@ -67,7 +69,7 @@ account's own.
 
 -}
 
-import Dict
+import Dict exposing (Dict)
 import File exposing (File)
 import Http
 import Iso8601
@@ -145,6 +147,9 @@ type alias FeedPost =
     , likeCount : Int
     , replyCount : Int
     , quote : Maybe Quote
+
+    -- When the post was edited (its `postView`'s `editedAt`), if it ever was.
+    , editedAt : Maybe Time.Posix
     }
 
 
@@ -189,6 +194,7 @@ decoder =
                 , likeCount = likeCount
                 , replyCount = replyCount
                 , quote = quote
+                , editedAt = Nothing
                 }
         )
         (Decode.at [ "post", "uri" ] Decode.string)
@@ -204,6 +210,13 @@ decoder =
         |> Decode.andThen (\f -> Decode.map f (countDecoder [ "post", "likeCount" ]))
         |> Decode.andThen (\f -> Decode.map f (countDecoder [ "post", "replyCount" ]))
         |> Decode.andThen (\f -> Decode.map f (quoteDecoder [ "post", "record" ] (Decode.maybe (Decode.at [ "post", "embed" ] embedViewQuoteDecoder))))
+        |> Decode.andThen (withEditedAt [ "post", "editedAt" ])
+
+
+withEditedAt : List String -> FeedPost -> Decoder FeedPost
+withEditedAt path post =
+    Decode.maybe (Decode.at path Iso8601.decoder)
+        |> Decode.map (\editedAt -> { post | editedAt = editedAt })
 
 
 {-| A post record's `text` with its `facets` (`recordPath` is the record, as for `quoteDecoder`) turned
@@ -572,6 +585,7 @@ viewRecordDecoder =
                 , likeCount = likeCount
                 , replyCount = replyCount
                 , quote = quote
+                , editedAt = Nothing
                 }
         )
         (Decode.field "uri" Decode.string)
@@ -682,6 +696,7 @@ toPostWith { includeSensitiveMedia, quoteDepth } feedPost =
                 List.map toMediaReference feedPost.images
                     ++ (feedPost.video |> Maybe.map (toVideoMediaReference >> List.singleton) |> Maybe.withDefault [])
         , createdAt = Just (posixToTimestamp feedPost.createdAt)
+        , updatedAt = Maybe.map posixToTimestamp feedPost.editedAt
         , lastActivityAt = Just (posixToTimestamp feedPost.createdAt)
         , unauthenticatedStarCount = int64FromInt feedPost.likeCount
 
@@ -943,6 +958,7 @@ searchDecoder =
                 , likeCount = likeCount
                 , replyCount = replyCount
                 , quote = quote
+                , editedAt = Nothing
                 }
         )
         (Decode.field "uri" Decode.string)
@@ -958,6 +974,7 @@ searchDecoder =
         |> Decode.andThen (\f -> Decode.map f (countDecoder [ "likeCount" ]))
         |> Decode.andThen (\f -> Decode.map f (countDecoder [ "replyCount" ]))
         |> Decode.andThen (\f -> Decode.map f (quoteDecoder [ "record" ] (Decode.maybe (Decode.field "embed" embedViewQuoteDecoder))))
+        |> Decode.andThen (withEditedAt [ "editedAt" ])
 
 
 {-| The base URL every call in this module goes to -- `auth.host`, which is the connected account's own
@@ -1699,14 +1716,14 @@ fetchReplyRefs auth parentUri =
             jsonResolver
                 (Decode.field "posts"
                     (Decode.index 0
-                        (Decode.map2
-                            (\parentCid maybeRoot ->
+                        (Decode.map3
+                            (\parentCid maybeRoot disabled ->
                                 let
                                     parent : StrongRef
                                     parent =
                                         { uri = parentUri, cid = parentCid }
                                 in
-                                ( parent, Maybe.withDefault parent maybeRoot )
+                                ( disabled == Just True, ( parent, Maybe.withDefault parent maybeRoot ) )
                             )
                             (Decode.field "cid" Decode.string)
                             (Decode.maybe
@@ -1714,12 +1731,21 @@ fetchReplyRefs auth parentUri =
                                     (Decode.map2 StrongRef (Decode.field "uri" Decode.string) (Decode.field "cid" Decode.string))
                                 )
                             )
+                            (Decode.maybe (Decode.at [ "viewer", "replyDisabled" ] Decode.bool))
                         )
                     )
                 )
                 (\metadata _ -> Http.BadStatus metadata.statusCode)
         , timeout = Just 10000
         }
+        |> Task.andThen
+            (\( disabled, refs ) ->
+                if disabled then
+                    Task.fail (Http.BadBody "bluesky-replies-limited")
+
+                else
+                    Task.succeed refs
+            )
 
 
 {-| Replies to the post at `parentUri` as `repo` (the connected account's handle), `markdown` being turned
@@ -1796,10 +1822,178 @@ recordKey uri =
 
 {-| Rewrites the text (and facets) of the post record at `uri`, keeping every other field of the record
 (reply refs, embeds, languages, `createdAt`) as it is: `getRecord`, then `putRecord` guarded by the record's
-`cid` so a concurrent edit isn't clobbered. Bluesky's own app can't edit posts, but the protocol allows it.
+`cid` so a concurrent edit isn't clobbered. Bluesky takes one edit, within five
+minutes, so that is checked first: the PDS would accept a later one, leaving its record and the post everyone
+sees saying different things. Mentions aren't in the Markdown being edited, so their facets are moved to
+wherever the same `@handle` now is.
 -}
 editPost : String -> BlueskyAuth -> String -> String -> Task Http.Error ()
 editPost repo auth uri markdown =
+    checkEditable auth uri
+        |> Task.andThen (\_ -> rewritePost repo auth uri markdown)
+
+
+{-| Fails once the post at `uri` has been edited, or is more than five minutes old.
+-}
+checkEditable : BlueskyAuth -> String -> Task Http.Error ()
+checkEditable auth uri =
+    Http.task
+        { method = "GET"
+        , headers = readHeaders auth
+        , url = readHost auth ++ "/xrpc/app.bsky.feed.getPosts?uris=" ++ Url.percentEncode uri
+        , body = Http.emptyBody
+        , resolver =
+            jsonResolver
+                (Decode.field "posts"
+                    (Decode.index 0
+                        (Decode.map2 Tuple.pair
+                            (Decode.maybe (Decode.field "indexedAt" Iso8601.decoder))
+                            (Decode.maybe (Decode.field "editedAt" Decode.value))
+                        )
+                    )
+                )
+                (\metadata _ -> Http.BadStatus metadata.statusCode)
+        , timeout = Just 10000
+        }
+        |> Task.andThen
+            (\( indexedAt, editedAt ) ->
+                Time.now
+                    |> Task.andThen
+                        (\now ->
+                            if editedAt == Nothing && Maybe.withDefault True (Maybe.map (withinEditWindow now) indexedAt) then
+                                Task.succeed ()
+
+                            else
+                                Task.fail (Http.BadBody "bluesky-edit-closed")
+                        )
+            )
+
+
+{-| Whether something posted at `postedAt` can still be edited at `now`.
+-}
+withinEditWindow : Time.Posix -> Time.Posix -> Bool
+withinEditWindow now postedAt =
+    Time.posixToMillis now - Time.posixToMillis postedAt < 5 * 60 * 1000
+
+
+{-| The record's mention facets, moved to where the text each covered is in `newText` (dropped if it's gone).
+-}
+keptMentions : Dict String Encode.Value -> String -> List Encode.Value
+keptMentions record newText =
+    let
+        field : String -> Decoder a -> Maybe a
+        field name fieldDecoder =
+            Dict.get name record |> Maybe.andThen (Decode.decodeValue fieldDecoder >> Result.toMaybe)
+
+        mention : Decoder (Maybe ( Int, Int, Encode.Value ))
+        mention =
+            Decode.map4
+                (\start end kinds features ->
+                    if List.member "app.bsky.richtext.facet#mention" kinds then
+                        Just ( start, end, features )
+
+                    else
+                        Nothing
+                )
+                (Decode.at [ "index", "byteStart" ] Decode.int)
+                (Decode.at [ "index", "byteEnd" ] Decode.int)
+                (Decode.field "features" (Decode.list (Decode.field "$type" Decode.string)))
+                (Decode.field "features" Decode.value)
+
+        oldText : String
+        oldText =
+            field "text" Decode.string |> Maybe.withDefault ""
+
+        place : ( Int, Int, Encode.Value ) -> Maybe Encode.Value
+        place ( start, end, features ) =
+            sliceUtf8 start end oldText
+                |> Maybe.andThen
+                    (\covered ->
+                        String.indexes covered newText
+                            |> List.head
+                            |> Maybe.map
+                                (\at ->
+                                    let
+                                        byteStart : Int
+                                        byteStart =
+                                            utf8StringLength (String.left at newText)
+                                    in
+                                    Encode.object
+                                        [ ( "index", Encode.object [ ( "byteStart", Encode.int byteStart ), ( "byteEnd", Encode.int (byteStart + utf8StringLength covered) ) ] )
+                                        , ( "features", features )
+                                        ]
+                                )
+                    )
+    in
+    field "facets" (Decode.list (Decode.maybe mention))
+        |> Maybe.withDefault []
+        |> List.filterMap (Maybe.andThen identity)
+        |> List.filterMap place
+
+
+{-| The part of `text` between two UTF-8 byte offsets, if both fall on character boundaries.
+-}
+sliceUtf8 : Int -> Int -> String -> Maybe String
+sliceUtf8 start end text =
+    let
+        ( total, taken ) =
+            String.foldl
+                (\char ( offset, chars ) ->
+                    ( offset + utf8Length char
+                    , if offset >= start && offset < end then
+                        char :: chars
+
+                      else
+                        chars
+                    )
+                )
+                ( 0, [] )
+                text
+
+        slice : String
+        slice =
+            String.fromList (List.reverse taken)
+    in
+    if start >= 0 && start < end && end <= total && utf8StringLength slice == end - start then
+        Just slice
+
+    else
+        Nothing
+
+
+{-| What an edit of the post at `uri` starts from: its record's text as Markdown, without the link card's URL that
+`textDecoder` appends for display.
+-}
+fetchEditSource : String -> BlueskyAuth -> String -> Task Http.Error String
+fetchEditSource repo auth uri =
+    Http.task
+        { method = "GET"
+        , headers = readHeaders auth
+        , url =
+            readHost auth
+                ++ "/xrpc/com.atproto.repo.getRecord?repo="
+                ++ Url.percentEncode repo
+                ++ "&collection=app.bsky.feed.post&rkey="
+                ++ Url.percentEncode (recordKey uri)
+        , body = Http.emptyBody
+        , resolver =
+            jsonResolver
+                (Decode.map2 applyFacets
+                    (Decode.at [ "value", "text" ] Decode.string)
+                    (Decode.oneOf
+                        [ Decode.at [ "value", "facets" ] (Decode.list (Decode.maybe facetDecoder))
+                            |> Decode.map (List.filterMap identity)
+                        , Decode.succeed []
+                        ]
+                    )
+                )
+                (\metadata _ -> Http.BadStatus metadata.statusCode)
+        , timeout = Just 10000
+        }
+
+
+rewritePost : String -> BlueskyAuth -> String -> String -> Task Http.Error ()
+rewritePost repo auth uri markdown =
     Http.task
         { method = "GET"
         , headers = readHeaders auth
@@ -1827,7 +2021,7 @@ editPost repo auth uri markdown =
                     updated =
                         record
                             |> Dict.insert "text" (Encode.string rich.text)
-                            |> Dict.insert "facets" (Encode.list identity rich.facets)
+                            |> Dict.insert "facets" (Encode.list identity (rich.facets ++ keptMentions record rich.text))
                             |> Dict.toList
                             |> Encode.object
                 in

@@ -56,6 +56,13 @@ canReply accounts host post =
     not (Posts.isDeleted post) && FederationActions.serverAccountFor accounts host /= Nothing
 
 
+canEdit : Config msg -> Post -> Bool
+canEdit config post =
+    FederationActions.ownAccountFor config.accounts config.postServerHost post
+        |> Maybe.map (\account -> FederationActions.canEditPost config.time.now account config.postServerHost post)
+        |> Maybe.withDefault False
+
+
 isOwn : AccountsPanel.Model -> String -> Post -> Bool
 isOwn accounts host post =
     FederationActions.ownAccountFor accounts host post /= Nothing
@@ -74,7 +81,7 @@ postActionsView config post =
 
                   else
                     Nothing
-                , if isOwn config.accounts config.postServerHost post then
+                , if canEdit config post then
                     Just (button [ class "post-reply-button", onClick (config.actions.onEdit post) ] [ text "Edit" ])
 
                   else
@@ -129,7 +136,7 @@ repliesView config toMsg model =
                     Nothing
         , onEditClicked =
             \post ->
-                if isOwn config.accounts config.postServerHost post then
+                if canEdit config post then
                     Just (config.actions.onEdit post)
 
                 else

@@ -193,6 +193,42 @@ struct BlueskyAPI: Sendable {
         return FeedPage(items: json["feed"]?.array ?? [], cursor: json["cursor"]?.text)
     }
 
+    // MARK: Posts
+
+    /// Creates an `app.bsky.feed.post` (a reply when `reply` names its root and parent): the new record's URI.
+    @discardableResult
+    func createPost(text: String, facets: [JSON], reply: (root: StrongRef, parent: StrongRef)?, repo: String, pds: String, accessJwt: String, now: Date = Date()) async throws -> String {
+        var record: [String: Any] = ["$type": "app.bsky.feed.post", "text": text, "createdAt": Self.timestamp(now)]
+        if !facets.isEmpty { record["facets"] = facets.map(\.foundation) }
+        if let reply { record["reply"] = ["root": reply.root.json, "parent": reply.parent.json] }
+        let body: [String: Any] = ["repo": repo, "collection": "app.bsky.feed.post", "record": record]
+        let json = try await post(host: pds, method: "com.atproto.repo.createRecord", body: try JSONSerialization.data(withJSONObject: body), bearer: accessJwt)
+        guard let uri = json["uri"]?.text else { throw BlueskyError.malformed }
+        return uri
+    }
+
+    /// The post as the AppView has it, seen by the account (`app.bsky.feed.getPosts`).
+    func postView(uri: String, pds: String, accessJwt: String) async throws -> JSON {
+        let json = try await get(host: pds, method: "app.bsky.feed.getPosts", query: [("uris", uri)], bearer: accessJwt)
+        guard let post = json["posts"]?.array.first else { throw BlueskyError.recordNotFound }
+        return post
+    }
+
+    /// The post's record on the account's own PDS, with the `cid` of this version of it.
+    func postRecord(uri: String, repo: String, pds: String, accessJwt: String) async throws -> (cid: String, value: [String: JSON]) {
+        let rkey = uri.split(separator: "/").last.map(String.init) ?? ""
+        let json = try await get(host: pds, method: "com.atproto.repo.getRecord", query: [("repo", repo), ("collection", "app.bsky.feed.post"), ("rkey", rkey)], bearer: accessJwt)
+        guard let cid = json["cid"]?.text, let value = json["value"]?.object else { throw BlueskyError.malformed }
+        return (cid, value)
+    }
+
+    /// Replaces the post's record (`putRecord`), only while `swapRecord` is still its current version.
+    func putPostRecord(uri: String, value: [String: JSON], repo: String, pds: String, accessJwt: String, swapRecord: String) async throws {
+        guard let rkey = uri.split(separator: "/").last.map(String.init), !rkey.isEmpty else { throw BlueskyError.malformed }
+        let body: [String: Any] = ["repo": repo, "collection": "app.bsky.feed.post", "rkey": rkey, "record": value.mapValues(\.foundation), "swapRecord": swapRecord]
+        _ = try await post(host: pds, method: "com.atproto.repo.putRecord", body: try JSONSerialization.data(withJSONObject: body), bearer: accessJwt)
+    }
+
     // MARK: Likes
 
     /// What a post's like needs: its `cid` (a like names the exact version it likes) and the account's own like of it, if any

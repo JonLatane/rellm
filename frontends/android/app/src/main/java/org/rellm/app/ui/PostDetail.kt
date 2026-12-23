@@ -1,5 +1,18 @@
 package org.rellm.app.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.saveable.rememberSaveable
+import org.rellm.core.accounts.serverStarAccountId
+import org.rellm.core.feed.BlueskyRules
+import org.rellm.core.feed.editNetworkPost
+import org.rellm.core.feed.networkEditAccountId
+import org.rellm.core.feed.networkEditSource
+import org.rellm.core.feed.reply
+import org.rellm.core.feed.replyPrefill
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -314,6 +327,8 @@ fun FederatedPostPage(source: FeedSource, id: String) {
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { if (state !is Loaded.Ready) state = Loaded.Failed(FeedFailure.message(e)) }
     }
     LaunchedEffect(source, id) { load() }
+    var writing by remember(source, id) { mutableStateOf<NetworkWrite?>(null) }
+    writing?.let { write -> NetworkWriteDialog(write, onDismiss = { writing = null }) { writing = null; scope.launch { load() } } }
     when (val s = state) {
         Loaded.Loading -> Loading()
         Loaded.Missing -> EmptyState("Post not found", "It may have been deleted, or its server may not be sharing it.")
@@ -322,8 +337,9 @@ fun FederatedPostPage(source: FeedSource, id: String) {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(s.value.ancestors, key = { "a:" + it.id }) { PostCard(it, compactBlocks = 6) }
                 item("post") { SourceCard(s.value.post.source) { _ -> PostBody(s.value.post, Int.MAX_VALUE, showActions = true) } }
+                item("post-write") { NetworkWriteActions(s.value.post) { writing = it } }
                 if (s.value.replies.isNotEmpty()) item("title") { SectionHeader("${s.value.replyTotal} ${if (s.value.replyTotal == 1) "Reply" else "Replies"}") }
-                federatedReplies(s.value.replies, 0)
+                federatedReplies(s.value.replies, 0) { writing = it }
                 if (s.value.repliesTruncated) item("more") { Text("More replies on ${if (source.kind == SourceKind.BLUESKY) "Bluesky" else source.host}.", Modifier.padding(16.dp), color = LocalAppTheme.current.muted) }
                 item("end") { Box(Modifier.padding(40.dp)) }
             }
@@ -331,9 +347,86 @@ fun FederatedPostPage(source: FeedSource, id: String) {
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.federatedReplies(replies: List<FeedReply>, depth: Int) {
+private fun androidx.compose.foundation.lazy.LazyListScope.federatedReplies(replies: List<FeedReply>, depth: Int, onWrite: (NetworkWrite) -> Unit) {
     for (reply in replies) {
-        item("r:${reply.id}") { Box(Modifier.padding(start = (minOf(depth, 4) * 14).dp)) { PostCard(reply.post, compactBlocks = 12) } }
-        federatedReplies(reply.replies, depth + 1)
+        item("r:${reply.id}") {
+            Column(Modifier.padding(start = (minOf(depth, 4) * 14).dp)) {
+                PostCard(reply.post, compactBlocks = 12)
+                NetworkWriteActions(reply.post, onWrite)
+            }
+        }
+        federatedReplies(reply.replies, depth + 1, onWrite)
     }
+}
+
+/** A reply to [post], or (with [editAccountId]) a change to it. */
+private data class NetworkWrite(val post: FeedPost, val editAccountId: String? = null)
+
+/** Reply and Edit, as far as the connected accounts and the network allow. */
+@Composable
+private fun NetworkWriteActions(post: FeedPost, onWrite: (NetworkWrite) -> Unit) {
+    val book = LocalModel.current.accounts.book
+    val canReply = book.serverStarAccountId(post.source) != null
+    val editor = book.networkEditAccountId(post)
+    if (!canReply && editor == null) return
+    Row(Modifier.padding(horizontal = 8.dp)) {
+        if (canReply) TextButton(onClick = { onWrite(NetworkWrite(post)) }) { Text("Reply") }
+        if (editor != null) TextButton(onClick = { onWrite(NetworkWrite(post, editor)) }) { Text("Edit") }
+    }
+}
+
+@Composable
+private fun NetworkWriteDialog(write: NetworkWrite, onDismiss: () -> Unit, onDone: () -> Unit) {
+    val model = LocalModel.current
+    val scope = rememberCoroutineScope()
+    val post = write.post
+    val editing = write.editAccountId != null
+    val bluesky = post.source.kind == SourceKind.BLUESKY
+    val book = model.accounts.book
+    // Which accounts can reply: any connected Mastodon one, or the Bluesky account that is on.
+    val repliers = if (bluesky) book.enabledBluesky.map { it.id to "@${it.handle}" } else book.enabledMastodon.map { it.id to it.handle }
+    var accountId by remember(write) { mutableStateOf(write.editAccountId ?: book.serverStarAccountId(post.source).orEmpty()) }
+    var text by rememberSaveable(write.post.id, write.editAccountId) { mutableStateOf(if (editing) "" else book.replyPrefill(post)) }
+    // An edit starts from the post's own source, which has to be read first.
+    var ready by remember(write) { mutableStateOf(!editing) }
+    var busy by remember(write) { mutableStateOf(false) }
+    var error by remember(write) { mutableStateOf<String?>(null) }
+    LaunchedEffect(write) {
+        if (!editing) return@LaunchedEffect
+        try {
+            val source = model.accounts.networkEditSource(post, accountId)
+            if (text.isEmpty()) text = source
+            ready = true
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) }
+    }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(if (editing) "Edit Post" else "Reply") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (!editing && repliers.size > 1) for ((id, label) in repliers) {
+                    Row(Modifier.fillMaxWidth().clickable { accountId = id }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = accountId == id, onClick = { accountId = id })
+                        Text(label)
+                    }
+                }
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), enabled = ready && !busy, minLines = 4)
+                if (bluesky) Text(if (editing) "Bluesky allows one edit, within five minutes of posting. Only the text changes." else "Up to ${BlueskyRules.MAX_LENGTH} characters.")
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = ready && !busy && text.isNotBlank(), onClick = {
+                busy = true
+                error = null
+                scope.launch {
+                    try {
+                        if (editing) model.accounts.editNetworkPost(post, text.trim(), accountId) else model.accounts.reply(post, text.trim(), accountId)
+                        onDone()
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) } finally { busy = false }
+                }
+            }) { Text(if (editing) "Save" else "Reply") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } },
+    )
 }

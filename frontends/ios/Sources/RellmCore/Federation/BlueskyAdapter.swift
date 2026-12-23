@@ -31,6 +31,7 @@ struct BlueskyAdapter: Sendable {
             replyCount: view["replyCount"]?.int ?? 0, likeCount: view["likeCount"]?.int ?? 0, shareCount: view["repostCount"]?.int ?? 0,
             permalink: URL(string: "https://bsky.app/profile/\(handle)/post/\(rkey)"))
         post.sensitive = (view["labels"]?.array ?? []).contains { ["porn", "sexual", "nudity", "graphic-media", "gore"].contains($0["val"]?.text ?? "") }
+        post.editedAt = view["editedAt"]?.date
         if let viewer = viewerAccountId, let state = view["viewer"], state != .null {
             let like = state["like"]?.text
             post.viewerStar = ViewerStar(accountId: viewer, liked: like != nil, likeURI: like, readAt: viewerReadAt)

@@ -16,6 +16,8 @@ module Shared.Federation.Mastodon exposing
     , allVisibilities
     , deleteStatus
     , editStatus
+    , fetchVisibility
+    , narrowerVisibility
     , fetchStatusSource
     , postStatus
     , visibilityLabel
@@ -1379,16 +1381,22 @@ editStatus instanceHost accessToken statusId text =
         , body = Http.emptyBody
         , resolver =
             jsonResolver
-                (Decode.map3 (\mediaIds sensitive spoiler -> ( mediaIds, sensitive, spoiler ))
+                (Decode.map4 (\mediaIds sensitive spoiler hasPoll -> { mediaIds = mediaIds, sensitive = sensitive, spoiler = spoiler, hasPoll = hasPoll })
                     (Decode.oneOf [ Decode.field "media_attachments" (Decode.list (Decode.field "id" Decode.string)), Decode.succeed [] ])
                     (Decode.oneOf [ Decode.field "sensitive" Decode.bool, Decode.succeed False ])
                     (Decode.oneOf [ Decode.field "spoiler_text" Decode.string, Decode.succeed "" ])
+                    (Decode.oneOf [ Decode.field "poll" (Decode.nullable Decode.value) |> Decode.map ((/=) Nothing), Decode.succeed False ])
                 )
                 (\metadata _ -> Http.BadStatus metadata.statusCode)
         , timeout = Just 10000
         }
         |> Task.andThen
-            (\( mediaIds, sensitive, spoiler ) ->
+            (\{ mediaIds, sensitive, spoiler, hasPoll } ->
+                -- Editing without sending the poll back would delete it.
+                if hasPoll then
+                    Task.fail (Http.BadBody "mastodon-poll")
+
+                else
                 Http.task
                     { method = "PUT"
                     , headers = authHeaders accessToken
@@ -1406,6 +1414,58 @@ editStatus instanceHost accessToken statusId text =
                     , timeout = Just 10000
                     }
             )
+
+
+{-| Who can see the status `statusId` on `instanceHost`.
+-}
+fetchVisibility : String -> String -> String -> Task Http.Error MastodonVisibility
+fetchVisibility instanceHost accessToken statusId =
+    Http.task
+        { method = "GET"
+        , headers = authHeaders accessToken
+        , url = "https://" ++ instanceHost ++ "/api/v1/statuses/" ++ statusId
+        , body = Http.emptyBody
+        , resolver =
+            jsonResolver
+                (Decode.field "visibility" Decode.string
+                    |> Decode.map
+                        (\value ->
+                            allVisibilities
+                                |> List.filter (\v -> visibilityValue v == value)
+                                |> List.head
+                                |> Maybe.withDefault MastodonFollowersOnly
+                        )
+                )
+                (\metadata _ -> Http.BadStatus metadata.statusCode)
+        , timeout = Just 10000
+        }
+
+
+{-| Of two visibilities, the one fewer people can see -- a reply is never more public than what it answers.
+-}
+narrowerVisibility : MastodonVisibility -> MastodonVisibility -> MastodonVisibility
+narrowerVisibility a b =
+    let
+        rank : MastodonVisibility -> Int
+        rank visibility =
+            case visibility of
+                MastodonPublic ->
+                    0
+
+                MastodonUnlisted ->
+                    1
+
+                MastodonFollowersOnly ->
+                    2
+
+                MastodonMentionedOnly ->
+                    3
+    in
+    if rank a >= rank b then
+        a
+
+    else
+        b
 
 
 {-| `DELETE /api/v1/statuses/:id` -- only works on the account's own status (`statusId` on `instanceHost`).

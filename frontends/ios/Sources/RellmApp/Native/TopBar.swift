@@ -367,8 +367,8 @@ struct SidebarBarButton: View {
     }
 }
 
-/// The Messages, Starred and Create buttons (with what is waiting behind each), at the right of every top bar. Messages and
-/// Create need a signed-in, switched-on Rellm account.
+/// The Messages, Starred and Create buttons (with what is waiting behind each), at the right of every top bar. Messages needs a
+/// signed-in, switched-on Rellm account; Create any such account (events and messages only a Rellm one).
 struct TopBarActionButtons: View {
     @EnvironmentObject private var session: NativeSession
 
@@ -377,11 +377,13 @@ struct TopBarActionButtons: View {
             MessagesBarButton(inbox: session.inbox, open: session.panel == .messages) { toggle(.messages) }
         }
         StarredBarButton(count: session.starred.entries.count, server: session.starredModel, open: session.panel == .starred) { toggle(.starred) }
-        if !session.rellmAccounts.isEmpty {
+        if session.isLoggedIn {
             Menu {
                 Button { session.composer = .post(host: nil, replyTo: nil) } label: { Label("New Post", systemImage: "square.and.pencil") }
-                Button { session.composer = .event(host: nil) } label: { Label("New Event", systemImage: "calendar.badge.plus") }
-                Button { session.composer = .message(host: nil, to: []) } label: { Label("New Message", systemImage: "envelope") }
+                if !session.rellmAccounts.isEmpty {
+                    Button { session.composer = .event(host: nil) } label: { Label("New Event", systemImage: "calendar.badge.plus") }
+                    Button { session.composer = .message(host: nil, to: []) } label: { Label("New Message", systemImage: "envelope") }
+                }
             } label: {
                 BarGlyph(systemName: "plus")
             }

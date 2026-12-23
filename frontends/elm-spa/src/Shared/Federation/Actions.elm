@@ -6,6 +6,7 @@ module Shared.Federation.Actions exposing
     , hostOf
     , postWebUrl
     , usableAccounts
+    , canEditPost
     , deletePost
     , MastodonProfileTarget
     , editPost
@@ -45,7 +46,9 @@ import Shared.AccountsPanel.BlueskyAccounts as BlueskyAccounts exposing (Bluesky
 import Shared.AccountsPanel.MastodonAccounts as MastodonAccounts exposing (MastodonAccount)
 import Shared.Federation.Bluesky as Bluesky
 import Shared.Federation.Mastodon as Mastodon exposing (MastodonVisibility)
+import Shared.Conversions exposing (timestampToPosix)
 import Task exposing (Task)
+import Time
 
 
 type ServerAccount
@@ -110,6 +113,23 @@ isOwnPost account host post =
             host == "bluesky:" && authorName == Just (String.toLower a.handle)
 
 
+{-| Whether `account` can edit `post` (seen on `host`) at `now`: its own, and on Bluesky only once, within five
+minutes of posting.
+-}
+canEditPost : Time.Posix -> ServerAccount -> String -> Post -> Bool
+canEditPost now account host post =
+    isOwnPost account host post
+        && (case account of
+                MastodonServerAccount _ ->
+                    True
+
+                BlueskyServerAccount _ ->
+                    post.updatedAt
+                        == Nothing
+                        && Maybe.withDefault False (Maybe.map (timestampToPosix >> Bluesky.withinEditWindow now) post.createdAt)
+           )
+
+
 {-| The usable connected account `post` belongs to, if any -- who edits/deletes it.
 -}
 ownAccountFor : AccountsPanel.Model -> String -> Post -> Maybe ServerAccount
@@ -167,7 +187,8 @@ rotatedBluesky before after =
         Just (AccountsPanel.BlueskyAccountRefreshed after)
 
 
-{-| Replies to `post` (seen on `host`) as `account`. `visibility` only matters for Mastodon.
+{-| Replies to `post` (seen on `host`) as `account`. `visibility` only matters for Mastodon, where it is narrowed
+to the post's own if that is less public.
 -}
 reply : ServerAccount -> String -> Post -> MastodonVisibility -> String -> Task Http.Error (Maybe AccountsPanel.Msg)
 reply account host post visibility text =
@@ -188,7 +209,13 @@ reply account host post visibility text =
                     )
                         |> Task.andThen
                             (\parentId ->
-                                Mastodon.postStatus a.instanceHost token { text = text, inReplyToId = Just parentId, visibility = visibility }
+                                Mastodon.fetchVisibility a.instanceHost token parentId
+                                    |> Task.andThen
+                                        (\parentVisibility ->
+                                            Mastodon.postStatus a.instanceHost
+                                                token
+                                                { text = text, inReplyToId = Just parentId, visibility = Mastodon.narrowerVisibility visibility parentVisibility }
+                                        )
                                     |> Task.map (\_ -> ())
                             )
                 )
@@ -248,6 +275,15 @@ writeErrorText err =
 
         Http.BadUrl _ ->
             "Bad address."
+
+        Http.BadBody "bluesky-edit-closed" ->
+            "Bluesky only allows one edit, within five minutes of posting."
+
+        Http.BadBody "bluesky-replies-limited" ->
+            "The author has limited who can reply to this post."
+
+        Http.BadBody "mastodon-poll" ->
+            "This post has a poll: edit it on your Mastodon instance."
 
         Http.BadBody _ ->
             if BlueskyAccounts.isReauthError err || MastodonAccounts.isReauthError err then

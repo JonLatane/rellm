@@ -78,6 +78,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.rellm.core.accounts.RellmAccount
+import org.rellm.core.feed.createNetworkPost
 import org.rellm.core.feed.FeedAuthor
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedUser
@@ -278,8 +279,8 @@ fun CreatePanel() {
                                 }
                             }
                         }
-                        is Target.Mastodon -> { model.accounts.performMastodon(target.accountId) { a -> model.accounts.mastodonApi.post(a.instanceHost, a.accessToken, content.trim()) }; nav.closePanel() }
-                        is Target.Bluesky -> { model.accounts.performBluesky(target.accountId) { a -> model.accounts.blueskyApi.createPost(a.pdsHost, a.accessJwt, a.did, content.trim()) }; nav.closePanel() }
+                        is Target.Mastodon -> { model.accounts.createNetworkPost(content.trim(), target.accountId); nav.closePanel() }
+                        is Target.Bluesky -> { model.accounts.createNetworkPost(content.trim(), target.accountId); nav.closePanel() }
                     }
                     model.dropPageModels("posts:"); model.dropPageModels("events:")
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) } finally { busy = false }

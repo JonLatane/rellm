@@ -69,8 +69,30 @@ struct FederatedPostPage: View {
     private struct Content: View {
         @ObservedObject var model: FederatedPostModel
         @EnvironmentObject private var session: NativeSession
+        @State private var writing: NetworkWriteRequest?
 
         var body: some View {
+            content
+                .sheet(item: $writing) { request in
+                    NetworkWriteSheet(request: request) { Task { await model.load(force: true) } }
+                }
+        }
+
+        /// Reply and Edit, as far as the connected accounts and the network allow.
+        @ViewBuilder private func writeActions(_ post: FeedPost) -> some View {
+            let canReply = session.book.serverStarAccountId(for: post.source) != nil
+            let editor = session.book.networkEditAccountId(for: post)
+            if canReply || editor != nil {
+                HStack(spacing: 16) {
+                    if canReply { Button { writing = NetworkWriteRequest(post: post, editAccountId: nil) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") } }
+                    if let editor { Button { writing = NetworkWriteRequest(post: post, editAccountId: editor) } label: { Label("Edit", systemImage: "pencil") } }
+                    Spacer()
+                }
+                .font(.subheadline)
+            }
+        }
+
+        @ViewBuilder private var content: some View {
             switch model.state {
             case .loading:
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -95,6 +117,7 @@ struct FederatedPostPage: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     ForEach(thread.ancestors) { PostCard(post: $0) }
                     PostCard(post: thread.post, opens: false)
+                    writeActions(thread.post)
                     if let link = session.webLink(for: thread.post) {
                         HStack(spacing: 16) {
                             ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
@@ -109,7 +132,11 @@ struct FederatedPostPage: View {
                         if let link = session.webLink(for: thread.post) { BrowserLink(url: link) { Text("See the rest in the browser") }.font(.footnote) }
                     }
                     ForEach(ReplyRow.flatten(thread.replies)) { row in
-                        PostCard(post: row.post).padding(.leading, CGFloat(min(row.depth - 1, 4)) * 14)
+                        VStack(alignment: .leading, spacing: 6) {
+                            PostCard(post: row.post)
+                            writeActions(row.post)
+                        }
+                        .padding(.leading, CGFloat(min(row.depth - 1, 4)) * 14)
                     }
                 }
                 .padding(12)
@@ -128,5 +155,96 @@ private struct ReplyRow: Identifiable {
 
     static func flatten(_ replies: [FeedReply], depth: Int = 1) -> [ReplyRow] {
         replies.flatMap { [ReplyRow(post: $0.post, depth: depth)] + flatten($0.replies, depth: depth + 1) }
+    }
+}
+
+/// What the reply/edit sheet is open for: a reply to `post`, or (with `editAccountId`) a change to it.
+struct NetworkWriteRequest: Identifiable {
+    let post: FeedPost
+    let editAccountId: String?
+    var id: String { "\(editAccountId == nil ? "reply" : "edit")/\(post.id)" }
+}
+
+private struct NetworkWriteSheet: View {
+    let request: NetworkWriteRequest
+    let done: () -> Void
+    @EnvironmentObject private var session: NativeSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var accountId = ""
+    /// An edit starts from the post's own source, which has to be read first.
+    @State private var ready = false
+    @State private var busy = false
+    @State private var error: String?
+
+    private var editing: Bool { request.editAccountId != nil }
+
+    /// Which accounts can reply: any connected Mastodon one, or the one Bluesky account that is on.
+    private var repliers: [NetworkTarget] {
+        let prefix = request.post.source.kind == .mastodon ? "mastodon:" : "bluesky:"
+        return NetworkTarget.all(session.book).filter { $0.id.hasPrefix(prefix) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if !editing, repliers.count > 1 {
+                    Section { Picker("Replying as", selection: $accountId) { ForEach(repliers) { Text($0.label).tag($0.id) } } }
+                }
+                Section {
+                    TextField(editing ? "Post" : "Write a reply", text: $text, axis: .vertical).lineLimit(4...14).disabled(!ready)
+                } footer: {
+                    if request.post.source.kind == .bluesky {
+                        Text(editing ? "Bluesky allows one edit, within five minutes of posting. Only the text changes." : "Up to \(BlueskyRules.maxLength) characters.")
+                    }
+                }
+                if let error { Section { ErrorLine(message: error) } }
+            }
+            .navigationTitle(editing ? "Edit Post" : "Reply")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(editing ? "Save" : "Reply") { Task { await submit() } }
+                        .disabled(!ready || busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .task { await prepare() }
+    }
+
+    private func prepare() async {
+        guard !ready else { return }
+        if let editor = request.editAccountId {
+            accountId = editor
+            do {
+                text = try await session.accounts.networkEditSource(of: request.post, accountId: editor)
+                ready = true
+            } catch {
+                self.error = WriteFailure.message(for: error)
+            }
+        } else {
+            accountId = session.book.serverStarAccountId(for: request.post.source) ?? ""
+            text = session.book.replyPrefill(for: request.post)
+            ready = true
+        }
+    }
+
+    private func submit() async {
+        busy = true
+        error = nil
+        defer { busy = false }
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            if editing {
+                try await session.accounts.editNetworkPost(request.post, text: body, accountId: accountId)
+            } else {
+                try await session.accounts.reply(to: request.post, text: body, accountId: accountId)
+            }
+            done()
+            dismiss()
+        } catch {
+            self.error = WriteFailure.message(for: error)
+        }
     }
 }

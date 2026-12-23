@@ -39,6 +39,7 @@ class BlueskyAdapter(private val viewerAccountId: String? = null) {
             content = content(record["text"].string ?: "", record["facets"].array), media = media(embed), card = card(embed),
             replyCount = view["replyCount"].int ?: 0, likeCount = view["likeCount"].int ?: 0, shareCount = view["repostCount"].int ?: 0,
             permalink = "https://bsky.app/profile/$handle/post/$rkey",
+            editedAt = view["editedAt"].date,
             // (Only a read made as an account has a `viewer`; the like's record address is what an unlike deletes.)
             viewerStar = viewerAccountId?.let { who -> view["viewer"]?.let { v -> v["like"].text.let { ViewerStar(who, it != null, it) } } },
         )
