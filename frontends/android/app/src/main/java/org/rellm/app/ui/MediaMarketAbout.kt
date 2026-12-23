@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +61,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.rellm.app.AppModel
+import org.rellm.core.AboutRellm
 import org.rellm.core.content.MarkdownParser
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedSource
@@ -164,7 +166,7 @@ private fun kindGlyph(kind: org.rellm.core.feed.PurchaseKind) = when (kind) {
     org.rellm.core.feed.PurchaseKind.UNKNOWN -> "🛒"
 }
 
-/** About: the server's description. */
+/** About: the server's description, then the "About Rellm" blurb. */
 @Composable
 fun AboutPage() {
     val model = LocalModel.current
@@ -176,6 +178,10 @@ fun AboutPage() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(branding.name ?: model.appName, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         if (blocks.isEmpty()) Text("No description yet.", color = theme.muted) else RichText(blocks, actions)
+        HorizontalDivider()
+        Text(AboutRellm.TITLE, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        RichText(remember { MarkdownParser(model.endpoint.origin).parse(AboutRellm.markdown) }, actions)
+        HorizontalDivider()
         OutlinedButton({ nav.externalLink = (model.endpoint.url("/about")) }) { Text("Open About on the web") }
     }
 }

@@ -55,7 +55,7 @@ final class UserPreferences: ObservableObject {
     /// system still asks permission the first time).
     @Published private(set) var pushEnabled: Bool
 
-    /// "Group Crowded Events": in the calendar's week and day, many events at about the same time are one block that opens into a
+    /// "Group Crowded Events" (the stack button beside the Events filter): in the calendar's week and day, many events at about the same time are one block that opens into a
     /// row of their cards, and a crowded all-day strip shows its first few with a "+N" that opens the rest (starts true). Off, every
     /// event is its own block, side by side however many there are.
     @Published private(set) var groupsCrowdedEvents: Bool

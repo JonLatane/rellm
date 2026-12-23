@@ -130,7 +130,7 @@ private fun HomeStrip(strip: EventsModel, search: androidx.compose.runtime.Mutab
     LaunchedEffect(book) { strip.start(); if (strip.sources.isNotEmpty()) strip.reload() }
     Column(modifier.fillMaxWidth()) {
         HomeSectionHeader("Events", maximizes = PredefinedPage.EVENTS) {
-            EventFilterButton(strip)
+            EventFilterButtons(strip)
             EventLayoutButtons(strip)
             ExportButton(org.rellm.core.feed.FeedExportTarget.of(false, null, null, model.endpoint.host))
         }

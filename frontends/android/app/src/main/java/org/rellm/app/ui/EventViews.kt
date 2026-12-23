@@ -52,6 +52,7 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.ViewDay
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -153,12 +154,23 @@ fun EventLayoutButtons(events: EventsModel) {
     }
 }
 
-/** The "▽" button: only there while something loaded could be hidden. */
+/**
+ * The "▽" filter button, there while something loaded could be hidden, and to its right the calendar's "Group Crowded Events"
+ * button, there in the calendar layout.
+ */
 @Composable
-fun EventFilterButton(events: EventsModel) {
-    if (!events.canFilter) return
-    IconToggleButton(checked = events.hidesStartedOrLong, onCheckedChange = { events.toggleFilter() }) {
-        Icon(Icons.Filled.FilterList, if (events.layout == EventLayout.CALENDAR) "Hide events over 24 hours" else "Hide events already under way", tint = if (events.hidesStartedOrLong) LocalAppTheme.current.tint else LocalAppTheme.current.muted)
+fun EventFilterButtons(events: EventsModel) {
+    val theme = LocalAppTheme.current
+    if (events.canFilter) {
+        IconToggleButton(checked = events.hidesStartedOrLong, onCheckedChange = { events.toggleFilter() }) {
+            Icon(Icons.Filled.FilterList, if (events.layout == EventLayout.CALENDAR) "Hide events over 24 hours" else "Hide events already under way", tint = if (events.hidesStartedOrLong) theme.tint else theme.muted)
+        }
+    }
+    if (events.layout == EventLayout.CALENDAR) {
+        val prefs = LocalModel.current.prefs
+        IconToggleButton(checked = prefs.groupsCrowdedEvents, onCheckedChange = { prefs.chooseGroupsCrowdedEvents(it) }) {
+            Icon(Icons.Filled.Layers, "Group crowded events", tint = if (prefs.groupsCrowdedEvents) theme.tint else theme.muted)
+        }
     }
 }
 
@@ -166,7 +178,7 @@ fun EventFilterButton(events: EventsModel) {
 private fun EventControls(events: EventsModel) {
     Row(Modifier.fillMaxWidth().fadingHorizontalScroll().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         EventLayoutButtons(events)
-        EventFilterButton(events)
+        EventFilterButtons(events)
         if (!events.embedded) CutoffRow("Events After", events.endsAfter, events::updateEndsAfter)
         val target = org.rellm.core.feed.FeedExportTarget.of(false, null, null, model().endpoint.host)
         ExportButton(target)
