@@ -5,6 +5,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -82,6 +83,32 @@ class Nav(val tabCount: () -> Int) {
 
     val current: SnapshotStateList<Route> get() = stack(selectedTab)
 
+    /** A page in a tab's stack: the stack itself (which moves with its tab, see [tabsChanged]) and how many pages deep. */
+    class Page(val stack: SnapshotStateList<Route>, val depth: Int)
+
+    private class Overlay(val page: Page, val state: Any)
+
+    /**
+     * What a page has laid over itself and wants back when the reader returns to it (the calendar's event preview): a page leaves the
+     * composition while another is pushed over it, so this is kept here, and goes when its page is popped.
+     */
+    private val overlays = mutableStateListOf<Overlay>()
+
+    /** The page on screen. */
+    fun page(): Page = current.let { Page(it, it.size) }
+
+    fun isOnScreen(page: Page): Boolean = page.stack === current && page.depth == current.size
+
+    fun overlay(page: Page): Any? = overlays.firstOrNull { it.page.stack === page.stack && it.page.depth == page.depth }?.state
+
+    fun setOverlay(page: Page, state: Any?) {
+        overlays.removeAll { it.page.stack === page.stack && it.page.depth == page.depth }
+        if (state != null) overlays.add(Overlay(page, state))
+    }
+
+    /** The pages deeper than [depth] in [stack] are closed, and what was laid over them with them. */
+    private fun dropOverlays(stack: SnapshotStateList<Route>, depth: Int) { overlays.removeAll { it.page.stack === stack && it.page.depth > depth } }
+
     fun push(route: Route) {
         panel = null
         val stack = current
@@ -95,6 +122,7 @@ class Nav(val tabCount: () -> Int) {
     fun pop(): Boolean {
         if (current.isEmpty()) return false
         val closed = current.removeAt(current.lastIndex)
+        dropOverlays(current, current.size)
         onPageClosed?.invoke(closed)
         return true
     }
@@ -110,7 +138,12 @@ class Nav(val tabCount: () -> Int) {
         val kept = HashMap<Int, SnapshotStateList<Route>>()
         stacks.forEach { (index, stack) ->
             val target = carried.getOrNull(index) ?: -1
-            if (target >= 0) kept[target] = stack else stack.toList().forEach { onPageClosed?.invoke(it) }
+            if (target >= 0) {
+                kept[target] = stack
+            } else {
+                overlays.removeAll { it.page.stack === stack }
+                stack.toList().forEach { onPageClosed?.invoke(it) }
+            }
         }
         stacks.clear()
         stacks.putAll(kept)
@@ -118,7 +151,7 @@ class Nav(val tabCount: () -> Int) {
     }
 
     /** Closes every page pushed over [tab]'s first one. */
-    fun clearStack(tab: Int) { val closed = stack(tab).toList(); stack(tab).clear(); closed.forEach { onPageClosed?.invoke(it) } }
+    fun clearStack(tab: Int) { val closed = stack(tab).toList(); stack(tab).clear(); dropOverlays(stack(tab), 0); closed.forEach { onPageClosed?.invoke(it) } }
 
     fun select(tab: Int) {
         if (tab == selectedTab) clearStack(tab) else selectedTab = tab

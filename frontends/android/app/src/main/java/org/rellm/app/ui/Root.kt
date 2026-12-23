@@ -216,6 +216,8 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             it.browse = { url ->
                 if (browserOn && org.rellm.core.browser.BrowserAddress.isWeb(url)) {
                     model.browser.open(url)
+                    // (A calendar preview a link was tapped in doesn't wait behind the browser.)
+                    it.setOverlay(it.page(), null)
                     it.clearStack(tabs.size)
                     it.select(tabs.size)
                     true

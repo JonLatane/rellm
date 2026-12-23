@@ -123,16 +123,28 @@ fun EventsView(events: EventsModel, showSearch: Boolean = true) {
 /** The events in the layout the model is in (a calendar opens its events in a preview). */
 @Composable
 fun EventsBody(events: EventsModel, modifier: Modifier = Modifier) {
-    var preview by remember { mutableStateOf<PreviewRequest?>(null) }
+    // The preview outlives a trip to a page opened from one of its cards (the page under it leaves the composition meanwhile), so it is
+    // kept in `Nav`; `page` is this one, so it is not drawn while this page is on its way out.
+    val nav = LocalNav.current
+    val page = remember { nav.page() }
+    fun open(request: PreviewRequest) {
+        val group = request.group
+        val opened = if (group == null) events.calendar.previewWindow(events.shown, request.selectedId)
+        else group.sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.id }) // the order a block lists its events in
+        nav.setOverlay(page, PreviewState(request, opened))
+    }
     Box(modifier) {
         when (events.layout) {
-            EventLayout.CALENDAR -> CalendarView(events, onOpen = { preview = PreviewRequest(it.id) }, onOpenGroup = { group, selected -> preview = PreviewRequest(selected?.id ?: group.first().id, group, startsAtLeading = true) })
+            EventLayout.CALENDAR -> CalendarView(events, onOpen = { open(PreviewRequest(it.id)) }, onOpenGroup = { group, selected -> open(PreviewRequest(selected?.id ?: group.first().id, group, startsAtLeading = true)) })
             EventLayout.LIST -> EventList(events)
             EventLayout.GRID -> EventGrid(events)
             EventLayout.ROW -> EventRow(events)
         }
     }
-    preview?.let { EventPreview(events.shown, it, events.calendar) { preview = null } }
+    val preview = nav.overlay(page) as? PreviewState
+    if (preview != null && nav.isOnScreen(page)) {
+        EventPreview(events.shown, preview, events.calendar) { if (nav.overlay(page) === preview) nav.setOverlay(page, null) }
+    }
 }
 
 /**
@@ -140,6 +152,16 @@ fun EventsBody(events: EventsModel, modifier: Modifier = Modifier) {
  * "+N more" -- exactly the [group]'s events, with [selectedId] (the group's first unless the strip names one) at the left edge.
  */
 private data class PreviewRequest(val selectedId: String, val group: List<FeedEvent>? = null, val startsAtLeading: Boolean = false)
+
+/**
+ * An open preview, with where the reader is in it: the card in the row and how far each card is scrolled. [opened] is the neighbors as
+ * they were when it opened (a reload or search rebuilding them would move every page under the pager).
+ */
+private class PreviewState(val request: PreviewRequest, val opened: List<FeedEvent>) {
+    var card = opened.indexOfFirst { it.id == request.selectedId }.coerceAtLeast(0)
+    private val scrolls = HashMap<String, androidx.compose.foundation.ScrollState>()
+    fun scroll(id: String) = scrolls.getOrPut(id) { androidx.compose.foundation.ScrollState(0) }
+}
 
 /** The layout buttons of an events list. */
 @Composable
@@ -262,21 +284,17 @@ fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = or
  * them, and a close button. Tapping outside the cards (beside or between them, below a short one) closes it.
  */
 @Composable
-private fun EventPreview(events: List<FeedEvent>, request: PreviewRequest, calendar: org.rellm.core.feed.EventCalendar, onDismiss: () -> Unit) {
-    val selectedId = request.selectedId
-    // The neighbours as they were when the preview opened (a reload or search rebuilding them would move every page under the pager), each kept up
-    // to date from the latest events by id.
-    val opened = remember(request) {
-        val group = request.group
-        if (group == null) calendar.previewWindow(events, selectedId)
-        else group.sortedWith(compareBy<FeedEvent> { it.startsAt }.thenBy { it.id }) // the order a block lists its events in
-    }
+private fun EventPreview(events: List<FeedEvent>, state: PreviewState, calendar: org.rellm.core.feed.EventCalendar, onDismiss: () -> Unit) {
+    val request = state.request
+    // The neighbors it opened with, each kept up to date from the latest events by id.
+    val opened = state.opened
     val window = remember(opened, events) { val current = events.associateBy { it.id }; opened.map { current[it.id] ?: it } }
     if (window.isEmpty()) { onDismiss(); return }
     val nav = LocalNav.current
     val theme = LocalAppTheme.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = window.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)) { window.size }
+    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = state.card) { window.size }
+    LaunchedEffect(pager, state) { androidx.compose.runtime.snapshotFlow { pager.currentPage }.collect { state.card = it } }
     fun seek(page: Int) { scope.launch { pager.animateScrollToPage(page.coerceIn(0, window.lastIndex)) } }
     // A swipe down that starts on a card scrolled to its top pulls the whole preview away with the finger (the iOS overlay's pull-down): past a distance or a
     // flick it closes, else it springs back. The card's own scrolling gets the drag first; only what it can't use pulls.
@@ -368,10 +386,11 @@ private fun EventPreview(events: List<FeedEvent>, request: PreviewRequest, calen
                     Column(
                         Modifier.width(cardWidth).alpha(if (page == pager.currentPage) 1f else 0.7f).clip(RoundedCornerShape(14.dp)).background(theme.background)
                             .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}
-                            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                            .verticalScroll(state.scroll(event.id)),
                     ) {
-                        // The preview is its own window, over the app: opening the event's page closes it, or the page would open unseen behind it.
-                        EventCard(event, calendar, onClick = { onDismiss(); nav.push(routeOf(event)) })
+                        // The preview is its own window, over the app: it is not drawn while the event's page is over this one, and
+                        // is back as it was when that page is left.
+                        EventCard(event, calendar, onClick = { nav.push(routeOf(event)) })
                     }
                 }
             }
