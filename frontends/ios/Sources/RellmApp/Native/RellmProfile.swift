@@ -350,13 +350,32 @@ struct UserListPage: View {
     let kind: UserListKind
     @EnvironmentObject private var session: NativeSession
     @StateObject private var holder = Holder()
+
+    var body: some View {
+        UserListContent(model: holder.model(session: session, host: host, userId: userId, kind: kind))
+    }
+
+    @MainActor
+    final class Holder: ObservableObject {
+        private var created: UserListModel?
+        func model(session: NativeSession, host: String, userId: String, kind: UserListKind) -> UserListModel {
+            if let created { return created }
+            let model = UserListModel(session: session, host: host, userId: userId, kind: kind)
+            created = model
+            return model
+        }
+    }
+}
+
+/// The list itself, in a view of its own so it is redrawn as the model changes (`Holder` doesn't pass the changes on).
+private struct UserListContent: View {
+    @ObservedObject var model: UserListModel
     @Environment(\.barInset) private var barInset
     @State private var error: String?
 
     var body: some View {
-        let model = holder.model(session: session, host: host, userId: userId, kind: kind)
         VStack(spacing: 0) {
-        PageSearchField(text: Binding(get: { model.search }, set: { model.search = $0 }), prompt: "Search")
+        PageSearchField(text: $model.search, prompt: "Search")
             .onSubmit { Task { await model.reload() } }
             .onChange(of: model.search) { _, text in if text.isEmpty { Task { await model.reload() } } }
             .padding(.horizontal, 12)
@@ -370,7 +389,7 @@ struct UserListPage: View {
                     } else {
                         UserRow(user: user)
                     }
-                    if kind == .followRequests {
+                    if model.kind == .followRequests {
                         HStack {
                             Button { Task { error = await model.answer(user, approve: true) } } label: { Label("Approve", systemImage: "checkmark") }
                                 .brandProminent()
@@ -396,18 +415,7 @@ struct UserListPage: View {
         .task { if model.users.isEmpty && !model.loading { await model.reload() } }
         .refreshable { await model.reload() }
         }
-        .barTitle(kind.title)
-    }
-
-    @MainActor
-    final class Holder: ObservableObject {
-        private var created: UserListModel?
-        func model(session: NativeSession, host: String, userId: String, kind: UserListKind) -> UserListModel {
-            if let created { return created }
-            let model = UserListModel(session: session, host: host, userId: userId, kind: kind)
-            created = model
-            return model
-        }
+        .barTitle(model.kind.title)
     }
 }
 
