@@ -72,8 +72,6 @@ private struct BrowserWebView: UIViewRepresentable {
 private struct BrowserTopBar: View {
     @ObservedObject var model: BrowserModel
     @ObservedObject var preferences: UserPreferences
-    @EnvironmentObject private var session: NativeSession
-    @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
     /// What the reader is typing; nil while the field just shows the page's address.
     @State private var draft: String?
@@ -83,23 +81,11 @@ private struct BrowserTopBar: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 2) {
-                if sidebar.isAvailable && !sidebar.isExpanded {
-                    button("sidebar.left", "Show Sidebar") { withAnimation(Motion.smooth) { sidebar.isExpanded = true } }
-                }
+                SidebarBarButton()
                 tabRow
                 button("plus.square.on.square", "New Tab") {
                     withAnimation(Motion.smooth) { model.newTab() }
                     editing = true
-                }
-                if sidebar.isAvailable && !sidebar.isExpanded {
-                    Button { withAnimation(Motion.panel) { session.accountsOpen.toggle() } } label: {
-                        AccountsMenuIcon(signedIn: session.isLoggedIn, symbolSize: 19, avatarSize: 22, singleSize: 30, maxShown: 3)
-                            .foregroundStyle(theme.onBar)
-                            .frame(minWidth: TopBarMetrics.buttonSize, minHeight: TopBarMetrics.buttonSize)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(session.isLoggedIn ? "Accounts" : "Login")
                 }
                 TopBarActionButtons()
             }

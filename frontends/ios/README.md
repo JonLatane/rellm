@@ -67,8 +67,11 @@ On an **iPhone Duo** -- closed, or open in landscape -- the tabs and the Login/A
 
 In a **wide window** (700 pt or more: a Mac window, an iPad, a phone on its side; `NavBarMetrics.sidebarMinWidth`) the
 bar becomes a floating glass **sidebar** on the left (`NativeSidebar`): the tabs from the top (⌘1...⌘9), the
-Login/Accounts button at the bottom, and a button at its top (⌃⌘S) that collapses it completely. Collapsed, a sidebar
-button (and Accounts) appear in the top bar to bring it back; the choice is remembered. The Accounts card
+Login/Accounts button at the bottom (the browser's above it while that is on), and a button at its top (⌃⌘S) that folds it
+to just the icons -- it is always there, and the top bar carries none of its buttons; the choice is remembered. On the open
+Duo held upright with "Sidebar Navigation", the system's strip is along the top, so the top bar's row sits in it, with the
+fold button, short of `NavBarMetrics.topStripStatusWidth` at its right end for the system's clock and battery (an estimate;
+not yet seen on a device). The Accounts card
 then opens at the bottom left, beside the button, and the mini player sits along the bottom of the page.
 
 What each of the server's tabs shows:

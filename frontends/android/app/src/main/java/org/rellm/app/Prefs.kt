@@ -80,7 +80,7 @@ class Prefs(context: Context) {
     var homePinnedCollapsed by mutableStateOf(prefs.getBoolean("homePinnedCollapsed", false))
         private set
 
-    /** Whether the wide layout's sidebar is open (it can be folded away completely; the choice is remembered, as on iOS). */
+    /** Whether the wide layout's sidebar is open (names beside its icons) or folded to the icons; the choice is remembered, as on iOS. */
     var sidebarExpanded by mutableStateOf(prefs.getBoolean("sidebarExpanded", true))
         private set
 

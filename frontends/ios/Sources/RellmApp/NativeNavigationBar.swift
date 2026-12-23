@@ -17,6 +17,12 @@ enum NavBarMetrics {
     /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
     static let sidebarWidth: CGFloat = 248
+    /// Folded, the sidebar is just the icons.
+    static let sidebarCollapsedWidth: CGFloat = 64
+    /// Held upright with the sidebar, the open Duo's system strip is along the top and the top bar's row sits in it: the room left
+    /// at its trailing end for the system's own clock and battery. An estimate, not read from the system (nothing says how wide
+    /// they are).
+    static let topStripStatusWidth: CGFloat = 120
     /// A side safe-area inset this wide is the iPhone Duo's strip, which the system keeps for its own status (the clock, the
     /// battery) and the app is not drawn in. It is at the right edge in one landscape orientation and at the left in the other
     /// (and at the right in portrait). A phone's landscape notch side is at most ~62 pt, and an iPad or a Mac window has no side
@@ -562,12 +568,10 @@ private struct BubbleOnPressStyle: ButtonStyle {
 
 // MARK: - Sidebar (wide windows)
 
-/// Whether the sidebar is open. Closed, it is gone entirely; a button in each page's navigation bar brings it back.
+/// Whether the sidebar is open (icons and names) or folded (icons only). It is there either way.
 @MainActor
 final class SidebarState: ObservableObject {
     private static let key = "rellm.sidebar.expanded"
-    /// The window is wide enough for a sidebar at all.
-    @Published var isAvailable = false
     @Published var isExpanded: Bool {
         didSet { UserDefaults.standard.set(isExpanded, forKey: Self.key) }
     }
@@ -580,7 +584,7 @@ final class SidebarState: ObservableObject {
 }
 
 /// The wide layout's navigation: the server's tabs from the top, the Login/Accounts button at the bottom, in a
-/// floating Liquid Glass column that can be collapsed (the button at its top; ⌃⌘S).
+/// floating Liquid Glass column that folds to just its icons (the button at its top; ⌃⌘S).
 struct NativeSidebar: View {
     let items: [AppTabItem]
     @Binding var selection: String
@@ -591,24 +595,36 @@ struct NativeSidebar: View {
     let toggleAccounts: () -> Void
     /// "In-App Browser" is on: its row sits between the tabs and Accounts.
     var showsBrowser = false
-    let collapse: () -> Void
+    /// Names beside the icons, or the icons alone.
+    let expanded: Bool
+    /// Off where the top bar has the fold button (the open Duo held upright).
+    var showsToggle = true
+    let toggle: () -> Void
+
+    /// A row's width with the names showing. They are laid out at it whatever the column's width, so folding uncovers and
+    /// covers them rather than re-truncating them on every frame.
+    private static let rowWidth = NavBarMetrics.sidebarWidth - 16
+    /// Where a row's name starts: its padding, the icon's room and the gap.
+    private static let labelLeading: CGFloat = 48
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button(action: collapse) {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 17))
-                        .frame(width: 36, height: 32)
-                        .contentShape(Rectangle())
+            if showsToggle {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Button(action: toggle) {
+                        Image(systemName: "sidebar.left")
+                            .font(.system(size: 17))
+                            .frame(width: expanded ? 36 : NavBarMetrics.sidebarCollapsedWidth - 16, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut("s", modifiers: [.command, .control])
+                    .accessibilityLabel(expanded ? "Collapse Sidebar" : "Expand Sidebar")
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut("s", modifiers: [.command, .control])
-                .accessibilityLabel("Hide Sidebar")
+                .padding(.horizontal, 8)
+                .padding(.top, 6)
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -627,8 +643,25 @@ struct NativeSidebar: View {
             accountsRow
                 .padding(8)
         }
-        .frame(width: NavBarMetrics.sidebarWidth)
+        .frame(width: expanded ? NavBarMetrics.sidebarWidth : NavBarMetrics.sidebarCollapsedWidth)
         .glassSurface(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+    }
+
+    /// An icon with its name to the right, the name showing only while the sidebar is open.
+    private func label<Icon: View>(_ title: String, height: CGFloat, @ViewBuilder icon: () -> Icon) -> some View {
+        icon()
+            .frame(width: 24)
+            .padding(.leading, 12)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+            .overlay(alignment: .leading) {
+                Text(title)
+                    .lineLimit(1)
+                    .padding(.leading, Self.labelLeading)
+                    .padding(.trailing, 12)
+                    .frame(width: Self.rowWidth, alignment: .leading)
+                    .opacity(expanded ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
     }
 
     private func row(_ item: AppTabItem, index: Int) -> some View {
@@ -636,22 +669,20 @@ struct NativeSidebar: View {
         let button = Button {
             selection = item.id
         } label: {
-            HStack(spacing: 12) {
+            label(item.title, height: 40) {
                 TabIconImage(item: item, dark: dark, size: 18)
                     .frame(width: 24, height: 24)
-                Text(item.title)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 40)
             .background {
                 if selected { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)) }
             }
             .foregroundStyle(selected ? palette.onPrimary.color : Color.primary)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        .help(item.title)
+        .accessibilityLabel(item.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         // ⌘1...⌘9 for the first nine tabs.
         return Group {
@@ -665,21 +696,22 @@ struct NativeSidebar: View {
 
     private var accountsRow: some View {
         Button(action: toggleAccounts) {
-            HStack(spacing: 12) {
-                AccountsMenuIcon(signedIn: signedIn, symbolSize: 20, avatarSize: 22, singleSize: 26, maxShown: 3)
+            label(signedIn ? "Accounts" : "Login", height: 44) {
+                // Folded there is room for one avatar.
+                AccountsMenuIcon(signedIn: signedIn, symbolSize: 20, avatarSize: 22, singleSize: 26, maxShown: expanded ? 3 : 1)
                     .frame(minWidth: 24, minHeight: 26)
-                Text(signedIn ? "Accounts" : "Login")
-                Spacer(minLength: 0)
+                    .fixedSize()
+                    .frame(width: 24, alignment: expanded ? .leading : .center)
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
             .background {
                 if accountsOpen { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.tint.color.opacity(0.18)) }
             }
             .foregroundStyle(accountsOpen ? palette.tint.color : Color.primary)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        .help(signedIn ? "Accounts" : "Login")
         .accessibilityLabel(signedIn ? "Accounts" : "Login")
         .accessibilityAddTraits(accountsOpen ? .isSelected : [])
     }

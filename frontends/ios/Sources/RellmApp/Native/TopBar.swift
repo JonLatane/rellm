@@ -14,6 +14,19 @@ enum TopBarMetrics {
     static let buttonSize: CGFloat = 40
     /// The current tab's icon at the left.
     static let logoSize: CGFloat = 32
+    /// Where the row starts when it sits in a system strip along the top (the open Duo held upright): centered in it.
+    static func stripRowTop(statusInset: CGFloat) -> CGFloat { max(0, ((statusInset - height) / 2).rounded()) }
+}
+
+private struct BarsInTopStripKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+    /// The system's strip is along the top (the open Duo held upright, with the sidebar): the top bars put their row in it,
+    /// with the sidebar's fold button, instead of below it.
+    var barsInTopStrip: Bool {
+        get { self[BarsInTopStripKey.self] }
+        set { self[BarsInTopStripKey.self] = newValue }
+    }
 }
 
 private struct StatusInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
@@ -82,6 +95,7 @@ private struct WindowTopProbe: UIViewRepresentable {
 /// stop at the bar instead of reaching the page scrolling under it.
 private struct StatusBarRoom: ViewModifier {
     @Environment(\.statusInset) private var statusInset
+    @Environment(\.barsInTopStrip) private var inStrip
     /// The room currently left above the row; `nil` until measured (the whole status inset, the right answer when the container
     /// leaves the bar at the very top).
     @State private var room: CGFloat?
@@ -91,14 +105,22 @@ private struct StatusBarRoom: ViewModifier {
             #if canImport(UIKit)
             .background(WindowTopProbe { settle(rowTop: $0) })
             #endif
+            // (In the strip: short of the system's clock and battery at its trailing end.)
+            .padding(.trailing, inStrip ? NavBarMetrics.topStripStatusWidth : 0)
             .padding(.top, room ?? statusInset)
             .background(Color.black.opacity(0.001).ignoresSafeArea(edges: .top))
             .onChange(of: statusInset) { _, _ in room = nil }
+            .onChange(of: inStrip) { _, _ in room = nil }
     }
 
     private func settle(rowTop: CGFloat) {
         let current = room ?? statusInset
-        let next = max(0, (current + statusInset - rowTop).rounded())
+        // In the strip the row moves up into it, which takes a negative room where the container already starts the bar below
+        // the status inset. A bar that starts lower still (in a sheet) is not under the strip and stays put.
+        let lift = inStrip && rowTop - current <= statusInset + 1
+        let next = lift
+            ? (current + TopBarMetrics.stripRowTop(statusInset: statusInset) - rowTop).rounded()
+            : max(0, (current + statusInset - rowTop).rounded())
         if abs(next - current) >= 1 { room = next }
     }
 }
@@ -189,8 +211,7 @@ extension View {
 }
 
 /// The top bar of a tab's first page: the server's short name (or the tab's title) and, in the primary color's contrasting
-/// text color (`primaryTextColor`), the Messages, Starred and Create buttons with what is waiting behind each, and -- when
-/// the sidebar is closed -- the sidebar and Accounts buttons.
+/// text color (`primaryTextColor`), the Messages, Starred and Create buttons with what is waiting behind each.
 struct NativeTopBar: View {
     let title: String
     /// The tab this is the first page of: its icon (the server's logo for Home, the tab's emoji or uploaded image, else its
@@ -202,11 +223,7 @@ struct NativeTopBar: View {
     var accessory: TopBarAccessory?
     /// A page is pushed over the tab's first one, which has its own bar: this one is out of sight.
     var covered = false
-    /// Observed so that switching "In-App Browser" adds and takes away its button at once.
-    @ObservedObject var preferences: UserPreferences
-    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: NativeSession
-    @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
 
@@ -227,10 +244,7 @@ struct NativeTopBar: View {
 
     private var row: some View {
         HStack(spacing: 2) {
-            if sidebar.isAvailable && !sidebar.isExpanded {
-                barButton("sidebar.left", label: "Show Sidebar") { withAnimation(Motion.smooth) { sidebar.isExpanded = true } }
-                    .keyboardShortcut("s", modifiers: [.command, .control])
-            }
+            SidebarBarButton()
             if let item {
                 TabIconImage(item: item, dark: scheme == .dark, size: TopBarMetrics.logoSize * 0.8)
                     .foregroundStyle(theme.onBar)
@@ -246,21 +260,6 @@ struct NativeTopBar: View {
                 .padding(.leading, item == nil ? 10 : 8)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            if sidebar.isAvailable && !sidebar.isExpanded {
-                // The in-app browser's button keeps its place beside Accounts, as in the sidebar and the bottom bar.
-                if preferences.inAppBrowser {
-                    barButton("globe", label: "Browser") { model.requestedTab = AppTabItem.browserID }
-                }
-                Button { withAnimation(Motion.panel) { session.accountsOpen.toggle() } } label: {
-                    AccountsMenuIcon(signedIn: session.isLoggedIn, symbolSize: 19, avatarSize: 22, singleSize: 30, maxShown: 3)
-                        .foregroundStyle(theme.onBar)
-                        .frame(minWidth: TopBarMetrics.buttonSize, minHeight: TopBarMetrics.buttonSize)
-                        // Wider than a circle: the avatars (and the "+N") run side by side.
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(session.isLoggedIn ? "Accounts" : "Login")
-            }
             TopBarActionButtons()
         }
         .padding(.horizontal, 10)
@@ -268,11 +267,21 @@ struct NativeTopBar: View {
         // The row sits below the status bar / camera island, which the bar's backdrop covers too.
         .statusBarRoom()
     }
+}
 
-    private func barButton(_ systemName: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { BarGlyph(systemName: systemName) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
+/// The sidebar's fold button, in a top bar that sits in the system's top strip (`barsInTopStrip`); elsewhere the sidebar has
+/// its own and this is nothing.
+struct SidebarBarButton: View {
+    @Environment(\.barsInTopStrip) private var inStrip
+    @EnvironmentObject private var sidebar: SidebarState
+
+    var body: some View {
+        if inStrip {
+            Button { withAnimation(Motion.smooth) { sidebar.toggle() } } label: { BarGlyph(systemName: "sidebar.left") }
+                .buttonStyle(.plain)
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .accessibilityLabel(sidebar.isExpanded ? "Collapse Sidebar" : "Expand Sidebar")
+        }
     }
 }
 

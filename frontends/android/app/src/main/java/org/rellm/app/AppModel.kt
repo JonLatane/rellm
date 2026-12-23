@@ -310,7 +310,7 @@ class AppModel(context: Context) {
     val webSignIn = MutableStateFlow<AccountService.BrowserSignInRequest?>(null)
 
     /** A link to this server's post or event that the system handed to the app (read once by the shell). */
-    /** A keyboard shortcut (Ctrl+1...Ctrl+9: a tab, by position; [SHORTCUT_SIDEBAR]: show or hide the wide layout's sidebar). */
+    /** A keyboard shortcut (Ctrl+1...Ctrl+9: a tab, by position; [SHORTCUT_SIDEBAR]: open or fold the wide layout's sidebar). */
     val shortcuts = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 4)
 
     private val _incomingLink = MutableStateFlow<String?>(null)

@@ -363,8 +363,12 @@ private struct MainTabs: View {
             let cardLeading = wide || stripSide == .leading
             // With no bar along the bottom (the sidebar, or the Duo's side bar) only the home indicator's room is left under the pages.
             let bottomClear = wide || sideBar
-            let sidebarShown = wide && sidebar.isExpanded
-            let column: CGFloat = sidebarShown ? NavBarMetrics.sidebarWidth + 16 : 0
+            // The sidebar is always there in a wide window, open or folded to its icons.
+            let sidebarShown = wide
+            let sidebarWidth = sidebar.isExpanded ? NavBarMetrics.sidebarWidth : NavBarMetrics.sidebarCollapsedWidth
+            let column: CGFloat = sidebarShown ? sidebarWidth + 16 : 0
+            // The open Duo held upright with the sidebar: the system's strip is along the top, and the top bars' rows sit in it.
+            let topStrip = forcesSidebar && proxy.size.height > proxy.size.width
             let pageSize = CGSize(width: proxy.size.width - column - syntheticStrip, height: proxy.size.height)
             // What the bottom of a scrolling page leaves free: the floating bar (narrow) or just the home indicator.
             let inset = bottomClear ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
@@ -378,7 +382,9 @@ private struct MainTabs: View {
                         accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                         toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
                         showsBrowser: preferences.inAppBrowser,
-                        collapse: { withAnimation(.smooth) { sidebar.isExpanded = false } }
+                        expanded: sidebar.isExpanded,
+                        showsToggle: !topStrip,
+                        toggle: { withAnimation(.smooth) { sidebar.toggle() } }
                     )
                     .padding(.horizontal, 8)
                     .padding(.top, 4 + safeTop)
@@ -436,7 +442,7 @@ private struct MainTabs: View {
                         // Just below the top bar's title row (the status bar's room, then its row). The card drops over the bar's
                         // Countabilibar, when the page has one, rather than under it: it is in front of the whole bar, and so keeps the
                         // room (with the keyboard up, the room above the keyboard).
-                        let top = safeTop + TopBarMetrics.height + 2
+                        let top = (topStrip ? TopBarMetrics.stripRowTop(statusInset: safeTop) : safeTop) + TopBarMetrics.height + 2
                         // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
                         // What sits in front of the card at the bottom: the bar and, when something plays, the mini player.
                         let chrome = (bottomClear ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
@@ -512,8 +518,9 @@ private struct MainTabs: View {
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
             // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
             .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom, stripSide: stripSide, syntheticStrip: syntheticStrip) }
+            .environment(\.barsInTopStrip, topStrip)
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
-            .onChange(of: wide, initial: true) { _, isWide in sidebar.isAvailable = isWide }
+            .animation(reduceMotion ? nil : .smooth, value: sidebar.isExpanded)
         }
     }
 
@@ -750,7 +757,7 @@ private struct TabPage: View {
                 .environment(\.reportScrolled, { scrolled = $0 })
                 .onPreferenceChange(TopBarAccessoryKey.self) { accessory = $0 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty, preferences: session.preferences)
+                    NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty)
                 }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)

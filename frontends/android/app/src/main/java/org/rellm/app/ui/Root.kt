@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -79,7 +80,6 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -224,7 +224,6 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     val context = LocalContext.current
     // A wide window (a tablet, a phone on its side, a desktop window) gets a sidebar in place of the bottom bar -- from 700 dp, the iOS app's width.
     val wide = LocalConfiguration.current.screenWidthDp >= 700
-    val railShown = wide && model.prefs.sidebarExpanded
     val currentWide by androidx.compose.runtime.rememberUpdatedState(wide)
     val tabCount by androidx.compose.runtime.rememberUpdatedState(tabs.size)
     LaunchedEffect(model) {
@@ -303,14 +302,12 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             modifier = Modifier.semantics { testTagsAsResourceId = true },
             containerColor = theme.background,
             contentWindowInsets = WindowInsets(0),
-            topBar = { AppTopBar(model, branding, pages, wide = wide, railShown = railShown) },
+            topBar = { AppTopBar(model, branding, pages) },
             bottomBar = { Column { AudioMiniPlayer(); if (!wide) AppBottomBar(branding, tabs, model, pageDrag, browserOn) } },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
-                androidx.compose.animation.AnimatedVisibility(
-                    railShown, enter = androidx.compose.animation.expandHorizontally() + androidx.compose.animation.fadeIn(),
-                    exit = androidx.compose.animation.shrinkHorizontally() + androidx.compose.animation.fadeOut(),
-                ) { AppRail(branding, tabs, model, browserOn) }
+                // A wide window always has the sidebar, open (icons and names) or folded to its icons.
+                if (wide) AppRail(branding, tabs, model, browserOn)
                 Box(Modifier.weight(1f).fillMaxSize()) {
                     // (A web page keeps its own sideways drags: swiping back to the tabs starts from the bars.)
                     val pageDrags = browserOn && nav.selectedTab == tabs.size && nav.current.isEmpty() && model.browser.session.selected.url != null
@@ -403,7 +400,7 @@ private fun Modifier.tabSwipe(count: Int, drag: TabPageDrag, enabled: Boolean = 
 }
 
 @Composable
-private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppTab>, wide: Boolean = false, railShown: Boolean = false) {
+private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppTab>) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val badges by model.badges.collectAsState()
@@ -430,8 +427,6 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
         title = { if (browsing) BrowserTabRow(model.browser) else Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium) },
         navigationIcon = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-            // With the sidebar folded away, its button comes back here (as on iOS).
-            if (wide && !railShown) IconButton(onClick = { model.prefs.chooseSidebarExpanded(true) }) { Icon(Icons.AutoMirrored.Filled.MenuOpen, "Show sidebar") }
             if (browsing) {
                 // (The row of tabs needs the room an icon would take.)
             } else if (route != null) {
@@ -447,22 +442,9 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
             }
         },
         actions = {
-            val signedIn = book.rellm.any { it.enabled && !it.needsPassword } || book.enabledMastodon.isNotEmpty() || book.enabledBluesky.isNotEmpty()
             CountedIcon(Icons.Filled.Email, "Messages", badges.messages, badges.tags, { nav.open(Panel.MESSAGES) }, bottomStart = badges.notes, topStart = badges.adminNotes, busy = book.rellm.any { it.enabled && !it.needsPassword } && !inboxLoaded)
             CountedIcon(Icons.Filled.Star, "Starred", badges.starsHere, badges.starsServer, { nav.open(Panel.STARRED) }, bottomEndMore = badges.starsServerMore, bottomEndBusy = badges.starsLoading && badges.starsServer == 0)
             IconButton(onClick = { nav.open(Panel.CREATE) }) { Icon(Icons.Filled.Add, "Create") }
-            // Accounts is in the bottom bar, or at the sidebar's foot; only a wide window with the sidebar folded away has it here.
-            if (wide && !railShown) {
-                // The in-app browser's button keeps its place beside Accounts, as in the rail and the bottom bar.
-                // (`tabs` here are the pages, the browser last while it is on.)
-                val browserPage = tabs.indexOfFirst { it.id == BROWSER_TAB_ID }
-                if (browserPage >= 0) IconButton(onClick = { nav.select(browserPage) }) { Icon(browserTab.icon, browserTab.title) }
-                if (signedIn) {
-                    IconButton(onClick = { nav.open(Panel.ACCOUNTS) }, modifier = Modifier.testTag(ACCOUNTS_BUTTON_TAG)) { AccountsMenuIcon(book, model) }
-                } else {
-                    TextButton(onClick = { nav.open(Panel.ACCOUNTS) }, modifier = Modifier.testTag(ACCOUNTS_BUTTON_TAG)) { Text("Login", color = theme.onPrimary) }
-                }
-            }
         },
     )
     // What the page pins under the bar (the Countabilibar) sits in the same lifted surface, so it doesn't scroll away.
@@ -611,33 +593,48 @@ private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppMode
         selectedIconColor = theme.onNav, selectedTextColor = theme.onNav, unselectedIconColor = theme.onNav.copy(alpha = 0.65f), unselectedTextColor = theme.onNav.copy(alpha = 0.65f),
         indicatorColor = theme.onNav.copy(alpha = 0.16f),
     )
-    // The iOS sidebar's counterpart: a button at the top folds it away, the tabs scroll when there are more than fit, and Accounts sits at its foot.
+    // The iOS sidebar's counterpart: a button at the top folds it to its icons, the tabs scroll when there are more than fit, and Accounts sits at its foot.
     // At most a narrow column, whatever the server names its tabs or the reader's font scale: a long title is cut short, never the page.
+    val expanded = model.prefs.sidebarExpanded
+    val width by androidx.compose.animation.core.animateDpAsState(if (expanded) 88.dp else 64.dp, tween(220), label = "rail-width")
+    // A name under its icon while the rail is open; folded, the icon alone (still named for accessibility).
+    fun label(title: String): @Composable () -> Unit = {
+        androidx.compose.animation.AnimatedVisibility(
+            expanded, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+        ) { Text(title, maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+    }
+    fun named(title: String) = if (expanded) Modifier else Modifier.semantics { contentDescription = title }
     NavigationRail(
-        modifier = Modifier.widthIn(max = 96.dp),
+        modifier = Modifier.width(width),
         containerColor = theme.nav, contentColor = theme.onNav,
-        header = { IconButton(onClick = { model.prefs.chooseSidebarExpanded(false) }) { Icon(Icons.AutoMirrored.Filled.MenuOpen, "Hide sidebar", Modifier.graphicsLayer { scaleX = -1f }) } },
+        header = {
+            IconButton(onClick = { model.prefs.chooseSidebarExpanded(!expanded) }) {
+                Icon(Icons.AutoMirrored.Filled.MenuOpen, if (expanded) "Collapse sidebar" else "Expand sidebar", Modifier.graphicsLayer { scaleX = if (expanded) -1f else 1f })
+            }
+        },
     ) {
         Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             tabs.forEachIndexed { index, tab ->
                 NavigationRailItem(
                     selected = nav.selectedTab == index, onClick = { nav.select(index) },
-                    icon = { TabIcon(tab, model) }, label = { Text(tab.title, maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-                    colors = itemColors, modifier = Modifier.testTag(tabTagFor(tab)),
+                    icon = { TabIcon(tab, model) }, label = label(tab.title),
+                    colors = itemColors, modifier = named(tab.title).testTag(tabTagFor(tab)),
                 )
             }
         }
         HorizontalDivider(Modifier.width(56.dp).padding(vertical = 4.dp), color = theme.onNav.copy(alpha = 0.2f))
         if (browserOn) NavigationRailItem(
             selected = nav.selectedTab == tabs.size, onClick = { nav.select(tabs.size) },
-            icon = { Icon(browserTab.icon, null) }, label = { Text(browserTab.title, maxLines = 1, fontSize = 11.sp) },
-            colors = itemColors,
+            icon = { Icon(browserTab.icon, null) }, label = label(browserTab.title),
+            colors = itemColors, modifier = named(browserTab.title),
         )
         NavigationRailItem(
             selected = nav.panel == Panel.ACCOUNTS, onClick = { nav.open(Panel.ACCOUNTS) },
-            icon = { if (signedIn) AccountsMenuIcon(book, model) else Icon(Icons.Filled.AccountCircle, null) },
-            label = { Text(if (signedIn) "Accounts" else "Login", maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
-            colors = itemColors, modifier = Modifier.padding(bottom = 8.dp).testTag(ACCOUNTS_BUTTON_TAG),
+            // Folded there is room for one avatar.
+            icon = { if (signedIn) AccountsMenuIcon(book, model, maxShown = if (expanded) 3 else 1) else Icon(Icons.Filled.AccountCircle, null) },
+            label = label(if (signedIn) "Accounts" else "Login"),
+            colors = itemColors, modifier = named(if (signedIn) "Accounts" else "Login").padding(bottom = 8.dp).testTag(ACCOUNTS_BUTTON_TAG),
         )
     }
 }
