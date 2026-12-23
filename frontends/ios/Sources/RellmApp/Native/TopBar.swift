@@ -46,10 +46,45 @@ extension EnvironmentValues {
     }
 }
 
+private struct SidebarDragKey: EnvironmentKey { static let defaultValue: FollowingOffset? = nil }
+
+extension EnvironmentValues {
+    /// How far a swipe has the sidebar from its resting width (`SidebarState.drag`).
+    var sidebarDrag: FollowingOffset? {
+        get { self[SidebarDragKey.self] }
+        set { self[SidebarDragKey.self] = newValue }
+    }
+}
+
+/// Moves what is beside the sidebar along with a swipe on it, without changing its width: to the right, or in a right-to-left layout
+/// (the sidebar is at the right) to the left. That one is done with leading and trailing padding, which are always mirrored.
+struct SidebarShift: ViewModifier {
+    @ObservedObject var drag: FollowingOffset
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        let mirrored = layoutDirection == .rightToLeft ? drag.value : 0
+        content
+            .padding(.leading, mirrored)
+            .padding(.trailing, -mirrored)
+            .offset(x: layoutDirection == .rightToLeft ? 0 : drag.value)
+    }
+}
+
 private struct SideColumnInset: ViewModifier {
     @Environment(\.sideColumn) private var column
+    @Environment(\.sidebarDrag) private var drag
 
-    func body(content: Content) -> some View { content.padding(.leading, column) }
+    // While a swipe has hold of the sidebar the page is moved aside with it, not laid out again for every touch; its width changes
+    // once, as the swipe settles.
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let drag {
+            content.padding(.leading, column).modifier(SidebarShift(drag: drag))
+        } else {
+            content.padding(.leading, column)
+        }
+    }
 }
 
 extension View {

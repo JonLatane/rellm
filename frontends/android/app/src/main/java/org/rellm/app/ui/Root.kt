@@ -1,6 +1,11 @@
 package org.rellm.app.ui
 
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlin.math.roundToInt
+import org.rellm.core.feed.SidebarDrag
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -295,6 +300,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     }
 
     val pageDrag = remember { TabPageDrag() }
+    val railDrag = remember { RailDrag(model.prefs.sidebarExpanded) }
     androidx.compose.runtime.CompositionLocalProvider(LocalNav provides nav, LocalModel provides model) {
         PolicyPrompt(model)
         Scaffold(
@@ -307,8 +313,8 @@ fun Shell(model: AppModel, branding: ServerBranding) {
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
                 // A wide window always has the sidebar, open (icons and names) or folded to its icons.
-                if (wide) AppRail(branding, tabs, model, browserOn)
-                Box(Modifier.weight(1f).fillMaxSize()) {
+                if (wide) AppRail(branding, tabs, model, browserOn, railDrag)
+                Box(Modifier.weight(1f).fillMaxSize().besideRail(railDrag)) {
                     // (A web page keeps its own sideways drags: swiping back to the tabs starts from the bars.)
                     val pageDrags = browserOn && nav.selectedTab == tabs.size && nav.current.isEmpty() && model.browser.session.selected.url != null
                     Content(pages, Modifier.tabSwipe(pages.size, pageDrag, enabled = !pageDrags))
@@ -583,8 +589,66 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
     }
 }
 
+private val RAIL_FOLDED = 64.dp
+private val RAIL_TRAVEL = 24.dp
+
+/**
+ * How open the sidebar is: 0 folded to its icons, 1 open, in between while it is being swiped or settles (`SidebarDrag` in core has the rules).
+ * Read only while laying out and drawing, so following a finger recomposes nothing.
+ */
+@androidx.compose.runtime.Stable
+private class RailDrag(expanded: Boolean) {
+    val openness = androidx.compose.animation.core.Animatable(if (expanded) 1f else 0f)
+
+    /** While a finger holds the sidebar, the openness the page beside it stays laid out for: it is moved aside, and laid out again only on release. */
+    var held by mutableStateOf<Float?>(null)
+
+    /** What the page is laid out for. */
+    val laidOut: Float get() = held ?: openness.value
+}
+
+/** The page beside the sidebar, moved along with it while a finger has hold of it. */
+private fun Modifier.besideRail(rail: RailDrag): Modifier =
+    offset { androidx.compose.ui.unit.IntOffset(((rail.openness.value - rail.laidOut) * RAIL_TRAVEL.toPx()).roundToInt(), 0) }
+
+/** The sidebar as wide as it is open; what it takes from the page is [RailDrag.laidOut]. */
+private fun Modifier.railWidth(rail: RailDrag): Modifier = layout { measurable, constraints ->
+    fun width(openness: Float) = (RAIL_FOLDED.toPx() + RAIL_TRAVEL.toPx() * openness).roundToInt()
+    val drawn = width(rail.openness.value)
+    val placeable = measurable.measure(constraints.copy(minWidth = drawn, maxWidth = drawn))
+    layout(width(rail.laidOut), placeable.height) { placeable.placeRelative(0, 0) }
+}
+
+/** A sideways swipe on the sidebar opens and folds it, following the finger and settling on the nearer end (a flick counts for a bit more). */
 @Composable
-private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppModel, browserOn: Boolean) {
+private fun Modifier.railSwipe(rail: RailDrag, expanded: Boolean, choose: (Boolean) -> Unit): Modifier {
+    val travel = with(LocalDensity.current) { RAIL_TRAVEL.toPx() }
+    val scope = rememberCoroutineScope()
+    val dragged = remember { floatArrayOf(0f) }
+    val state = androidx.compose.foundation.gestures.rememberDraggableState { delta ->
+        dragged[0] += delta
+        val openness = SidebarDrag.openness(expanded, dragged[0], travel)
+        scope.launch { rail.openness.snapTo(openness) }
+    }
+    return draggable(
+        state, androidx.compose.foundation.gestures.Orientation.Horizontal,
+        // (The sidebar is at the right, and opens to the left, in a right-to-left layout.)
+        reverseDirection = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl,
+        onDragStarted = {
+            dragged[0] = 0f
+            rail.held = if (expanded) 1f else 0f
+        },
+        onDragStopped = { velocity ->
+            val opens = SidebarDrag.opens(rail.openness.value, velocity, travel)
+            rail.held = null
+            if (opens != expanded) choose(opens)
+            scope.launch { rail.openness.animateTo(if (opens) 1f else 0f, tween(220)) }
+        },
+    )
+}
+
+@Composable
+private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppModel, browserOn: Boolean, rail: RailDrag) {
     val theme = LocalAppTheme.current
     val nav = LocalNav.current
     val book by model.accounts.bookFlow.collectAsState()
@@ -593,20 +657,27 @@ private fun AppRail(branding: ServerBranding, tabs: List<AppTab>, model: AppMode
         selectedIconColor = theme.onNav, selectedTextColor = theme.onNav, unselectedIconColor = theme.onNav.copy(alpha = 0.65f), unselectedTextColor = theme.onNav.copy(alpha = 0.65f),
         indicatorColor = theme.onNav.copy(alpha = 0.16f),
     )
-    // The iOS sidebar's counterpart: a button at the top folds it to its icons, the tabs scroll when there are more than fit, and Accounts sits at its foot.
+    // The iOS sidebar's counterpart: a button at the top or a sideways swipe folds it to its icons, the tabs scroll when there are more than fit, and Accounts sits at its foot.
     // At most a narrow column, whatever the server names its tabs or the reader's font scale: a long title is cut short, never the page.
     val expanded = model.prefs.sidebarExpanded
-    val width by androidx.compose.animation.core.animateDpAsState(if (expanded) 88.dp else 64.dp, tween(220), label = "rail-width")
-    // A name under its icon while the rail is open; folded, the icon alone (still named for accessibility).
+    LaunchedEffect(expanded) { rail.openness.animateTo(if (expanded) 1f else 0f, tween(220)) }
+    // (The window narrowed with a finger still on it.)
+    androidx.compose.runtime.DisposableEffect(rail) { onDispose { rail.held = null } }
+    // A name under its icon while the rail is open, growing in and out with it; folded, the icon alone (still named for accessibility).
     fun label(title: String): @Composable () -> Unit = {
-        androidx.compose.animation.AnimatedVisibility(
-            expanded, enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
-            exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
-        ) { Text(title, maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+        Text(
+            title, maxLines = 1, fontSize = 11.sp, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = (if (expanded) Modifier else Modifier.clearAndSetSemantics {})
+                .graphicsLayer { alpha = rail.openness.value.coerceIn(0f, 1f); clip = true }
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, (placeable.height * rail.openness.value.coerceIn(0f, 1f)).roundToInt()) { placeable.placeRelative(0, 0) }
+                },
+        )
     }
     fun named(title: String) = if (expanded) Modifier else Modifier.semantics { contentDescription = title }
     NavigationRail(
-        modifier = Modifier.width(width),
+        modifier = Modifier.railWidth(rail).railSwipe(rail, expanded) { model.prefs.chooseSidebarExpanded(it) },
         containerColor = theme.nav, contentColor = theme.onNav,
         header = {
             IconButton(onClick = { model.prefs.chooseSidebarExpanded(!expanded) }) {
