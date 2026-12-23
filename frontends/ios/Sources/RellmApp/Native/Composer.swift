@@ -733,7 +733,7 @@ struct MediaAttachSheet: View {
                                 tap(item)
                             } label: {
                                 MediaThumbnail(item: item)
-                                    .aspectRatio(1, contentMode: .fill)
+                                    .aspectRatio(1, contentMode: .fit)
                                     .frame(minHeight: 96)
                                     .clipShape(RoundedRectangle(cornerRadius: 10))
                                     .opacity(refusal == nil ? 1 : 0.35)

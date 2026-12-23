@@ -157,7 +157,7 @@ struct EventTile: View {
                 if let media = event.media.first(where: { $0.kind == .image }), let url = media.previewURL ?? Optional(media.url) {
                     MediaImage(url: url) { phase in
                         switch phase {
-                        case .success(let image): image.resizable().scaledToFill()
+                        case .success(let image): image.filling()
                         default: style.theme.wash
                         }
                     }

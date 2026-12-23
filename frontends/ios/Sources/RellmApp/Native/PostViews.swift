@@ -462,7 +462,7 @@ private struct MediaTile: View {
                 MediaImage(url: preview) { phase in
                     switch phase {
                     case .success(let image):
-                        if item.previewIsWaveform { image.resizable() } else { image.resizable().scaledToFill() }
+                        if item.previewIsWaveform { image.resizable() } else { image.filling() }
                     case .failure:
                         audioPlaceholder
                     default:
@@ -499,7 +499,7 @@ private struct MediaTile: View {
         MediaImage(url: url) { phase in
             switch phase {
             case .success(let image):
-                image.resizable().scaledToFill()
+                image.filling()
             case .failure:
                 Color.secondary.opacity(0.2).overlay { Image(systemName: "photo").foregroundStyle(.secondary) }
             default:
@@ -520,7 +520,7 @@ struct LinkCardView: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let image = card.imageURL {
                     AsyncImage(url: image) { phase in
-                        if case .success(let loaded) = phase { loaded.resizable().scaledToFill() } else { Color.secondary.opacity(0.12) }
+                        if case .success(let loaded) = phase { loaded.filling() } else { Color.secondary.opacity(0.12) }
                     }
                     .frame(height: 140)
                     .clipped()
