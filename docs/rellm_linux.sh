@@ -29,18 +29,19 @@ RELLM_RELEASES_REPO="jonlatane/rellm"
 # ~/.rellm/env. Safe to run twice, or from two processes at once: unlike `mv`, `ln` and `rm -f` leave a directory alone.
 rellm_migrate_home() {
   local home_dir="$HOME/.rellm" moving="$HOME/.rellm-env.migrating" target
-  if [ -L "$home_dir" ] && [ -f "$home_dir" ]; then
-    # A linked config (dotfiles) stays a link; a relative one is made absolute, as it moves a directory down.
+  if [ -L "$home_dir" ] && [ ! -d "$home_dir" ]; then
+    # A linked config (dotfiles), dangling or not, stays a link; a relative one is made absolute, as it moves a directory down.
     target="$(readlink "$home_dir" || true)"
-    case "$target" in /*) ;; *) target="$HOME/$target" ;; esac
-    ln -s "$target" "$moving" 2>/dev/null || true
+    if [ -n "$target" ]; then
+      case "$target" in /*) ;; *) target="$HOME/$target" ;; esac
+      ln -s "$target" "$moving" 2>/dev/null || true
+      if [ "$(readlink "$moving" || true)" = "$target" ]; then rm -f "$home_dir" 2>/dev/null || true; fi
+    fi
   elif [ -f "$home_dir" ]; then
     ln "$home_dir" "$moving" 2>/dev/null || true
+    if [ "$home_dir" -ef "$moving" ]; then rm -f "$home_dir" 2>/dev/null || true; fi
   fi
-  if [ "$home_dir" -ef "$moving" ]; then
-    rm -f "$home_dir" 2>/dev/null || true
-  fi
-  if [ -f "$home_dir" ]; then
+  if [ -f "$home_dir" ] || { [ -L "$home_dir" ] && [ ! -d "$home_dir" ]; }; then
     echo "Could not move $home_dir to $home_dir/env (is $moving in the way?). Please move it by hand." >&2
     return 1
   fi
@@ -59,10 +60,18 @@ rellm_migrate_home() {
 }
 # <<< rellm home migration
 
-rellm_migrate_home
+# `deploy native_app_links_plan` is a dry run: it reads the config wherever it is, and moves and creates nothing.
+rellm_dry_run=""
+if [ "${1:-}" = deploy ]; then
+  case " $* " in *" native_app_links_plan "*) rellm_dry_run=1 ;; esac
+fi
 RELLM_ENV="$HOME/.rellm/env"
-if [ ! -f "$RELLM_ENV" ]; then
-  cat > "$RELLM_ENV" <<'RELLM_ENV_EOF'
+if [ -n "$rellm_dry_run" ]; then
+  if [ -f "$HOME/.rellm" ]; then RELLM_ENV="$HOME/.rellm"; fi
+else
+  rellm_migrate_home
+  if [ ! -f "$RELLM_ENV" ]; then
+    cat > "$RELLM_ENV" <<'RELLM_ENV_EOF'
 DATABASE_URL=postgres://localhost/rellm_dev
 
 OBJECT_STORAGE_ENDPOINT=http://localhost:9000
@@ -73,12 +82,15 @@ OBJECT_STORAGE_SECRET_KEY=CHANGEME123
 
 # TLS_CERT_PATH=/path/to/cert.pem
 RELLM_ENV_EOF
-  chmod 600 "$RELLM_ENV"
+    chmod 600 "$RELLM_ENV"
+  fi
 fi
 
-set -a
-source "$RELLM_ENV"
-set +a
+if [ -f "$RELLM_ENV" ]; then
+  set -a
+  source "$RELLM_ENV"
+  set +a
+fi
 
 RELLM_DB_NAME="${RELLM_DB_NAME:-rellm_dev}"
 RELLM_OBJECT_STORAGE_CONTAINER="${RELLM_OBJECT_STORAGE_CONTAINER:-rellm-dev-object-storage}"

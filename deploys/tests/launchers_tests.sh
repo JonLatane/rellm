@@ -108,6 +108,17 @@ for launcher in "$LAUNCHER_LINUX" "$LAUNCHER_HOMEBREW"; do
   check_status "runs with a ~/.rellm file" 0 "$STATUS"
   check_eq "... which moves to ~/.rellm/env" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm/env")"
   check_contains "... and is what's loaded" "$OUT" "postgres://mine"
+  # The dry run moves nothing, through the launcher too.
+  export HOME="$SANDBOX/plan"; rm -rf "$HOME"; mkdir -p "$HOME"; echo "DATABASE_URL=postgres://mine" > "$HOME/.rellm"
+  run bash "$launcher" deploy native_app_links_plan --team-id ABCDE12345
+  check_status "a plan runs with a ~/.rellm file" 0 "$STATUS"
+  check_eq "... and leaves it where it was" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm")"
+  # A dangling link moves too, and the default config is written through it as before.
+  export HOME="$SANDBOX/dangling"; rm -rf "$HOME"; mkdir -p "$HOME"; ln -s dotfile "$HOME/.rellm"
+  run bash "$launcher" environment
+  check_status "runs with a dangling ~/.rellm link" 0 "$STATUS"
+  check_contains "... writing the config where it pointed" "$(cat "$HOME/dotfile")" "DATABASE_URL="
+  export HOME="$SANDBOX/migrate"
   # A move interrupted half way is finished, not replaced by the default config.
   mv "$HOME/.rellm/env" "$HOME/.rellm-env.migrating"
   run bash "$launcher" environment

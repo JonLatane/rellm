@@ -33,9 +33,11 @@ name="$(live rellm '{.metadata.name}')"
 if [ -z "$KIND" ]; then
   database="$(server_env DATABASE_URL .valueFrom.secretKeyRef.name)"
   service="$(kubectl get service rellm -n "$NAMESPACE" --ignore-not-found -o 'jsonpath={.spec.type}')"
+  # Each lookup is assigned before it's tested, so a failed read stops the update instead of passing for "absent".
+  tls="$(server_env TLS_KEY .name)"
   if [ "$database" = rellm-central-data ]; then KIND=central
   elif [ "$service" = LoadBalancer ]; then KIND=external
-  elif [ -n "$(server_env TLS_KEY .name)" ]; then KIND=internal
+  elif [ -n "$tls" ]; then KIND=internal
   else KIND=insecure
   fi
 fi
@@ -50,7 +52,8 @@ case "$KIND" in
 esac
 files="$server preview_generator$suffix.yaml"
 deployments="rellm rellm-jobs rellm-preview-generator"
-if [ -n "$(live rellm-vector '{.metadata.name}')" ]; then
+vector="$(live rellm-vector '{.metadata.name}')"
+if [ -n "$vector" ]; then
   files="$files vector_search_service$suffix.yaml"
   deployments="$deployments rellm-vector"
 fi
@@ -95,4 +98,6 @@ for file in $files; do
   sed -e 's/${NAMESPACE}/'"$NAMESPACE"'/g' -e 's/${STORAGE_NAMESPACE}/'"$STORAGE_NAMESPACE"'/g' "$K8S/$file" \
     | keep_live | kubectl apply -f - -n "$NAMESPACE"
 done
-kubectl rollout status deployment/rellm -n "$NAMESPACE" --timeout 10m
+for d in $deployments; do
+  kubectl rollout status "deployment/$d" -n "$NAMESPACE" --timeout 10m
+done

@@ -9,6 +9,7 @@ begin "update_backend_manifest"
 cat > "$SANDBOX/bin/kubectl" <<'STUB'
 #!/bin/bash
 echo "kubectl $*" >> "$STUB_LOG"
+if [ -n "${STUB_FAIL:-}" ]; then case "$*" in *"$STUB_FAIL"*) exit 1 ;; esac; fi
 if [ "$1" = apply ]; then cat >> "$STUB_LOG.applied"; fi
 if [ "$1" = get ] && [ "$2" = service ]; then echo "$STUB_SERVICE"; fi
 if [ "$1" = get ] && [ "$2" = deployment ]; then
@@ -54,6 +55,20 @@ check_contains "ClusterIP with a TLS key is internal" "$OUT" "applying the inter
 export STUB_TLS=""
 update
 check_contains "without one, insecure" "$OUT" "applying the insecure manifests"
+for d in rellm rellm-jobs rellm-preview-generator; do
+  check_contains "waits for $d" "$(stub_calls)" "rollout status deployment/$d -n my-site"
+done
+export STUB_TLS=TLS_KEY
+for failing in TLS_KEY "deployment rellm-vector"; do
+  export STUB_FAIL="$failing"
+  update
+  check_nonzero "a failed lookup ($failing) stops the update" "$STATUS"
+  check_not_contains "... applying nothing" "$(stub_calls)" "apply"
+done
+export STUB_FAIL="rollout status deployment/rellm-jobs"
+update
+check_nonzero "a deployment that fails to roll out fails the command" "$STATUS"
+export STUB_FAIL="" STUB_TLS=""
 update MANIFEST=internal
 check_contains "MANIFEST= overrides" "$OUT" "applying the internal manifests"
 update MANIFEST=nope
