@@ -1,7 +1,7 @@
 import XCTest
 @testable import RellmCore
 
-/// The same cases as Android's `SidebarDragTests`.
+/// The same cases as Android's `SidebarDragTests` (whose `draggable` mirrors the swipe itself, `reverseDirection`).
 final class SidebarDragTests: XCTestCase {
     func testTheSidebarFollowsTheFinger() {
         XCTAssertEqual(SidebarDrag.openness(expanded: false, dragged: 0, travel: 200), 0)
@@ -25,6 +25,14 @@ final class SidebarDragTests: XCTestCase {
         XCTAssertFalse(SidebarDrag.opens(openness: 0.4, velocity: 0, travel: 200))
         XCTAssertTrue(SidebarDrag.opens(openness: 0.2, velocity: 800, travel: 200))
         XCTAssertFalse(SidebarDrag.opens(openness: 0.8, velocity: -800, travel: 200))
+    }
+
+    func testInARightToLeftLayoutItOpensToTheLeft() {
+        XCTAssertEqual(SidebarDrag.towardsOpen(50, rightToLeft: false), 50)
+        XCTAssertEqual(SidebarDrag.towardsOpen(-50, rightToLeft: true), 50)
+        let dragged = SidebarDrag.towardsOpen(-50, rightToLeft: true)
+        XCTAssertEqual(SidebarDrag.openness(expanded: false, dragged: dragged, travel: 200), 0.25)
+        XCTAssertFalse(SidebarDrag.opens(openness: 0.8, velocity: SidebarDrag.towardsOpen(800, rightToLeft: true), travel: 200))
     }
 
     func testNonsenseLeavesItWhereItWas() {

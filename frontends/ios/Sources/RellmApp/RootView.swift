@@ -411,7 +411,7 @@ private struct MainTabs: View {
                     }
                     .padding(.horizontal, cardMargin)
                     .padding(.leading, column)
-                    .modifier(FollowingShift(offset: sidebar.drag))
+                    .modifier(SidebarShift(drag: sidebar.drag))
                     // (The keyboard covers the bar; the card -- its fields and buttons are pinned at the bottom -- rides above it.)
                     .padding(.bottom, keyboardHeight > 0 ? keyboardHeight + 8 : lift)
                     .animation(.smooth(duration: 0.25), value: keyboardHeight)
@@ -492,7 +492,7 @@ private struct MainTabs: View {
                         AudioMiniPlayer(playback: playback)
                             .padding(.horizontal, wide ? 12 : NavBarMetrics.horizontalPadding)
                             .padding(.leading, column)
-                            .modifier(FollowingShift(offset: sidebar.drag))
+                            .modifier(SidebarShift(drag: sidebar.drag))
                             .padding(.bottom, lift)
                     }
                     if !wide && !sideBar {

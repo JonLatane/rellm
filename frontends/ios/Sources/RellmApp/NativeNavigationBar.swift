@@ -627,7 +627,7 @@ final class SidebarState: ObservableObject {
         ignoresTapsUntil = .distantFuture
     }
 
-    /// The finger is `translation` points to the right of where it came down.
+    /// The finger is `translation` points towards open (`SidebarDrag.towardsOpen`) from where it came down.
     func followDrag(_ translation: CGFloat) {
         guard dragStarted else { return }
         let origin = dragOrigin ?? translation
@@ -700,6 +700,7 @@ struct NativeSidebar: View {
     let state: SidebarState
     /// Whether a swipe may start now (nothing is open over the app).
     let swipes: () -> Bool
+    @Environment(\.layoutDirection) private var layoutDirection
 
     /// A row's width with the names showing. They are laid out at it whatever the column's width, so folding uncovers and
     /// covers them rather than re-truncating them on every frame.
@@ -708,7 +709,8 @@ struct NativeSidebar: View {
     private static let labelLeading: CGFloat = 48
 
     var body: some View {
-        VStack(spacing: 0) {
+        let rightToLeft = layoutDirection == .rightToLeft
+        return VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -734,8 +736,8 @@ struct NativeSidebar: View {
             TabSwipeRecognizer(
                 isEnabled: swipes, coversPages: true,
                 began: { state.beginDrag() },
-                changed: { state.followDrag($0) },
-                ended: { _, velocity in state.settleDrag(velocity: velocity) },
+                changed: { state.followDrag(SidebarDrag.towardsOpen($0, rightToLeft: rightToLeft)) },
+                ended: { _, velocity in state.settleDrag(velocity: SidebarDrag.towardsOpen(velocity, rightToLeft: rightToLeft)) },
                 cancelled: { state.settleDrag(velocity: 0) }))
         .onDisappear { state.abandonDrag() }
     }

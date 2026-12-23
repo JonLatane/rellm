@@ -56,6 +56,21 @@ extension EnvironmentValues {
     }
 }
 
+/// Moves what is beside the sidebar along with a swipe on it, without changing its width: to the right, or in a right-to-left layout
+/// (the sidebar is at the right) to the left. That one is done with leading and trailing padding, which are always mirrored.
+struct SidebarShift: ViewModifier {
+    @ObservedObject var drag: FollowingOffset
+    @Environment(\.layoutDirection) private var layoutDirection
+
+    func body(content: Content) -> some View {
+        let mirrored = layoutDirection == .rightToLeft ? drag.value : 0
+        content
+            .padding(.leading, mirrored)
+            .padding(.trailing, -mirrored)
+            .offset(x: layoutDirection == .rightToLeft ? 0 : drag.value)
+    }
+}
+
 private struct SideColumnInset: ViewModifier {
     @Environment(\.sideColumn) private var column
     @Environment(\.sidebarDrag) private var drag
@@ -65,7 +80,7 @@ private struct SideColumnInset: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if let drag {
-            content.padding(.leading, column).modifier(FollowingShift(offset: drag))
+            content.padding(.leading, column).modifier(SidebarShift(drag: drag))
         } else {
             content.padding(.leading, column)
         }

@@ -11,6 +11,10 @@ public enum SidebarDrag {
     /// The furthest past open the sidebar stretches, as a share of `travel`.
     public static let stretch: CGFloat = 0.08
 
+    /// A horizontal distance or velocity on the screen (positive to the right) as one towards open. The sidebar is at the leading
+    /// edge, so in a right-to-left layout it is at the right and opens to the left.
+    public static func towardsOpen(_ x: CGFloat, rightToLeft: Bool) -> CGFloat { rightToLeft ? -x : x }
+
     /// How open the sidebar is with the finger `dragged` points towards open from where the swipe began: it follows the finger
     /// one to one, resists past open, and never gets narrower than its icons.
     public static func openness(expanded: Bool, dragged: CGFloat, travel: CGFloat) -> CGFloat {
