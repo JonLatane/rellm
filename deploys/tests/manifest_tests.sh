@@ -17,6 +17,7 @@ if [ "$1" = get ] && [ "$2" = deployment ]; then
   [ "$3" = rellm ] && [ -n "${STUB_MISSING:-}" ] && exit 0
   case "$*" in
     *DATABASE_URL*) echo "$STUB_DB" ;;
+    *OBJECT_STORAGE_ENDPOINT*) echo "http://rellm-central-object-storage.${STUB_STORAGE:-rellm-storage}.svc.cluster.local:9000" ;;
     *TLS_KEY*) echo "${STUB_TLS:-}" ;;
     *'.image}'*) echo "docker.io/u/$3:live" ;;
     *'.spec.replicas}'*) echo 7 ;;
@@ -42,6 +43,14 @@ check_not_contains "... and no manifest image" "$applied" "image: docker.io/jonl
 check_contains "... and replicas" "$applied" "  replicas: 7"
 check_not_contains "... all of them" "$applied" "  replicas: 2"
 check_not_contains "no vector service unless one runs" "$applied" "name: rellm-vector"
+
+export STUB_STORAGE=shared-data
+update
+check_contains "the site's own storage namespace is kept" "$applied" "rellm-central-object-storage.shared-data.svc"
+check_not_contains "... not the default" "$applied" "rellm-central-object-storage.rellm-storage"
+update STORAGE_NAMESPACE=other-data
+check_contains "STORAGE_NAMESPACE= overrides it" "$applied" "rellm-central-object-storage.other-data.svc"
+export STUB_STORAGE=""
 
 export STUB_DB="" STUB_SERVICE=LoadBalancer STUB_VECTOR=1
 update

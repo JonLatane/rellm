@@ -14,6 +14,7 @@ set -euo pipefail
 
 USAGE="Usage: rellm deploy update_backend_manifest -n <namespace> [MANIFEST=central|external|internal|insecure]"
 NAMESPACE="${1:?$USAGE}"
+GIVEN_STORAGE_NAMESPACE="${2:-}" # empty: read it off a central-storage server
 STORAGE_NAMESPACE="${2:-rellm-storage}"
 KIND="${3:-}"
 K8S="$(cd "$(dirname "$0")" && pwd)/k8s"
@@ -40,6 +41,13 @@ if [ -z "$KIND" ]; then
   elif [ -n "$tls" ]; then KIND=internal
   else KIND=insecure
   fi
+fi
+
+# A central-storage site may use another storage namespace than the default: keep the one it's on.
+if [ "$KIND" = central ] && [ -z "$GIVEN_STORAGE_NAMESPACE" ]; then
+  endpoint="$(server_env OBJECT_STORAGE_ENDPOINT .value)"
+  STORAGE_NAMESPACE="$(printf '%s' "$endpoint" | sed -nE 's#^http://rellm-central-object-storage\.([a-z0-9-]+)\.svc\.cluster\.local:9000$#\1#p')"
+  [ -n "$STORAGE_NAMESPACE" ] || { echo "ERROR: can't tell $NAMESPACE's storage namespace from OBJECT_STORAGE_ENDPOINT ('$endpoint'). Name it: STORAGE_NAMESPACE=<namespace>" >&2; exit 1; }
 fi
 
 suffix=""

@@ -157,7 +157,7 @@ update_backend:
 	$(MAKE) --no-print-directory update_backend_manifest
 	$(MAKE) --no-print-directory update_backend_version
 update_backend_manifest:
-	@bash ./update_backend_manifest.sh "$(NAMESPACE)" "$(STORAGE_NAMESPACE)" "$(MANIFEST)"
+	@bash ./update_backend_manifest.sh "$(NAMESPACE)" "$(if $(filter file,$(origin STORAGE_NAMESPACE)),,$(STORAGE_NAMESPACE))" "$(MANIFEST)"
 
 # Sets a namespace's deployments to the latest release, however they were set up (see update_backend_version.sh).
 update_backend_version:

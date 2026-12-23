@@ -440,7 +440,7 @@ To apply the current manifests *and* the latest release, however the namespace w
 rellm deploy update_backend -n my_namespace
 ```
 
-`update_backend_manifest` is the first half: it works out whether the namespace is on central storage, external, internal or insecure (`MANIFEST=central|external|internal|insecure` overrides that) and applies those manifests, keeping each Deployment's running image and replica count. `update_backend_version`, below, is the second.
+`update_backend_manifest` is the first half: it works out whether the namespace is on central storage, external, internal or insecure (`MANIFEST=central|external|internal|insecure` overrides that) and applies those manifests, keeping each Deployment's running image and replica count (and, on central storage, the storage namespace the site already uses). `update_backend_version`, below, is the second.
 
 ### Choosing the version a namespace runs
 To update a namespace to the latest release, however it was set up (external, internal, central storage, ...):
