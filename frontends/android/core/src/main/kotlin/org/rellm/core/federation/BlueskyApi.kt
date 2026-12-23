@@ -1,5 +1,7 @@
 package org.rellm.core.federation
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.rellm.core.HttpRequest
@@ -121,19 +123,37 @@ class BlueskyApi(private val transport: HttpTransport = OkHttpTransport(), priva
     suspend fun profile(actor: String, host: String?, accessJwt: String?): JSON =
         get(if (accessJwt == null) PUBLIC_HOST else (host ?: DEFAULT_PDS), "app.bsky.actor.getProfile", listOf("actor" to actor), accessJwt)
 
-    /** Creates a post record on the account's PDS. */
-    suspend fun createPost(pds: String, accessJwt: String, did: String, text: String, replyRoot: Pair<String, String>? = null, replyParent: Pair<String, String>? = null): JSON {
+    /** An `at://` record and the version of it, as a reply names its root and parent. */
+    data class StrongRef(val uri: String, val cid: String) {
+        internal fun json() = buildJsonObject { put("uri", uri); put("cid", cid) }
+    }
+
+    /** Creates an `app.bsky.feed.post` on the account's PDS (a reply when [reply] names its root and parent): the new record's URI. */
+    suspend fun createPost(pds: String, accessJwt: String, did: String, text: String, facets: List<JSON> = emptyList(), reply: Pair<StrongRef, StrongRef>? = null): String {
         val record = buildJsonObject {
             put("\$type", "app.bsky.feed.post"); put("text", text); put("createdAt", timestamp(Instant.now()))
-            if (replyRoot != null && replyParent != null) {
-                put("reply", buildJsonObject {
-                    put("root", buildJsonObject { put("uri", replyRoot.first); put("cid", replyRoot.second) })
-                    put("parent", buildJsonObject { put("uri", replyParent.first); put("cid", replyParent.second) })
-                })
-            }
+            if (facets.isNotEmpty()) put("facets", JsonArray(facets))
+            if (reply != null) put("reply", buildJsonObject { put("root", reply.first.json()); put("parent", reply.second.json()) })
         }
         val body = buildJsonObject { put("repo", did); put("collection", "app.bsky.feed.post"); put("record", record) }.toString().toByteArray()
-        return post(pds, "com.atproto.repo.createRecord", body, accessJwt)
+        return post(pds, "com.atproto.repo.createRecord", body, accessJwt)["uri"].text ?: throw BlueskyException(BlueskyException.Kind.MALFORMED)
+    }
+
+    /** The post as the AppView has it, seen by the account (`getPosts`). */
+    suspend fun postView(uri: String, pds: String, accessJwt: String): JSON =
+        get(pds, "app.bsky.feed.getPosts", listOf("uris" to uri), accessJwt)["posts"].array.firstOrNull() ?: throw BlueskyException(BlueskyException.Kind.RECORD_NOT_FOUND)
+
+    /** The post's record on the account's own PDS, with the `cid` of this version of it. */
+    suspend fun postRecord(uri: String, repo: String, pds: String, accessJwt: String): Pair<String, JsonObject> {
+        val json = get(pds, "com.atproto.repo.getRecord", listOf("repo" to repo, "collection" to "app.bsky.feed.post", "rkey" to uri.substringAfterLast('/')), accessJwt)
+        return (json["cid"].text ?: throw BlueskyException(BlueskyException.Kind.MALFORMED)) to (json["value"] as? JsonObject ?: throw BlueskyException(BlueskyException.Kind.MALFORMED))
+    }
+
+    /** Replaces the post's record (`putRecord`), only while [swapRecord] is still its current version. */
+    suspend fun putPostRecord(uri: String, value: JsonObject, repo: String, pds: String, accessJwt: String, swapRecord: String) {
+        val rkey = uri.substringAfterLast('/').takeIf { it.isNotEmpty() } ?: throw BlueskyException(BlueskyException.Kind.MALFORMED)
+        val body = buildJsonObject { put("repo", repo); put("collection", "app.bsky.feed.post"); put("rkey", rkey); put("record", value); put("swapRecord", swapRecord) }.toString().toByteArray()
+        post(pds, "com.atproto.repo.putRecord", body, accessJwt)
     }
 
     // Likes

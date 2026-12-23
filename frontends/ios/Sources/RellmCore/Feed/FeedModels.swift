@@ -110,6 +110,8 @@ struct FeedPost: Identifiable, Equatable, Sendable {
     var boostedBy: FeedAuthor?
     /// The reading account's own like of this post, when the network said (see `ViewerStar`).
     var viewerStar: ViewerStar?
+    /// When the post was last edited on its network (Mastodon's `edited_at`, Bluesky's `editedAt`); nil if never.
+    var editedAt: Date?
     /// A quoted post or event (shown embedded).
     var quoted: [FeedPost] = []
     /// When the post reached the reader's feed, if that differs from when it was written: a boost or repost is listed at

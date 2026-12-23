@@ -66,6 +66,7 @@ feedPost overrides =
     , likeCount = overrides.likeCount
     , replyCount = overrides.replyCount
     , quote = Nothing
+    , editedAt = Nothing
     }
 
 

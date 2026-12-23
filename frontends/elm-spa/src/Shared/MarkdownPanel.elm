@@ -35,10 +35,12 @@ import Proto.Rellm.PostContext exposing (PostContext(..))
 import Proto.Rellm.Visibility exposing (Visibility(..))
 import Proto.Rellm.Rellm as Rellm
 import Shared.AccountsPanel as AccountsPanel
+import Shared.AccountsPanel.BlueskyAccounts as BlueskyAccounts
 import Shared.AccountsPanel.MastodonAccounts as MastodonAccounts
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer, withAccessToken)
 import Shared.Federation.Actions as FederationActions exposing (ServerAccount(..))
+import Shared.Federation.Bluesky as Bluesky
 import Shared.Federation.Mastodon as Mastodon exposing (MastodonVisibility(..))
 import Task exposing (Task)
 import UI.Classes exposing (classes, hostnameToCSSClass, openClosedClass)
@@ -1345,7 +1347,13 @@ editSourceCmd accountsPanelModel openCount target host =
                         |> Task.attempt (GotEditSource openCount)
                         |> Just
 
-                _ ->
+                Just (BlueskyServerAccount a) ->
+                    BlueskyAccounts.performWithBlueskyAccount a (\auth -> Bluesky.fetchEditSource a.handle auth post.id)
+                        |> Task.map (\( refreshed, source ) -> ( FederationActions.rotatedBluesky a refreshed, source ))
+                        |> Task.attempt (GotEditSource openCount)
+                        |> Just
+
+                Nothing ->
                     Nothing
 
         _ ->

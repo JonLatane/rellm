@@ -16,7 +16,8 @@ enum ComposerRequest: Identifiable, Equatable {
     }
 }
 
-/// The create sheet: a post (or a reply), an event or a message, posted as one of the reader's Rellm accounts.
+/// The create sheet: a post (or a reply), an event or a message, posted as one of the reader's Rellm accounts -- or a new post
+/// to a connected Mastodon or Bluesky account.
 struct ComposerView: View {
     let request: ComposerRequest
     @EnvironmentObject private var session: NativeSession
@@ -25,7 +26,7 @@ struct ComposerView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if session.rellmAccounts.isEmpty {
+                if session.rellmAccounts.isEmpty, !canPostToNetworks {
                     ContentUnavailableView {
                         Label("Sign in first", systemImage: "person.crop.circle.badge.questionmark")
                     } description: {
@@ -48,6 +49,11 @@ struct ComposerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
+    }
+
+    private var canPostToNetworks: Bool {
+        guard case .post(_, nil) = request else { return false }
+        return !session.book.enabledMastodon.isEmpty || !session.book.enabledBluesky.isEmpty
     }
 
     private var title: String {
@@ -137,6 +143,22 @@ final class PostComposerModel: ObservableObject {
     /// Set when the reader has no account on the server a reply has to go to.
     var missingHost: String? { account == nil ? requiredHost : nil }
 
+    /// The draft's text as a Mastodon or Bluesky post.
+    func submit(toNetwork accountId: String) async -> Bool {
+        guard let session else { return false }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await session.accounts.createNetworkPost(draft.content.trimmingCharacters(in: .whitespacesAndNewlines), accountId: accountId)
+            session.contentChanged()
+            return true
+        } catch {
+            self.error = WriteFailure.message(for: error)
+            return false
+        }
+    }
+
     func submit() async -> Bool {
         guard let session, let account, let data = session.dataSource(host: account.host, account: account.id) else { return false }
         busy = true
@@ -164,12 +186,69 @@ private struct PostComposerForm: View {
     @StateObject private var model = PostComposerModel()
     @State private var attaching = false
     @State private var tagging = false
+    /// The Mastodon or Bluesky account a new post goes to; nil for a Rellm one.
+    @State private var pickedNetworkId: String?
+    @State private var postingToNetwork = false
+
+    private var networkAccounts: [NetworkTarget] { replyTo == nil ? NetworkTarget.all(session.book) : [] }
+
+    /// With no Rellm account there is only a network one to post as.
+    private var networkId: String? {
+        if let pickedNetworkId { return pickedNetworkId }
+        return session.rellmAccounts.isEmpty ? networkAccounts.first?.id : nil
+    }
+
+    /// The network account this draft was for has gone (signed out, or to be signed in again): nothing else stands in for it.
+    private var lostAccount: Bool { networkId.map { id in !networkAccounts.contains { $0.id == id } } ?? false }
+
+    /// Keeps a draft for the account it started on once it is a network one, picked or not.
+    private func pinNetworkAccount() {
+        if pickedNetworkId == nil, session.rellmAccounts.isEmpty { pickedNetworkId = networkAccounts.first?.id }
+    }
+
+    private var cannotPost: Bool {
+        if model.busy || lostAccount { return true }
+        if networkId != nil { return model.draft.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return model.draft.isEmpty || model.account == nil
+    }
 
     var body: some View {
         Form {
+            if !networkAccounts.isEmpty || lostAccount {
+                Section {
+                    Picker("Posting as", selection: Binding(
+                        get: { networkId ?? model.accountId },
+                        set: { id in
+                            if networkAccounts.contains(where: { $0.id == id }) {
+                                pickedNetworkId = id
+                            } else {
+                                // Another Rellm server's people and media mean something else there.
+                                let old = model.account?.host
+                                pickedNetworkId = nil
+                                model.accountId = id
+                                if old != model.account?.host { model.attached = []; model.tagged = [] }
+                            }
+                        }
+                    )) {
+                        ForEach(session.rellmAccounts) { Text("\($0.shownName) · \($0.host)").tag($0.id) }
+                        ForEach(networkAccounts) { Text($0.label).tag($0.id) }
+                        if let networkId, lostAccount { Text("Unavailable account").tag(networkId) }
+                    }
+                } footer: {
+                    if lostAccount { Text("That account isn't available any more. Choose another to post this.") }
+                }
+            }
+            if let networkId {
+                Section {
+                    TextField("What's happening?", text: $model.draft.content, axis: .vertical).lineLimit(4...14)
+                } footer: {
+                    Text(networkId.hasPrefix("bluesky:") ? "Plain text, up to \(BlueskyRules.maxLength) characters." : "Plain text, posted publicly.")
+                }
+                if let error = model.error { Section { ErrorLine(message: error) } }
+            } else {
             if let missing = model.missingHost {
                 Section { Label("Sign in to \(missing) to reply to this post.", systemImage: "person.crop.circle.badge.exclamationmark") }
-            } else {
+            } else if networkAccounts.isEmpty {
                 ActingAsSection(accountId: $model.accountId, locked: replyTo != nil) { model.attached = []; model.tagged = [] }
             }
             Section {
@@ -215,13 +294,22 @@ private struct PostComposerForm: View {
                 }
             }
             if let error = model.error { Section { ErrorLine(message: error) } }
+            }
         }
+        .onAppear { pinNetworkAccount() }
+        .onChange(of: networkAccounts.map(\.id)) { _, _ in pinNetworkAccount() }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(replyTo == nil ? "Post" : "Reply") {
-                    Task { if await model.submit() { dismiss() } }
+                    Task {
+                        if let networkId {
+                            if await model.submit(toNetwork: networkId) { dismiss() }
+                        } else if await model.submit() {
+                            dismiss()
+                        }
+                    }
                 }
-                .disabled(model.draft.isEmpty || model.busy || model.account == nil)
+                .disabled(cannotPost)
             }
         }
         .task { model.configure(session: session, host: host, replyTo: replyTo) }
@@ -234,6 +322,17 @@ private struct PostComposerForm: View {
             }
         }
         .disabled(model.busy)
+    }
+}
+
+/// A connected Mastodon or Bluesky account, as a place to post.
+struct NetworkTarget: Identifiable {
+    let id: String
+    let label: String
+
+    static func all(_ book: AccountBook) -> [NetworkTarget] {
+        book.enabledMastodon.map { NetworkTarget(id: $0.id, label: "@\($0.username)@\($0.instanceHost) · Mastodon") }
+            + book.enabledBluesky.map { NetworkTarget(id: $0.id, label: "@\($0.handle) · Bluesky") }
     }
 }
 

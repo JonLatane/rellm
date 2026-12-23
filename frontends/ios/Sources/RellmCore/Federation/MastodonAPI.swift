@@ -161,6 +161,31 @@ struct MastodonAPI: Sendable {
         return nil
     }
 
+    // MARK: Writing
+
+    /// `POST /api/v1/statuses`: a status, or a reply to `inReplyTo` (an ID on this instance). Returns the created status.
+    @discardableResult
+    func postStatus(text: String, inReplyTo: String?, visibility: String, instance: String, token: String) async throws -> JSON {
+        var fields = [("status", text), ("visibility", visibility)]
+        if let inReplyTo { fields.append(("in_reply_to_id", inReplyTo)) }
+        return try await send(instance: instance, path: "/api/v1/statuses", method: "POST", token: token, form: fields)
+    }
+
+    /// `GET /api/v1/statuses/:id/source`: the text as it was typed (the status itself only has HTML).
+    func statusSource(id: String, instance: String, token: String) async throws -> String {
+        let json = try await send(instance: instance, path: "/api/v1/statuses/\(Self.pathSegment(id))/source", token: token)
+        guard let text = json["text"]?.string else { throw MastodonError.malformed }
+        return text
+    }
+
+    /// `PUT /api/v1/statuses/:id`. Anything left out is removed by the instance, so the content warning, the sensitive flag
+    /// and the attachments are sent back as they are.
+    func editStatus(id: String, text: String, spoiler: String, sensitive: Bool, mediaIds: [String], instance: String, token: String) async throws {
+        var fields = [("status", text), ("spoiler_text", spoiler), ("sensitive", sensitive ? "true" : "false")]
+        fields += mediaIds.map { ("media_ids[]", $0) }
+        _ = try await send(instance: instance, path: "/api/v1/statuses/\(Self.pathSegment(id))", method: "PUT", token: token, form: fields)
+    }
+
     // MARK: Favourites
 
     /// `POST /api/v1/statuses/:id/favourite` (or `/unfavourite`) as the account: the status as it is afterwards (with its

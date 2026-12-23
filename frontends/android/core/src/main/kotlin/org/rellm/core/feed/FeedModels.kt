@@ -88,6 +88,8 @@ data class FeedPost(
     val listedAt: Instant? = null,
     /** The reading account's own star on a Mastodon/Bluesky post, so a post it already liked shows a filled heart before its list is read. */
     val viewerStar: ViewerStar? = null,
+    /** When the post was last edited on its network (Mastodon's `edited_at`, Bluesky's `editedAt`); null if never. */
+    val editedAt: Instant? = null,
 ) {
     val sortDate: Instant get() = listedAt ?: createdAt
     val popularity: Int get() = replyCount + likeCount + shareCount

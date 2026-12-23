@@ -100,13 +100,21 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
         return Page(statuses, next)
     }
 
-    /** Posts a status (or reply). Returns the created status. */
-    suspend fun post(instance: String, token: String, text: String, inReplyTo: String? = null, spoiler: String? = null, mediaIds: List<String> = emptyList()): JSON {
-        val fields = mutableListOf("status" to text, "visibility" to "public")
+    /** `POST /api/v1/statuses`: a status, or a reply to [inReplyTo] (an ID on this instance). Returns the created status. */
+    suspend fun post(instance: String, token: String, text: String, inReplyTo: String? = null, visibility: String = "public"): JSON {
+        val fields = mutableListOf("status" to text, "visibility" to visibility)
         if (inReplyTo != null) fields += "in_reply_to_id" to inReplyTo
-        if (!spoiler.isNullOrBlank()) fields += "spoiler_text" to spoiler
-        mediaIds.forEach { fields += "media_ids[]" to it }
         return send(instance, "/api/v1/statuses", "POST", token, form = fields).first
+    }
+
+    /** `GET /api/v1/statuses/:id/source`: the text as it was typed (the status itself only has HTML). */
+    suspend fun statusSource(id: String, instance: String, token: String): String =
+        send(instance, "/api/v1/statuses/${segment(id)}/source", token = token).first["text"].string ?: throw MastodonException(MastodonException.Kind.MALFORMED)
+
+    /** `PUT /api/v1/statuses/:id`. Anything left out is removed by the instance, so the content warning, the sensitive flag and the attachments are sent back as they are. */
+    suspend fun editStatus(id: String, text: String, spoiler: String, sensitive: Boolean, mediaIds: List<String>, instance: String, token: String) {
+        val fields = listOf("status" to text, "spoiler_text" to spoiler, "sensitive" to sensitive.toString()) + mediaIds.map { "media_ids[]" to it }
+        send(instance, "/api/v1/statuses/${segment(id)}", "PUT", token, form = fields)
     }
 
     // Favourites

@@ -18,6 +18,8 @@ enum WriteFailure {
             }
         }
         if let error = error as? AccountError, error == .sessionEnded { return "Sign in again to do that." }
+        if let error = error as? NetworkWriteError { return error.message }
+        if let error = error as? MastodonError, error == .http(403) { return "Not allowed. Disconnect and reconnect this Mastodon account to grant it permission." }
         if error is URLError { return "You appear to be offline. Try again when you're connected." }
         return "That didn't go through. Try again."
     }
