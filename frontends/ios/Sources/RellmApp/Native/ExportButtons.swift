@@ -214,28 +214,57 @@ struct EventExportButton: View {
     }
 }
 
-/// The Events listing's filter ("▽" on the web: hide events that have already started, or in the calendar the long ones). It
-/// sits at the left of the Events header / controls row, and grows in when there is something for it to hide, and out again
-/// when there isn't.
+/// The Events listing's filter ("▽" on the web: hide events that have already started, or in the calendar the long ones) and,
+/// to its right, the calendar's "Group Crowded Events". They sit at the left of the Events header / controls row, and each grows
+/// in when it has something to do, and out again when it hasn't: the filter when there is something for it to hide, the
+/// grouping in the calendar.
 struct EventFilterToolbarButton: View {
     @ObservedObject var model: EventsModel
+    @EnvironmentObject private var session: NativeSession
 
     var body: some View {
-        HStack(spacing: 0) {
-            if model.canFilter && model.endsAfter == nil {
-                FilterIconButton(
-                    symbol: model.hidesStartedOrLong ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
-                    label: model.filterLabel, active: model.hidesStartedOrLong
-                ) {
-                    withAnimation(Motion.smooth) { model.toggleFilter() }
+        Buttons(model: model, preferences: session.preferences)
+    }
+
+    private struct Buttons: View {
+        @ObservedObject var model: EventsModel
+        @ObservedObject var preferences: UserPreferences
+
+        private var showsFilter: Bool { model.canFilter && model.endsAfter == nil }
+        private var showsGrouping: Bool { model.layout.showsMonth }
+
+        var body: some View {
+            HStack(spacing: 10) {
+                if showsFilter {
+                    FilterIconButton(
+                        symbol: model.hidesStartedOrLong ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
+                        label: model.filterLabel, active: model.hidesStartedOrLong
+                    ) {
+                        withAnimation(Motion.smooth) { model.toggleFilter() }
+                    }
+                    .help(model.filterLabel)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
-                .help(model.filterLabel)
-                .transition(.scale(scale: 0.4).combined(with: .opacity))
+                if showsGrouping {
+                    FilterIconButton(
+                        symbol: preferences.groupsCrowdedEvents ? "square.stack.fill" : "square.stack",
+                        label: groupingLabel, active: preferences.groupsCrowdedEvents
+                    ) {
+                        withAnimation(Motion.smooth) { preferences.setGroupsCrowdedEvents(!preferences.groupsCrowdedEvents) }
+                    }
+                    .help(groupingLabel)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
             }
+            // Where there is no button, take back the gap its row would still leave after it (those rows space their children by 10).
+            .padding(.trailing, showsFilter || showsGrouping ? 0 : -10)
+            .animation(Motion.smooth, value: showsFilter)
+            .animation(Motion.smooth, value: showsGrouping)
         }
-        // Where there is no button, take back the gap its row would still leave after it (those rows space their children by 10).
-        .padding(.trailing, model.canFilter && model.endsAfter == nil ? 0 : -10)
-        .animation(Motion.smooth, value: model.canFilter && model.endsAfter == nil)
+
+        private var groupingLabel: String {
+            preferences.groupsCrowdedEvents ? "Showing crowded events grouped" : "Group crowded events"
+        }
     }
 }
 
