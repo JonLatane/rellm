@@ -385,6 +385,7 @@ private struct MainTabs: View {
                 ZStack(alignment: wide ? .bottomLeading : .bottom) {
                     pages(size: pageSize, barInset: inset, column: column)
                         .environment(\.sideColumn, column)
+                        .environment(\.sidebarDrag, sidebar.drag)
                     // (Always built, and shown by fading and scaling, so opening it is just that animation.)
                     let accountsOpen = session.accountsOpen
                     Color.black.opacity(accountsOpen ? 0.25 : 0)
@@ -410,6 +411,7 @@ private struct MainTabs: View {
                     }
                     .padding(.horizontal, cardMargin)
                     .padding(.leading, column)
+                    .modifier(FollowingShift(offset: sidebar.drag))
                     // (The keyboard covers the bar; the card -- its fields and buttons are pinned at the bottom -- rides above it.)
                     .padding(.bottom, keyboardHeight > 0 ? keyboardHeight + 8 : lift)
                     .animation(.smooth(duration: 0.25), value: keyboardHeight)
@@ -490,6 +492,7 @@ private struct MainTabs: View {
                         AudioMiniPlayer(playback: playback)
                             .padding(.horizontal, wide ? 12 : NavBarMetrics.horizontalPadding)
                             .padding(.leading, column)
+                            .modifier(FollowingShift(offset: sidebar.drag))
                             .padding(.bottom, lift)
                     }
                     if !wide && !sideBar {
@@ -510,7 +513,9 @@ private struct MainTabs: View {
                         accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                         toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
                         showsBrowser: preferences.inAppBrowser,
-                        expanded: sidebar.isExpanded
+                        expanded: sidebar.isExpanded,
+                        state: sidebar,
+                        swipes: { session.panel == nil && session.eventPreview == nil }
                     )
                     .padding(.horizontal, 8)
                     .padding(.top, barBottom + 4)

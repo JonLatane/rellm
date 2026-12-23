@@ -20,6 +20,9 @@ struct TabSwipeRecognizer: UIViewRepresentable {
     /// The room at the bottom of the pages that belongs to the floating bar and the mini player: a drag that starts there is theirs.
     var reservedBottom: CGFloat = 0
     var reservedLeading: CGFloat = 0
+    /// The recognizer is for something that lies over the pages (the sidebar, which this swipe opens and folds): it takes the drags
+    /// that start on it whatever is underneath, and from its very edge, since the back gesture is the page's.
+    var coversPages = false
     var began: () -> Void
     var changed: (CGFloat) -> Void
     /// The horizontal translation and velocity when the finger lifted.
@@ -121,7 +124,7 @@ struct TabSwipeRecognizer: UIViewRepresentable {
             // Mostly sideways only (a scroll is not a tab swipe), and never from the very edge (the back gesture's).
             guard abs(translation.x) > abs(translation.y) * 1.5 else { return false }
             let start = CGPoint(x: pan.location(in: window).x - translation.x, y: pan.location(in: window).y - translation.y)
-            guard start.x > 24 else { return false }
+            guard parent.coversPages || start.x > 24 else { return false }
             // Only what begins on the pages, and only while nothing is presented over them.
             guard window.rootViewController?.presentedViewController == nil else { return false }
             if let anchor {
@@ -131,7 +134,7 @@ struct TabSwipeRecognizer: UIViewRepresentable {
                 area.size.width -= parent.reservedLeading
                 guard area.contains(start) else { return false }
             }
-            return !Self.contentTakesDrag(in: window, at: start, movingRight: translation.x > 0)
+            return parent.coversPages || !Self.contentTakesDrag(in: window, at: start, movingRight: translation.x > 0)
         }
 
         /// Whether something at `point` keeps a sideways drag: a marked area, or a horizontal scroll view that can still scroll

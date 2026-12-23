@@ -46,10 +46,30 @@ extension EnvironmentValues {
     }
 }
 
+private struct SidebarDragKey: EnvironmentKey { static let defaultValue: FollowingOffset? = nil }
+
+extension EnvironmentValues {
+    /// How far a swipe has the sidebar from its resting width (`SidebarState.drag`).
+    var sidebarDrag: FollowingOffset? {
+        get { self[SidebarDragKey.self] }
+        set { self[SidebarDragKey.self] = newValue }
+    }
+}
+
 private struct SideColumnInset: ViewModifier {
     @Environment(\.sideColumn) private var column
+    @Environment(\.sidebarDrag) private var drag
 
-    func body(content: Content) -> some View { content.padding(.leading, column) }
+    // While a swipe has hold of the sidebar the page is moved aside with it, not laid out again for every touch; its width changes
+    // once, as the swipe settles.
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let drag {
+            content.padding(.leading, column).modifier(FollowingShift(offset: drag))
+        } else {
+            content.padding(.leading, column)
+        }
+    }
 }
 
 extension View {

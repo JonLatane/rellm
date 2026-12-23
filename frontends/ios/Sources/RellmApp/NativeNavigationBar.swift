@@ -602,11 +602,88 @@ final class SidebarState: ObservableObject {
         isExpanded = UserDefaults.standard.object(forKey: Self.key) as? Bool ?? true
     }
 
-    func toggle() { isExpanded.toggle() }
+    /// How much wider (narrower: negative) than at rest a swipe has the sidebar right now. Only small modifiers observe it (the
+    /// sidebar's width, its names' opacity, what makes room beside it), never the pages: a touch re-runs those alone.
+    let drag = FollowingOffset()
+    /// Where the finger was when the swipe was recognized, so the sidebar doesn't jump by what recognizing it took; nil when no
+    /// swipe is in progress.
+    private var dragOrigin: CGFloat?
+    private var dragStarted = false
+    private var ignoresTapsUntil = Date.distantPast
+    /// A swipe that began on a row must not also press it.
+    var ignoresTaps: Bool { Date() < ignoresTapsUntil }
+
+    static let travel = NavBarMetrics.sidebarWidth - NavBarMetrics.sidebarCollapsedWidth
+
+    func toggle() {
+        endDrag()
+        drag.value = 0
+        isExpanded.toggle()
+    }
+
+    func beginDrag() {
+        dragStarted = true
+        dragOrigin = nil
+        ignoresTapsUntil = .distantFuture
+    }
+
+    /// The finger is `translation` points to the right of where it came down.
+    func followDrag(_ translation: CGFloat) {
+        guard dragStarted else { return }
+        let origin = dragOrigin ?? translation
+        dragOrigin = origin
+        let openness = SidebarDrag.openness(expanded: isExpanded, dragged: translation - origin, travel: Self.travel)
+        drag.value = (openness - (isExpanded ? 1 : 0)) * Self.travel
+    }
+
+    /// The finger lifted (or, with no velocity, the system took the touch away): settle on the end it was going to.
+    func settleDrag(velocity: CGFloat) {
+        guard dragStarted else { return }
+        endDrag()
+        let openness = (isExpanded ? 1 : 0) + drag.value / Self.travel
+        let opens = SidebarDrag.opens(openness: openness, velocity: velocity, travel: Self.travel)
+        withAnimation(Motion.smooth(duration: 0.3)) {
+            drag.value = 0
+            if opens != isExpanded { isExpanded = opens }
+        }
+    }
+
+    /// The sidebar left the screen (the window narrowed), perhaps with a finger still on it.
+    func abandonDrag() {
+        endDrag()
+        drag.value = 0
+    }
+
+    private func endDrag() {
+        guard dragStarted else { return }
+        dragStarted = false
+        dragOrigin = nil
+        ignoresTapsUntil = Date().addingTimeInterval(0.25)
+    }
+}
+
+/// The sidebar's width: its resting one, plus what a swipe has added.
+private struct SidebarWidth: ViewModifier {
+    @ObservedObject var drag: FollowingOffset
+    let expanded: Bool
+
+    func body(content: Content) -> some View {
+        content.frame(width: (expanded ? NavBarMetrics.sidebarWidth : NavBarMetrics.sidebarCollapsedWidth) + drag.value)
+    }
+}
+
+/// A row's name fades in and out with how open the sidebar is.
+private struct SidebarNameOpacity: ViewModifier {
+    @ObservedObject var drag: FollowingOffset
+    let expanded: Bool
+
+    func body(content: Content) -> some View {
+        content.opacity(Double(min(max((expanded ? 1 : 0) + drag.value / SidebarState.travel, 0), 1)))
+    }
 }
 
 /// The wide layout's navigation: the server's tabs from the top, the Login/Accounts button at the bottom, in a
-/// floating Liquid Glass column that folds to just its icons (the button at its top; ⌃⌘S).
+/// floating Liquid Glass column that folds to just its icons (the button in the top bar, a sideways swipe on it, ⌃⌘S).
 struct NativeSidebar: View {
     let items: [AppTabItem]
     @Binding var selection: String
@@ -619,6 +696,10 @@ struct NativeSidebar: View {
     var showsBrowser = false
     /// Names beside the icons, or the icons alone.
     let expanded: Bool
+    /// What a swipe on the sidebar moves (not observed here: the modifiers that follow it do).
+    let state: SidebarState
+    /// Whether a swipe may start now (nothing is open over the app).
+    let swipes: () -> Bool
 
     /// A row's width with the names showing. They are laid out at it whatever the column's width, so folding uncovers and
     /// covers them rather than re-truncating them on every frame.
@@ -646,8 +727,17 @@ struct NativeSidebar: View {
             accountsRow
                 .padding(8)
         }
-        .frame(width: expanded ? NavBarMetrics.sidebarWidth : NavBarMetrics.sidebarCollapsedWidth)
+        .modifier(SidebarWidth(drag: state.drag, expanded: expanded))
         .glassSurface(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        // A sideways swipe opens and folds it, following the finger.
+        .background(
+            TabSwipeRecognizer(
+                isEnabled: swipes, coversPages: true,
+                began: { state.beginDrag() },
+                changed: { state.followDrag($0) },
+                ended: { _, velocity in state.settleDrag(velocity: velocity) },
+                cancelled: { state.settleDrag(velocity: 0) }))
+        .onDisappear { state.abandonDrag() }
     }
 
     /// An icon with its name to the right, the name showing only while the sidebar is open.
@@ -662,7 +752,7 @@ struct NativeSidebar: View {
                     .padding(.leading, Self.labelLeading)
                     .padding(.trailing, 12)
                     .frame(width: Self.rowWidth, alignment: .leading)
-                    .opacity(expanded ? 1 : 0)
+                    .modifier(SidebarNameOpacity(drag: state.drag, expanded: expanded))
                     .accessibilityHidden(true)
             }
     }
@@ -670,6 +760,7 @@ struct NativeSidebar: View {
     private func row(_ item: AppTabItem, index: Int) -> some View {
         let selected = item.id == selection
         let button = Button {
+            guard !state.ignoresTaps else { return }
             selection = item.id
         } label: {
             label(item.title, height: 40) {
@@ -698,7 +789,10 @@ struct NativeSidebar: View {
     }
 
     private var accountsRow: some View {
-        Button(action: toggleAccounts) {
+        Button {
+            guard !state.ignoresTaps else { return }
+            toggleAccounts()
+        } label: {
             label(signedIn ? "Accounts" : "Login", height: 44) {
                 // Folded there is room for one avatar.
                 AccountsMenuIcon(signedIn: signedIn, symbolSize: 20, avatarSize: 22, singleSize: 26, maxShown: expanded ? 3 : 1)
