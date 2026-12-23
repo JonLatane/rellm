@@ -12,6 +12,8 @@ enum TopBarMetrics {
     /// Glass below the row that fades into the page, so the bar has no hard edge.
     static let fade: CGFloat = 14
     static let buttonSize: CGFloat = 40
+    /// The row's own margin at either end.
+    static let rowPadding: CGFloat = 10
     /// The current tab's icon at the left.
     static let logoSize: CGFloat = 32
     /// Where the row starts when it sits in a system strip along the top (the open Duo held upright): centered in it.
@@ -125,22 +127,33 @@ private struct WindowTopProbe: UIViewRepresentable {
 /// bar. Where the bar is laid out depends on the safe area its container reports, which can already count the status bar, so
 /// the room is not guessed: the top of the bar's *container* is read back from the window and the room is what is left from
 /// there down to where the row belongs. The probe sits outside the room it sets, so what it reads doesn't depend on the room
-/// (reading the row itself fed back into itself, and the row flickered in and out of the Duo's top strip). Touches in that
+/// (reading the row itself fed back into itself, and the row flickered in and out of the Duo's top strip). In the strip the
+/// row belongs *above* a tab's container, which a navigation stack starts below the strip whatever its safe area is told to be:
+/// there the row is moved up out of it (the backdrop is up there already) and the bar is that much shorter. Touches in that
 /// room, and in the safe area above it, stop at the bar instead of reaching the page scrolling under it.
 private struct StatusBarRoom: ViewModifier {
     @Environment(\.statusInset) private var statusInset
     @Environment(\.barsInTopStrip) private var inStrip
-    /// The bar's container's top in the window; `nil` until measured (taken to be the window's top).
+    /// The bar's container's top in the window; `nil` until measured (see `shift`).
     @State private var containerTop: CGFloat?
 
     /// Where the row starts, from the window's top: just below the status bar, or -- in the strip -- centered in it.
     private var rowTop: CGFloat { inStrip ? TopBarMetrics.stripRowTop(statusInset: statusInset) : statusInset }
 
+    /// How far the row goes from its container's top: down (room above it), or, negative, up out of the container. Until it is
+    /// measured, the container is taken to start where it usually does: below the strip, else at the window's top.
+    private var shift: CGFloat { (rowTop - (containerTop ?? (inStrip ? statusInset : 0))).rounded() }
+
     func body(content: Content) -> some View {
+        // (Only the strip's row leaves its container; anywhere else a container below the status bar needs no room.)
+        let up = inStrip ? min(0, shift) : 0
         content
             // (In the strip: short of the system's clock and battery at its trailing end.)
             .padding(.trailing, inStrip ? NavBarMetrics.topStripStatusWidth : 0)
-            .padding(.top, max(0, (rowTop - (containerTop ?? 0)).rounded()))
+            .padding(.top, max(0, shift))
+            .offset(y: up)
+            // What the row left behind is given up, but for a point: the probe below needs something to measure.
+            .padding(.bottom, max(up, 1 - TopBarMetrics.height))
             #if canImport(UIKit)
             .background(
                 WindowTopProbe { top in
@@ -290,7 +303,7 @@ struct NativeTopBar: View {
             Spacer(minLength: 8)
             TopBarActionButtons()
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, TopBarMetrics.rowPadding)
         .frame(height: TopBarMetrics.height)
         // The row sits below the status bar / camera island, which the bar's backdrop covers too.
         .statusBarRoom()
@@ -310,6 +323,8 @@ struct SidebarBarButton: View {
                     .glassSurface(in: Circle(), interactive: true)
             }
             .buttonStyle(.plain)
+            // Centered over the folded sidebar, which also keeps it clear of the screen's rounded corner.
+            .padding(.leading, 8 + NavBarMetrics.sidebarCollapsedWidth / 2 - TopBarMetrics.buttonSize / 2 - TopBarMetrics.rowPadding)
             .padding(.trailing, 4)
             .keyboardShortcut("s", modifiers: [.command, .control])
             .accessibilityLabel(sidebar.isExpanded ? "Collapse Sidebar" : "Expand Sidebar")

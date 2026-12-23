@@ -90,7 +90,7 @@ private struct BrowserTopBar: View {
                 }
                 TopBarActionButtons()
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, TopBarMetrics.rowPadding)
             .frame(height: TopBarMetrics.height)
             .statusBarRoom()
             addressRow

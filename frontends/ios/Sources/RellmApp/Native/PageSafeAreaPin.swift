@@ -16,31 +16,24 @@ import UIKit
 /// navigation controller's `additionalSafeAreaInsets`, which keeps the horizontal insets at zero, so the content keeps the page's own
 /// width at every position. Only the horizontal edges are touched; `isOn` false hands them back.
 ///
-/// `cancelsTop` does the same to the top inset, for the open Duo held upright: the stack's pages then start at the window's
-/// top, so their bars can put their rows in the system's strip there (a bar below the inset can't be moved up into it).
-///
 /// Place it as a full-bleed background of the stack's root page (`.background { PageSafeAreaPin(isOn:).ignoresSafeArea() }`): it needs
 /// to span the page to be told when the insets change, and to sit inside the stack to find it.
 struct PageSafeAreaPin: UIViewRepresentable {
     var isOn: Bool
-    var cancelsTop = false
 
     func makeUIView(context: Context) -> PinView {
         let view = PinView()
         view.isOn = isOn
-        view.cancelsTop = cancelsTop
         return view
     }
 
     func updateUIView(_ view: PinView, context: Context) {
         view.isOn = isOn
-        view.cancelsTop = cancelsTop
         view.apply()
     }
 
     final class PinView: UIView {
         var isOn = true
-        var cancelsTop = false
         private var applying = false
 
         override init(frame: CGRect) {
@@ -81,16 +74,20 @@ struct PageSafeAreaPin: UIViewRepresentable {
             applying = true
             defer { applying = false }
             var extra = navigation.additionalSafeAreaInsets
-            // `safeAreaInsets` already includes what is added here, so taking the whole of it off again lands on zero (and stays).
-            let inset = navigation.view.safeAreaInsets
-            let size = navigation.view.bounds.size
-            let left = isOn ? max(-max(size.width, 1), min(0, extra.left - inset.left)) : 0
-            let right = isOn ? max(-max(size.width, 1), min(0, extra.right - inset.right)) : 0
-            let top = cancelsTop ? max(-max(size.height, 1), min(0, extra.top - inset.top)) : 0
-            guard abs(left - extra.left) > 0.5 || abs(right - extra.right) > 0.5 || abs(top - extra.top) > 0.5 else { return }
-            extra.left = left
-            extra.right = right
-            extra.top = top
+            if isOn {
+                // `safeAreaInsets` already includes what is added here, so taking the whole of it off again lands on zero (and stays).
+                let inset = navigation.view.safeAreaInsets
+                let width = max(navigation.view.bounds.width, 1)
+                let left = max(-width, min(0, extra.left - inset.left))
+                let right = max(-width, min(0, extra.right - inset.right))
+                guard abs(left - extra.left) > 0.5 || abs(right - extra.right) > 0.5 else { return }
+                extra.left = left
+                extra.right = right
+            } else {
+                guard extra.left != 0 || extra.right != 0 else { return }
+                extra.left = 0
+                extra.right = 0
+            }
             navigation.additionalSafeAreaInsets = extra
         }
     }

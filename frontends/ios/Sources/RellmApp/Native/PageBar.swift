@@ -89,7 +89,6 @@ extension View {
 private struct PageBarModifier: ViewModifier {
     @Environment(\.panelActions) private var panel
     @Environment(\.appTheme) private var theme
-    @Environment(\.barsInTopStrip) private var barsInTopStrip
     @State private var title: String?
     @State private var actions: AnyView?
     @State private var scrolled = false
@@ -103,7 +102,7 @@ private struct PageBarModifier: ViewModifier {
                 .clearingSideColumn()
                 .background(theme.background.ignoresSafeArea())
                 // (The tab's root page does this too, but can't while this one is over it: the screen may turn meanwhile.)
-                .background { PageSafeAreaPin(isOn: true, cancelsTop: barsInTopStrip).ignoresSafeArea() }
+                .background { PageSafeAreaPin(isOn: true).ignoresSafeArea() }
                 .onPreferenceChange(PageBarTitleKey.self) { title = $0 }
                 .onPreferenceChange(PageBarActionsKey.self) { actions = $0?.view }
                 .toolbar(.hidden, for: .navigationBar)
@@ -144,7 +143,7 @@ struct PushedTopBar: View {
             if let actions { actions.foregroundStyle(theme.onBar) }
             TopBarActionButtons()
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, TopBarMetrics.rowPadding)
         .frame(height: TopBarMetrics.height)
         .statusBarRoom()
         .padding(.bottom, TopBarMetrics.fade)
