@@ -717,7 +717,6 @@ private struct TabPage: View {
     @Environment(\.appTheme) private var theme
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.tabIsSelected) private var tabIsSelected
-    @Environment(\.barsInTopStrip) private var barsInTopStrip
     @StateObject private var router = TabRouter()
     /// The tab's first page has been scrolled under its top bar.
     @State private var scrolled = false
@@ -753,7 +752,7 @@ private struct TabPage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.background.ignoresSafeArea())
                 // The page keeps one width while it slides in from off the screen (`PageSafeAreaPin`).
-                .background { PageSafeAreaPin(isOn: true, cancelsTop: barsInTopStrip).ignoresSafeArea() }
+                .background { PageSafeAreaPin(isOn: true).ignoresSafeArea() }
                 .navigationTitle(item.id == "home" ? model.shortName : item.title)
                 .navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
