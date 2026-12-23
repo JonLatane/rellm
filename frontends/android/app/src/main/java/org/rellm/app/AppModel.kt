@@ -72,6 +72,11 @@ class AppModel(context: Context) {
 
     var phase by mutableStateOf(Phase.SPLASH)
         private set
+    /** Bumped when something is created, edited or deleted here, so lists that cache what they read ask again. */
+    var contentRevision by mutableStateOf(0)
+        private set
+
+    fun contentChanged() { contentRevision += 1 }
 
     private val _branding = MutableStateFlow(loadCached(endpoint.host) ?: ServerBranding.FALLBACK)
     val branding: StateFlow<ServerBranding> = _branding.asStateFlow()

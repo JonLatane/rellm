@@ -108,7 +108,7 @@ fun EventsPage(key: String) {
 fun EventsView(events: EventsModel, showSearch: Boolean = true) {
     val model = LocalModel.current
     val book by model.accounts.bookFlow.collectAsState()
-    LaunchedEffect(book) { events.start(); if (events.sources.isNotEmpty()) events.reload() }
+    LaunchedEffect(book, model.contentRevision) { events.ensure() }
     LaunchedEffect(events.search) { delay(311); events.commitSearch() }
     Column(Modifier.fillMaxSize()) {
         if (events.loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))

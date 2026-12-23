@@ -127,7 +127,7 @@ private fun scopeLoad(pinned: PinnedPostsModel, home: HomeConfig) { pinned.reloa
 private fun HomeStrip(strip: EventsModel, search: androidx.compose.runtime.MutableState<String>, modifier: Modifier, showsErrors: Boolean = false) {
     val model = LocalModel.current
     val book by model.accounts.bookFlow.collectAsState()
-    LaunchedEffect(book) { strip.start(); if (strip.sources.isNotEmpty()) strip.reload() }
+    LaunchedEffect(book, model.contentRevision) { strip.ensure() }
     Column(modifier.fillMaxWidth()) {
         HomeSectionHeader("Events", maximizes = PredefinedPage.EVENTS) {
             EventFilterButtons(strip)

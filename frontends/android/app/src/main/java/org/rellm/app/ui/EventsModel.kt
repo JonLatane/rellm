@@ -8,13 +8,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 import org.rellm.app.AppModel
 import org.rellm.core.CalendarSpan
 import org.rellm.core.feed.Countabilibar
+import org.rellm.core.feed.EventCache
+import org.rellm.core.feed.TimeSpan
 import org.rellm.core.feed.EventCalendar
 import org.rellm.core.feed.EventLayout
 import org.rellm.core.feed.FeedAuthor
@@ -27,6 +27,7 @@ import org.rellm.core.FeedMode
 import org.rellm.core.feed.RellmDataSource
 import org.rellm.core.feed.SourceKind
 import org.rellm.core.feed.countable
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 
@@ -43,7 +44,10 @@ class EventsModel(
     span: CalendarSpan? = null,
     layout: EventLayout? = null,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val job = SupervisorJob()
+    private val scope = CoroutineScope(job + Dispatchers.Main.immediate)
+
+    private data class CacheKey(val source: FeedSource, val search: String)
     val calendar = EventCalendar()
 
     /** Whose events a profile shows: the person, and the linked Rellm profiles while the reader has them on ([setFederated]). */
@@ -74,9 +78,16 @@ class EventsModel(
 
     /** The line shown for a failed server. */
     fun failureLine(host: String): String = "$host: " + (failureReasons[host]?.let { if (it == "Couldn't load") "couldn't load events" else it } ?: "couldn't load events")
+    /** What the page draws from: the cached events in the range it shows ([recompute]). */
     private var events by mutableStateOf<List<FeedEvent>>(emptyList())
+    /** What each server has sent, and how much of time that is all of ([EventCache]): only what isn't in hand is asked for. */
+    private val caches = HashMap<CacheKey, EventCache>()
+    /** The stretches being asked for now, so stepping back and forth quickly doesn't ask twice. */
+    private val pending = HashMap<CacheKey, MutableList<TimeSpan>>()
     private var generation = 0
-    private var job: Job? = null
+    /** The servers and accounts what is cached was read as, and the content revision it was read at. */
+    private var context: List<String>? = null
+    private var revision = 0
     private var started = false
     private var committedSearch = ""
     private var filterChosen = false
@@ -118,78 +129,130 @@ class EventsModel(
         val current = filter ?: return
         if (current.federated == authors) return
         filter = current.copy(federated = authors)
+        caches.clear()
         if (started) reload()
     }
 
-    fun start() { if (!started) reload() }
+    /** The page is on screen (again): what is missing or has gone stale is asked for, and nothing else. */
+    fun ensure() {
+        val seen = context
+        if (seen != null && (seen != app.accounts.book.feedContext || revision != app.contentRevision)) reload() else load()
+    }
 
     fun chooseLayout(new: EventLayout) {
         if (new == layout) return
         layout = new
         if (remembersLayout) app.prefs.choosePrefersCalendar(new == EventLayout.CALENDAR)
-        reload()
+        load()
     }
 
-    fun chooseSpan(new: CalendarSpan) { span = new; anchor = calendar.anchor(anchor, new); reload() }
-    fun move(by: Int) { anchor = calendar.shifted(anchor, span, by); reload() }
-    fun today() { anchor = calendar.anchor(LocalDate.now(), span); reload() }
-    fun show(day: LocalDate, span: CalendarSpan = CalendarSpan.DAY) { this.span = span; anchor = calendar.anchor(day, span); reload() }
+    fun chooseSpan(new: CalendarSpan) { span = new; anchor = calendar.anchor(anchor, new); load() }
+    fun move(by: Int) { anchor = calendar.shifted(anchor, span, by); load() }
+    fun today() { anchor = calendar.anchor(LocalDate.now(), span); load() }
+    fun show(day: LocalDate, span: CalendarSpan = CalendarSpan.DAY) { this.span = span; anchor = calendar.anchor(day, span); load() }
 
     fun updateSearch(text: String) { if (text != search) search = text }
-    fun commitSearch() { if (search.trim() != committedSearch) reload() }
-    fun updateEndsAfter(date: Instant?) { endsAfter = date; reload() }
+    fun commitSearch() {
+        val text = search.trim()
+        if (text == committedSearch) return
+        committedSearch = text
+        caches.keys.retainAll { it.search.isEmpty() || it.search == text }
+        failedHosts = emptyList()
+        failureReasons = emptyMap()
+        load()
+    }
+    fun updateEndsAfter(date: Instant?) { endsAfter = date; load() }
     fun toggleFilter() { hidesStartedOrLong = !hidesStartedOrLong; filterChosen = true }
-    fun toggle(source: FeedSource) { bar = bar.toggle(source) }
-    fun toggle(author: FeedAuthor) { bar = bar.toggle(author); reload() }
+    /** Checkboxes only change what is shown, at once; a server checked again is asked only for what isn't in hand. */
+    fun toggle(source: FeedSource) { bar = bar.toggle(source); load() }
+    fun toggle(author: FeedAuthor) { bar = bar.toggle(author) }
     fun setHidden(hidden: Boolean, source: FeedSource) { if (bar.isHidden(source) != hidden) toggle(source) }
     fun setHidden(hidden: Boolean, author: FeedAuthor) { if (bar.isHidden(author) != hidden) toggle(author) }
-    fun showAll() { bar = bar.showAll(); reload() }
+    fun showAll() { bar = bar.showAll(); load() }
     /** The server's start-up choice for the "started or long" filter, kept once the reader has picked. */
     fun applyFilterDefault(hides: Boolean) { if (!filterChosen) hidesStartedOrLong = hides }
     /** Whether the bar has anything unchecked (the "show all" affordance). */
     val hasHidden: Boolean get() = bar.hasHidden
 
+    /** Something changed (a pull to refresh, the accounts or servers, an RSVP): everything is asked for again, what is shown staying up. */
     fun reload() {
-        started = true
         generation++
-        val g = generation
-        job?.cancel()
-        committedSearch = search.trim()
-        loading = true
+        job.cancelChildren()
+        pending.clear()
+        val now = app.accounts.book.feedContext
+        if (context != now) caches.clear() else caches.replaceAll { _, cache -> cache.expired() }
+        context = now
+        revision = app.contentRevision
         failedHosts = emptyList()
         failureReasons = emptyMap()
-        // The calendar is looked at in pages: the one on screen and the ones either side. Every other layout shows what is coming.
-        val (from, to) = if (layout == EventLayout.CALENDAR) {
-            calendar.instants(calendar.shifted(anchor, span, -1), span).first to calendar.instants(calendar.shifted(anchor, span, 1), span).second
-        } else (reference.minusSeconds(86_400)) to reference.plusSeconds(86_400L * EventLayout.UPCOMING_DAYS)
-        val wanted = sources.filter { bar.shouldFetch(it) }
-        job = scope.launch {
-            val failed = mutableListOf<String>()
-            val reasons = mutableMapOf<String, String>()
-            val results = coroutineScope {
-                wanted.map { source ->
-                    async {
-                        try {
-                            val request = RellmDataSource.EventsRequest(
-                                endsAfter = maxOf(from, endsAfter ?: from), startsBefore = to, excludedAuthorUserIds = bar.excludedAuthorIds(source),
-                                searchText = committedSearch.ifEmpty { null },
-                            )
-                            source to app.dataSource(source.host).eventsListing(request, filter?.rellmUserIds(source.host).orEmpty()).events
-                        } catch (e: CancellationException) { throw e } catch (e: Exception) { failed += source.host; reasons[source.host] = org.rellm.core.feed.FeedFailure.message(e); source to null }
-                    }
-                }.awaitAll()
+        load()
+    }
+
+    /** What has to be in hand to draw the page: the calendar's page and the ones either side, or what is coming. */
+    private fun neededRange(): TimeSpan = if (layout == EventLayout.CALENDAR) {
+        TimeSpan(calendar.instants(calendar.shifted(anchor, span, -1), span).first, calendar.instants(calendar.shifted(anchor, span, 1), span).second)
+    } else TimeSpan(reference.minusSeconds(86_400), reference.plusSeconds(86_400L * EventLayout.UPCOMING_DAYS))
+
+    /** How much more than is drawn to ask for, so that the next steps need nothing. */
+    private fun margin(): Duration = Duration.ofDays(
+        if (layout != EventLayout.CALENDAR) 7L else when (span) {
+            CalendarSpan.MONTH -> 62L
+            CalendarSpan.WEEK -> 28L
+            CalendarSpan.DAY -> 14L
+        },
+    )
+
+    private fun recompute() {
+        val range = neededRange()
+        val cutoff = endsAfter
+        events = sources.flatMap { caches[CacheKey(it, committedSearch)]?.events.orEmpty() }
+            // ("Events After" leaves out what had ended by then.)
+            .filter { (cutoff == null || it.endsAt > cutoff) && it.endsAt > range.from && it.startsAt < range.until }
+            .distinctBy { it.id }
+    }
+
+    /** Asks each shown server for what the page needs and isn't in hand. */
+    private fun load() {
+        started = true
+        if (context == null) { context = app.accounts.book.feedContext; revision = app.contentRevision }
+        val g = generation
+        val search = committedSearch
+        val need = neededRange()
+        val asked = Instant.now()
+        // A hidden server isn't asked, but what it already sent stays (so turning it back on is instant).
+        val asks = sources.filter { bar.shouldFetch(it) }.mapNotNull { source ->
+            val key = CacheKey(source, search)
+            if (pending[key].orEmpty().any { it.from <= need.from && it.until >= need.until }) return@mapNotNull null
+            val range = (caches[key] ?: EventCache()).rangeToFetch(need, margin(), asked) ?: return@mapNotNull null
+            pending.getOrPut(key) { mutableListOf() }.add(range)
+            failedHosts = failedHosts - source.host
+            failureReasons = failureReasons - source.host
+            source to range
+        }
+        recompute()
+        loading = pending.isNotEmpty()
+        for ((source, range) in asks) {
+            scope.launch {
+                val key = CacheKey(source, search)
+                val outcome = try {
+                    val request = RellmDataSource.EventsRequest(endsAfter = range.from, startsBefore = range.until, searchText = search.ifEmpty { null })
+                    Result.success(app.dataSource(source.host).eventsListing(request, filter?.rellmUserIds(source.host).orEmpty()))
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+                if (g != generation) return@launch
+                pending[key]?.remove(range)
+                if (pending[key]?.isEmpty() == true) pending.remove(key)
+                outcome.onSuccess { answer ->
+                    caches[key] = (caches[key] ?: EventCache()).merged(answer.events, range, answer.coveredUntil, asked)
+                    app.learn(source.host)
+                }.onFailure { e ->
+                    failedHosts = failedHosts - source.host + source.host
+                    failureReasons = failureReasons + (source.host to org.rellm.core.feed.FeedFailure.message(e as Exception))
+                }
+                recompute()
+                loading = pending.isNotEmpty()
             }
-            if (g != generation) return@launch
-            val loaded = results.filter { it.second != null }.associate { it.first to it.second!! }
-            // A server that failed keeps what it had; a hidden one keeps its events (so its count stays and turning it back on is instant).
-            val keep = events.filter { it.source !in loaded.keys && it.source in sources }
-            events = (keep + loaded.values.flatten()).distinctBy { it.id }
-            failedHosts = failed
-            failureReasons = reasons
-            loading = false
-            wanted.firstOrNull()?.let { app.learn(it.host) }
         }
     }
 
-    fun close() { scope.coroutineContext[Job]?.cancel() }
+    fun close() { job.cancel() }
 }

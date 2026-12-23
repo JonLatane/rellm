@@ -132,6 +132,9 @@ struct RellmDataSource: Sendable {
         /// server that predates `has_next_page` -- which can't page, and cut its answer at its limit -- so what is *absent* from
         /// `events` proves nothing.
         var isComplete: Bool
+        /// Every matching event that starts before this (and ends after the request's `endsAfter`) is in `events`;
+        /// `.distantFuture` when the server had nothing more, nil when nothing can be said.
+        var coveredUntil: Date? = nil
     }
 
     /// Every event of the listing, as one list. The server answers up to 1000 occasions a page: while it says another follows
@@ -139,6 +142,10 @@ struct RellmDataSource: Sendable {
     func eventsListing(_ options: EventsRequest) async throws -> EventsResult {
         let adapter = await adapter()
         var events: [FeedEvent] = []
+        // A listing is in start order (a search is in relevance order): everything before the latest start is in hand.
+        func reached() -> Date? {
+            (options.searchText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? events.map(\.startsAt).max() : nil
+        }
         for page in 0..<Self.maxEventPages {
             var request = eventsRequest(options)
             request.page = UInt32(page)
@@ -148,22 +155,23 @@ struct RellmDataSource: Sendable {
             } catch {
                 // A later page failing keeps what the earlier ones brought (flagged incomplete); the first failing is an error.
                 if page == 0 || error is CancellationError || Task.isCancelled { throw error }
-                return EventsResult(events: events, isComplete: false)
+                return EventsResult(events: events, isComplete: false, coveredUntil: reached())
             }
             let pageEvents = response.events.flatMap(adapter.events)
             events += pageEvents
             guard response.hasHasNextPage_p else {
                 // An older server ignores `page` (it would answer page 0 again), so it is not paged: a full answer may be cut short.
-                return EventsResult(events: events, isComplete: response.events.count < Self.eventsPageSize)
+                let complete = response.events.count < Self.eventsPageSize
+                return EventsResult(events: events, isComplete: complete, coveredUntil: complete ? .distantFuture : reached())
             }
-            if !response.hasNextPage_p { return EventsResult(events: events, isComplete: true) }
+            if !response.hasNextPage_p { return EventsResult(events: events, isComplete: true, coveredUntil: .distantFuture) }
             // Listing pages come in start order and the server does not apply `starts_before`: once a page reaches past it,
             // later pages hold only events the caller would discard. (A search is in relevance order, so it reads on.)
             if request.searchText.isEmpty, let before = options.startsBefore, let last = pageEvents.map(\.startsAt).max(), last > before {
-                return EventsResult(events: events, isComplete: true)
+                return EventsResult(events: events, isComplete: true, coveredUntil: last)
             }
         }
-        return EventsResult(events: events, isComplete: false)
+        return EventsResult(events: events, isComplete: false, coveredUntil: reached())
     }
 
     func events(_ options: EventsRequest) async throws -> [FeedEvent] {
@@ -176,7 +184,7 @@ struct RellmDataSource: Sendable {
         var filter = Rellm_TimeFilter()
         if let date = options.startsAfter { filter.startsAfter = Google_Protobuf_Timestamp(date: date) }
         if let date = options.endsAfter { filter.endsAfter = Google_Protobuf_Timestamp(date: date) }
-        if let date = options.startsBefore { filter.startsBefore = Google_Protobuf_Timestamp(date: date) }
+        // (`startsBefore` is not sent: the listing stops itself once past it, which keeps `coveredUntil` exact.)
         if let date = options.endsBefore { filter.endsBefore = Google_Protobuf_Timestamp(date: date) }
         request.timeFilter = filter
         if let author = options.authorUserId { request.authorUserID = author }

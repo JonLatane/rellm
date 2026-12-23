@@ -31,6 +31,8 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
     var ignored: Set<FeedSource> = emptySet()
     /** Sources whose first page is in but whose standing isn't known yet (branding): they take no part in what is safe. */
     var held: Set<FeedSource> = emptySet()
+    /** Sources checked again before anything of theirs was asked for: loaded next, and not blanking the others until they land. */
+    var joining: Set<FeedSource> = emptySet()
     var deduplicate = true
 
     private val active: List<SourceFeed> get() = feeds.filter { it.source !in ignored && it.source !in held }
@@ -38,6 +40,8 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
     private fun update(source: FeedSource, change: (SourceFeed) -> SourceFeed) {
         feeds = feeds.map { if (it.source == source) change(it) else it }
     }
+
+    fun hasStarted(source: FeedSource): Boolean = feeds.firstOrNull { it.source == source }?.started == true
 
     fun begin(source: FeedSource) = update(source) { it.copy(loading = true, failure = null) }
 
@@ -100,7 +104,7 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
     fun safe(): List<FeedPost> {
         val all = sorted()
         // A source not heard from yet (or with pages left but nothing delivered) could precede anything.
-        if (active.any { !it.started || (it.hasMore && it.posts.isEmpty()) }) return emptyList()
+        if (active.any { (!it.started && it.source !in joining) || (it.hasMore && it.posts.isEmpty()) }) return emptyList()
         val open = active.filter { it.hasMore }
         return when (order) {
             FeedOrder.RECENCY -> {

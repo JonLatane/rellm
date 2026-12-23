@@ -17,6 +17,17 @@ private func post(_ id: String, _ source: FeedSource, at seconds: Double, by who
 }
 
 final class FeedPagerTests: XCTestCase {
+    func testASourceCheckedAgainBeforeItWasAskedDoesNotBlankTheOthers() {
+        var pager = FeedPager(sources: [rellmA, mastodon])
+        pager.ignored = [mastodon]
+        pager.land(rellmA, posts: [post("1", rellmA, at: 100)], next: nil)
+        pager.ignored = []
+        pager.joining = [mastodon]
+        XCTAssertEqual(pager.safe().map(\.sourceId), ["1"])
+        XCTAssertEqual(pager.sourceToLoadNext(), mastodon)
+        XCTAssertFalse(pager.hasStarted(mastodon))
+    }
+
     func testSourcesThatHaveNotAnsweredHoldTheListBack() {
         var pager = FeedPager(sources: [rellmA, mastodon])
         XCTAssertEqual(pager.sourceToLoadNext(), rellmA)
@@ -195,9 +206,7 @@ final class CountabilibarTests: XCTestCase {
         let posts = [post("1", rellmA, at: 1, by: "ann"), post("2", rellmA, at: 2, by: "bob"), post("3", mastodon, at: 3, by: "cy")]
         bar.toggle(posts[0].author)
         XCTAssertEqual(bar.filtered(posts).map(\.sourceId), ["2", "3"])
-        XCTAssertEqual(bar.excludedAuthorIds(for: rellmA), ["ann"])
-        XCTAssertTrue(bar.excludedAuthorIds(for: mastodon).isEmpty)
-        // After a refetch with the exclusion, ann has no loaded posts but is still listed (hidden) to bring back.
+        // After a reload that brings nothing of ann's, ann is still listed (hidden) to bring back.
         let refetched = bar.filtered(posts)
         bar.register(refetched, sources: [rellmA, mastodon])
         let chip = bar.counts(for: refetched, sources: [rellmA, mastodon]).first { $0.source == rellmA }!

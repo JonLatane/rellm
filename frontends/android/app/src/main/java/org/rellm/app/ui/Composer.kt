@@ -275,6 +275,7 @@ fun CreatePanel() {
                                 Kind.EVENT -> {
                                     val draft = RellmDataSource.PostDraft(title = title, content = content, visibility = visibility.proto, mediaIds = attached.map { it.mediaId })
                                     val created = ds.createEvent(RellmDataSource.EventDraft(draft, starts.atZone(zone).toInstant(), ends.atZone(zone).toInstant(), zone.id, location, rsvps), account.userId)
+                                    model.contentChanged()
                                     nav.closePanel(); nav.push(Route.Event(account.host, created.id))
                                 }
                                 Kind.POST -> {
