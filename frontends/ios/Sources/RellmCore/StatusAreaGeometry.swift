@@ -33,4 +33,23 @@ public enum StatusAreaGeometry {
         }
         return reach
     }
+
+    /// How far in from the screen's trailing edge the status area reaches when it lies *along the top* (the open Duo held upright),
+    /// where a Live Activity makes it wider rather than taller: the same two readings as `extent`, read sideways. Only one that starts
+    /// in the trailing half counts -- a status bar frame as wide as the screen says nothing about how far in the status goes, and a
+    /// camera or cutout elsewhere along the top is not the status. Nil when neither reading says. `occlusions` and `statusBar` are in
+    /// the screen's coordinates, with `x` growing towards the trailing edge (the regions are read mirrored for right-to-left).
+    public static func trailingReach(screenWidth: CGFloat, statusBar: CGRect, occlusions: [CGRect]) -> CGFloat? {
+        var readings = topRegions(occlusions)
+        if statusBar.height > 0, statusBar.width > 0 { readings.append(statusBar) }
+        let inHalf = readings.filter { $0.minX >= screenWidth / 2 && $0.minX < screenWidth }
+        return inHalf.map { screenWidth - $0.minX }.max()
+    }
+
+    /// The room to leave at the trailing end of a row in a top status strip: what was measured plus `margin`, never less than `floor`
+    /// (the status with no Live Activity) -- or, with nothing measured, `worst`, room for one.
+    public static func trailingReserve(_ reach: CGFloat?, floor: CGFloat, worst: CGFloat, margin: CGFloat) -> CGFloat {
+        guard let reach, reach > 0 else { return worst }
+        return max(floor, reach + margin)
+    }
 }

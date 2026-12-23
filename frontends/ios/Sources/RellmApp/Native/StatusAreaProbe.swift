@@ -19,6 +19,8 @@ struct WindowPlacement: Equatable {
 /// with a Live Activity is not known: nothing here has run on a Duo, and the Debug tab's "Live Activity Guides" and readout show what
 /// each says so it can be checked.
 ///
+/// `trailing` is the same for the strip along the top (the open Duo held upright): how much room the top bars' rows leave at their end.
+///
 /// `extent` is what the strip's column is sized from (`NavBarMetrics.sideStripRoom`): nil while "Detect Live Activities" is off, or
 /// nothing is reported (the closed Duo on its side), which keeps the fixed worst-case reserve. `detectedExtent` is the reading itself,
 /// whatever the switch says, for the guides.
@@ -30,6 +32,11 @@ final class StatusAreaProbe: ObservableObject {
     @Published private(set) var extent: CGFloat?
     /// The same reading with the switch ignored.
     @Published private(set) var detectedExtent: CGFloat?
+    /// Along the top (the open Duo held upright) a Live Activity widens the status area instead: how far in from the trailing edge it
+    /// reaches (`StatusAreaGeometry.trailingReach`); nil like `extent`.
+    @Published private(set) var trailing: CGFloat?
+    /// The same reading with the switch ignored, for the Debug tab's readout.
+    @Published private(set) var detectedTrailing: CGFloat?
     /// The status bar's raw frame, for the Debug tab's readout, whatever the setting says.
     @Published private(set) var reported: CGRect = .zero
     /// The active iOS 27.1 occlusion regions, in the screen's coordinates (empty before 27.1 or while the system reports none).
@@ -111,6 +118,12 @@ final class StatusAreaProbe: ObservableObject {
         if reading != detectedExtent { detectedExtent = reading }
         let next = detects ? reading : nil
         if next != extent { withAnimation(Motion.smooth) { extent = next } }
+        let sideways = place.flatMap {
+            StatusAreaGeometry.trailingReach(screenWidth: $0.screen.width, statusBar: frame, occlusions: onScreen)
+        }
+        if sideways != detectedTrailing { detectedTrailing = sideways }
+        let nextSideways = detects ? sideways : nil
+        if nextSideways != trailing { withAnimation(Motion.smooth) { trailing = nextSideways } }
     }
 }
 

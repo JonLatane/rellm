@@ -1,3 +1,4 @@
+import RellmCore
 import SwiftUI
 
 /// Sizes of the bottom bar, and where that puts the content above it.
@@ -19,10 +20,19 @@ enum NavBarMetrics {
     static let sidebarWidth: CGFloat = 248
     /// Folded, the sidebar is just the icons.
     static let sidebarCollapsedWidth: CGFloat = 64
-    /// Held upright with the sidebar, the open Duo's system strip is along the top and the top bar's row sits in it: the room left
-    /// at its trailing end for the system's own clock and battery. An estimate, not read from the system (nothing says how wide
-    /// they are).
+    /// Held upright, the open Duo's system strip is along the top and the top bar's row sits in it: the room left at its trailing
+    /// end for the system's own clock and battery is this at least (they end about here with no Live Activity)...
     static let topStripStatusWidth: CGFloat = 120
+    /// ...and this when a Live Activity can't be ruled out (`StatusAreaProbe` measured nothing, or "Detect Live Activities" is off):
+    /// with one showing the status started ~205 pt in from the edge, from a screenshot. Both are estimates.
+    static let topStripActivityStatusWidth: CGFloat = 210
+    /// Between the row's last button and a measured status area.
+    static let topStripStatusMargin: CGFloat = 8
+    /// The room for the measured reach (`StatusAreaProbe.trailing`).
+    static func topStripReserve(_ reach: CGFloat?) -> CGFloat {
+        StatusAreaGeometry.trailingReserve(
+            reach, floor: topStripStatusWidth, worst: topStripActivityStatusWidth, margin: topStripStatusMargin)
+    }
     /// A side safe-area inset this wide is the iPhone Duo's strip, which the system keeps for its own status (the clock, the
     /// battery) and the app is not drawn in. It is at the right edge in one landscape orientation and at the left in the other
     /// (and at the right in portrait). A phone's landscape notch side is at most ~62 pt, and an iPad or a Mac window has no side

@@ -21,6 +21,7 @@ enum TopBarMetrics {
 }
 
 private struct BarsInTopStripKey: EnvironmentKey { static let defaultValue = false }
+private struct TopStripStatusWidthKey: EnvironmentKey { static let defaultValue = NavBarMetrics.topStripActivityStatusWidth }
 private struct ShowsSidebarButtonKey: EnvironmentKey { static let defaultValue = false }
 private struct SideColumnKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 
@@ -29,6 +30,12 @@ extension EnvironmentValues {
     var barsInTopStrip: Bool {
         get { self[BarsInTopStripKey.self] }
         set { self[BarsInTopStripKey.self] = newValue }
+    }
+    /// The room that row leaves at its trailing end for the system's clock, battery and Live Activities
+    /// (`NavBarMetrics.topStripReserve`).
+    var topStripStatusWidth: CGFloat {
+        get { self[TopStripStatusWidthKey.self] }
+        set { self[TopStripStatusWidthKey.self] = newValue }
     }
     /// ...and with the sidebar (not the bottom bar) that row also carries the sidebar's fold button.
     var showsSidebarButton: Bool {
@@ -169,6 +176,7 @@ private struct WindowTopProbe: UIViewRepresentable {
 private struct StatusBarRoom: ViewModifier {
     @Environment(\.statusInset) private var statusInset
     @Environment(\.barsInTopStrip) private var inStrip
+    @Environment(\.topStripStatusWidth) private var statusWidth
     /// The bar's container's top in the window; `nil` until measured (see `shift`).
     @State private var containerTop: CGFloat?
 
@@ -183,8 +191,8 @@ private struct StatusBarRoom: ViewModifier {
         // (Only the strip's row leaves its container; anywhere else a container below the status bar needs no room.)
         let up = inStrip ? min(0, shift) : 0
         content
-            // (In the strip: short of the system's clock and battery at its trailing end.)
-            .padding(.trailing, inStrip ? NavBarMetrics.topStripStatusWidth : 0)
+            // (In the strip: short of the system's clock, battery and Live Activities at its trailing end.)
+            .padding(.trailing, inStrip ? statusWidth : 0)
             .padding(.top, max(0, shift))
             .offset(y: up)
             // What the row left behind is given up, but for a point: the probe below needs something to measure.

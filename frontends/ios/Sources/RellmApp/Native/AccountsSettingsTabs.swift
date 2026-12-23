@@ -284,6 +284,8 @@ private struct DebugTab: View {
                 "\(Int($0.minX.rounded())),\(Int($0.minY.rounded())) \(Int($0.width.rounded())) x \(Int($0.height.rounded()))"
             }.joined(separator: "; ")
         let used = statusArea.detectedExtent.map { "Detect would use \(Int($0.rounded())) pt" } ?? "Detect has nothing to go by"
-        return "\(bar)\n\(regions)\n\(used)"
+        let top = statusArea.detectedTrailing.map { "Top strip: detected \(Int($0.rounded())) pt in from the trailing edge" }
+            ?? "Top strip: nothing detected"
+        return "\(bar)\n\(regions)\n\(used)\n\(top), leaving \(Int(NavBarMetrics.topStripReserve(statusArea.trailing).rounded())) pt"
     }
 }
