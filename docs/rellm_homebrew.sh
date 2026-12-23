@@ -27,9 +27,53 @@
 #
 set -euo pipefail
 
-RELLM_ENV="$HOME/.rellm"
-if [ ! -f "$RELLM_ENV" ]; then
-  cat > "$RELLM_ENV" <<'RELLM_ENV_EOF'
+# >>> rellm home migration (identical in docs/rellm_linux.sh, docs/rellm_homebrew.sh and deploys/native_app_links.sh)
+# ~/.rellm is a directory (`env`, native app keys). It used to be the config file itself, which this moves to
+# ~/.rellm/env. Safe to run twice, or from two processes at once: unlike `mv`, `ln` and `rm -f` leave a directory alone.
+rellm_migrate_home() {
+  local home_dir="$HOME/.rellm" moving="$HOME/.rellm-env.migrating" target
+  if [ -L "$home_dir" ] && [ ! -d "$home_dir" ]; then
+    # A linked config (dotfiles), dangling or not, stays a link; a relative one is made absolute, as it moves a directory down.
+    target="$(readlink "$home_dir" || true)"
+    if [ -n "$target" ]; then
+      case "$target" in /*) ;; *) target="$HOME/$target" ;; esac
+      ln -s "$target" "$moving" 2>/dev/null || true
+      if [ "$(readlink "$moving" || true)" = "$target" ]; then rm -f "$home_dir" 2>/dev/null || true; fi
+    fi
+  elif [ -f "$home_dir" ]; then
+    ln "$home_dir" "$moving" 2>/dev/null || true
+    if [ "$home_dir" -ef "$moving" ]; then rm -f "$home_dir" 2>/dev/null || true; fi
+  fi
+  if [ -f "$home_dir" ] || { [ -L "$home_dir" ] && [ ! -d "$home_dir" ]; }; then
+    echo "Could not move $home_dir to $home_dir/env (is $moving in the way?). Please move it by hand." >&2
+    return 1
+  fi
+  mkdir -p "$home_dir"
+  # Every time, not only when creating them: it holds credentials and signing keys.
+  chmod 700 "$home_dir" 2>/dev/null || true
+  if [ -e "$moving" ] || [ -L "$moving" ]; then
+    if [ -e "$home_dir/env" ]; then
+      echo "Both $home_dir/env and $moving exist; using the former. Check the latter, then delete it." >&2
+    elif mv "$moving" "$home_dir/env" 2>/dev/null; then
+      echo "Moved $home_dir to $home_dir/env." >&2
+    fi
+  fi
+  if [ -f "$home_dir/env" ] && [ ! -L "$home_dir/env" ]; then chmod 600 "$home_dir/env" 2>/dev/null || true; fi
+}
+# <<< rellm home migration
+
+# `deploy native_app_links_plan` is a dry run: it reads the config wherever it is, and moves and creates nothing.
+rellm_dry_run=""
+if [ "${1:-}" = deploy ]; then
+  case " $* " in *" native_app_links_plan "*) rellm_dry_run=1 ;; esac
+fi
+RELLM_ENV="$HOME/.rellm/env"
+if [ -n "$rellm_dry_run" ]; then
+  if [ -f "$HOME/.rellm" ]; then RELLM_ENV="$HOME/.rellm"; fi
+else
+  rellm_migrate_home
+  if [ ! -f "$RELLM_ENV" ]; then
+    cat > "$RELLM_ENV" <<'RELLM_ENV_EOF'
 DATABASE_URL=postgres://localhost/rellm_dev
 
 OBJECT_STORAGE_ENDPOINT=http://localhost:9000
@@ -40,11 +84,15 @@ OBJECT_STORAGE_SECRET_KEY=CHANGEME123
 
 # TLS_CERT_PATH=/path/to/cert.pem
 RELLM_ENV_EOF
+    chmod 600 "$RELLM_ENV"
+  fi
 fi
 
-set -a
-source "$RELLM_ENV"
-set +a
+if [ -f "$RELLM_ENV" ]; then
+  set -a
+  source "$RELLM_ENV"
+  set +a
+fi
 
 RELLM_DB_NAME="${RELLM_DB_NAME:-rellm_dev}"
 RELLM_OBJECT_STORAGE_CONTAINER="${RELLM_OBJECT_STORAGE_CONTAINER:-rellm-dev-object-storage}"
@@ -94,7 +142,7 @@ Usage: rellm <command> [args...]
 Relies on Postgres's createdb/dropdb/psql for its example database (local_db_* commands),
 and on Docker's docker for its example object storage (local_object_storage_* commands; S3-compatible storage).
 
-Edit ~/.rellm (created on first run) to point DATABASE_URL, OBJECT_STORAGE_* and other environment
+Edit ~/.rellm/env (created on first run) to point DATABASE_URL, OBJECT_STORAGE_* and other environment
 variables at different instances, if desired. (Or use "rellm edit_environment".)
 
 Start server:
@@ -125,7 +173,7 @@ Commands:
     help                     Show this help text. `rellm help deploys` shows the deployment
                              guide (deploys/README.md) in your $PAGER (less, more, ...)
 
-  Logging (server_and_jobs only; set in the environment or ~/.rellm):
+  Logging (server_and_jobs only; set in the environment or ~/.rellm/env):
 
     RELLM_LOG_FILE=<path>    Write to this file instead of stdout, rotating it
     RELLM_LOG_MAX_BYTES=<n>  Rotate at this size (default 10485760, i.e. 10 MB)
@@ -134,10 +182,10 @@ Commands:
 
   Environment/Configuration:
 
-    environment              Print the current config (cat ~/.rellm)
+    environment              Print the current config (cat ~/.rellm/env)
     edit_environment         Edit the config in $EDITOR (falls back to vi)
 
-  Example Environment (will match generated default generated ~/.rellm):
+  Example Environment (will match generated default generated ~/.rellm/env):
 
     local_db_create          Create a local Postgres database (createdb rellm_dev)
     local_db_drop            Drop the local Postgres database (dropdb rellm_dev)
@@ -225,6 +273,11 @@ Commands:
 
   Deployment (requires `make` -- manage your own Kubernetes cluster):
 
+    deploy update_backend -n <ns>
+                             Both of the next two: the current manifests, then the latest release.
+    deploy update_backend_manifest -n <ns>
+                             Apply the current manifests (new settings, env vars, ...), detecting
+                             how the namespace was set up. Keeps running images and replica counts.
     deploy update_backend_version -n <ns>
                              Update a namespace to the latest release, however it was set up
                              (external, internal, central storage, ...). Changes only the image
@@ -372,9 +425,9 @@ _rellm_exec_bin() {
 # "[jobs] [2026-10-05T12:00:00Z INFO  sync_sources] Syncing Sync Sources..."), so a job's own
 # lines already name it; output that isn't a log record (a panic, say) is tagged "[jobs]
 # [sync_sources] ..." instead (see backend/background_jobs.sh). The LEVEL in a job's lines is
-# colored with ANSI escape codes -- set NO_COLOR=1 (in the environment, or in ~/.rellm) for plain
+# colored with ANSI escape codes -- set NO_COLOR=1 (in the environment, or in ~/.rellm/env) for plain
 # text, e.g. when logging to RELLM_LOG_FILE or syslog. Optional environment variables
-# (set in the environment, or in ~/.rellm):
+# (set in the environment, or in ~/.rellm/env):
 #   RELLM_LOG_FILE        Append to this file (rotated, see below) instead of stdout.
 #   RELLM_LOG_MAX_BYTES   Rotate RELLM_LOG_FILE once it passes this size (default
 #                         10485760 = 10 MB). Rotated to FILE.1 ... FILE.<RELLM_LOG_KEEP>.
