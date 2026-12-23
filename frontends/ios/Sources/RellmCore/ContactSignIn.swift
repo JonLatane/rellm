@@ -54,6 +54,15 @@ enum ContactSignInResult: Equatable, Sendable {
     case signedIn(RellmAccount)
 }
 
+/// Where the add-account form offers to sign in or create an account by typing into the app: a password, or a texted or emailed code.
+/// Only the app's own server, as on the web (`AccountsPanel.isMainServer`); any other is signed in to through its own page
+/// ("Sign in from <server>"), so its password is never typed here. `otherHostsAllowed` is the Debug tab's override.
+enum PasswordSignIn {
+    static func isOffered(server: String, ownHost: String, otherHostsAllowed: Bool) -> Bool {
+        otherHostsAllowed || server.caseInsensitiveCompare(ownHost) == .orderedSame
+    }
+}
+
 enum ContactAuth {
     /// The login methods a server offers, in display order. Password is always offered (the proto treats
     /// `LOGIN_WITH_PASSWORD` as implied); text and email only when the feature is on *and* the server can send that kind
