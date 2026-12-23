@@ -453,6 +453,10 @@ private fun AppTopBar(model: AppModel, branding: ServerBranding, tabs: List<AppT
             IconButton(onClick = { nav.open(Panel.CREATE) }) { Icon(Icons.Filled.Add, "Create") }
             // Accounts is in the bottom bar, or at the sidebar's foot; only a wide window with the sidebar folded away has it here.
             if (wide && !railShown) {
+                // The in-app browser's button keeps its place beside Accounts, as in the rail and the bottom bar.
+                // (`tabs` here are the pages, the browser last while it is on.)
+                val browserPage = tabs.indexOfFirst { it.id == BROWSER_TAB_ID }
+                if (browserPage >= 0) IconButton(onClick = { nav.select(browserPage) }) { Icon(browserTab.icon, browserTab.title) }
                 if (signedIn) {
                     IconButton(onClick = { nav.open(Panel.ACCOUNTS) }, modifier = Modifier.testTag(ACCOUNTS_BUTTON_TAG)) { AccountsMenuIcon(book, model) }
                 } else {

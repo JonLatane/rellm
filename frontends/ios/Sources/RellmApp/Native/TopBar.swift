@@ -202,6 +202,9 @@ struct NativeTopBar: View {
     var accessory: TopBarAccessory?
     /// A page is pushed over the tab's first one, which has its own bar: this one is out of sight.
     var covered = false
+    /// Observed so that switching "In-App Browser" adds and takes away its button at once.
+    @ObservedObject var preferences: UserPreferences
+    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var sidebar: SidebarState
     @Environment(\.appTheme) private var theme
@@ -244,6 +247,10 @@ struct NativeTopBar: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if sidebar.isAvailable && !sidebar.isExpanded {
+                // The in-app browser's button keeps its place beside Accounts, as in the sidebar and the bottom bar.
+                if preferences.inAppBrowser {
+                    barButton("globe", label: "Browser") { model.requestedTab = AppTabItem.browserID }
+                }
                 Button { withAnimation(Motion.panel) { session.accountsOpen.toggle() } } label: {
                     AccountsMenuIcon(signedIn: session.isLoggedIn, symbolSize: 19, avatarSize: 22, singleSize: 30, maxShown: 3)
                         .foregroundStyle(theme.onBar)

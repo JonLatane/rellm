@@ -750,7 +750,7 @@ private struct TabPage: View {
                 .environment(\.reportScrolled, { scrolled = $0 })
                 .onPreferenceChange(TopBarAccessoryKey.self) { accessory = $0 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty)
+                    NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty, preferences: session.preferences)
                 }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
