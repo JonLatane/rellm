@@ -595,7 +595,8 @@ private struct TabChipRow: View {
 
     var body: some View {
         let hiddenLeft = metrics.minX < -4
-        let hiddenRight = metrics.width + metrics.minX > viewport + 4
+        // (Not until the row's own width is known, or it reads as overflowing on its first pass.)
+        let hiddenRight = viewport > 0 && metrics.width + metrics.minX > viewport + 4
         ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
@@ -628,9 +629,10 @@ private struct TabChipRow: View {
                 LinearGradient(colors: [.black, hiddenRight ? .clear : .black], startPoint: .leading, endPoint: .trailing)
                     .frame(width: Self.fade)
             }
+            // (On the fades alone: around the whole row they animated the chips' layout too.)
+            .animation(.smooth(duration: 0.2), value: hiddenLeft)
+            .animation(.smooth(duration: 0.2), value: hiddenRight)
         )
-        .animation(.smooth(duration: 0.2), value: hiddenLeft)
-        .animation(.smooth(duration: 0.2), value: hiddenRight)
     }
 }
 
