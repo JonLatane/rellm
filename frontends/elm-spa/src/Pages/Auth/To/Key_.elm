@@ -457,6 +457,8 @@ sendCodeLogin shared withCode model =
                 ( { model | status = Submitting, codeRequestId = model.codeRequestId + 1 }
                 , Grpc.new Rellm.login { request = Just body }
                     |> Grpc.setHost (RellmServers.connectionUrl connection)
+                    -- The code step can't be left mid-request, so a request nothing answers has to end.
+                    |> Grpc.setTimeout 30000
                     |> Grpc.toTask
                     |> Task.attempt (GotCodeLoginResult (model.codeRequestId + 1) publicKey)
                     |> Effect.fromCmd
