@@ -21,6 +21,14 @@ while read -r brand host bundle package _; do
     "$(sed -n 's/^applicationId=//p' "$REPO_ROOT/frontends/android/brands/$brand/brand.properties" | tr -d '[:space:]')"
 done < "$manifest"
 
+# --- every server manifest hands the server those secrets (the central-data one, which CI applies, once didn't)
+for m in "$DEPLOYS_SRC"/k8s/server_*.yaml; do
+  case "$m" in *.generated.yaml) continue ;; esac
+  for var in APPLE_APP_IDS ANDROID_APP_LINKS APNS_KEY_ID FCM_SERVICE_ACCOUNT_JSON; do
+    check_eq "$(basename "$m") sets $var" "1" "$(grep -c "name: $var\$" "$m")"
+  done
+done
+
 # --- the script, through make (the way `rellm deploy native_app_links` runs it)
 export KEYS_DIR="$SANDBOX/keys"
 TEAM=ABCDE12345
