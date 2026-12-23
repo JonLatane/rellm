@@ -19,7 +19,7 @@ enum TopBarMetrics {
 }
 
 private struct BarsInTopStripKey: EnvironmentKey { static let defaultValue = false }
-private struct SidebarButtonInTopStripKey: EnvironmentKey { static let defaultValue = false }
+private struct ShowsSidebarButtonKey: EnvironmentKey { static let defaultValue = false }
 private struct SideColumnKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 
 extension EnvironmentValues {
@@ -29,9 +29,9 @@ extension EnvironmentValues {
         set { self[BarsInTopStripKey.self] = newValue }
     }
     /// ...and with the sidebar (not the bottom bar) that row also carries the sidebar's fold button.
-    var sidebarButtonInTopStrip: Bool {
-        get { self[SidebarButtonInTopStripKey.self] }
-        set { self[SidebarButtonInTopStripKey.self] = newValue }
+    var showsSidebarButton: Bool {
+        get { self[ShowsSidebarButtonKey.self] }
+        set { self[ShowsSidebarButtonKey.self] = newValue }
     }
 }
 
@@ -297,18 +297,22 @@ struct NativeTopBar: View {
     }
 }
 
-/// The sidebar's fold button, in a top bar that sits in the system's top strip beside a sidebar (`sidebarButtonInTopStrip`);
-/// elsewhere the sidebar has its own, or there is none, and this is nothing.
+/// The sidebar's fold button: round glass at the left end of every top bar while there is a sidebar (`showsSidebarButton`),
+/// so it is in the same place on every page and device. Nothing without one.
 struct SidebarBarButton: View {
-    @Environment(\.sidebarButtonInTopStrip) private var shown
+    @Environment(\.showsSidebarButton) private var shown
     @EnvironmentObject private var sidebar: SidebarState
 
     var body: some View {
         if shown {
-            Button { withAnimation(Motion.smooth) { sidebar.toggle() } } label: { BarGlyph(systemName: "sidebar.left") }
-                .buttonStyle(.plain)
-                .keyboardShortcut("s", modifiers: [.command, .control])
-                .accessibilityLabel(sidebar.isExpanded ? "Collapse Sidebar" : "Expand Sidebar")
+            Button { withAnimation(Motion.smooth) { sidebar.toggle() } } label: {
+                BarGlyph(systemName: "sidebar.left")
+                    .glassSurface(in: Circle(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, 4)
+            .keyboardShortcut("s", modifiers: [.command, .control])
+            .accessibilityLabel(sidebar.isExpanded ? "Collapse Sidebar" : "Expand Sidebar")
         }
     }
 }

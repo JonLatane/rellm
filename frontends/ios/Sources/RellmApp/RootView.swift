@@ -504,9 +504,7 @@ private struct MainTabs: View {
                         accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                         toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
                         showsBrowser: preferences.inAppBrowser,
-                        expanded: sidebar.isExpanded,
-                        showsToggle: !topStrip,
-                        toggle: { withAnimation(.smooth) { sidebar.toggle() } }
+                        expanded: sidebar.isExpanded
                     )
                     .padding(.horizontal, 8)
                     .padding(.top, barBottom + 4)
@@ -523,7 +521,7 @@ private struct MainTabs: View {
             // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
             .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom, stripSide: stripSide, syntheticStrip: syntheticStrip) }
             .environment(\.barsInTopStrip, topStrip)
-            .environment(\.sidebarButtonInTopStrip, topStrip && sidebarShown)
+            .environment(\.showsSidebarButton, sidebarShown)
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
             .animation(reduceMotion ? nil : .smooth, value: sidebar.isExpanded)
         }

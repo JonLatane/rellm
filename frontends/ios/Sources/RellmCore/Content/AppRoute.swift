@@ -57,11 +57,6 @@ enum AppRoute: Hashable, Sendable {
     /// Every signed-in account's sessions together (the web app's `/sessions` page), with the Admin tab for an admin.
     case sessions
 
-    var isUserList: Bool {
-        if case .userList = self { return true }
-        return false
-    }
-
     /// Where a link points inside the app, if it does: a profile mention (`rellm-profile:`), or a link to a post or an
     /// event on one of `knownHosts` (the servers the reader has -- a link to any other host is never fetched by the app).
     init?(url: URL, knownHosts: Set<String>) {

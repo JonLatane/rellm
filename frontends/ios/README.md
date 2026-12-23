@@ -67,10 +67,10 @@ On an **iPhone Duo** -- closed, or open in landscape -- the tabs and the Login/A
 
 In a **wide window** (700 pt or more: a Mac window, an iPad, a phone on its side; `NavBarMetrics.sidebarMinWidth`) the
 bar becomes a floating glass **sidebar** on the left (`NativeSidebar`): the tabs from the top (⌘1...⌘9), the
-Login/Accounts button at the bottom (the browser's above it while that is on), and a button at its top (⌃⌘S) that folds it
-to just the icons -- it is always there, and the top bar carries none of its buttons; the choice is remembered. On the open
+Login/Accounts button at the bottom (the browser's above it while that is on), and a round glass button at the left end
+of every top bar (⌃⌘S) folds it to just the icons -- the sidebar is always there; the choice is remembered. On the open
 Duo held upright and filling the screen -- with its usual bottom bar or "Sidebar Navigation" -- the system's strip is along
-the top, so the top bar's row sits in it (with the fold button when there is a sidebar), short of
+the top, so the top bar's row sits in it, short of
 `NavBarMetrics.topStripStatusWidth` at its right end for the system's clock and battery (an estimate; not yet seen on a
 device). Folding or opening the sidebar never moves a top bar: the sidebar starts below the bars' row, and only what
 is under the row (the page, the Countabilibar, the browser's address field) makes room for it. The Accounts card

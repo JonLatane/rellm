@@ -355,6 +355,12 @@ struct UserListPage: View {
 
     var body: some View {
         let model = holder.model(session: session, host: host, userId: userId, kind: kind)
+        VStack(spacing: 0) {
+        PageSearchField(text: Binding(get: { model.search }, set: { model.search = $0 }), prompt: "Search")
+            .onSubmit { Task { await model.reload() } }
+            .onChange(of: model.search) { _, text in if text.isEmpty { Task { await model.reload() } } }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         List {
             if let error { ErrorLine(message: error) }
             ForEach(model.users) { user in
@@ -387,12 +393,10 @@ struct UserListPage: View {
         .listStyle(.plain)
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
-        .searchable(text: Binding(get: { model.search }, set: { model.search = $0 }), prompt: "Search")
-        .onSubmit(of: .search) { Task { await model.reload() } }
-        .navigationTitle(kind.title)
-        .navigationBarTitleDisplayMode(.inline)
         .task { if model.users.isEmpty && !model.loading { await model.reload() } }
         .refreshable { await model.reload() }
+        }
+        .barTitle(kind.title)
     }
 
     @MainActor

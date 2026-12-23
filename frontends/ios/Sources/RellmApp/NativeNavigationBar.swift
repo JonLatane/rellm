@@ -604,9 +604,6 @@ struct NativeSidebar: View {
     var showsBrowser = false
     /// Names beside the icons, or the icons alone.
     let expanded: Bool
-    /// Off where the top bar has the fold button (the open Duo held upright).
-    var showsToggle = true
-    let toggle: () -> Void
 
     /// A row's width with the names showing. They are laid out at it whatever the column's width, so folding uncovers and
     /// covers them rather than re-truncating them on every frame.
@@ -616,22 +613,6 @@ struct NativeSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if showsToggle {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    Button(action: toggle) {
-                        Image(systemName: "sidebar.left")
-                            .font(.system(size: 17))
-                            .frame(width: expanded ? 36 : NavBarMetrics.sidebarCollapsedWidth - 16, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut("s", modifiers: [.command, .control])
-                    .accessibilityLabel(expanded ? "Collapse Sidebar" : "Expand Sidebar")
-                }
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
-            }
             ScrollView {
                 VStack(spacing: 2) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
