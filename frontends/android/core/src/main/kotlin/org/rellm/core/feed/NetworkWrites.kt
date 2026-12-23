@@ -178,7 +178,7 @@ suspend fun AccountService.networkEditSource(post: FeedPost, accountId: String):
 }
 
 /** Replaces the text of the account's own post, keeping everything else about it. */
-suspend fun AccountService.editNetworkPost(post: FeedPost, text: String, accountId: String, now: Instant = Instant.now()) {
+suspend fun AccountService.editNetworkPost(post: FeedPost, text: String, accountId: String, now: () -> Instant = { Instant.now() }) {
     when (post.source.kind) {
         SourceKind.MASTODON -> performMastodon(accountId) { a ->
             val status = mastodonApi.status(post.sourceId, a.instanceHost, a.accessToken)
@@ -196,11 +196,15 @@ suspend fun AccountService.editNetworkPost(post: FeedPost, text: String, account
                 val view = blueskyApi.postView(post.sourceId, a.pdsHost, a.accessJwt)
                 if (view["editedAt"] != null) throw NetworkWriteException(NetworkWriteProblem.ALREADY_EDITED)
                 val indexed = view["indexedAt"].date
-                if (indexed != null && Duration.between(indexed, now) >= BlueskyRules.EDIT_WINDOW) throw NetworkWriteException(NetworkWriteProblem.EDIT_WINDOW_CLOSED)
+                if (indexed == null || Duration.between(indexed, now()) >= BlueskyRules.EDIT_WINDOW) throw NetworkWriteException(NetworkWriteProblem.EDIT_WINDOW_CLOSED)
                 val (cid, value) = blueskyApi.postRecord(post.sourceId, a.did, a.pdsHost, a.accessJwt)
+                // Bluesky may not show an edit yet: a record that differs from the post it shows has already had one.
+                if (view["cid"].text != cid) throw NetworkWriteException(NetworkWriteProblem.ALREADY_EDITED)
                 val facets = BlueskyFacets.facets(text, (value["text"].string.orEmpty()) to value["facets"].array)
                 val edited = (value + ("text" to JsonPrimitive(text))).toMutableMap()
                 if (facets.isEmpty()) edited.remove("facets") else edited["facets"] = JsonArray(facets)
+                // Again, after the reads (and any token refresh before a retry), which take time.
+                if (Duration.between(indexed, now()) >= BlueskyRules.EDIT_WINDOW) throw NetworkWriteException(NetworkWriteProblem.EDIT_WINDOW_CLOSED)
                 blueskyApi.putPostRecord(post.sourceId, JsonObject(edited), a.did, a.pdsHost, a.accessJwt, cid)
             }
         }

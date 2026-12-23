@@ -100,7 +100,7 @@ class NetworkWritesTests {
                 else -> "{}"
             }
         }
-        service(net).editNetworkPost(post(FeedSource.BLUESKY, uri, "did:plc:me", "@me.example.com"), "héllo @bob", "bluesky:did:plc:me", now)
+        service(net).editNetworkPost(post(FeedSource.BLUESKY, uri, "did:plc:me", "@me.example.com"), "héllo @bob", "bluesky:did:plc:me", { now })
         val sent = net.requests.last().body!!.decodeToString()
         assertTrue(""""swapRecord":"c1"""" in sent && """"langs":["en"]""" in sent && """"embed":{"w":1000}""" in sent, sent)
         assertTrue(""""byteStart":7,"byteEnd":11""" in sent, sent)
@@ -109,10 +109,31 @@ class NetworkWritesTests {
     @Test fun aLateBlueskyEditWritesNothing() = runBlocking {
         val net = Net { """{"posts":[{"cid":"c1","indexedAt":"2026-12-20T11:00:00Z"}]}""" }
         val failure = assertFailsWith<NetworkWriteException> {
-            service(net).editNetworkPost(post(FeedSource.BLUESKY, uri, "did:plc:me", "@me.example.com"), "x", "bluesky:did:plc:me", now)
+            service(net).editNetworkPost(post(FeedSource.BLUESKY, uri, "did:plc:me", "@me.example.com"), "x", "bluesky:did:plc:me", { now })
         }
         assertEquals(NetworkWriteProblem.EDIT_WINDOW_CLOSED, failure.problem)
         assertEquals(1, net.requests.size)
+    }
+
+    /** Bluesky still shows the version before an edit, or the window closes while the record is read. */
+    @Test fun aStaleOrTooSlowBlueskyEditWritesNothing() = runBlocking {
+        val cases = listOf(
+            Triple("c2", 0L, NetworkWriteProblem.ALREADY_EDITED),
+            Triple("c1", 300L, NetworkWriteProblem.EDIT_WINDOW_CLOSED),
+        )
+        for ((cid, later, expected) in cases) {
+            // The first look at the clock is in time; `later` passes while the record is read.
+            var at = now
+            val net = Net { request ->
+                if ("getPosts" in request.url) """{"posts":[{"cid":"c1","indexedAt":"2026-12-20T11:59:00Z"}]}"""
+                else """{"cid":"$cid","value":{"text":"a"}}"""
+            }
+            val failure = assertFailsWith<NetworkWriteException> {
+                service(net).editNetworkPost(post(FeedSource.BLUESKY, uri, "did:plc:me", "@me.example.com"), "x", "bluesky:did:plc:me", { at.also { at = it.plusSeconds(later) } })
+            }
+            assertEquals(expected, failure.problem)
+            assertEquals(2, net.requests.size)
+        }
     }
 
     @Test fun linksAndTagsBecomeFacetsAtByteOffsets() {

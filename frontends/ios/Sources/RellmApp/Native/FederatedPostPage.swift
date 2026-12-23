@@ -17,6 +17,16 @@ final class FederatedPostModel: ObservableObject {
         self.postId = postId
     }
 
+    /// Bluesky takes a write a moment before it shows it, so it is read again.
+    func reloadAfterWrite() async {
+        await load(force: true)
+        guard source.kind == .bluesky else { return }
+        for wait in [1.5, 4] {
+            try? await Task.sleep(for: .seconds(wait))
+            await load(force: true)
+        }
+    }
+
     func load(force: Bool = false) async {
         if started && !force { return }
         started = true
@@ -74,7 +84,7 @@ struct FederatedPostPage: View {
         var body: some View {
             content
                 .sheet(item: $writing) { request in
-                    NetworkWriteSheet(request: request) { Task { await model.load(force: true) } }
+                    NetworkWriteSheet(request: request) { Task { await model.reloadAfterWrite() } }
                 }
         }
 

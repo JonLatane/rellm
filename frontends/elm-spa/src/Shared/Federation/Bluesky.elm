@@ -1830,12 +1830,13 @@ wherever the same `@handle` now is.
 editPost : String -> BlueskyAuth -> String -> String -> Task Http.Error ()
 editPost repo auth uri markdown =
     checkEditable auth uri
-        |> Task.andThen (\_ -> rewritePost repo auth uri markdown)
+        |> Task.andThen (\shown -> rewritePost repo auth uri markdown shown)
 
 
-{-| Fails once the post at `uri` has been edited, or is more than five minutes old.
+{-| Fails once the post at `uri` has been edited, or is more than five minutes old (or doesn't say how old).
+Otherwise the version Bluesky shows: its `cid` and when it was indexed.
 -}
-checkEditable : BlueskyAuth -> String -> Task Http.Error ()
+checkEditable : BlueskyAuth -> String -> Task Http.Error ShownVersion
 checkEditable auth uri =
     Http.task
         { method = "GET"
@@ -1846,7 +1847,8 @@ checkEditable auth uri =
             jsonResolver
                 (Decode.field "posts"
                     (Decode.index 0
-                        (Decode.map2 Tuple.pair
+                        (Decode.map3 (\cid indexedAt editedAt -> ( cid, indexedAt, editedAt ))
+                            (Decode.field "cid" Decode.string)
                             (Decode.maybe (Decode.field "indexedAt" Iso8601.decoder))
                             (Decode.maybe (Decode.field "editedAt" Decode.value))
                         )
@@ -1856,16 +1858,37 @@ checkEditable auth uri =
         , timeout = Just 10000
         }
         |> Task.andThen
-            (\( indexedAt, editedAt ) ->
-                Time.now
-                    |> Task.andThen
-                        (\now ->
-                            if editedAt == Nothing && Maybe.withDefault True (Maybe.map (withinEditWindow now) indexedAt) then
-                                Task.succeed ()
+            (\( cid, indexedAt, editedAt ) ->
+                case ( editedAt, indexedAt ) of
+                    ( Nothing, Just indexed ) ->
+                        stillOpen { cid = cid, indexedAt = indexed }
 
-                            else
-                                Task.fail (Http.BadBody "bluesky-edit-closed")
-                        )
+                    _ ->
+                        Task.fail editClosed
+            )
+
+
+type alias ShownVersion =
+    { cid : String, indexedAt : Time.Posix }
+
+
+editClosed : Http.Error
+editClosed =
+    Http.BadBody "bluesky-edit-closed"
+
+
+{-| Fails once the edit window of `shown` has closed, by the clock now.
+-}
+stillOpen : ShownVersion -> Task Http.Error ShownVersion
+stillOpen shown =
+    Time.now
+        |> Task.andThen
+            (\now ->
+                if withinEditWindow now shown.indexedAt then
+                    Task.succeed shown
+
+                else
+                    Task.fail editClosed
             )
 
 
@@ -1992,8 +2015,8 @@ fetchEditSource repo auth uri =
         }
 
 
-rewritePost : String -> BlueskyAuth -> String -> String -> Task Http.Error ()
-rewritePost repo auth uri markdown =
+rewritePost : String -> BlueskyAuth -> String -> String -> ShownVersion -> Task Http.Error ()
+rewritePost repo auth uri markdown shown =
     Http.task
         { method = "GET"
         , headers = readHeaders auth
@@ -2012,30 +2035,41 @@ rewritePost repo auth uri markdown =
         }
         |> Task.andThen
             (\( cid, record ) ->
-                let
-                    rich : { text : String, facets : List Encode.Value }
-                    rich =
-                        richText markdown
+                if cid /= shown.cid then
+                    -- Bluesky doesn't show an edit at once: a record that differs from the post it shows has had one.
+                    Task.fail editClosed
 
-                    updated : Encode.Value
-                    updated =
-                        record
-                            |> Dict.insert "text" (Encode.string rich.text)
-                            |> Dict.insert "facets" (Encode.list identity (rich.facets ++ keptMentions record rich.text))
-                            |> Dict.toList
-                            |> Encode.object
-                in
-                repoWrite auth
-                    "putRecord"
-                    (Encode.object
-                        [ ( "repo", Encode.string repo )
-                        , ( "collection", Encode.string "app.bsky.feed.post" )
-                        , ( "rkey", Encode.string (recordKey uri) )
-                        , ( "record", updated )
-                        , ( "swapRecord", Encode.string cid )
-                        ]
-                    )
+                else
+                    stillOpen shown
+                        |> Task.andThen (\_ -> putEdit repo auth uri markdown cid record)
             )
+
+
+putEdit : String -> BlueskyAuth -> String -> String -> String -> Dict String Encode.Value -> Task Http.Error ()
+putEdit repo auth uri markdown cid record =
+    let
+        rich : { text : String, facets : List Encode.Value }
+        rich =
+            richText markdown
+
+        updated : Encode.Value
+        updated =
+            record
+                |> Dict.insert "text" (Encode.string rich.text)
+                |> Dict.insert "facets" (Encode.list identity (rich.facets ++ keptMentions record rich.text))
+                |> Dict.toList
+                |> Encode.object
+    in
+    repoWrite auth
+        "putRecord"
+        (Encode.object
+            [ ( "repo", Encode.string repo )
+            , ( "collection", Encode.string "app.bsky.feed.post" )
+            , ( "rkey", Encode.string (recordKey uri) )
+            , ( "record", updated )
+            , ( "swapRecord", Encode.string cid )
+            ]
+        )
 
 
 {-| Deletes the post record at `uri` -- only works for `repo`'s own.

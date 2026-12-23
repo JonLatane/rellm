@@ -194,19 +194,27 @@ private struct PostComposerForm: View {
 
     /// With no Rellm account there is only a network one to post as.
     private var networkId: String? {
-        if let pickedNetworkId, networkAccounts.contains(where: { $0.id == pickedNetworkId }) { return pickedNetworkId }
+        if let pickedNetworkId { return pickedNetworkId }
         return session.rellmAccounts.isEmpty ? networkAccounts.first?.id : nil
     }
 
+    /// The network account this draft was for has gone (signed out, or to be signed in again): nothing else stands in for it.
+    private var lostAccount: Bool { networkId.map { id in !networkAccounts.contains { $0.id == id } } ?? false }
+
+    /// Keeps a draft for the account it started on once it is a network one, picked or not.
+    private func pinNetworkAccount() {
+        if pickedNetworkId == nil, session.rellmAccounts.isEmpty { pickedNetworkId = networkAccounts.first?.id }
+    }
+
     private var cannotPost: Bool {
-        if model.busy { return true }
+        if model.busy || lostAccount { return true }
         if networkId != nil { return model.draft.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         return model.draft.isEmpty || model.account == nil
     }
 
     var body: some View {
         Form {
-            if !networkAccounts.isEmpty {
+            if !networkAccounts.isEmpty || lostAccount {
                 Section {
                     Picker("Posting as", selection: Binding(
                         get: { networkId ?? model.accountId },
@@ -224,7 +232,10 @@ private struct PostComposerForm: View {
                     )) {
                         ForEach(session.rellmAccounts) { Text("\($0.shownName) · \($0.host)").tag($0.id) }
                         ForEach(networkAccounts) { Text($0.label).tag($0.id) }
+                        if let networkId, lostAccount { Text("Unavailable account").tag(networkId) }
                     }
+                } footer: {
+                    if lostAccount { Text("That account isn't available any more. Choose another to post this.") }
                 }
             }
             if let networkId {
@@ -285,6 +296,8 @@ private struct PostComposerForm: View {
             if let error = model.error { Section { ErrorLine(message: error) } }
             }
         }
+        .onAppear { pinNetworkAccount() }
+        .onChange(of: networkAccounts.map(\.id)) { _, _ in pinNetworkAccount() }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(replyTo == nil ? "Post" : "Reply") {

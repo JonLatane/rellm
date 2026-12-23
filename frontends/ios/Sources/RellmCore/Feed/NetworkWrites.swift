@@ -201,7 +201,7 @@ extension AccountService {
     }
 
     /// Replaces the text of the account's own post, keeping everything else about it.
-    func editNetworkPost(_ post: FeedPost, text: String, accountId: String, now: Date = Date()) async throws {
+    func editNetworkPost(_ post: FeedPost, text: String, accountId: String, now: @escaping @Sendable () -> Date = { Date() }) async throws {
         switch post.source.kind {
         case .mastodon:
             let api = mastodonAPI
@@ -220,11 +220,17 @@ extension AccountService {
                 // the post everyone sees saying different things.
                 let view = try await api.postView(uri: post.sourceId, pds: account.pdsHost, accessJwt: account.accessJwt)
                 if view["editedAt"] != nil { throw NetworkWriteError.alreadyEdited }
-                if let indexed = view["indexedAt"]?.date, now.timeIntervalSince(indexed) >= BlueskyRules.editWindow { throw NetworkWriteError.editWindowClosed }
+                guard let indexed = view["indexedAt"]?.date, now().timeIntervalSince(indexed) < BlueskyRules.editWindow else {
+                    throw NetworkWriteError.editWindowClosed
+                }
                 var (cid, value) = try await api.postRecord(uri: post.sourceId, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt)
+                // Bluesky may not show an edit yet: a record that differs from the post it shows has already had one.
+                guard view["cid"]?.text == cid else { throw NetworkWriteError.alreadyEdited }
                 let facets = BlueskyFacets.facets(for: text, previous: (value["text"]?.string ?? "", value["facets"]?.array ?? []))
                 value["text"] = .string(text)
                 value["facets"] = facets.isEmpty ? nil : .array(facets)
+                // Again, after the reads (and any token refresh before a retry), which take time.
+                if now().timeIntervalSince(indexed) >= BlueskyRules.editWindow { throw NetworkWriteError.editWindowClosed }
                 try await api.putPostRecord(uri: post.sourceId, value: value, repo: account.did, pds: account.pdsHost, accessJwt: account.accessJwt, swapRecord: cid)
             }
         case .rellm:

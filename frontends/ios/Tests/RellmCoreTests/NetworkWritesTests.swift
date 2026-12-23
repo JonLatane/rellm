@@ -72,13 +72,13 @@ final class NetworkWritesTests: XCTestCase {
         let record = #"{"$type":"app.bsky.feed.post","text":"hi @bob","createdAt":"2027-01-15T07:59:00Z","langs":["en"],"embed":{"w":1000},"facets":[{"index":{"byteStart":3,"byteEnd":7},"features":[{"$type":"app.bsky.richtext.facet#mention","did":"did:plc:bob"}]}]}"#
         let transport = FakeTransport { request in
             switch request.url!.lastPathComponent {
-            case "app.bsky.feed.getPosts": return (Data(#"{"posts":[{"cid":"c1"}]}"#.utf8), 200, [:])
+            case "app.bsky.feed.getPosts": return (Data(#"{"posts":[{"cid":"c1","indexedAt":"2027-01-15T07:59:00Z"}]}"#.utf8), 200, [:])
             case "com.atproto.repo.getRecord": return (Data("{\"cid\":\"c1\",\"value\":\(record)}".utf8), 200, [:])
             default: return (Data("{}".utf8), 200, [:])
             }
         }
         let accounts = await service(transport)
-        try await accounts.editNetworkPost(post(.bluesky, uri, author: "did:plc:me", handle: "@me.example.com"), text: "héllo @bob", accountId: "bluesky:did:plc:me", now: now)
+        try await accounts.editNetworkPost(post(.bluesky, uri, author: "did:plc:me", handle: "@me.example.com"), text: "héllo @bob", accountId: "bluesky:did:plc:me", now: { [now] in now })
         let sent = try JSON.parse(transport.requests.last!.httpBody!)
         XCTAssertEqual(sent["swapRecord"]?.text, "c1")
         XCTAssertEqual(sent["record"]?["langs"]?[0]?.text, "en")
@@ -92,10 +92,33 @@ final class NetworkWritesTests: XCTestCase {
         let transport = answering(#"{"posts":[{"cid":"c1","indexedAt":"2020-01-01T00:00:00Z"}]}"#)
         let accounts = await service(transport)
         do {
-            try await accounts.editNetworkPost(post(.bluesky, uri, author: "did:plc:me", handle: "@me.example.com"), text: "x", accountId: "bluesky:did:plc:me", now: now)
+            try await accounts.editNetworkPost(post(.bluesky, uri, author: "did:plc:me", handle: "@me.example.com"), text: "x", accountId: "bluesky:did:plc:me", now: { [now] in now })
             XCTFail("the window has passed")
         } catch { XCTAssertEqual(error as? NetworkWriteError, .editWindowClosed) }
         XCTAssertEqual(transport.requests.count, 1)
+    }
+
+    /// Bluesky still shows the version before an edit, or the window closes while the record is read.
+    func testAStaleOrTooSlowBlueskyEditWritesNothing() async throws {
+        let cases: [(cid: String, later: TimeInterval, expected: NetworkWriteError)] = [
+            ("c2", 0, .alreadyEdited), ("c1", 5 * 60, .editWindowClosed),
+        ]
+        for test in cases {
+            let transport = FakeTransport { request in
+                if request.url!.lastPathComponent == "app.bsky.feed.getPosts" {
+                    return (Data(#"{"posts":[{"cid":"c1","indexedAt":"2027-01-15T07:59:00Z"}]}"#.utf8), 200, [:])
+                }
+                return (Data("{\"cid\":\"\(test.cid)\",\"value\":{\"text\":\"a\"}}".utf8), 200, [:])
+            }
+            let accounts = await service(transport)
+            // The first look at the clock is in time; `later` passes while the record is read.
+            let clock = EditClock(start: now, later: test.later)
+            do {
+                try await accounts.editNetworkPost(post(.bluesky, uri, author: "did:plc:me", handle: "@me.example.com"), text: "x", accountId: "bluesky:did:plc:me", now: { clock.read() })
+                XCTFail("nothing should be written")
+            } catch { XCTAssertEqual(error as? NetworkWriteError, test.expected) }
+            XCTAssertEqual(transport.requests.count, 2)
+        }
     }
 
     func testLinksAndTagsBecomeFacetsAtByteOffsets() {
@@ -104,5 +127,15 @@ final class NetworkWritesTests: XCTestCase {
         XCTAssertEqual(facets[0]["index"]?["byteStart"]?.int, 4)
         XCTAssertEqual(facets[0]["features"]?[0]?["uri"]?.text, "https://a.example/x")
         XCTAssertEqual(facets[2]["index"]?["byteStart"]?.int, "é (https://a.example/x). #tag #1\r\n".utf8.count)
+    }
+}
+
+private final class EditClock: @unchecked Sendable {
+    private var time: Date
+    private let later: TimeInterval
+    init(start: Date, later: TimeInterval) { (time, self.later) = (start, later) }
+    func read() -> Date {
+        defer { time = time.addingTimeInterval(later) }
+        return time
     }
 }

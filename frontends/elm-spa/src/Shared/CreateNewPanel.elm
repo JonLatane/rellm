@@ -632,7 +632,24 @@ resolvedPoster accountsPanelModel model =
             Just poster
 
         Nothing ->
-            List.head eligible
+            if pickIsGone accountsPanelModel model then
+                Nothing
+
+            else
+                List.head eligible
+
+
+{-| The account picked has gone (signed out, or to be signed in again), so nothing else is posted as in its place.
+One that is only ineligible for this `mode` hasn't.
+-}
+pickIsGone : AccountsPanel.Model -> Model -> Bool
+pickIsGone accountsPanelModel model =
+    case model.postingAs of
+        Just id ->
+            not (List.any (\poster -> posterId poster == id) (eligiblePosters PostMode accountsPanelModel ++ eligiblePosters EventMode accountsPanelModel))
+
+        Nothing ->
+            False
 
 
 {-| `resolvedPoster`, if it's a Rellm account -- what the Rellm-only parts of the form (visibility, the
@@ -691,6 +708,15 @@ mirrors `MarkdownPanel.resolve`/`MyMediaPanel.resolve`'s own dual use.
 -}
 resolve : AccountsPanel.Model -> Model -> Result String Target
 resolve accountsPanelModel model =
+    if pickIsGone accountsPanelModel model then
+        Err "That account isn't available any more. Choose another under \"Posting as\"."
+
+    else
+        resolvePicked accountsPanelModel model
+
+
+resolvePicked : AccountsPanel.Model -> Model -> Result String Target
+resolvePicked accountsPanelModel model =
     case ( model.mode, resolvedPoster accountsPanelModel model ) of
         ( PostMode, Just (FederatedPoster account) ) ->
             resolveFederated account model
@@ -1441,42 +1467,57 @@ postingAsSelector accountsPanelModel model =
         [] ->
             text ""
 
-        [ onlyPoster ] ->
-            div [ class "create-new-panel-account" ]
-                [ text "Posting as "
-                , posterAvatar accountsPanelModel.servers onlyPoster
-                , span [ class "create-new-panel-account-name" ] [ text (posterName onlyPoster) ]
-                ]
+        ((onlyPoster :: []) as eligible) ->
+            if pickIsGone accountsPanelModel model then
+                posterSelect accountsPanelModel model eligible
+
+            else
+                div [ class "create-new-panel-account" ]
+                    [ text "Posting as "
+                    , posterAvatar accountsPanelModel.servers onlyPoster
+                    , span [ class "create-new-panel-account-name" ] [ text (posterName onlyPoster) ]
+                    ]
 
         eligible ->
-            let
-                selectedPoster : Maybe Poster
-                selectedPoster =
-                    resolvedPoster accountsPanelModel model
+            posterSelect accountsPanelModel model eligible
 
-                selectedId : String
-                selectedId =
-                    selectedPoster |> Maybe.map posterId |> Maybe.withDefault ""
-            in
-            div [ class "create-new-panel-account" ]
-                [ case selectedPoster of
-                    Just poster ->
-                        posterAvatar accountsPanelModel.servers poster
 
-                    Nothing ->
-                        text ""
-                , select [ class "create-new-panel-account-select", onInput PostingAsSelected ]
-                    (List.map
-                        (\poster ->
-                            option
-                                [ value (posterId poster)
-                                , selected (posterId poster == selectedId)
-                                ]
-                                [ text (posterLabel poster) ]
-                        )
-                        eligible
+posterSelect : AccountsPanel.Model -> Model -> List Poster -> Html Msg
+posterSelect accountsPanelModel model eligible =
+    let
+        selectedPoster : Maybe Poster
+        selectedPoster =
+            resolvedPoster accountsPanelModel model
+
+        selectedId : String
+        selectedId =
+            selectedPoster |> Maybe.map posterId |> Maybe.withDefault ""
+    in
+    div [ class "create-new-panel-account" ]
+        [ case selectedPoster of
+            Just poster ->
+                posterAvatar accountsPanelModel.servers poster
+
+            Nothing ->
+                text ""
+        , select [ class "create-new-panel-account-select", onInput PostingAsSelected ]
+            ((if selectedPoster == Nothing then
+                [ option [ value "", selected True, disabled True ] [ text "Choose an account" ] ]
+
+              else
+                []
+             )
+                ++ List.map
+                    (\poster ->
+                        option
+                            [ value (posterId poster)
+                            , selected (posterId poster == selectedId)
+                            ]
+                            [ text (posterLabel poster) ]
                     )
-                ]
+                    eligible
+            )
+        ]
 
 
 posterName : Poster -> String

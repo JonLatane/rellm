@@ -134,6 +134,10 @@ fun CreatePanel() {
         ?: targets.firstOrNull { it is Target.Rellm && it.account.host == (requiredHost ?: wantedHost) }
         ?: targets.firstOrNull { it is Target.Rellm && it.account.host == model.endpoint.host }
         ?: targets.firstOrNull()
+    // The account picked has gone (signed out, or to be signed in again): nothing else is posted as in its place.
+    val lostAccount = chosen != null && targets.none { it.id == chosen }
+    // A network account a draft starts on stays its account, picked or not.
+    LaunchedEffect(target?.id) { if (chosen == null && (target is Target.Mastodon || target is Target.Bluesky)) chosen = target.id }
     var title by remember { mutableStateOf("") }
     // Something shared from another app: a lone link becomes the post's link, any other text its body.
     val shared = request as? ComposerRequest.Post
@@ -196,7 +200,7 @@ fun CreatePanel() {
             for (t in targets) {
                 if (requiredHost != null && !(t is Target.Rellm && t.account.host == requiredHost)) continue
                 if (kind != Kind.POST && t !is Target.Rellm) continue
-                FilterChip(t.id == target.id, { chosen = t.id }, label = { Text(t.label, maxLines = 1) })
+                FilterChip(!lostAccount && t.id == target.id, { chosen = t.id }, label = { Text(t.label, maxLines = 1) })
             }
         }
         if (target is Target.Rellm) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,8 +251,9 @@ fun CreatePanel() {
                 }
             }
         }
+        if (lostAccount) ErrorLine("That account isn't available any more. Choose another to post this.")
         error?.let { ErrorLine(it) }
-        val canSend = !busy && when (kind) {
+        val canSend = !busy && !lostAccount && when (kind) {
             Kind.MESSAGE -> recipients.isNotEmpty() && messageBody.isNotBlank()
             Kind.EVENT -> title.isNotBlank() && !ends.isBefore(starts)
             Kind.POST -> content.isNotBlank() || (target is Target.Rellm && (title.isNotBlank() || link.isNotBlank() || attached.isNotEmpty()))

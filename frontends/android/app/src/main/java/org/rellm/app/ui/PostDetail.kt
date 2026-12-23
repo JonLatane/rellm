@@ -328,7 +328,14 @@ fun FederatedPostPage(source: FeedSource, id: String) {
     }
     LaunchedEffect(source, id) { load() }
     var writing by remember(source, id) { mutableStateOf<NetworkWrite?>(null) }
-    writing?.let { write -> NetworkWriteDialog(write, onDismiss = { writing = null }) { writing = null; scope.launch { load() } } }
+    writing?.let { write -> NetworkWriteDialog(write, onDismiss = { writing = null }) {
+        writing = null
+        scope.launch {
+            load()
+            // Bluesky takes a write a moment before it shows it: read again.
+            if (source.kind == SourceKind.BLUESKY) for (wait in listOf(1_500L, 4_000L)) { kotlinx.coroutines.delay(wait); load() }
+        }
+    } }
     when (val s = state) {
         Loaded.Loading -> Loading()
         Loaded.Missing -> EmptyState("Post not found", "It may have been deleted, or its server may not be sharing it.")
