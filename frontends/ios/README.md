@@ -70,9 +70,10 @@ bar becomes a floating glass **sidebar** on the left (`NativeSidebar`): the tabs
 Login/Accounts button at the bottom (the browser's above it while that is on), and a button at its top (⌃⌘S) that folds it
 to just the icons -- it is always there, and the top bar carries none of its buttons; the choice is remembered. On the open
 Duo held upright and filling the screen -- with its usual bottom bar or "Sidebar Navigation" -- the system's strip is along
-the top, so the top bar's row sits in it (with the fold button beside a sidebar), short of
+the top, so the top bar's row sits in it (with the fold button when there is a sidebar), short of
 `NavBarMetrics.topStripStatusWidth` at its right end for the system's clock and battery (an estimate; not yet seen on a
-device). The Accounts card
+device). Folding or opening the sidebar never moves a top bar: the sidebar starts below the bars' row, and only what
+is under the row (the page, the Countabilibar, the browser's address field) makes room for it. The Accounts card
 then opens at the bottom left, beside the button, and the mini player sits along the bottom of the page.
 
 What each of the server's tabs shows:

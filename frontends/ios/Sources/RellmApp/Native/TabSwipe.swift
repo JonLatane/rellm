@@ -10,7 +10,7 @@ import UIKit
 ///   which marks the area it covers.
 ///
 /// A swipe also begins only on the pages themselves -- not on the bottom bar or mini player (`reservedBottom`), nor on the
-/// sidebar, which lies outside the pages' area -- and not while something is presented over the app (a sheet, the video viewer).
+/// sidebar, which covers the pages' leading edge (`reservedLeading`) -- and not while something is presented over the app (a sheet, the video viewer).
 ///
 /// A SwiftUI gesture put on the scrollers for this (a zero-distance drag) fought the vertical page scroll -- a vertical drag that
 /// began on a horizontal scroller could not scroll the page -- which is why this looks at the views instead of adding gestures.
@@ -19,6 +19,7 @@ struct TabSwipeRecognizer: UIViewRepresentable {
     var isEnabled: () -> Bool
     /// The room at the bottom of the pages that belongs to the floating bar and the mini player: a drag that starts there is theirs.
     var reservedBottom: CGFloat = 0
+    var reservedLeading: CGFloat = 0
     var began: () -> Void
     var changed: (CGFloat) -> Void
     /// The horizontal translation and velocity when the finger lifted.
@@ -126,6 +127,8 @@ struct TabSwipeRecognizer: UIViewRepresentable {
             if let anchor {
                 var area = anchor.convert(anchor.bounds, to: nil)
                 area.size.height -= parent.reservedBottom
+                area.origin.x += parent.reservedLeading
+                area.size.width -= parent.reservedLeading
                 guard area.contains(start) else { return false }
             }
             return !Self.contentTakesDrag(in: window, at: start, movingRight: translation.x > 0)

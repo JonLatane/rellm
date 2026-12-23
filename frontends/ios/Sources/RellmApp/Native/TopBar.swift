@@ -20,6 +20,7 @@ enum TopBarMetrics {
 
 private struct BarsInTopStripKey: EnvironmentKey { static let defaultValue = false }
 private struct SidebarButtonInTopStripKey: EnvironmentKey { static let defaultValue = false }
+private struct SideColumnKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 
 extension EnvironmentValues {
     /// The system's strip is along the top (the open Duo held upright): the top bars put their row in it instead of below it.
@@ -32,6 +33,26 @@ extension EnvironmentValues {
         get { self[SidebarButtonInTopStripKey.self] }
         set { self[SidebarButtonInTopStripKey.self] = newValue }
     }
+}
+
+extension EnvironmentValues {
+    /// The width the sidebar covers at the pages' leading edge (0 without one). The pages run the window's full width, so the
+    /// top bars' rows stay put as the sidebar folds and opens; what is *below* a row leaves this much room for it.
+    var sideColumn: CGFloat {
+        get { self[SideColumnKey.self] }
+        set { self[SideColumnKey.self] = newValue }
+    }
+}
+
+private struct SideColumnInset: ViewModifier {
+    @Environment(\.sideColumn) private var column
+
+    func body(content: Content) -> some View { content.padding(.leading, column) }
+}
+
+extension View {
+    /// For what lies under a top bar: clear of the sidebar (`sideColumn`).
+    func clearingSideColumn() -> some View { modifier(SideColumnInset()) }
 }
 
 private struct StatusInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
@@ -78,6 +99,14 @@ private struct WindowTopProbe: UIViewRepresentable {
             report()
         }
 
+        // (A container that moves without resizing the bar -- its safe area changing -- is a move or an inset change, not a layout.)
+        override var center: CGPoint { didSet { report() } }
+
+        override func safeAreaInsetsDidChange() {
+            super.safeAreaInsetsDidChange()
+            report()
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             report()
@@ -93,40 +122,32 @@ private struct WindowTopProbe: UIViewRepresentable {
 #endif
 
 /// Leaves the top bar's row room for the status bar / camera island -- exactly the part of it that is not already above the
-/// bar. Where the bar is laid out depends on the safe area its container reports, which can already count the status bar (a
-/// navigation stack does, whatever the pages above it ignore); so the room is not guessed but *settled*: the row's actual
-/// top in the window is read back and the room moved by whatever it is off from the status inset, until the row starts just
-/// below the status bar / island, however the container placed the bar. Touches in that room, and in the safe area above it,
-/// stop at the bar instead of reaching the page scrolling under it.
+/// bar. Where the bar is laid out depends on the safe area its container reports, which can already count the status bar, so
+/// the room is not guessed: the top of the bar's *container* is read back from the window and the room is what is left from
+/// there down to where the row belongs. The probe sits outside the room it sets, so what it reads doesn't depend on the room
+/// (reading the row itself fed back into itself, and the row flickered in and out of the Duo's top strip). Touches in that
+/// room, and in the safe area above it, stop at the bar instead of reaching the page scrolling under it.
 private struct StatusBarRoom: ViewModifier {
     @Environment(\.statusInset) private var statusInset
     @Environment(\.barsInTopStrip) private var inStrip
-    /// The room currently left above the row; `nil` until measured (the whole status inset, the right answer when the container
-    /// leaves the bar at the very top).
-    @State private var room: CGFloat?
+    /// The bar's container's top in the window; `nil` until measured (taken to be the window's top).
+    @State private var containerTop: CGFloat?
+
+    /// Where the row starts, from the window's top: just below the status bar, or -- in the strip -- centered in it.
+    private var rowTop: CGFloat { inStrip ? TopBarMetrics.stripRowTop(statusInset: statusInset) : statusInset }
 
     func body(content: Content) -> some View {
         content
-            #if canImport(UIKit)
-            .background(WindowTopProbe { settle(rowTop: $0) })
-            #endif
             // (In the strip: short of the system's clock and battery at its trailing end.)
             .padding(.trailing, inStrip ? NavBarMetrics.topStripStatusWidth : 0)
-            .padding(.top, room ?? statusInset)
+            .padding(.top, max(0, (rowTop - (containerTop ?? 0)).rounded()))
+            #if canImport(UIKit)
+            .background(
+                WindowTopProbe { top in
+                    if containerTop.map({ abs($0 - top) >= 1 }) ?? true { containerTop = top }
+                })
+            #endif
             .background(Color.black.opacity(0.001).ignoresSafeArea(edges: .top))
-            .onChange(of: statusInset) { _, _ in room = nil }
-            .onChange(of: inStrip) { _, _ in room = nil }
-    }
-
-    private func settle(rowTop: CGFloat) {
-        let current = room ?? statusInset
-        // In the strip the row moves up into it, which takes a negative room where the container already starts the bar below
-        // the status inset. A bar that starts lower still (in a sheet) is not under the strip and stays put.
-        let lift = inStrip && rowTop - current <= statusInset + 1
-        let next = lift
-            ? (current + TopBarMetrics.stripRowTop(statusInset: statusInset) - rowTop).rounded()
-            : max(0, (current + statusInset - rowTop).rounded())
-        if abs(next - current) >= 1 { room = next }
     }
 }
 
@@ -238,6 +259,8 @@ struct NativeTopBar: View {
             if let accessory {
                 accessory.view
                     .foregroundStyle(theme.onBar)
+                    // (Under the row, so beside the sidebar.)
+                    .clearingSideColumn()
                     .transition(.opacity)
             }
         }

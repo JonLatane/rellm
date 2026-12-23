@@ -89,16 +89,23 @@ extension View {
 private struct PageBarModifier: ViewModifier {
     let enabled: Bool
     @Environment(\.panelActions) private var panel
+    @Environment(\.appTheme) private var theme
     @State private var title: String?
     @State private var actions: AnyView?
     @State private var scrolled = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if panel != nil || !enabled {
+        if panel != nil {
             content
+        } else if !enabled {
+            content
+                .clearingSideColumn()
+                .background(theme.background.ignoresSafeArea())
         } else {
             content
+                .clearingSideColumn()
+                .background(theme.background.ignoresSafeArea())
                 .onPreferenceChange(PageBarTitleKey.self) { title = $0 }
                 .onPreferenceChange(PageBarActionsKey.self) { actions = $0?.view }
                 .toolbar(.hidden, for: .navigationBar)
