@@ -7,7 +7,10 @@ the sending side of the cross-server SSO hand-off (see
 is -- lets them type in (or pick, via `usernameField`'s quick-fill buttons)
 the username to sign in as. Either way, asks for their password (a fresh
 Login RPC, not reusing any already-stored tokens, since only a freshly issued
-token pair is transferred), then encrypts the resulting `RellmAccountAuthTokens`
+token pair is transferred) -- or, where the server offers it, for a one-time
+code texted or emailed to a verified contact (the same two-phase `Login` as the
+Accounts panel's, `ContactAuth`; the only way in for an account with no
+password) -- then encrypts the resulting `RellmAccountAuthTokens`
 (just this server's hostname plus that fresh token pair -- everything else an
 `RellmAccount` needs is hydrated on the other end, via `GetCurrentUser`) to
 `requestingHost`'s public key and redirects back to
@@ -18,7 +21,8 @@ Optionally (`alsoSignInHere`), that same username/password is also used for a
 _second_, independent Login RPC (see `GotLoginResult`/`GotLocalSignInResult`)
 whose fresh token pair is fed into this browser's own `Shared.AccountsPanel`
 instead of being sent anywhere -- so the transfer to `requestingHost` and
-this browser's own sign-in on `browsingHost` never share a token pair.
+this browser's own sign-in on `browsingHost` never share a token pair. A code
+signs in only once, so a code sign-in only transfers and offers no such box.
 
 **A native app can be the requesting side too** (`?app=1`): the app made the key, and opened this page in the person's own browser --
 never a web view inside the app, so the address is visible and the password manager matches the real host. The answer then isn't a redirect
@@ -29,6 +33,7 @@ same otherwise, except that the checkbox starts off: signing in *here* too is th
 
 -}
 
+import Browser.Dom as Dom
 import Browser.Navigation as Nav
 import Dict
 import Effect exposing (Effect)
@@ -46,11 +51,14 @@ import Proto.Rellm.Rellm as Rellm
 import Request
 import Shared
 import Shared.AccountsPanel as AccountsPanel exposing (FormStatus(..))
+import Shared.AccountsPanel.ContactAuth as ContactAuth exposing (LoginMethod(..))
+import Shared.AccountsPanel.ContactAuthView as ContactAuthView
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount, RellmAccountAuthTokens, Token)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer)
 import Shared.Conversions exposing (int64ToInt, timestampToPosix)
 import Shared.FederatedAuth as FederatedAuth
 import Task exposing (Task)
+import Time
 import UI
 import UI.Classes exposing (classes, hostnameToCSSClass)
 import Url
@@ -94,6 +102,14 @@ type alias Model =
     , pendingTransferAccount : Maybe ( RellmAccountAuthTokens, FederatedAuth.PublicKey )
     , status : FormStatus
 
+    -- The text message / email sign-in's fields and pending code (see `ContactAuth`), and the number of the latest code request:
+    -- a reply to an older one (the method was changed, or the code step left) is dropped.
+    , contactAuth : ContactAuth.State
+    , codeRequestId : Int
+
+    -- Whose sign-in was transferred, when it was by code: the server's answer names the account, not anything typed here.
+    , codeSignInUsername : Maybe String
+
     -- The path the user was on when they
     -- clicked "Sign in from <server>" (see `UI.signInFromButton`) -- passed
     -- through unchanged into the redirect back to `requestingHost` (see
@@ -118,6 +134,9 @@ type Msg
     | GotLoginResult (Result Grpc.Error ( Maybe RellmAccountAuthTokens, FederatedAuth.PublicKey ))
     | GotLocalSignInResult (Result Grpc.Error (Maybe RellmAccount))
     | GotEncryptResult Encode.Value
+      -- `ContactAuthView`'s widgets speak `AccountsPanel.Msg`; this page handles those itself, against its own `contactAuth`.
+    | ContactFormMsg AccountsPanel.Msg
+    | GotCodeLoginResult Int FederatedAuth.PublicKey (Result Grpc.Error RefreshTokenResponse)
     | SharedMsg Shared.Msg
 
 
@@ -167,6 +186,9 @@ init shared req =
       , alsoSignInHere = not viaApp
       , pendingTransferAccount = Nothing
       , status = Idle
+      , contactAuth = ContactAuth.initial
+      , codeRequestId = 0
+      , codeSignInUsername = Nothing
       , startPath = Dict.get "start_path" req.query
       , viaApp = viaApp
       , appReturnUrl = Nothing
@@ -176,8 +198,17 @@ init shared req =
 
 
 subscriptions : Model -> Sub Msg
-subscriptions _ =
-    Ports.federatedAuthEncrypted GotEncryptResult
+subscriptions model =
+    Sub.batch
+        [ Ports.federatedAuthEncrypted GotEncryptResult
+
+        -- The resend and expiry countdowns, only while a code is awaited.
+        , if model.contactAuth.loginChallenge == Nothing then
+            Sub.none
+
+          else
+            Time.every 1000 (ContactAuth.Tick >> AccountsPanel.ContactAuthMsg >> ContactFormMsg)
+        ]
 
 
 
@@ -200,6 +231,23 @@ update shared msg model =
             ( { model | alsoSignInHere = not model.alsoSignInHere }, Effect.none )
 
         SignInClicked ->
+            if selectedMethod shared model /= PasswordMethod then
+                case model.contactAuth.loginChallenge of
+                    Nothing ->
+                        if ContactAuth.loginContactInvalid model.contactAuth then
+                            ( model, Effect.none )
+
+                        else
+                            sendCodeLogin shared False model
+
+                    Just _ ->
+                        if ContactAuth.codeIsComplete model.contactAuth.code then
+                            sendCodeLogin shared True model
+
+                        else
+                            ( model, Effect.none )
+
+            else
             let
                 browsingHost : String
                 browsingHost =
@@ -308,8 +356,123 @@ update shared msg model =
                 Err err ->
                     ( { model | status = Errored err }, Effect.none )
 
+        ContactFormMsg (AccountsPanel.ContactAuthMsg contactMsg) ->
+            let
+                updated : Model
+                updated =
+                    { model | contactAuth = ContactAuth.update contactMsg model.contactAuth }
+            in
+            if ContactAuth.resetsForm contactMsg then
+                -- Another method, or back from the code step: the request in flight (if any) no longer applies.
+                ( { updated | codeRequestId = model.codeRequestId + 1, status = Idle }, Effect.none )
+
+            else
+                ( updated, Effect.none )
+
+        ContactFormMsg AccountsPanel.SendLoginCodeClicked ->
+            -- The first request, and "Resend code".
+            if model.status == Submitting then
+                ( model, Effect.none )
+
+            else
+                sendCodeLogin shared False model
+
+        ContactFormMsg AccountsPanel.SubmitLoginCodeClicked ->
+            update shared SignInClicked model
+
+        ContactFormMsg _ ->
+            ( model, Effect.none )
+
+        GotCodeLoginResult requestId publicKey result ->
+            if not (ContactAuth.replyIsCurrent { currentId = model.codeRequestId, replyId = requestId, submitting = model.status == Submitting }) then
+                ( model, Effect.none )
+
+            else
+                case result of
+                    Err err ->
+                        ( { model | status = Errored (AccountsPanel.authErrorToString err) }, Effect.none )
+
+                    Ok resp ->
+                        case ( accountAuthTokensFromLogin (payloadServer shared model) resp, resp.user, resp.verificationChallenge ) of
+                            ( Just account, Just user, _ ) ->
+                                ( { model | codeSignInUsername = Just user.username }, encryptAndSendEffect publicKey account )
+
+                            ( _, _, Just challenge ) ->
+                                let
+                                    state : ContactAuth.State
+                                    state =
+                                        model.contactAuth
+                                in
+                                ( { model
+                                    | status = Idle
+                                    , contactAuth = { state | code = "", loginChallenge = Just (ContactAuth.challengeFromProto challenge) }
+                                  }
+                                , Effect.fromCmd
+                                    (Cmd.batch
+                                        [ Task.perform (ContactAuth.Tick >> AccountsPanel.ContactAuthMsg >> ContactFormMsg) Time.now
+                                        , Task.attempt (\_ -> ContactFormMsg AccountsPanel.NoOp) (Dom.focus AccountsPanel.verificationCodeInputId)
+                                        ]
+                                    )
+                                )
+
+                            _ ->
+                                ( { model | status = Errored "Server response was missing user/token data." }, Effect.none )
+
         SharedMsg subMsg ->
             ( model, Effect.fromShared subMsg )
+
+
+{-| The text message / email `Login`, on this page's own server: without the code to have one sent, with it to sign in.
+-}
+sendCodeLogin : Shared.Model -> Bool -> Model -> ( Model, Effect Msg )
+sendCodeLogin shared withCode model =
+    if blockedUnsecureLocalhost shared model then
+        ( { model | status = Errored unsecureLocalhostBlockedMessage }, Effect.none )
+
+    else
+        case
+            ( RellmServers.rellmServerForHost shared.accounts.servers shared.accounts.browsingHost
+                |> Maybe.andThen ifConnected
+                |> Maybe.andThen RellmServers.connectionOf
+            , model.publicKey
+            , AccountsPanel.contactLoginRequest model.contactAuth
+                (if withCode then
+                    Just model.contactAuth.code
+
+                 else
+                    Nothing
+                )
+            )
+        of
+            ( Just connection, Just publicKey, Just body ) ->
+                ( { model | status = Submitting, codeRequestId = model.codeRequestId + 1 }
+                , Grpc.new Rellm.login { request = Just body }
+                    |> Grpc.setHost (RellmServers.connectionUrl connection)
+                    |> Grpc.toTask
+                    |> Task.attempt (GotCodeLoginResult (model.codeRequestId + 1) publicKey)
+                    |> Effect.fromCmd
+                )
+
+            _ ->
+                ( { model | status = Errored ("Couldn't reach " ++ shared.accounts.browsingHost ++ ".") }, Effect.none )
+
+
+{-| The ways this page's own server offers to sign in (password alone until its configuration is known).
+-}
+offeredMethods : Shared.Model -> List LoginMethod
+offeredMethods shared =
+    RellmServers.rellmServerForHost shared.accounts.servers shared.accounts.browsingHost
+        |> Maybe.map (RellmServers.configurationOf >> ContactAuth.loginMethods)
+        |> Maybe.withDefault [ PasswordMethod ]
+
+
+selectedMethod : Shared.Model -> Model -> LoginMethod
+selectedMethod shared model =
+    if List.member model.contactAuth.method (offeredMethods shared) then
+        model.contactAuth.method
+
+    else
+        PasswordMethod
 
 
 {-| `https://host` (plaintext `http://` only for a `localhost` requesting host, see `blockedUnsecureLocalhost`).
@@ -413,29 +576,13 @@ signInView shared model =
 signInFormView : Shared.Model -> Model -> Html Msg
 signInFormView shared model =
     let
-        browsingHost : String
-        browsingHost =
-            shared.accounts.browsingHost
+        method : LoginMethod
+        method =
+            selectedMethod shared model
 
-        signedInAccount : Maybe RellmAccount
-        signedInAccount =
-            RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts browsingHost
-
-        accountsOnHost : List RellmAccount
-        accountsOnHost =
-            List.filter (\a -> a.server == browsingHost) shared.accounts.accounts
-
-        username : String
-        username =
-            effectiveUsername shared model
-
-        accountForUsername : Maybe RellmAccount
-        accountForUsername =
-            accountsOnHost |> List.filter (\a -> a.username == username) |> List.head
-
-        submitting : Bool
-        submitting =
-            model.status == Submitting
+        methods : List LoginMethod
+        methods =
+            offeredMethods shared
     in
     -- A real `<form>` (rather than `div`), with a real `submit` button
             -- (rather than `onClick` + `type_ "button"`) and matching
@@ -455,33 +602,18 @@ signInFormView shared model =
                             model.requestingHost ++ " is asking to sign in"
                         )
                     ]
-                , case signedInAccount of
-                    Just account ->
-                        currentAccountBadge shared account
+                , if List.length methods > 1 && model.contactAuth.loginChallenge == Nothing then
+                    ContactAuthView.loginMethodChooser ContactFormMsg methods method (model.status == Submitting)
 
-                    Nothing ->
-                        usernameField shared model accountsOnHost submitting
-                , input
-                    [ type_ "password"
-                    , name "current-password"
+                  else
+                    text ""
+                , div [ class "auth-to-fields" ]
+                    (if method == PasswordMethod then
+                        passwordViews shared model
 
-                    -- "current-password", not "new-password": this page never
-                    -- creates an account, only signs into one that already
-                    -- exists -- see `UI.elm`'s identical choice for its own
-                    -- password field.
-                    , attribute "autocomplete" "current-password"
-                    , placeholder "Password"
-                    , value model.password
-                    , onInput PasswordChanged
-                    , disabled submitting
-                    ]
-                    []
-                , alsoSignInCheckbox model.alsoSignInHere accountForUsername submitting
-                , button
-                    [ disabled (submitting || String.isEmpty model.password || String.isEmpty username || blockedUnsecureLocalhost shared model)
-                    , classes [ hostnameToCSSClass model.requestingHost, "background-color-primary", "auth-to-signin-button" ]
-                    ]
-                    [ text ("Sign in on " ++ model.requestingHost) ]
+                     else
+                        codeViews shared model method
+                    )
                 , if RellmServers.isLocalhost model.requestingHost then
                     if blockedUnsecureLocalhost shared model then
                         div [ class "auth-error" ] [ text unsecureLocalhostBlockedMessage ]
@@ -500,6 +632,117 @@ signInFormView shared model =
                 ]
 
 
+signInButton : Shared.Model -> Model -> Bool -> String -> Html Msg
+signInButton shared model unready label_ =
+    button
+        [ disabled (unready || blockedUnsecureLocalhost shared model)
+        , classes [ hostnameToCSSClass model.requestingHost, "background-color-primary", "auth-to-signin-button" ]
+        ]
+        [ text label_ ]
+
+
+passwordViews : Shared.Model -> Model -> List (Html Msg)
+passwordViews shared model =
+    let
+        browsingHost : String
+        browsingHost =
+            shared.accounts.browsingHost
+
+        accountsOnHost : List RellmAccount
+        accountsOnHost =
+            List.filter (\a -> a.server == browsingHost) shared.accounts.accounts
+
+        username : String
+        username =
+            effectiveUsername shared model
+
+        submitting : Bool
+        submitting =
+            model.status == Submitting
+    in
+    [ case RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts browsingHost of
+        Just account ->
+            currentAccountBadge shared account
+
+        Nothing ->
+            usernameField shared model accountsOnHost submitting
+    , input
+        [ type_ "password"
+        , name "current-password"
+
+        -- "current-password", not "new-password": this page never
+        -- creates an account, only signs into one that already
+        -- exists -- see `UI.elm`'s identical choice for its own
+        -- password field.
+        , attribute "autocomplete" "current-password"
+        , placeholder "Password"
+        , value model.password
+        , onInput PasswordChanged
+        , disabled submitting
+        ]
+        []
+    , alsoSignInCheckbox model.alsoSignInHere (accountsOnHost |> List.filter (\a -> a.username == username) |> List.head) submitting
+    , signInButton shared model (submitting || String.isEmpty model.password || String.isEmpty username) ("Sign in on " ++ model.requestingHost)
+    ]
+
+
+{-| A text message or email sign-in: the phone/email and consent, then the code sent there.
+-}
+codeViews : Shared.Model -> Model -> LoginMethod -> List (Html Msg)
+codeViews shared model method =
+    let
+        submitting : Bool
+        submitting =
+            model.status == Submitting
+    in
+    case model.contactAuth.loginChallenge of
+        Nothing ->
+            [ ContactAuthView.contactField ContactFormMsg
+                method
+                model.contactAuth.contact
+                submitting
+                (if ContactAuth.loginContactInvalid model.contactAuth then
+                    AccountsPanel.NoOp
+
+                 else
+                    AccountsPanel.SendLoginCodeClicked
+                )
+            , ContactAuthView.loginConsentCheckbox ContactFormMsg method model.contactAuth.loginConsent submitting
+            , signInButton shared model (submitting || ContactAuth.loginContactInvalid model.contactAuth) "Send code"
+            ]
+
+        Just challenge ->
+            [ ContactAuthView.codeStep ContactFormMsg
+                { challenge = challenge
+                , now = model.contactAuth.now
+                , fields =
+                    [ { id = AccountsPanel.verificationCodeInputId
+                      , placeholder = "6-digit code"
+                      , value = model.contactAuth.code
+                      , onChange = ContactAuth.CodeChanged
+                      }
+                    ]
+                , submitMsg = AccountsPanel.SubmitLoginCodeClicked
+                , resendMsg = AccountsPanel.SendLoginCodeClicked
+                , disabled = submitting
+                }
+            , signInButton shared model (submitting || not (ContactAuth.codeIsComplete model.contactAuth.code)) ("Sign in on " ++ model.requestingHost)
+            , button
+                [ type_ "button"
+                , class "contact-code-resend auth-to-code-back"
+                , onClick (ContactFormMsg (AccountsPanel.ContactAuthMsg ContactAuth.LoginChallengeDismissed))
+                ]
+                [ text
+                    (if method == SmsMethod then
+                        "Use a different number"
+
+                     else
+                        "Use a different email"
+                    )
+                ]
+            ]
+
+
 {-| What a native app's sign-in ends with (see the module doc): a confirmation, and a link the person taps to hand the answer to the app.
 It is a plain link with `target`, which Elm's own link handling leaves alone, so the browser itself opens it -- as a universal / app link
 where the app is installed, and as `Pages.Auth.App.EncryptedAccountAuthTokens_` where it isn't.
@@ -513,7 +756,7 @@ appReturnView shared model returnUrl =
     in
     div [ class "auth-to-page" ]
         ([ h2 [] [ text "You're signed in" ]
-         , p [] [ text ("as " ++ effectiveUsername shared model ++ " on " ++ shared.accounts.browsingHost ++ ".") ]
+         , p [] [ text ("as " ++ Maybe.withDefault (effectiveUsername shared model) model.codeSignInUsername ++ " on " ++ shared.accounts.browsingHost ++ ".") ]
          ]
             ++ (if sameHostAsApp then
                     -- Safari (and Chrome) keep a tap on a link to the page's *own* host in the browser, so a universal / app link

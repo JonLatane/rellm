@@ -29,6 +29,8 @@ module Shared.AccountsPanel exposing
     , enabledServers
     , freshFocusedAccount
     , grpcErrorToString
+    , contactLoginRequest
+    , authErrorToString
     , verificationCodeInputId
     , hasAdminAccount
     , init
@@ -2509,6 +2511,40 @@ resetContactCreate state =
     }
 
 
+{-| The SMS/email `Login` request `state` describes: the first phase (`Nothing` code, which makes the server text/email one -- also what
+"Resend" does) or the second, with the code. `Nothing` for the password method. Also what `Pages.Auth.To.Key_` signs in with.
+-}
+contactLoginRequest : ContactAuth.State -> Maybe String -> Maybe (LoginRequest.Request UsernamePasswordLoginRequest SMSLoginRequest EmailLoginRequest)
+contactLoginRequest state code =
+    case state.method of
+        ContactAuth.SmsMethod ->
+            Just
+                (LoginRequest.Sms
+                    { phoneNumber = ContactAuth.normalizePhone state.contact
+                    , code = code
+                    , expiresAt = Nothing
+                    , deviceName = Nothing
+                    , userId = Nothing
+                    , consentToContact = state.loginConsent
+                    }
+                )
+
+        ContactAuth.EmailMethod ->
+            Just
+                (LoginRequest.Email
+                    { email = ContactAuth.emailValue state.contact
+                    , code = code
+                    , expiresAt = Nothing
+                    , deviceName = Nothing
+                    , userId = Nothing
+                    , consentToContact = state.loginConsent
+                    }
+                )
+
+        ContactAuth.PasswordMethod ->
+            Nothing
+
+
 {-| Sends the SMS/email `Login` RPC for `model.contactAuth`: the first phase (no code, which makes
 the server text/email one -- also what "Resend" does) or, with `withCode`, the second phase with the
 code typed. The answer arrives as `GotAuthResult` like every other login: tokens on success, or a
@@ -2521,43 +2557,15 @@ sendContactLogin req withCode model =
         state =
             model.contactAuth
 
-        code : Maybe String
-        code =
-            if withCode then
-                Just state.code
-
-            else
-                Nothing
-
         body : Maybe (LoginRequest.Request UsernamePasswordLoginRequest SMSLoginRequest EmailLoginRequest)
         body =
-            case state.method of
-                ContactAuth.SmsMethod ->
-                    Just
-                        (LoginRequest.Sms
-                            { phoneNumber = ContactAuth.normalizePhone state.contact
-                            , code = code
-                            , expiresAt = Nothing
-                            , deviceName = Nothing
-                            , userId = Nothing
-                            , consentToContact = state.loginConsent
-                            }
-                        )
+            contactLoginRequest state
+                (if withCode then
+                    Just state.code
 
-                ContactAuth.EmailMethod ->
-                    Just
-                        (LoginRequest.Email
-                            { email = ContactAuth.emailValue state.contact
-                            , code = code
-                            , expiresAt = Nothing
-                            , deviceName = Nothing
-                            , userId = Nothing
-                            , consentToContact = state.loginConsent
-                            }
-                        )
-
-                ContactAuth.PasswordMethod ->
+                 else
                     Nothing
+                )
     in
     case body of
         Nothing ->

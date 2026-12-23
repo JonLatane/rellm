@@ -366,6 +366,24 @@ pre {
   width: 100%;
 }
 
+/* The password or code fields and their button: the same centered column as the page around them. */
+.auth-to-fields {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.2rem;
+}
+
+.auth-to-fields > div:not(.auth-to-username-section),
+.auth-to-fields .account-form-field {
+  width: 100%;
+}
+
+.auth-to-fields .contact-code-resend {
+  align-self: center;
+}
+
 /* The link a native app's sign-in ends with (Pages/Auth/To/Key_.elm's `appReturnView`): a button-looking link. */
 .auth-to-open-app-button {
   display: block;
