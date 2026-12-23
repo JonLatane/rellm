@@ -118,6 +118,12 @@ private struct AccountsPanelContent: View {
             await brandings.refresh(session.rellmServers.filter { $0 != session.mainHost })
             await logos.refreshMastodon(session.book.browsedMastodon + session.book.mastodon.map(\.instanceHost))
         }
+        .onChange(of: session.browserSignIns) { _, _ in
+            form.username = ""
+            form.password = ""
+            form.resetCode(keepContact: false)
+            withAnimation(Motion.smooth) { form.open = false }
+        }
         .sheet(item: $myMediaFor) { account in
             MyMediaSheet(account: account) { myMediaFor = nil }
         }
@@ -928,10 +934,10 @@ private struct AddAccountOrServer: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
             if knownServer {
-                // Username, Password and the buttons appear (and go) together, the form growing (shrinking) around them.
+                // Username, Password and the buttons (only for the app's own server: `PasswordSignIn`) appear (and go) together, the form growing (shrinking) around them.
                 VStack(alignment: .leading, spacing: 10) {
                     // Password / Text message / Email, when the server offers more than the password.
-                    if methods.count > 1 {
+                    if offersPassword && methods.count > 1 {
                         Picker("Sign in with", selection: Binding(get: { method }, set: { picked in withAnimation(Motion.smooth) { state.pick(picked) } })) {
                             ForEach(methods) { Text($0.label).tag($0) }
                         }
@@ -939,10 +945,12 @@ private struct AddAccountOrServer: View {
                         .disabled(model.isBusy)
                         .blocksTabSwipe()
                     }
-                    if method == .password {
-                        passwordFields
-                    } else {
-                        codeFields
+                    if offersPassword {
+                        if method == .password {
+                            passwordFields
+                        } else {
+                            codeFields
+                        }
                     }
                     browserSignInFields
                 }
@@ -950,6 +958,7 @@ private struct AddAccountOrServer: View {
             }
         }
         .animation(Motion.smooth, value: knownServer)
+        .animation(Motion.smooth, value: offersPassword)
         .animation(Motion.smooth, value: showsAddServer)
         .animation(Motion.smooth, value: method)
         .animation(Motion.smooth, value: state.challenge)
@@ -967,6 +976,12 @@ private struct AddAccountOrServer: View {
             // (Only an answer is remembered: a lookup that failed or was cancelled is tried again next time.)
             if methodsByHost[host] == nil, let found = await model.loginMethods(host: host), !Task.isCancelled { methodsByHost[host] = found }
         }
+    }
+
+    /// Whether the typed server is signed in to here, by password or code, rather than only through its own page.
+    private var offersPassword: Bool {
+        PasswordSignIn.isOffered(
+            server: normalized(state.server), ownHost: session.mainHost, otherHostsAllowed: session.preferences.passwordSignInOnOtherHosts)
     }
 
     /// "Sign in from <server>…": the server's own sign-in page in the reader's own browser, where their password manager matches it by

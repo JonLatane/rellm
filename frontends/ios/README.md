@@ -18,8 +18,8 @@ name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-s
   with its logo and name, a switch, a link and a remove button in its navigation color; reorder with the arrows or by
   dragging one onto another (the app's own server stays first) -- then the **account rows** in their servers' colors
   (also reorderable; a Rellm account opens to media storage, subscriptions and AI models), then the "Add Account/Server"
-  form (Rellm / Mastodon / Bluesky tabs; Rellm: Server first, "Add Server" for one the app doesn't know, then Username,
-  Password, Log In / Create Account). Servers you aren't signed in to aren't labelled.
+  form (Rellm / Mastodon / Bluesky tabs; Rellm: Server first, "Add Server" for one the app doesn't know, then, for the
+  app's own server, Username, Password, Log In / Create Account, and for any other "Sign in from <server>…"). Servers you aren't signed in to aren't labelled.
 * **One feed from several networks.** Posts come from every Rellm server you've added, and from the Mastodon and Bluesky
   accounts you've connected, merged into one list (Recent / Popular / Following) with the **Countabilibar** over it: a
   chip per source (and person) with its post count and a checkbox to hide it.

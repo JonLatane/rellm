@@ -233,6 +233,11 @@ private struct DebugTab: View {
                     .font(.caption.weight(.semibold)).foregroundStyle(.orange)
                 Text("Off by default. Adds a \"Sign in Via Webview\" button to the add-account form that shows the server's own sign-in page in a web tab here, instead of only sending you to your browser. The web view keeps nothing when it closes and shows only that server's pages. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
+                Toggle(
+                    "Sign into other hosts with username/password",
+                    isOn: Binding(get: { preferences.passwordSignInOnOtherHosts }, set: { preferences.setPasswordSignInOnOtherHosts($0) }))
+                Text("Off by default, and until the app closes. Other servers are signed in to through their own page (\"Sign in from <server>…\"); on, the add-account form also takes a password or code for them.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Drag Between Tabs", isOn: Binding(get: { preferences.scrubsTabs }, set: { preferences.setScrubsTabs($0) }))
                 Text("Press and hold on the bottom bar or the Duo's control strip, then slide to change tabs: the pages follow your finger, the highlight hops to the tab it is over, and letting go settles on the nearest one. A quick swipe along the bar still scrolls it. Off, the bars only take taps. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
