@@ -369,8 +369,13 @@ private struct MainTabs: View {
             let column: CGFloat = sidebarShown ? sidebarWidth + 16 : 0
             // (The pages run under the sidebar, so their top bars don't move with it: `sideColumn`.)
             let pageSize = CGSize(width: proxy.size.width - syntheticStrip, height: proxy.size.height)
-            // Where the sidebar starts: under the top bars' row.
-            let barBottom = (topStrip ? TopBarMetrics.stripRowTop(statusInset: safeTop) : safeTop) + TopBarMetrics.height
+            // Where the sidebar and the Messages/Starred popover start from: under the top bars' row -- and, where that is in the
+            // system's strip, under the strip too. Nothing with a scroll view or a navigation stack in it may start inside the top
+            // safe area: the system stretches those up to the screen's top, so the sidebar's list lay (unseen) over its own fold
+            // button and took its taps, and the popover's header sat above its card.
+            let barBottom = topStrip
+                ? max(safeTop, TopBarMetrics.stripRowTop(statusInset: safeTop) + TopBarMetrics.height)
+                : safeTop + TopBarMetrics.height
             // What the bottom of a scrolling page leaves free: the floating bar (narrow) or just the home indicator.
             let inset = bottomClear ? safeBottom + 12 : PageInsets.bottom(safeBottom: safeBottom)
             let lift = bottomClear ? safeBottom + 8 : NavBarMetrics.top(safeBottom: safeBottom) + 8
@@ -427,7 +432,7 @@ private struct MainTabs: View {
                         // Just below the top bar's title row (the status bar's room, then its row). The card drops over the bar's
                         // Countabilibar, when the page has one, rather than under it: it is in front of the whole bar, and so keeps the
                         // room (with the keyboard up, the room above the keyboard).
-                        let top = (topStrip ? TopBarMetrics.stripRowTop(statusInset: safeTop) : safeTop) + TopBarMetrics.height + 2
+                        let top = barBottom + 2
                         // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
                         // What sits in front of the card at the bottom: the bar and, when something plays, the mini player.
                         let chrome = (bottomClear ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
@@ -475,7 +480,8 @@ private struct MainTabs: View {
                         .padding(.trailing, 12)
                         // Beside the buttons, which are at the right: the card hangs from them.
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .scaleEffect(panelOpen ? 1 : 0.88, anchor: panel == .messages ? UnitPoint(x: 0.74, y: 0) : UnitPoint(x: 0.88, y: 0))
+                        // (From its own top edge, so it is never above `top`, in the top safe area, while it grows.)
+                        .scaleEffect(panelOpen ? 1 : 0.88, anchor: UnitPoint(x: panel == .messages ? 0.74 : 0.88, y: top / max(proxy.size.height, 1)))
                         .allowsHitTesting(panelOpen)
                         .accessibilityHidden(!panelOpen)
                     }
