@@ -78,14 +78,14 @@ mk native_app_links_plan TEAMID=$TEAM BRAND=oakcity
 check_status "a later plan succeeds" 0 "$STATUS"
 check_eq "... and leaves the applied lists as they were" "$applied_ids" "$(cat "$KEYS_DIR/ios-app-ids.txt")"
 
-# The default key directory is inside ~/.rellm; a config *file* there is moved aside to ~/.rellm/config first.
+# The default key directory is inside ~/.rellm; an environment *file* there is moved aside to ~/.rellm/env first.
 unset KEYS_DIR
 real_home="$HOME"; export HOME="$SANDBOX/home"; rm -rf "$HOME"; mkdir -p "$HOME"; echo "# env" > "$HOME/.rellm"
 mk native_app_links_plan TEAMID=$TEAM
 check_eq "a plan leaves a ~/.rellm file alone" "# env" "$(cat "$HOME/.rellm")"
 mk native_app_links NAMESPACE=my-site TEAMID=$TEAM
 check_status "applies with ~/.rellm a file" 0 "$STATUS"
-check_eq "... moving it to ~/.rellm/config" "# env" "$(cat "$HOME/.rellm/config")"
+check_eq "... moving it to ~/.rellm/env" "# env" "$(cat "$HOME/.rellm/env")"
 check_eq "... and keeping the keys beside it" "present" "$([[ -d "$HOME/.rellm/native-app-keys" ]] && echo present || echo absent)"
 # Keys in ~/.rellm-native-app-keys are read by a plan and moved in by an apply.
 export HOME="$SANDBOX/old-home"; mkdir -p "$HOME/.rellm-native-app-keys/bullcity"; echo "$fp" > "$HOME/.rellm-native-app-keys/bullcity/play-signing.sha256"

@@ -26,7 +26,7 @@
 # `rellm-android-app` / `app-links` = `<package>:<SHA-256>` entries, comma-separated.
 #
 # Files (uniform names, one directory per brand, mode 600/700, in $KEYS_DIR -- default ~/.rellm/native-app-keys, outside any
-# checkout or package. ~/.rellm was once the launcher's config *file*: --apply moves such a file to ~/.rellm/config, and a
+# checkout or package. ~/.rellm was once the launcher's environment *file*: --apply moves such a file to ~/.rellm/env, and a
 # ~/.rellm-native-app-keys directory to ~/.rellm/native-app-keys):
 #   <KEYS_DIR>/<brand>/upload.jks            the Android upload keystore (only with --generate-keys *and* --apply, only if missing; or put your own
 #                                            here with upload.storepass)
@@ -74,10 +74,10 @@ done
 if (( apply )); then : "${NAMESPACE:?set NAMESPACE (or --namespace): the namespace of the server; there is deliberately no default}"; fi
 kubectl_flags=(${KUBECTL_FLAGS:-})
 # >>> rellm home migration (identical in docs/rellm_linux.sh, docs/rellm_homebrew.sh and deploys/native_app_links.sh)
-# ~/.rellm is a directory (`config`, native app keys). It used to be the config file itself, which this moves to
-# ~/.rellm/config. Safe to run twice, or from two processes at once: unlike `mv`, `ln` and `rm -f` leave a directory alone.
+# ~/.rellm is a directory (`env`, native app keys). It used to be the config file itself, which this moves to
+# ~/.rellm/env. Safe to run twice, or from two processes at once: unlike `mv`, `ln` and `rm -f` leave a directory alone.
 rellm_migrate_home() {
-  local home_dir="$HOME/.rellm" moving="$HOME/.rellm-config.migrating" target
+  local home_dir="$HOME/.rellm" moving="$HOME/.rellm-env.migrating" target
   if [ -L "$home_dir" ] && [ -f "$home_dir" ]; then
     # A linked config (dotfiles) stays a link; a relative one is made absolute, as it moves a directory down.
     target="$(readlink "$home_dir" || true)"
@@ -90,7 +90,7 @@ rellm_migrate_home() {
     rm -f "$home_dir" 2>/dev/null || true
   fi
   if [ -f "$home_dir" ]; then
-    echo "Could not move $home_dir to $home_dir/config (is $moving in the way?). Please move it by hand." >&2
+    echo "Could not move $home_dir to $home_dir/env (is $moving in the way?). Please move it by hand." >&2
     return 1
   fi
   if [ ! -d "$home_dir" ]; then
@@ -98,11 +98,11 @@ rellm_migrate_home() {
     chmod 700 "$home_dir"
   fi
   if [ -e "$moving" ] || [ -L "$moving" ]; then
-    if [ -e "$home_dir/config" ]; then
-      echo "Both $home_dir/config and $moving exist; using the former. Check the latter, then delete it." >&2
-    elif mv "$moving" "$home_dir/config" 2>/dev/null; then
-      if [ ! -L "$home_dir/config" ]; then chmod 600 "$home_dir/config"; fi
-      echo "Moved $home_dir to $home_dir/config." >&2
+    if [ -e "$home_dir/env" ]; then
+      echo "Both $home_dir/env and $moving exist; using the former. Check the latter, then delete it." >&2
+    elif mv "$moving" "$home_dir/env" 2>/dev/null; then
+      if [ ! -L "$home_dir/env" ]; then chmod 600 "$home_dir/env"; fi
+      echo "Moved $home_dir to $home_dir/env." >&2
     fi
   fi
 }

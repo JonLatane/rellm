@@ -91,7 +91,7 @@ for name in linux homebrew; do
   fi
 done
 
-# --- ~/.rellm: the config file becomes ~/.rellm/config ---
+# --- ~/.rellm: the config file becomes ~/.rellm/env ---
 begin "launchers: ~/.rellm migration"
 migration_block() { sed -n '/^# >>> rellm home migration/,/^# <<< rellm home migration/p' "$1"; }
 block="$(migration_block "$REPO_ROOT/docs/rellm_linux.sh")"
@@ -102,21 +102,21 @@ saved_home="$HOME"
 for launcher in "$LAUNCHER_LINUX" "$LAUNCHER_HOMEBREW"; do
   export HOME="$SANDBOX/migrate"; rm -rf "$HOME"; mkdir -p "$HOME"
   run bash "$launcher" environment
-  check_contains "a new install gets ~/.rellm/config" "$(cat "$HOME/.rellm/config")" "DATABASE_URL="
+  check_contains "a new install gets ~/.rellm/env" "$(cat "$HOME/.rellm/env")" "DATABASE_URL="
   rm -rf "$HOME/.rellm"; echo "DATABASE_URL=postgres://mine" > "$HOME/.rellm"
   run bash "$launcher" environment
   check_status "runs with a ~/.rellm file" 0 "$STATUS"
-  check_eq "... which moves to ~/.rellm/config" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm/config")"
+  check_eq "... which moves to ~/.rellm/env" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm/env")"
   check_contains "... and is what's loaded" "$OUT" "postgres://mine"
   # A move interrupted half way is finished, not replaced by the default config.
-  mv "$HOME/.rellm/config" "$HOME/.rellm-config.migrating"
+  mv "$HOME/.rellm/env" "$HOME/.rellm-env.migrating"
   run bash "$launcher" environment
-  check_eq "an interrupted move is finished" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm/config")"
+  check_eq "an interrupted move is finished" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm/env")"
   # A relative link (dotfiles) still resolves afterwards.
   rm -rf "$HOME/.rellm"; echo "DATABASE_URL=postgres://linked" > "$HOME/dotfile"; ln -s dotfile "$HOME/.rellm"
   run bash "$launcher" environment
   check_eq "a linked config stays a link to the same file" "present DATABASE_URL=postgres://linked" \
-    "$([[ -L "$HOME/.rellm/config" ]] && echo present) $(cat "$HOME/.rellm/config")"
+    "$([[ -L "$HOME/.rellm/env" ]] && echo present) $(cat "$HOME/.rellm/env")"
 done
 export HOME="$saved_home"
 

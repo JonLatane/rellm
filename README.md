@@ -41,7 +41,7 @@ At a high level, Rellm's CI/CD ([example run](https://github.com/JonLatane/rellm
       * The `bash`-based `rellm` launcher provides tools for running the server, jobs, and admin tasks.
       * Homebrew/Linux rename the Rust `rellm` server binary to `rellm-server` (macOS) and `rellm-server-[arm64|amd64]` (Linux).
       * The launcher runs everything from an "install directory" which also contains the frontends (`/#{etc}/rellm/` for Homebrew, your extracted test directory or `~/.rellm-linux/` for the Linux package).
-      * The Linux/macOS launchers store environment variables in `~/.rellm/config` and load them before starting the server or other services.
+      * The Linux/macOS launchers store environment variables in `~/.rellm/env` and load them before starting the server or other services.
       * The install directory also bundles a full copy of [`deploys/`](https://github.com/JonLatane/rellm/tree/main/deploys), so `rellm deploy <targets...>` (requires `make`) can drive your own Kubernetes cluster without cloning the repo - see [Quick deploy to your own cluster](#quick-deploy-to-your-own-cluster).
 
 ### macOS: Install and Run via Homebrew
@@ -67,10 +67,10 @@ brew install jonlatane/rellm/rellm
 rellm help # show subcommands for the bash launcher
 
 # Either configure to use your own object storage/Postgres (and thus not needing `createdb` or `docker`):
-rellm environment # literally just: cat ~/.rellm/config. Contains database, object storage, and optional TLS credentials.
-rellm edit_environment # literally just: $EDITOR ~/.rellm/config. Edit those database, object storage, and optional TLS credentials.
+rellm environment # literally just: cat ~/.rellm/env. Contains database, object storage, and optional TLS credentials.
+rellm edit_environment # literally just: $EDITOR ~/.rellm/env. Edit those database, object storage, and optional TLS credentials.
 
-# Or, create the examples. These are what will be auto-populated in ~/.rellm/config.
+# Or, create the examples. These are what will be auto-populated in ~/.rellm/env.
 rellm local_db_create # Requires a local Postgres instance. literally just: createdb rellm_dev
 rellm local_object_storage_start # literally "just": docker start rellm-dev-object-storage || docker run -d -p 9000:9000 -p 9090:9090 --name rellm-dev-object-storage -v $(MAKEFILE_DIR)/.object-storage-data:/data -e "MINIO_ROOT_USER=ROOTNAME" -e "MINIO_ROOT_PASSWORD=CHANGEME123" pgsty/silo:latest server /data --console-address ":9090"
 
@@ -96,7 +96,7 @@ kubectl delete namespace my-rellm-instance-namespace
 
 ### Linux: Self-updateable `.tar.bz2` with `arm64` and `amd64` binaries and launcher
 
-Rather than figure out all the Linux repos' stuff, Rellm ships as Linux tarball with both `arm64` and `amd64` binaries, and a launcher (mirroring the Homebrew one) to choose the right archicture's binaries. It can also auto-delete unneeded binaries. You can run Rellm from either wherever you extract it, or install it to `~/.rellm-linux/` (which, along with the platform-agnostic env vars in `~/.rellm/config`, and any `$PATH`-setting you do yourself, are its only traces on your system).
+Rather than figure out all the Linux repos' stuff, Rellm ships as Linux tarball with both `arm64` and `amd64` binaries, and a launcher (mirroring the Homebrew one) to choose the right archicture's binaries. It can also auto-delete unneeded binaries. You can run Rellm from either wherever you extract it, or install it to `~/.rellm-linux/` (which, along with the platform-agnostic env vars in `~/.rellm/env`, and any `$PATH`-setting you do yourself, are its only traces on your system).
 
 Additional docs for the Rellm thin launcher can be found in [`docs/rellm_linux.sh`](https://github.com/JonLatane/rellm/blob/main/docs/rellm_linux.sh`) (which *is literally the launcher script that will become your `#{install_dir}/bin/rellm`*, if you wanna PR any changes).
 
@@ -141,10 +141,10 @@ echo 'eval "$(rellm completion zsh)"' >> ~/.zshrc     # zsh
 rellm help # show subcommands for the bash launcher
 
 # Either configure to use your own object storage/Postgres (and thus not needing `createdb` or `docker`):
-rellm environment # literally just: cat ~/.rellm/config. Contains database, object storage, and optional TLS credentials.
-rellm edit_environment # literally just: $EDITOR ~/.rellm/config. Edit those database, object storage, and optional TLS credentials.
+rellm environment # literally just: cat ~/.rellm/env. Contains database, object storage, and optional TLS credentials.
+rellm edit_environment # literally just: $EDITOR ~/.rellm/env. Edit those database, object storage, and optional TLS credentials.
 
-# Or, create the examples. These are what will be auto-populated in ~/.rellm/config.
+# Or, create the examples. These are what will be auto-populated in ~/.rellm/env.
 rellm local_db_create # Requires a local Postgres instance. literally just: createdb rellm_dev
 rellm local_object_storage_start # literally "just": docker start rellm-dev-object-storage || docker run -d -p 9000:9000 -p 9090:9090 --name rellm-dev-object-storage -v $(MAKEFILE_DIR)/.object-storage-data:/data -e "MINIO_ROOT_USER=ROOTNAME" -e "MINIO_ROOT_PASSWORD=CHANGEME123" pgsty/silo:latest server /data --console-address ":9090"
 
