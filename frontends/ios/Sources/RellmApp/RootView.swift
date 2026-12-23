@@ -532,6 +532,7 @@ private struct MainTabs: View {
             // Over the whole layout, the sidebar too, which sits out (no taps, no VoiceOver) while a preview is open.
             .overlay { eventPreviewOverlay(safeTop: safeTop, safeBottom: safeBottom, stripSide: stripSide, syntheticStrip: syntheticStrip) }
             .environment(\.barsInTopStrip, topStrip)
+            .environment(\.topStripStatusWidth, NavBarMetrics.topStripReserve(statusArea.trailing))
             .environment(\.showsSidebarButton, sidebarShown)
             .animation(reduceMotion ? nil : .smooth, value: sidebarShown)
             .animation(reduceMotion ? nil : .smooth, value: sidebar.isExpanded)

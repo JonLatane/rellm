@@ -45,4 +45,24 @@ final class StatusAreaGeometryTests: XCTestCase {
         let camera = CGRect(x: 380, y: 560, width: 86, height: 100)
         XCTAssertEqual(StatusAreaGeometry.topRegions([camera, top]), [top])
     }
+
+    func testATopStripReachesInFromTheTrailingEdge() {
+        let wide = CGRect(x: 0, y: 0, width: 669, height: 62)
+        let pill = CGRect(x: 578, y: 30, width: 68, height: 37)
+        let clock = CGRect(x: 464, y: 22, width: 54, height: 52)
+        XCTAssertEqual(StatusAreaGeometry.trailingReach(screenWidth: 669, statusBar: wide, occlusions: [pill, clock]), 205)
+        XCTAssertEqual(StatusAreaGeometry.trailingReach(screenWidth: 669, statusBar: CGRect(x: 540, y: 0, width: 129, height: 62), occlusions: []), 129)
+    }
+
+    func testAFullWidthBarOrARegionOffTheTrailingHalfSaysNothing() {
+        let wide = CGRect(x: 0, y: 0, width: 669, height: 62)
+        let camera = CGRect(x: 40, y: 10, width: 30, height: 30)
+        XCTAssertNil(StatusAreaGeometry.trailingReach(screenWidth: 669, statusBar: wide, occlusions: [camera]))
+    }
+
+    func testTheTrailingReserve() {
+        XCTAssertEqual(StatusAreaGeometry.trailingReserve(nil, floor: 120, worst: 210, margin: 8), 210)
+        XCTAssertEqual(StatusAreaGeometry.trailingReserve(90, floor: 120, worst: 210, margin: 8), 120)
+        XCTAssertEqual(StatusAreaGeometry.trailingReserve(205, floor: 120, worst: 210, margin: 8), 213)
+    }
 }
