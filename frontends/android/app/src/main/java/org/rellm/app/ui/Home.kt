@@ -193,8 +193,12 @@ private fun HomeSectionHeader(
     val tabs = tabsOf(LocalModel.current.branding.collectAsState().value)
     val index = maximizes?.let { page -> tabs.indexOfFirst { (it.target as? NavigationTab.Target.Page)?.page == page } } ?: -1
     Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (titleContent != null) titleContent() else Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-        Box(Modifier.weight(1f))
+        if (titleContent != null) {
+            titleContent()
+            Box(Modifier.weight(1f))
+        } else {
+            WholeTitle(title, Modifier.weight(1f))
+        }
         trailing()
         if (index >= 0) IconButton(onClick = { nav.select(index) }) { Icon(Icons.Filled.OpenInFull, "Show all ${title.ifEmpty { "posts" }.lowercase()}") }
     }

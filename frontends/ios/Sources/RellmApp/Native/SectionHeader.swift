@@ -75,8 +75,21 @@ struct SectionHeader<Trailing: View>: View {
             } else if let heading {
                 heading
             } else {
-                // The heading keeps its words whole; it is the controls beside it that give way on a narrow row.
-                Text(title).font(.title3.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
+                // The heading shows its words whole or not at all: where the controls leave no room for it (Events with its
+                // filter and grouping buttons on a phone held upright) it is left transparent rather than cut to "E". It is
+                // offered the room first, and is still read aloud as the heading either way.
+                ViewThatFits(in: .horizontal) {
+                    Text(title).font(.title3.weight(.bold)).fixedSize()
+                    Text(title).font(.headline.weight(.bold)).fixedSize()
+                    // Takes whatever room is left (the spacer's, so nothing moves), giving VoiceOver something to focus.
+                    Color.clear
+                        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, minHeight: 34, maxHeight: 34)
+                        .contentShape(Rectangle())
+                        .accessibilityElement()
+                        .accessibilityLabel(title)
+                }
+                .accessibilityAddTraits(.isHeader)
+                .layoutPriority(1)
             }
             Spacer(minLength: 0)
             trailing()

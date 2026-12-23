@@ -387,7 +387,7 @@ fun ProfilePage(ref: ProfileRef) {
             if (federated != null) FederatedProfilesSection(federated)
             // A person's events, then their posts, one under the other as in the web app (a Mastodon or Bluesky profile has no events).
             if (ref is ProfileRef.Rellm) {
-                SectionHeader("Events") { EventFilterButtons(events); EventLayoutButtons(events) }
+                SectionHeader("Events", wholeTitleOnly = true) { EventFilterButtons(events); EventLayoutButtons(events) }
                 LaunchedEffect(book, events.filter) { events.start(); if (events.sources.isNotEmpty()) events.reload() }
                 Column(Modifier.fillMaxWidth()) {
                     if (events.loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -396,7 +396,7 @@ fun ProfilePage(ref: ProfileRef) {
                     EventsBody(events, Modifier.fillMaxWidth().height(460.dp))
                 }
             }
-            SectionHeader("Posts") { if (ref is ProfileRef.Rellm) PostsExportButton(FeedExportTarget.of(true, host, profile.userId, model.endpoint.host)) }
+            SectionHeader("Posts", wholeTitleOnly = true) { if (ref is ProfileRef.Rellm) PostsExportButton(FeedExportTarget.of(true, host, profile.userId, model.endpoint.host)) }
         }
         CompositionLocalProvider(LocalUnverifiedAuthors provides (posts.filter?.unverifiedKeys ?: emptySet())) {
             PostsList(posts, showHeader = false, extraHeader = { header() }, onRefresh = { federated?.load(force = true); if (ref is ProfileRef.Rellm) events.reload(); posts.reload() })
