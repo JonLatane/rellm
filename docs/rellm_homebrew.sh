@@ -48,18 +48,17 @@ rellm_migrate_home() {
     echo "Could not move $home_dir to $home_dir/env (is $moving in the way?). Please move it by hand." >&2
     return 1
   fi
-  if [ ! -d "$home_dir" ]; then
-    mkdir -p "$home_dir"
-    chmod 700 "$home_dir"
-  fi
+  mkdir -p "$home_dir"
+  # Every time, not only when creating them: it holds credentials and signing keys.
+  chmod 700 "$home_dir" 2>/dev/null || true
   if [ -e "$moving" ] || [ -L "$moving" ]; then
     if [ -e "$home_dir/env" ]; then
       echo "Both $home_dir/env and $moving exist; using the former. Check the latter, then delete it." >&2
     elif mv "$moving" "$home_dir/env" 2>/dev/null; then
-      if [ ! -L "$home_dir/env" ]; then chmod 600 "$home_dir/env"; fi
       echo "Moved $home_dir to $home_dir/env." >&2
     fi
   fi
+  if [ -f "$home_dir/env" ] && [ ! -L "$home_dir/env" ]; then chmod 600 "$home_dir/env" 2>/dev/null || true; fi
 }
 # <<< rellm home migration
 

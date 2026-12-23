@@ -82,7 +82,7 @@ update MANIFEST=internal
 check_contains "MANIFEST= overrides" "$OUT" "applying the internal manifests"
 update MANIFEST=nope
 check_nonzero "an unknown kind is refused" "$STATUS"
-check_not_contains "... applying nothing" "$(stub_calls)" "apply"
+check_not_contains "... before touching the cluster" "$(stub_calls)" "kubectl"
 export STUB_MISSING=1
 update
 check_nonzero "a namespace without a server is refused" "$STATUS"

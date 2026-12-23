@@ -19,6 +19,11 @@ STORAGE_NAMESPACE="${2:-rellm-storage}"
 KIND="${3:-}"
 K8S="$(cd "$(dirname "$0")" && pwd)/k8s"
 
+case "$KIND" in
+  "" | central | external | internal | insecure) ;;
+  *) echo "Unknown manifest kind '$KIND'. $USAGE" >&2; exit 1 ;;
+esac
+
 [ "$NAMESPACE" != "$STORAGE_NAMESPACE" ] || { echo "$NAMESPACE is the storage namespace: use update_central_embedding or update_central_storage." >&2; exit 1; }
 
 live() {  # live <deployment> <jsonpath>
@@ -56,7 +61,6 @@ case "$KIND" in
   external) server=server_external.yaml ;;
   internal) server=server_internal.yaml ;;
   insecure) server=server_internal_insecure.yaml ;;
-  *) echo "Unknown manifest kind '$KIND'. $USAGE" >&2; exit 1 ;;
 esac
 files="$server preview_generator$suffix.yaml"
 deployments="rellm rellm-jobs rellm-preview-generator"

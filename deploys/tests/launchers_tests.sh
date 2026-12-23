@@ -108,6 +108,11 @@ for launcher in "$LAUNCHER_LINUX" "$LAUNCHER_HOMEBREW"; do
   check_status "runs with a ~/.rellm file" 0 "$STATUS"
   check_eq "... which moves to ~/.rellm/env" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm/env")"
   check_contains "... and is what's loaded" "$OUT" "postgres://mine"
+  # Loose permissions on an existing directory and file are tightened.
+  chmod 755 "$HOME/.rellm"; chmod 644 "$HOME/.rellm/env"
+  run bash "$launcher" environment
+  check_eq "an existing ~/.rellm is made private" "drwx------ -rw-------" \
+    "$(ls -ld "$HOME/.rellm" | cut -c1-10) $(ls -l "$HOME/.rellm/env" | cut -c1-10)"
   # The dry run moves nothing, through the launcher too.
   export HOME="$SANDBOX/plan"; rm -rf "$HOME"; mkdir -p "$HOME"; echo "DATABASE_URL=postgres://mine" > "$HOME/.rellm"
   run bash "$launcher" deploy native_app_links_plan --team-id ABCDE12345
