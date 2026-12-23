@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// What the Events calendar's overlay shows: the event that was tapped and its neighbors in time order (`EventCalendar.previewWindow`).
 struct EventPreview: Identifiable {
@@ -64,11 +67,84 @@ private final class CardFrames {
     var frames: [String: CGRect] = [:]
 }
 
-/// How far down the top of an event's card is from the top of its own scroll view: at or below 0 it is scrolled to its top.
-private struct CardTopKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+#if canImport(UIKit)
+/// The cards' own vertical scroll views, asked directly how far they are scrolled when a swipe down starts on one. (A SwiftUI
+/// preference reading the content's offset didn't keep up with the scrolling: a scrolled card still read as at its top, so the swipe
+/// meant to scroll it back up pulled the overlay instead, with the card's scrolling switched off.)
+private final class CardScrolls {
+    let probes = NSHashTable<CardScrollProbe.ProbeView>.weakObjects()
+
+    /// Whether the card under `point` (window coordinates) was at its top when this touch began. A point on no card counts as at the top.
+    @MainActor
+    func isAtTop(at point: CGPoint) -> Bool {
+        for probe in probes.allObjects {
+            guard let scroll = probe.scroll, scroll.window != nil, scroll.bounds.contains(scroll.convert(point, from: nil)) else { continue }
+            return probe.startedAtTop ?? probe.isAtTop
+        }
+        return true
+    }
 }
+
+/// Put in a card's scroll content: finds the scroll view around it and remembers where it was when its own pan began.
+private struct CardScrollProbe: UIViewRepresentable {
+    let scrolls: CardScrolls
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        scrolls.probes.add(view)
+        return view
+    }
+
+    func updateUIView(_ view: ProbeView, context: Context) { view.attachIfNeeded() }
+
+    final class ProbeView: UIView {
+        private(set) weak var scroll: UIScrollView?
+        /// Set for the length of a pan: by the time the overlay's drag has moved far enough to be judged, the card has scrolled.
+        private(set) var startedAtTop: Bool?
+
+        var isAtTop: Bool {
+            guard let scroll else { return true }
+            return scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1
+        }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil {
+                scroll?.panGestureRecognizer.removeTarget(self, action: #selector(panned(_:)))
+                scroll = nil
+                startedAtTop = nil
+            } else {
+                // (The scroll view is wrapped around the content a moment after it is in the window.)
+                DispatchQueue.main.async { [weak self] in self?.attachIfNeeded() }
+            }
+        }
+
+        func attachIfNeeded() {
+            guard scroll == nil, window != nil else { return }
+            var current = superview
+            while let candidate = current, !(candidate is UIScrollView) { current = candidate.superview }
+            scroll = current as? UIScrollView
+            scroll?.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
+        }
+
+        @objc private func panned(_ gesture: UIPanGestureRecognizer) {
+            switch gesture.state {
+            case .began: startedAtTop = isAtTop
+            case .ended, .cancelled, .failed: startedAtTop = nil
+            default: break
+            }
+        }
+    }
+}
+#endif
 
 /// Settles the row of cards with one card at rest (`PreviewRowGeometry.restingOffset`).
 private struct PreviewRowSnap: ScrollTargetBehavior {
@@ -105,8 +181,10 @@ struct EventPreviewOverlay: View {
     @State private var swipeAxis: Axis?
     @GestureState private var isSwiping = false
     @State private var isClosing = false
-    /// Which cards are scrolled to their top (a swipe down only pulls the overlay away from one that is).
-    @State private var atTop: [String: Bool] = [:]
+    #if canImport(UIKit)
+    /// A swipe down only pulls the overlay away from a card that is scrolled to its top.
+    @State private var cardScrolls = CardScrolls()
+    #endif
     @State private var cardFrames = CardFrames()
     /// Each pull-down touch (and each closing) gets a number, so a delayed check can tell it is about a touch that is over.
     @State private var pullToken = 0
@@ -179,22 +257,16 @@ struct EventPreviewOverlay: View {
                             ForEach(events) { event in
                                 // A card taller than the overlay scrolls inside it.
                                 ScrollView(.vertical, showsIndicators: true) {
-                                    VStack(spacing: 0) {
-                                        // (Zero-height: reads how far this card is scrolled.)
-                                        Color.clear.frame(height: 0)
-                                            .background(GeometryReader { geometry in
-                                                Color.clear.preference(key: CardTopKey.self, value: geometry.frame(in: .named("eventCard")).minY)
-                                            })
-                                        // (The card's own fill is clear: the glass behind it is the fill.)
-                                        EventCard(event: event, calendar: preview.calendar, translucent: true)
-                                            .glassCard(cornerRadius: 16)
-                                            .mediaScope("event-preview")
-                                    }
-                                }
-                                .coordinateSpace(name: "eventCard")
-                                .onPreferenceChange(CardTopKey.self) { top in
-                                    let isAtTop = top >= -1
-                                    if atTop[event.id] != isAtTop { atTop[event.id] = isAtTop }
+                                    // (The card's own fill is clear: the glass behind it is the fill. The neighbors are dimmed
+                                    // by fading what is on the glass, never the glass: glass or a material inside a faded view
+                                    // stops blurring what is behind it.)
+                                    EventCard(event: event, calendar: preview.calendar, translucent: true)
+                                        .opacity(event.id == events[index].id ? 1 : 0.7)
+                                        .glassCard(cornerRadius: 16)
+                                        .mediaScope("event-preview")
+                                        #if canImport(UIKit)
+                                        .background(CardScrollProbe(scrolls: cardScrolls))
+                                        #endif
                                 }
                                 .scrollBounceBehavior(.basedOnSize)
                                 // (While the card is being pulled away it doesn't scroll as well.)
@@ -204,7 +276,6 @@ struct EventPreviewOverlay: View {
                                     Color.clear.preference(key: CardFrameKey.self, value: [event.id: geometry.frame(in: .named("cardRow"))])
                                 })
                                 .id(event.id)
-                                .opacity(event.id == events[index].id ? 1 : 0.7)
                             }
                         }
                         .scrollTargetLayout()
@@ -301,16 +372,26 @@ struct EventPreviewOverlay: View {
         }
     }
 
+    /// Whether the card under a swipe's first point is scrolled to its top.
+    private func startsAtTop(_ point: CGPoint) -> Bool {
+        #if canImport(UIKit)
+        cardScrolls.isAtTop(at: point)
+        #else
+        true
+        #endif
+    }
+
     /// A mostly-downward drag that starts on a card scrolled to its top slides the overlay down with the finger, fading it; past a
     /// distance or a flick it closes, else it springs back. (A sideways one is the cards', an upward one or one on a card that isn't at
     /// its top is the card's scrolling.)
     private var pullDown: some Gesture {
-        DragGesture(minimumDistance: 14)
+        // (In window coordinates: the overlay moves with the pull, and the cards are asked about the point the touch began at.)
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
             .updating($isSwiping) { _, swiping, _ in swiping = true }
             .onChanged { drag in
                 if swipeAxis == nil {
                     let down = drag.translation.height > 0 && drag.translation.height > abs(drag.translation.width) * 1.2
-                    swipeAxis = down && (atTop[viewed ?? preview.selectedId] ?? true) ? .vertical : .horizontal
+                    swipeAxis = down && startsAtTop(drag.startLocation) ? .vertical : .horizontal
                 }
                 guard swipeAxis == .vertical, !isClosing else { return }
                 pull.value = max(0, drag.translation.height)
