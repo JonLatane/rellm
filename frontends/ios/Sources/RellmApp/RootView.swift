@@ -168,8 +168,8 @@ private struct MainTabs: View {
                         )
                         .padding(onLeading ? .leading : .trailing, 4)
                         .offset(x: nav.syntheticWidth > 0 ? 0 : (onLeading ? -strip : strip), y: safeBottom - room.bottom)
-                        .disabled(session.eventPreview != nil || session.panel != nil)
-                        .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
+                        .disabled(session.eventPreviews.isShowing || session.panel != nil)
+                        .accessibilityHidden(session.eventPreviews.isShowing || session.panel != nil)
                     }
                 }
                 // Debug "Live Activity Guides": where the system says the status area ends (bar and occlusion regions), where detection
@@ -271,7 +271,7 @@ private struct MainTabs: View {
             pendingChoice = nil
             session.accountsOpen = false
             session.panel = nil
-            session.eventPreview = nil
+            session.eventPreviews.removeShown()
         }
         // The Accounts card and the Messages/Starred popovers never share the screen.
         .onChange(of: session.accountsOpen) { _, open in
@@ -515,14 +515,14 @@ private struct MainTabs: View {
                         showsBrowser: preferences.inAppBrowser,
                         expanded: sidebar.isExpanded,
                         state: sidebar,
-                        swipes: { session.panel == nil && session.eventPreview == nil }
+                        swipes: { session.panel == nil && !session.eventPreviews.isShowing }
                     )
                     .padding(.horizontal, 8)
                     .padding(.top, barBottom + 4)
                     .padding(.bottom, max(safeBottom, 8))
-                    .disabled(session.eventPreview != nil)
+                    .disabled(session.eventPreviews.isShowing)
                     // (Nor reachable by VoiceOver under a preview or the Messages/Starred popover, which is modal.)
-                    .accessibilityHidden(session.eventPreview != nil || session.panel != nil)
+                    .accessibilityHidden(session.eventPreviews.isShowing || session.panel != nil)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 }
             }
@@ -539,10 +539,13 @@ private struct MainTabs: View {
     }
 
     /// The Events calendar's preview of a tapped event, with its neighbors to either side, over everything (the tab bar too).
+    /// One tapped through to a page stays, hidden and with its scroll positions, until that page is left (`PageOverlays`).
     @ViewBuilder
     private func eventPreviewOverlay(safeTop: CGFloat, safeBottom: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat) -> some View {
-        if let preview = session.eventPreview {
-            let id = preview.id
+        ForEach(session.eventPreviews.entries) { entry in
+            let preview = entry.item
+            let id = entry.id
+            let covered = entry.isCovered
             EventPreviewOverlay(preview: preview, safeTop: safeTop, safeBottom: safeBottom, close: { closeEventPreview(id) })
                 // (The system's own strip is a side safe-area inset the overlay now respects; a split screen's strip-less half has none,
                 // its column is drawn over `syntheticStrip` of room kept free here.)
@@ -550,21 +553,28 @@ private struct MainTabs: View {
                 .environment(
                     \.openRoute,
                     { route in
+                        session.eventPreviews.leave(id)
                         session.pendingRoute = route
-                        closeEventPreview(id)
                     }
                 )
                 .environment(
                     \.openURL,
                     OpenURLAction { url in
                         if let route = session.route(for: url) {
+                            session.eventPreviews.leave(id)
                             session.pendingRoute = route
-                            closeEventPreview(id)
                             return .handled
                         }
                         return model.openInBrowser(url) ? .handled : .systemAction
                     }
                 )
+                // Under a page it is neither seen nor touched, and nothing in it plays.
+                .environment(\.tabIsSelected, !covered)
+                .environment(\.tabIsFront, !covered)
+                .opacity(covered ? 0 : 1)
+                .allowsHitTesting(!covered)
+                .accessibilityHidden(covered)
+                .animation(Motion.reduced ? nil : .easeOut(duration: 0.2), value: covered)
                 // One view per opening: a preview opened while the last is still fading out sits beside it (the "A/B" of the two)
                 // instead of reviving the dying view with its old state.
                 .id(id)
@@ -577,15 +587,16 @@ private struct MainTabs: View {
     /// Closes the preview `id` -- and only that one. The overlay's delayed retries (`finishClosing`) and a link tapped in a card
     /// that is already fading out must never close the preview opened after it.
     private func closeEventPreview(_ id: UUID) {
-        guard session.eventPreview?.id == id else { return }
-        withAnimation(Motion.smooth(duration: 0.2)) { session.eventPreview = nil }
+        // (Not one that is waiting under a page: a delayed retry of its own close must not take it.)
+        guard session.eventPreviews.entries.contains(where: { $0.id == id && !$0.isCovered }) else { return }
+        withAnimation(Motion.smooth(duration: 0.2)) { session.eventPreviews.close(id) }
     }
 
     private func pages(size: CGSize, barInset: CGFloat, column: CGFloat) -> some View {
         let items = pageItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
         // Something laid over the whole app: the page under it is still mounted (and selected), but nobody is reading it.
-        let covered = session.panel != nil || session.accountsOpen || session.eventPreview != nil
+        let covered = session.panel != nil || session.accountsOpen || session.eventPreviews.isShowing
         // What a scrub along a tab bar moves (nil, so the bars only take taps, while Debug's "Drag Between Tabs" is off or something
         // covers the pages -- the bottom bar sits above the Accounts card and the popovers, and must not move the pages under them). The pages
         // follow the finger through `drag`, as a swipe does; releasing lands on a tab through the same slide as a swipe's.
@@ -651,7 +662,7 @@ private struct MainTabs: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .offset(x: CGFloat(index - selected) * size.width)
-                .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && session.eventPreview == nil)
+                .allowsHitTesting(index == selected && !session.accountsOpen && session.panel == nil && !session.eventPreviews.isShowing)
                 .accessibilityHidden(index != selected || covered)
             }
         }
@@ -666,7 +677,7 @@ private struct MainTabs: View {
         .background(
             TabSwipeRecognizer(
                 isEnabled: {
-                    session.panel == nil && !session.accountsOpen && session.eventPreview == nil && !pushedTabs.contains(selection)
+                    session.panel == nil && !session.accountsOpen && !session.eventPreviews.isShowing && !pushedTabs.contains(selection)
                 },
                 reservedBottom: barInset + (playback.current != nil ? 64 : 0),
                 reservedLeading: column,
@@ -747,7 +758,12 @@ private struct TabPage: View {
         session.pendingRoute = nil
         // A conversation opens inside the Messages page it was maximized from, so back leads there.
         // (Maximizing what is already open adds nothing.)
-        guard router.path.last != route else { return }
+        guard router.path.last != route else {
+            session.eventPreviews.stayed()
+            return
+        }
+        // (A calendar preview this was tapped in waits for the stack to be this deep again.)
+        session.eventPreviews.pushing(tab: item.id, depth: router.path.count)
         switch route {
         case .messageThread, .fulfillmentThread:
             if router.path.last != .messages { router.path.append(.messages) }
@@ -783,7 +799,12 @@ private struct TabPage: View {
         .environment(\.openRoute, { router.path.append($0) })
         .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
         // A link to this tab's page (`/events`) shows the page itself, not what was pushed over it earlier (a tab switch keeps those).
-        .onChange(of: model.tabResets[item.id]) { _, _ in router.path.removeAll() }
+        .onChange(of: model.tabResets[item.id]) { _, _ in
+            session.eventPreviews.reset(tab: item.id)
+            router.path.removeAll()
+        }
+        // Back to where a calendar preview was tapped through from: it returns, as it was.
+        .onChange(of: router.path.count) { _, depth in session.eventPreviews.changed(tab: item.id, depth: depth) }
         // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
         .onChange(of: session.pendingRoute) { _, _ in consumePendingRoute() }
         // Or set while another page (the in-app browser) was shown: take it once this tab is the one selected.

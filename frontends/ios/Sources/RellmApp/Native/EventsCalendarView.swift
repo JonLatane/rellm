@@ -177,9 +177,9 @@ struct EventsCalendarView: View {
             let window = model.calendar.previewWindow(of: model.events, around: event.id)
             guard !window.isEmpty else { return }
             withAnimation(Motion.smooth) {
-                session.eventPreview = EventPreview(
+                session.eventPreviews.open(EventPreview(
                     events: window, selectedId: event.id, calendar: model.calendar, unverifiedAuthors: unverifiedAuthors,
-                    origin: frame, originColor: palette(event.source).fill)
+                    origin: frame, originColor: palette(event.source).fill))
             }
         }
 
@@ -188,9 +188,9 @@ struct EventsCalendarView: View {
         private func openGroup(_ events: [FeedEvent], selecting id: String?, from frame: CGRect?, palette: EventPalette) {
             guard !pager.swallowsTap, !TabSwipeGuard.swallowsTap, let first = events.first else { return }
             withAnimation(Motion.smooth) {
-                session.eventPreview = EventPreview(
+                session.eventPreviews.open(EventPreview(
                     events: events, selectedId: id ?? first.id, calendar: model.calendar, startsAtLeading: true, unverifiedAuthors: unverifiedAuthors,
-                    origin: frame, originColor: palette(first.source).fill)
+                    origin: frame, originColor: palette(first.source).fill))
             }
         }
     }
