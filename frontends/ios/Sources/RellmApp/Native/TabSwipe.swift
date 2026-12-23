@@ -39,6 +39,7 @@ struct TabSwipeRecognizer: UIViewRepresentable {
 
     func updateUIView(_ view: AnchorView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.rightToLeft = context.environment.layoutDirection == .rightToLeft
     }
 
     static func dismantleUIView(_ view: AnchorView, coordinator: Coordinator) {
@@ -67,6 +68,8 @@ struct TabSwipeRecognizer: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var parent: TabSwipeRecognizer
+        /// The leading edge (the sidebar's and the back gesture's) is the right one.
+        var rightToLeft = false
         private let pan = UIPanGestureRecognizer()
         private weak var window: UIWindow?
         weak var anchor: UIView?
@@ -124,13 +127,13 @@ struct TabSwipeRecognizer: UIViewRepresentable {
             // Mostly sideways only (a scroll is not a tab swipe), and never from the very edge (the back gesture's).
             guard abs(translation.x) > abs(translation.y) * 1.5 else { return false }
             let start = CGPoint(x: pan.location(in: window).x - translation.x, y: pan.location(in: window).y - translation.y)
-            guard parent.coversPages || start.x > 24 else { return false }
+            guard parent.coversPages || (rightToLeft ? window.bounds.width - start.x : start.x) > 24 else { return false }
             // Only what begins on the pages, and only while nothing is presented over them.
             guard window.rootViewController?.presentedViewController == nil else { return false }
             if let anchor {
                 var area = anchor.convert(anchor.bounds, to: nil)
                 area.size.height -= parent.reservedBottom
-                area.origin.x += parent.reservedLeading
+                if !rightToLeft { area.origin.x += parent.reservedLeading }
                 area.size.width -= parent.reservedLeading
                 guard area.contains(start) else { return false }
             }
