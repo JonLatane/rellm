@@ -68,24 +68,24 @@ pub fn main() {
         .load(&mut conn)
         .expect("Failed to load synced Events");
 
-    let mut by_uid: HashMap<String, Vec<Event>> = HashMap::new();
+    let mut events_by_source_key: HashMap<String, Vec<Event>> = HashMap::new();
     for event in synced_events {
         if let Some(uid) = event.info.get("sync_source_uid").and_then(|v| v.as_str()) {
-            by_uid.entry(uid.to_string()).or_default().push(event);
+            events_by_source_key.entry(uid.to_string()).or_default().push(event);
         }
     }
 
     let mut stats = Stats::default();
 
-    for (uid, mut group) in by_uid {
+    // The source key is an external calendar's UID, which can hold an email-like address: it is never logged.
+    for mut group in events_by_source_key.into_values() {
         if group.len() < 2 {
             continue;
         }
         group.sort_by_key(|e| (e.created_at, e.post_id));
         let keeper = group.remove(0);
         log::info!(
-            "UID {}: {} duplicate(s) of keeper Event {} found.",
-            uid,
+            "{} duplicate(s) of keeper Event {} found.",
             group.len(),
             keeper.post_id
         );
@@ -105,8 +105,8 @@ pub fn main() {
             }
             Err(e) => {
                 log::error!(
-                    "UID {}: failed to collapse duplicates: {:?}. Skipping this group.",
-                    uid,
+                    "Keeper Event {}: failed to collapse duplicates: {:?}. Skipping this group.",
+                    keeper.post_id,
                     rellm::logic::log_redaction::safe_error(&e)
                 );
             }
