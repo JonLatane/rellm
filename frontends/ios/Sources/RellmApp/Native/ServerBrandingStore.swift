@@ -20,6 +20,9 @@ final class ServerBrandingStore: ObservableObject {
                 .appendingPathComponent("Rellm", isDirectory: true))
     }
 
+    /// Whether `host` has answered, or failed to, since the app started.
+    func hasAsked(_ host: String) -> Bool { fetchedAt[host] != nil }
+
     /// What is known of `host` now (disk first), `nil` before anything is.
     func branding(for host: String) -> ServerBranding? {
         if let known = brandings[host] { return known }

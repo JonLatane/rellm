@@ -446,6 +446,7 @@ struct MessagesPage: View {
             .contentMargins(.bottom, barInset, for: .scrollIndicators)
             .barTitle("Messages")
             .navigationBarTitleDisplayMode(.inline)
+            .hidesMessagesButton()
             .barActions(session.rellmAccounts.isEmpty) {
                 Button { session.composer = .message(host: nil, to: []) } label: { BarGlyph(systemName: "square.and.pencil") }
                     .buttonStyle(.plain)
@@ -737,7 +738,9 @@ struct MessageThreadPage: View {
                         ForEach(model.messages) { message in
                             let mine = message.sender?.id == account.userId
                             MessageBubble(message: message, mine: mine, unread: !message.read) {
-                                Task { await model.markUnread(message.id) }
+                                Task {
+                                    if message.read { await model.markUnread(message.id) } else { await model.markReadNow(message.id) }
+                                }
                             }
                             .id(message.id)
                             // A message counts as read once it has been on screen for a few seconds (as in the web app), not
@@ -790,13 +793,13 @@ struct MessageThreadPage: View {
         }
         .barTitle(thread.others(excluding: account.userId).map(\.name).joined(separator: ", "))
         .navigationBarTitleDisplayMode(.inline)
-        .barActions {
-            Button { Task { await model.markLastUnread() } } label: { BarGlyph(systemName: "envelope.badge") }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Mark as unread")
-        }
+        .hidesMessagesButton()
         .panelMaximize(.messageThread(accountId: account.id, threadId: thread.id))
         .task { await model.load() }
+        // The inbox has a message this page doesn't (one arrived while it was open, or behind a tapped notification).
+        .onChange(of: thread.latest?.id) { _, latest in
+            if let latest, !model.messages.contains(where: { $0.id == latest }) { Task { await model.load(force: true) } }
+        }
         // Nothing is read while the app isn't in front of the reader; messages still on screen start their time again.
         // (Nor while its tab isn't the one showing, something is laid over it, or its popover is closed: a thread stays built
         // there -- `tabIsFront`.)
@@ -1043,6 +1046,31 @@ struct MessageThreadPage: View {
             }
         }
 
+        /// The reader's own "mark read" (a swipe), without waiting out the time on screen.
+        func markReadNow(_ id: String) async {
+            guard let data = session.dataSource(host: account.host, account: account.id) else { return }
+            unhold(id)
+            timers.removeValue(forKey: id)?.cancel()
+            _ = await serialized { [self] in
+                markError = nil
+                do {
+                    try await data.markMessages([id], unread: false)
+                } catch {
+                    markError = WriteFailure.message(for: error)
+                    return false
+                }
+                session.inbox.mark([id], unread: false, accountId: account.id, source: ObjectIdentifier(self))
+                withAnimation(.smooth) {
+                    messages = messages.map { message in
+                        var message = message
+                        if message.id == id { message.read = true }
+                        return message
+                    }
+                }
+                return true
+            }
+        }
+
         /// "Mark unread": the message shows its dot again and stays unread while it stays on screen.
         func markUnread(_ id: String) async {
             guard let data = session.dataSource(host: account.host, account: account.id) else { return }
@@ -1083,12 +1111,6 @@ struct MessageThreadPage: View {
                 }
             }
         }
-
-        func markLastUnread() async {
-            // The newest message from someone else, else (a conversation with oneself) simply the newest.
-            guard let last = messages.last(where: { $0.sender?.id != account.userId }) ?? messages.last else { return }
-            await markUnread(last.id)
-        }
     }
 
     @MainActor
@@ -1109,18 +1131,21 @@ struct MessageThreadPage: View {
 
 /// One message. A message the reader hasn't read carries the accent-colored dot (it goes once the message has been on screen a
 /// few seconds, `ThreadModel.readDelay`); swiping a message to the left -- or a long press, or VoiceOver's action -- marks it
-/// unread again.
+/// read or unread. The message follows the finger a short way and eases back.
 private struct MessageBubble: View {
     let message: MessageItem
     let mine: Bool
     /// Not read yet by the reader (the reader's own messages included, as the server counts them).
     let unread: Bool
-    let markUnread: () -> Void
+    let toggleRead: () -> Void
     @Environment(\.appTheme) private var theme
+    /// Whether a finger has the message: also goes false when the system takes the touch (no `onEnded` then).
+    @GestureState private var touching = false
     /// How far the message has been dragged to the left (a reference only `SwipeReveal` and the offset observe, so a touch
     /// sample doesn't rebuild the bubble).
     @State private var drag = FollowingOffset()
-    private static let trigger: CGFloat = 72
+    private static let trigger: CGFloat = 56
+    private static let limit: CGFloat = 80
 
     var body: some View {
         ZStack(alignment: .trailing) {
@@ -1128,18 +1153,23 @@ private struct MessageBubble: View {
             SwipeReveal(offset: drag, unread: unread, trigger: Self.trigger)
             bubble
                 .modifier(FollowingShift(offset: drag))
+                // (The whole row swipes, the room beside the bubble too.)
+                .contentShape(Rectangle())
                 .simultaneousGesture(swipe)
+        }
+        .onChange(of: touching) { _, down in
+            if !down { withAnimation(.snappy(duration: 0.3)) { drag.value = 0 } }
         }
         .animation(.smooth(duration: 0.2), value: unread)
         .contextMenu {
-            if !unread {
-                Button { markUnread() } label: { Label("Mark as unread", systemImage: "envelope.badge") }
-            }
+            Button(action: toggleRead) { Label(actionName, systemImage: unread ? "envelope.open" : "envelope.badge") }
         }
         .accessibilityElement(children: .combine)
         .accessibilityValue(unread ? "Unread" : "")
-        .accessibilityAction(named: "Mark as unread") { if !unread { markUnread() } }
+        .accessibilityAction(named: actionName) { toggleRead() }
     }
+
+    private var actionName: String { unread ? "Mark as read" : "Mark as unread" }
 
     private var bubble: some View {
         HStack {
@@ -1183,15 +1213,19 @@ private struct MessageBubble: View {
     /// drag from the screen's left edge, the back gesture's.)
     private var swipe: some Gesture {
         DragGesture(minimumDistance: 18, coordinateSpace: .local)
+            .updating($touching) { _, down, _ in down = true }
             .onChanged { drag in
-                guard !unread, abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
-                self.drag.value = min(0, max(-Self.trigger * 1.4, drag.translation.width))
+                guard abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
+                // With the finger up to the trigger, then with more and more give up to the short limit.
+                let pulled = max(0, -drag.translation.width)
+                let follow = min(pulled, Self.trigger) + max(0, pulled - Self.trigger) * 0.35
+                self.drag.value = -min(follow, Self.limit)
             }
             .onEnded { drag in
-                let triggered = !unread && drag.translation.width <= -Self.trigger
+                let triggered = drag.translation.width <= -Self.trigger
                     && abs(drag.translation.width) > abs(drag.translation.height) * 1.6
-                withAnimation(.snappy(duration: 0.25)) { self.drag.value = 0 }
-                if triggered { markUnread() }
+                withAnimation(.snappy(duration: 0.3)) { self.drag.value = 0 }
+                if triggered { toggleRead() }
             }
     }
 }
@@ -1216,8 +1250,8 @@ private struct SwipeReveal: View {
 
     var body: some View {
         let dragX = offset.value
-        if !unread && dragX < -8 {
-            Label("Mark unread", systemImage: "envelope.badge")
+        if dragX < -8 {
+            Label(unread ? "Mark read" : "Mark unread", systemImage: unread ? "envelope.open" : "envelope.badge")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(dragX <= -trigger ? theme.anchor : Color.secondary)
                 .opacity(min(1, Double(-dragX) / Double(trigger)))

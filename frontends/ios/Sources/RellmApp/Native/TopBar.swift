@@ -378,10 +378,11 @@ struct SidebarBarButton: View {
 /// The Messages, Starred and Create buttons (with what is waiting behind each), at the right of every top bar. Messages needs a
 /// signed-in, switched-on Rellm account; Create any such account (events and messages only a Rellm one).
 struct TopBarActionButtons: View {
+    var showsMessages = true
     @EnvironmentObject private var session: NativeSession
 
     var body: some View {
-        if !session.rellmAccounts.isEmpty {
+        if showsMessages && !session.rellmAccounts.isEmpty {
             MessagesBarButton(inbox: session.inbox, open: session.panel == .messages) { toggle(.messages) }
         }
         StarredBarButton(count: session.starred.entries.count, server: session.starredModel, open: session.panel == .starred) { toggle(.starred) }

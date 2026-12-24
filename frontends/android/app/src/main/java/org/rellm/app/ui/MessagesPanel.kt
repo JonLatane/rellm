@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Drafts
 import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -61,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,6 +103,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import org.rellm.core.accounts.NotificationTarget
 import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.RellmDataSource.MessageItem
@@ -147,22 +150,84 @@ fun MessagesPanel() {
     val active = rememberAppActive()
     LaunchedEffect(active) { inbox.isActive = active; if (active) inbox.refresh() }
     LaunchedEffect(Unit) { inbox.refresh() }
+    // A tapped notification: its conversation, as the account it was sent to (`NotificationTarget.account`). Held while the inboxes that
+    // could say whose it is are still loading.
+    val target = nav.messagesTarget
+    // What each account's server calls itself, asked before a tap is given up on.
+    var serversAsked by remember(target) { mutableStateOf(false) }
+    LaunchedEffect(target, inbox.accounts.map { it.host }) {
+        if (target == null || inbox.accounts.isEmpty()) return@LaunchedEffect
+        serversAsked = false
+        model.refreshBrandings(inbox.accounts.map { it.host })
+        serversAsked = true
+    }
+    LaunchedEffect(target, inbox.accounts.map { it.id }, inbox.snapshots, inbox.failed, serversAsked) {
+        val asked = target ?: return@LaunchedEffect
+        val wanted = asked.conversation
+        val accounts = inbox.accounts
+        if (accounts.isEmpty()) return@LaunchedEffect
+        val account = asked.account(accounts, { it.host }, { it.userId }, { model.brandingOf(it.host)?.frontendHost }) { a ->
+            when (wanted) {
+                is NotificationTarget.Conversation.Messages -> inbox.messageThread(wanted.groupId, a.id) != null
+                is NotificationTarget.Conversation.Subscription -> inbox.thread(wanted.id, a.id, wanted.admin) != null
+            }
+        }
+        if (account == null && !serversAsked && accounts.any { !it.host.equals(asked.host, ignoreCase = true) }) return@LaunchedEffect
+        if (account == null && accounts.any { it.id !in inbox.snapshots && it.id !in inbox.failed }) return@LaunchedEffect
+        nav.messagesTarget = null
+        if (account != null) open = when (wanted) {
+            is NotificationTarget.Conversation.Messages -> OpenThread.Conversation(account.id, wanted.groupId)
+            is NotificationTarget.Conversation.Subscription -> OpenThread.Chat(account.id, wanted.id, wanted.admin)
+        }
+    }
     Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
         when (val o = open) {
-            is OpenThread.Conversation -> {
+            // (Keyed: a tapped notification can show the same group as another account, which starts from its own read state.)
+            is OpenThread.Conversation -> key(o) {
                 val account = model.accounts.book.rellm.firstOrNull { it.id == o.accountId }
-                val thread = inbox.messageThread(o.threadId, o.accountId)
-                if (account != null && thread != null) { MessageThreadPage(account, thread, inbox, onBack = { open = null }); return@Column }
-                open = null
+                // The inbox holds only the newest messages: an older conversation a notification names is read by its own history.
+                var fetched by remember(o) { mutableStateOf<MessageThread?>(null) }
+                val held = inbox.messageThread(o.threadId, o.accountId)
+                LaunchedEffect(o, held == null) {
+                    if (held != null || account == null) return@LaunchedEffect
+                    fetched = try {
+                        MessageThread.group(model.dataSource(account.host, account.id).messageHistory(o.threadId).messages).firstOrNull { it.id == o.threadId }
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                }
+                val thread = held ?: fetched
+                if (account != null && thread != null) { MessageThreadPage(account, thread, inbox, onBack = { open = null }) }
+                // (A notification can arrive ahead of the inbox: wait for it.)
+                else if (account != null) AwaitedConversation(o, inbox, onBack = { open = null })
+                else open = null
             }
-            is OpenThread.Chat -> {
+            // (Keyed: a tapped notification can swap one chat for another, and each keeps its own draft and sends.)
+            is OpenThread.Chat -> key(o) {
                 val account = model.accounts.book.rellm.firstOrNull { it.id == o.accountId }
-                if (account != null) { FulfillmentThreadPage(account, o.threadId, o.admin, inbox, onBack = { open = null }); return@Column }
-                open = null
+                // (The chat page reads the chat as it opens, so it is built once the chat is loaded -- and stays built.)
+                var found by remember { mutableStateOf(false) }
+                if (account != null && (found || inbox.thread(o.threadId, o.accountId, o.admin) != null)) {
+                    found = true
+                    FulfillmentThreadPage(account, o.threadId, o.admin, inbox, onBack = { open = null })
+                } else if (account != null) {
+                    AwaitedConversation(o, inbox, onBack = { open = null })
+                } else {
+                    open = null
+                }
             }
             null -> {}
         }
-        MessagesContent(inbox, tab, { tab = it }, { open = it })
+        if (open == null) MessagesContent(inbox, tab, { nav.messagesTarget = null; tab = it }, { nav.messagesTarget = null; open = it })
+    }
+}
+
+/** A spinner while the inbox may still bring the conversation, then back to the list. */
+@Composable
+private fun AwaitedConversation(key: Any, inbox: InboxModel, onBack: () -> Unit) {
+    val giveUp by rememberUpdatedState(onBack)
+    LaunchedEffect(key) { inbox.refresh(force = true); delay(8000); giveUp() }
+    Column(Modifier.fillMaxWidth()) {
+        IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+        Box(Modifier.fillMaxWidth().padding(32.dp), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
     }
 }
 
@@ -303,9 +368,10 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
     val thread0 = remember(thread.id) { thread }
     val tm = remember(thread.id, account.id) { ThreadModel(model, inbox, account, thread0, scope) }
     val active = rememberAppActive()
-    var reply by remember { mutableStateOf("") }
-    var sending by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // (Keyed: a tapped notification can swap the conversation under the page, and a draft stays with its own.)
+    var reply by remember(thread.id, account.id) { mutableStateOf("") }
+    var sending by remember(thread.id, account.id) { mutableStateOf(false) }
+    var error by remember(thread.id, account.id) { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     val others = thread.others(account.userId)
     LaunchedEffect(tm) { tm.load() }
@@ -337,7 +403,6 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text(others.joinToString { it.name }.ifBlank { "Conversation" }, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton({ scope.launch { tm.markLastUnread() } }) { Icon(Icons.Filled.MarkEmailUnread, "Mark as unread") }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.Bottom)) {
             if (tm.loading && tm.messages.isEmpty()) item("loading") { Box(Modifier.fillMaxWidth(), Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) } }
@@ -351,7 +416,7 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
                 val mine = message.sender?.id == account.userId
                 // A message counts as read once it has been on screen for a few seconds (as in the web app), not the moment the conversation opens.
                 DisposableEffect(message.id) { tm.appeared(message.id); onDispose { tm.disappeared(message.id) } }
-                MessageBubble(message, mine, unread = !message.read, markUnread = { scope.launch { tm.markUnread(message.id) } }, Modifier.animateItem())
+                MessageBubble(message, mine, unread = !message.read, toggleRead = { scope.launch { if (message.read) tm.markUnread(message.id) else tm.markReadNow(message.id) } }, Modifier.animateItem())
             }
         }
         (error ?: tm.markError ?: tm.error)?.let { ErrorLine(it, Modifier.padding(horizontal = 12.dp)) }
@@ -377,37 +442,49 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
 
 /**
  * One message. A message the reader hasn't read carries the accent-colored dot (it goes once the message has been on screen a few seconds,
- * `ThreadModel.READ_DELAY_MS`) and an outline; swiping a message to the left -- or a long press, or TalkBack's action -- marks it unread again.
+ * `ThreadModel.READ_DELAY_MS`) and an outline; swiping a message to the left -- or a long press, or TalkBack's action -- marks it read or unread.
+ * The message follows the finger a short way and eases back.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: MessageItem, mine: Boolean, unread: Boolean, markUnread: () -> Unit, modifier: Modifier = Modifier) {
+private fun MessageBubble(message: MessageItem, mine: Boolean, unread: Boolean, toggleRead: () -> Unit, modifier: Modifier = Modifier) {
     val theme = LocalAppTheme.current
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
-    val trigger = with(density) { 72.dp.toPx() }
+    val trigger = with(density) { 56.dp.toPx() }
+    val limit = with(density) { 80.dp.toPx() }
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
-    val unreadNow by rememberUpdatedState(unread)
+    // (The gesture outlives recompositions: it must call what the message's state says now.)
+    val toggle by rememberUpdatedState(toggleRead)
+    // How far the finger has pulled, which the message follows less and less past the trigger.
+    var pulled by remember { mutableStateOf(0f) }
+    val actionName = if (unread) "Mark as read" else "Mark as unread"
     Box(
         modifier.fillMaxWidth()
-            .semantics { stateDescription = if (unread) "Unread" else ""; customActions = if (!unread) listOf(CustomAccessibilityAction("Mark as unread") { markUnread(); true }) else emptyList() },
+            .semantics { stateDescription = if (unread) "Unread" else ""; customActions = listOf(CustomAccessibilityAction(actionName) { toggle(); true }) },
     ) {
         // What the swipe is for, revealed behind the message.
-        if (!unread && drag.value < -8f) Text(
-            "Mark unread", Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).alpha((-drag.value / trigger).coerceIn(0f, 1f)),
+        if (drag.value < -8f) Text(
+            if (unread) "Mark read" else "Mark unread", Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).alpha((-drag.value / trigger).coerceIn(0f, 1f)),
             fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (drag.value <= -trigger) theme.tint else theme.muted,
         )
         Row(
             Modifier.fillMaxWidth().offset { IntOffset(drag.value.roundToInt(), 0) }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
-                        onDragEnd = { val hit = !unreadNow && drag.value <= -trigger; scope.launch { drag.animateTo(0f, tween(250)) }; if (hit) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); markUnread() } },
-                        onDragCancel = { scope.launch { drag.animateTo(0f, tween(250)) } },
-                    ) { change, amount -> if (!unreadNow) { change.consume(); scope.launch { drag.snapTo((drag.value + amount).coerceIn(-trigger * 1.4f, 0f)) } } }
+                        onDragStart = { pulled = 0f },
+                        onDragEnd = { val hit = drag.value <= -trigger; scope.launch { drag.animateTo(0f, tween(300)) }; if (hit) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); toggle() } },
+                        onDragCancel = { scope.launch { drag.animateTo(0f, tween(300)) } },
+                    ) { change, amount ->
+                        change.consume()
+                        pulled = (pulled - amount).coerceAtLeast(0f)
+                        val follow = minOf(pulled, trigger) + (pulled - trigger).coerceAtLeast(0f) * 0.35f
+                        scope.launch { drag.snapTo(-minOf(follow, limit)) }
+                    }
                 }
-                .combinedClickable(onClick = {}, onLongClick = { if (!unread) menu = true }),
+                .combinedClickable(onClick = {}, onLongClick = { menu = true }),
             horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
         ) {
             Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = if (mine) Alignment.End else Alignment.Start, verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -434,7 +511,7 @@ private fun MessageBubble(message: MessageItem, mine: Boolean, unread: Boolean, 
                 }
             }
         }
-        DropdownMenu(menu, { menu = false }) { DropdownMenuItem({ Text("Mark as unread") }, { menu = false; markUnread() }, leadingIcon = { Icon(Icons.Filled.MarkEmailUnread, null) }) }
+        DropdownMenu(menu, { menu = false }) { DropdownMenuItem({ Text(actionName) }, { menu = false; toggle() }, leadingIcon = { Icon(if (unread) Icons.Filled.Drafts else Icons.Filled.MarkEmailUnread, null) }) }
     }
 }
 

@@ -267,6 +267,7 @@ private struct MainTabs: View {
             if route != nil && selection == AppTabItem.browserID { withAnimation(.smooth) { choose(lastTab) } }
         }
         .onChange(of: selection) { _, new in
+            session.noteNavigation()
             if new != AppTabItem.browserID { lastTab = new }
             visited.insert(new)
             pendingChoice = nil
@@ -802,6 +803,7 @@ private struct TabPage: View {
         .environment(\.barInset, barInset + (playerShown ? 64 : 0))
         .environment(\.openRoute, { router.path.append($0) })
         .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
+        .onChange(of: router.path) { _, _ in session.noteNavigation() }
         // A link to this tab's page (`/events`) shows the page itself, not what was pushed over it earlier (a tab switch keeps those).
         .onChange(of: model.tabResets[item.id]) { _, _ in
             session.eventPreviews.reset(tab: item.id)
