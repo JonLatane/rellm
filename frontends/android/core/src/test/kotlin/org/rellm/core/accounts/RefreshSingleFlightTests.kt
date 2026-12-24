@@ -28,11 +28,13 @@ class RefreshSingleFlightTests {
     private class Network : HttpTransport {
         val mastodonRefreshes = AtomicInteger()
         val blueskyRefreshes = AtomicInteger()
+        var refusesMastodonRefresh = false
         override suspend fun send(request: HttpRequest): HttpResponse {
             delay(50)
             return when {
                 request.url.endsWith("/oauth/token") -> {
                     val n = mastodonRefreshes.incrementAndGet()
+                    if (refusesMastodonRefresh) return HttpResponse(400, emptyMap(), ByteArray(0))
                     json("""{"access_token":"new$n","refresh_token":"refresh$n"}""")
                 }
                 request.url.endsWith("com.atproto.server.refreshSession") -> {
@@ -101,5 +103,19 @@ class RefreshSingleFlightTests {
         assertEquals("refresh1", service.book.bluesky.single().refreshJwt)
         assertFalse(service.book.bluesky.single().enabled)
         assertFalse(service.book.mastodon.first().enabled)
+    }
+
+    @Test fun aRefusedKeepAliveRefreshLeavesAWorkingAccessTokenInUse() = runBlocking {
+        val network = Network().apply { refusesMastodonRefresh = true }
+        val service = AccountService(MemoryStore(), mastodonApi = MastodonApi(network), blueskyApi = BlueskyApi(network))
+        val account = MastodonAccount(instanceHost = "social.example.com", username = "me", accessToken = "old", refreshToken = "refresh0", clientId = "client")
+        service.update { it.copy(mastodon = listOf(account)) }
+        service.keepSessionsAlive()
+        assertFalse(service.book.mastodon.single().needsReauth)
+        assertEquals("old", service.performMastodon(account.id) { it.accessToken })
+        // Once the access token is refused too, the account does need signing in.
+        val failed = runCatching { service.performMastodon(account.id) { throw MastodonException(MastodonException.Kind.UNAUTHORIZED) } }
+        assertTrue(failed.exceptionOrNull() is AccountException)
+        assertTrue(service.book.mastodon.single().needsReauth)
     }
 }

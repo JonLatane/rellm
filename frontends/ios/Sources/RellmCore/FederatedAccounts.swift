@@ -84,7 +84,13 @@ extension AccountService {
                 markMastodonNeedsReauth(accountId, ifTokenIs: account.accessToken)
                 throw AccountError.sessionEnded
             }
-            try await refreshMastodon(account)
+            do {
+                try await refreshMastodon(account)
+            } catch AccountError.sessionEnded {
+                // Only if nobody has replaced the credential meanwhile.
+                markMastodonNeedsReauth(accountId, ifTokenIs: account.accessToken)
+                throw AccountError.sessionEnded
+            }
             guard let refreshed = book.mastodon.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
             do {
                 return try await body(refreshed)
@@ -96,6 +102,8 @@ extension AccountService {
     }
 
     /// Spends `account`'s refresh token for new tokens, one refresh at a time: a caller holding the same token joins it.
+    /// A refused refresh doesn't mark the account: the access token may still work (`keepSessionsAlive` refreshes ahead of
+    /// need), so only a caller whose access token was refused does that.
     func refreshMastodon(_ account: MastodonAccount) async throws {
         guard let refreshToken = account.refreshToken else { return }
         let key = account.id + "\u{0}" + refreshToken
@@ -120,8 +128,6 @@ extension AccountService {
                 }
             }
         } catch MastodonError.unauthorized, MastodonError.http(400) {
-            // A failed refresh only ends the account if nobody has replaced the credential meanwhile.
-            markMastodonNeedsReauth(account.id, ifTokenIs: account.accessToken)
             throw AccountError.sessionEnded
         }
     }

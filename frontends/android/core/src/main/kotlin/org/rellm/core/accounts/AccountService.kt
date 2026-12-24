@@ -565,7 +565,12 @@ class AccountService(
             if (e.kind != MastodonException.Kind.UNAUTHORIZED) throw e
         }
         // The token was refused.
-        val usable = refreshMastodon(account)
+        val usable = try {
+            refreshMastodon(account)
+        } catch (e: AccountException) {
+            if (e.error == AccountError.SESSION_ENDED) markMastodonNeedsReauth(accountId, account.accessToken)
+            throw e
+        }
         try { return body(usable) } catch (e: MastodonException) {
             if (e.kind == MastodonException.Kind.UNAUTHORIZED) {
                 markMastodonNeedsReauth(accountId, usable.accessToken)
@@ -577,7 +582,9 @@ class AccountService(
 
     /**
      * The account with tokens newer than [stale]'s. Refreshes run one at a time and re-read the live credentials inside the gate: a call that
-     * waited finds the earlier call's new tokens and uses them instead of spending the old refresh token a second time.
+     * waited finds the earlier call's new tokens and uses them instead of spending the old refresh token a second time. A refused refresh
+     * doesn't mark the account: the access token may still work ([keepSessionsAlive] refreshes ahead of need), so only a caller whose access
+     * token was refused does that.
      */
     private suspend fun refreshMastodon(stale: MastodonAccount): MastodonAccount = gate(stale.id).withLock {
         val accountId = stale.id
@@ -600,8 +607,6 @@ class AccountService(
             }
         } catch (e: MastodonException) {
             if (e.kind == MastodonException.Kind.UNAUTHORIZED || (e.kind == MastodonException.Kind.HTTP && e.status == 400)) {
-                // A failed refresh only ends the account if nobody has replaced the credential meanwhile.
-                markMastodonNeedsReauth(accountId, live.accessToken)
                 throw AccountException(AccountError.SESSION_ENDED)
             }
             throw e
