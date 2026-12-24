@@ -1659,60 +1659,57 @@ jobs:
             "rellm-${{ steps.vars.outputs.full_version }}-linux.tar.bz2.sha256" \
             --repo jonlatane/rellm --clobber
 
-  # Points each image's `latest` tag at this release's exact build. Here rather than in the push jobs, so that `latest`
-  # is always the latest GitHub release: verified on Jonline.io, never an older run's, and the same build of all three.
+  # Points each image's `latest` tag at the exact build of the latest GitHub release: verified on Jonline.io, and the same
+  # build of all three. Like the job below, it goes by which release is latest once it is its turn, not by this run's own,
+  # and only one runs at a time: however runs overlap, are re-run or get dropped from the queue, the last one is right.
   tag_latest_images:
     name: "DockerHub: Tag latest"
     needs: create_github_release
     if: github.ref == 'refs/heads/main' && needs.create_github_release.outputs.superseded != 'true'
     runs-on: ubuntu-26.04
+    concurrency:
+      group: dockerhub-tag-latest
+      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-
-      # Asked here too: re-running only this job keeps the release job's earlier answer.
-      - name: Check whether a newer release exists
-        id: newer
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh
-
-      - if: steps.newer.outputs.superseded != 'true'
-        uses: docker/setup-buildx-action@v4
-      - if: steps.newer.outputs.superseded != 'true'
-        uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Tag latest
-        if: steps.newer.outputs.superseded != 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REGISTRY_USER: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
-          be_version="$(sed -nE 's/^version = "(.*)"/\1/p' backend/Cargo.toml | sed -n 1p)"
-          version="${be_version}-$(TZ=UTC0 git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)-$(git rev-parse --short=7 HEAD)"
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
           for image in rellm rellm_preview_generator rellm_embeddings; do
-            docker buildx imagetools create --tag "$REGISTRY_USER/$image:latest" "$REGISTRY_USER/$image:$version"
+            docker buildx imagetools create --tag "$REGISTRY_USER/$image:latest" "$REGISTRY_USER/$image:${release#v}"
           done
 
-  # The text of the images' Docker Hub pages (docs/dockerhub), which describes the release. Nothing waits for it.
+  # The text of the images' Docker Hub pages (docs/dockerhub), as of the latest release. Nothing waits for it.
   update_dockerhub_descriptions:
     name: "DockerHub: Descriptions"
     needs: create_github_release
     if: github.ref == 'refs/heads/main' && needs.create_github_release.outputs.superseded != 'true'
     runs-on: ubuntu-26.04
+    concurrency:
+      group: dockerhub-descriptions
+      cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-
-      # Asked here too: re-running only this job keeps the release job's earlier answer.
-      - name: Check whether a newer release exists
-        id: newer
+      - name: Find the latest release
+        id: latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: .github/workflows/scripts/check_newer_release.sh
+        run: |
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ steps.latest.outputs.release }}
 
       - name: Update the descriptions
-        if: steps.newer.outputs.superseded != 'true'
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
