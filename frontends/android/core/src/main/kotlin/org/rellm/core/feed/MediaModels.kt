@@ -193,6 +193,13 @@ class MediaFeedState {
         this.ranked = ranked
     }
 
+    /** Changes the servers without starting the others over: those in [resetting] (and new ones) start at their first page, those no longer listed are dropped. */
+    fun resync(sources: List<FeedSource>, resetting: Set<FeedSource>) {
+        val old = states
+        states = sources.associateWith { source -> old[source]?.takeIf { source !in resetting } ?: SourceState() }
+        loaded.keys.removeAll { it !in states || it in resetting }
+    }
+
     /** The servers still worth asking for another page. */
     val pending: List<FeedSource> get() = states.filter { it.value.hasMore && !it.value.failed }.keys.sortedBy { it.id }
 

@@ -94,7 +94,7 @@ struct PostsPage: View {
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.refresh() }
         .onChange(of: session.book.feedContext) { _, _ in
-            model.reload()
+            model.accountsChanged()
         }
         .onChange(of: session.contentRevision) { _, _ in model.reload() }
         // The server says how its feed starts (the cached copy first, then the live one).

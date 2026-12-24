@@ -55,6 +55,18 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
 
     fun fail(source: FeedSource, message: String) = update(source) { it.copy(loading = false, started = true, failure = message) }
 
+    /**
+     * Changes the sources without starting the others over: those in [resetting] (and any new ones) start empty, those no longer listed
+     * are dropped, and the rest keep their posts and cursors. The fresh ones are [joining], so what the others have shown stays up while
+     * they load.
+     */
+    fun resync(sources: List<FeedSource>, resetting: Set<FeedSource>) {
+        val old = feeds.associateBy { it.source }
+        feeds = sources.map { source ->
+            old[source]?.takeIf { source !in resetting } ?: SourceFeed(source).also { joining = joining + source }
+        }
+    }
+
     fun reset(order: FeedOrder? = null) {
         if (order != null) this.order = order
         feeds = feeds.map { SourceFeed(it.source) }

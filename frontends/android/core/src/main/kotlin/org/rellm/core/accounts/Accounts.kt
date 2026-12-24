@@ -182,6 +182,34 @@ data class AccountBook(
             bluesky.forEach { add("${it.id}:${it.enabled}:${it.needsReauth}") }
         }
 
+    /**
+     * The part of [feedContext] that decides how one source is read, and as whom. A feed that merges several sources compares these
+     * source by source, so that switching accounts on one server reloads that server's items only. (Sorted, so reordering the
+     * accounts isn't a change.)
+     */
+    fun context(source: FeedSource): List<String> = buildList {
+        if (isPaused(source)) add("paused")
+        when (source.kind) {
+            SourceKind.RELLM -> {
+                if (source.host in extraServers) add("server")
+                if (source.host in autoAdded) add("recommended")
+                addAll(rellm.filter { it.host == source.host }.map { "${it.id}:${it.enabled}:${it.needsPassword}" }.sorted())
+            }
+            SourceKind.MASTODON -> {
+                if (source.host in autoAddedInstances) add("recommended")
+                if (source.host in browsedMastodon) add("browse")
+                addAll(mastodon.filter { it.instanceHost == source.host }.map { "${it.id}:${it.enabled}:${it.needsReauth}" }.sorted())
+            }
+            SourceKind.BLUESKY -> {
+                browsedBluesky?.let { add("browse:$it") }
+                addAll(bluesky.map { "${it.id}:${it.enabled}:${it.needsReauth}" }.sorted())
+            }
+        }
+    }
+
+    /** [context] of each of [sources]. */
+    fun contexts(sources: List<FeedSource>): Map<FeedSource, List<String>> = sources.associateWith { context(it) }
+
     val isEmpty: Boolean get() = rellm.isEmpty() && mastodon.isEmpty() && bluesky.isEmpty()
 
     fun rellmAccounts(host: String) = rellm.filter { it.host == host }

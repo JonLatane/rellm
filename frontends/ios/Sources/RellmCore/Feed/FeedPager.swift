@@ -89,6 +89,18 @@ struct FeedPager: Equatable, Sendable {
     /// Whether the source has been asked for anything yet.
     func hasStarted(_ source: FeedSource) -> Bool { index(of: source).map { feeds[$0].started } ?? false }
 
+    /// Changes the sources without starting the others over: those in `resetting` (and any new ones) start empty, those no
+    /// longer listed are dropped, and the rest keep their posts and cursors. The fresh ones are `joining`, so what the others
+    /// have shown stays up while they load.
+    mutating func resync(sources: [FeedSource], resetting: Set<FeedSource>) {
+        let old = Dictionary(feeds.map { ($0.source, $0) }, uniquingKeysWith: { first, _ in first })
+        feeds = sources.map { source in
+            if !resetting.contains(source), let kept = old[source] { return kept }
+            joining.insert(source)
+            return SourceFeed(source: source)
+        }
+    }
+
     mutating func reset(order: FeedOrder? = nil) {
         if let order { self.order = order }
         joining = []

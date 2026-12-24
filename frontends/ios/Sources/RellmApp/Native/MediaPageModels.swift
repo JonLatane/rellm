@@ -26,6 +26,11 @@ final class MediaModel: ObservableObject {
     private let session: NativeSession
     private var state = MediaFeedState()
     private var generation = 0
+    /// How each server was read when its pages were started (`AccountBook.context(for:)`), and a count bumped when one
+    /// starts over, so an answer asked for as someone else is dropped.
+    private var contexts: [FeedSource: [String]] = [:]
+    private var epochs: [FeedSource: Int] = [:]
+    private var inFlight = 0
     /// What the pages loaded so far were asked with: later pages must use the same, even if the fields have changed since.
     private var activeSearch = ""
     private var activeKind: MediaKind?
@@ -47,6 +52,8 @@ final class MediaModel: ObservableObject {
         generation += 1
         activeSearch = search
         activeKind = kind
+        contexts = session.book.contexts(sources)
+        inFlight = 0
         state.reset(sources: sources, ranked: !activeSearch.trimmingCharacters(in: .whitespaces).isEmpty)
         items = []
         hasLoaded = false
@@ -54,7 +61,23 @@ final class MediaModel: ObservableObject {
         await loadPages()
     }
 
+    /// Accounts or servers changed: only the servers now read differently start over; the others' media stays.
+    func accountsChanged() async {
+        if generation == 0 { return await reload() }
+        let now = session.book.contexts(sources)
+        let changed = Set(sources.filter { contexts[$0] != now[$0] })
+        let removed = Set(contexts.keys).subtracting(now.keys)
+        contexts = now
+        guard !changed.isEmpty || !removed.isEmpty else { return }
+        for source in changed.union(removed) { epochs[source, default: 0] += 1 }
+        state.resync(sources: sources, resetting: changed)
+        publish()
+        if !changed.isEmpty { await loadPages(only: changed) }
+    }
+
     func loadIfNeeded() async {
+        // Accounts may have changed while this list wasn't on screen.
+        if hasLoaded { await accountsChanged() }
         // A load still winding down (its view went away and came back) is waited for, then the first load is retried if it was
         // interrupted -- otherwise the returning view would see "loading" with nothing running.
         while isLoading && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(60)) }
@@ -79,15 +102,17 @@ final class MediaModel: ObservableObject {
         }
     }
 
-    private func loadPages() async {
+    private func loadPages(only: Set<FeedSource>? = nil) async {
         let gen = generation
-        let pending = state.pending
+        let pending = state.pending.filter { only?.contains($0) ?? true }
         guard !pending.isEmpty else {
             hasLoaded = true
             publish()
             return
         }
+        inFlight += 1
         isLoading = true
+        let askedEpochs = epochs
         let request = RellmDataSource.MediaRequest(kind: activeKind, userId: owner?.userId, searchText: activeSearch, page: 0)
         let pages = pending.map { ($0, state.page(for: $0)) }
         let session = self.session
@@ -110,13 +135,14 @@ final class MediaModel: ObservableObject {
                 }
             }
             for await (source, result, cancelled) in group {
-                guard gen == generation else { continue }
+                guard gen == generation, askedEpochs[source] == epochs[source] else { continue }
                 if cancelled { interrupted = true; continue }
                 if let result { state.record(result.items, hasMore: result.hasMore, for: source) } else { state.fail(source) }
             }
         }
         guard gen == generation else { return }
-        isLoading = false
+        inFlight -= 1
+        isLoading = inFlight > 0
         if interrupted {
             // Keep what did arrive; the interrupted sources stay pending for the next call.
             publish()

@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -50,7 +51,10 @@ class PostsModel(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var generation = 0
-    private var jobs = mutableListOf<Job>()
+    /** The request out for each source, so one source can be started over without the rest. */
+    private val jobs = HashMap<FeedSource, Job>()
+    /** How each source was read when it was last (re)started (`AccountBook.context`). */
+    private var contexts: Map<FeedSource, List<String>> = emptyMap()
 
     /** Whose posts a profile shows: the person, and the linked Rellm profiles while the reader has them on ([setFederated]). */
     var filter by mutableStateOf(filter)
@@ -71,7 +75,6 @@ class PostsModel(
     private var window = FeedWindow()
     private var loadedOnce = false
     private var committedSearch = initialSearch
-    private var lastAccountsKey = ""
     private var catchUpJob: Job? = null
 
     /** The sort the feed starts in: the reader's own default, else the server's. */
@@ -81,17 +84,24 @@ class PostsModel(
     val effectiveMode: FeedMode get() = mode.effective(search, before)
 
     fun start() {
-        val key = accountsKey()
-        if (loadedOnce && key == lastAccountsKey) return
-        lastAccountsKey = key
-        reload()
+        if (loadedOnce) accountsChanged() else reload()
     }
 
-    /** Anything that changes which sources are read (accounts, switches). */
-    private fun accountsKey(): String {
-        val b = app.accounts.book
-        // (Approval too: a recommended private server or instance the reader then adds becomes readable.)
-        return listOf(b.rellm.map { it.id + it.enabled + it.needsPassword }, b.enabledMastodon.map { it.id }, b.enabledBluesky.map { it.id }, b.pausedSources.toList().sorted(), b.extraServers, b.browsedMastodon, b.browsedBluesky, b.autoAdded, b.autoAddedInstances).joinToString("|")
+    /**
+     * Accounts or servers changed: only the sources now read differently start over (and those that came or went); what the others
+     * have loaded stays on screen.
+     */
+    private fun accountsChanged() {
+        val book = app.accounts.book
+        val sources = FeedLoader.sources(book, app.endpoint.host, effectiveMode, filter)
+        val now = book.contexts(sources)
+        val changed = sources.filterTo(HashSet()) { contexts[it] != now[it] }
+        val removed = contexts.keys - now.keys
+        contexts = now
+        if (changed.isEmpty() && removed.isEmpty()) return
+        for (source in changed + removed) jobs.remove(source)?.cancel()
+        pager.resync(sources, changed)
+        pump()
     }
 
     fun chooseMode(newMode: FeedMode) { if (newMode != chosenMode) { chosenMode = newMode; reload() } }
@@ -151,13 +161,14 @@ class PostsModel(
 
     fun reload() {
         generation++
-        jobs.forEach { it.cancel() }
+        jobs.values.forEach { it.cancel() }
         jobs.clear()
         loadedOnce = true
         committedSearch = search
         val mode = effectiveMode
         val book = app.accounts.book
         val sources = FeedLoader.sources(book, app.endpoint.host, mode, filter)
+        contexts = book.contexts(sources)
         pager = FeedPager(sources, mode.order(search, before)).also { it.ignored = bar.hiddenSources }
         window = FeedWindow()
         state = state.copy(loading = true, finished = false, failures = emptyList(), posts = if (sources.isEmpty()) emptyList() else state.posts)
@@ -211,18 +222,21 @@ class PostsModel(
             val job = scope.launch {
                 try {
                     val page = app.loader.page(next, mode, cursor, emptyList(), filter, search.takeIf { it.isNotBlank() }, before)
+                    // (Cancelled: the source started over, or left, while this was out.)
+                    ensureActive()
                     if (g != generation) return@launch
                     pager.land(next, page.posts, page.next, unfinishedAuthors = page.unfinishedAuthors)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    ensureActive()
                     if (g != generation) return@launch
                     pager.fail(next, FeedFailure.message(e))
                 }
                 publish()
                 pump()
             }
-            jobs += job
+            jobs[next] = job
         }
         publish()
     }

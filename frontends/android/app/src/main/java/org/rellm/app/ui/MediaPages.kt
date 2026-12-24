@@ -111,6 +111,10 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
 
     private val state = MediaFeedState()
     private var generation = 0
+    /** How each server was read when its pages were started (`AccountBook.context`), and a count bumped when one starts over. */
+    private var contexts: Map<FeedSource, List<String>> = emptyMap()
+    private val epochs = HashMap<FeedSource, Int>()
+    private var inFlight = 0
     private var activeSearch = ""
     private var activeKind: MediaKind? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -132,9 +136,28 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         listing = mine
         activeSearch = search.trim()
         activeKind = effectiveKind
-        state.reset(sources(), ranked = activeSearch.isNotEmpty())
+        val sources = sources()
+        contexts = app.accounts.book.contexts(sources)
+        inFlight = 0
+        state.reset(sources, ranked = activeSearch.isNotEmpty())
         items = emptyList(); loaded = false; failedHosts = emptyList(); more = false
         scope.launch { loadPages(mine) }
+    }
+
+    /** Accounts or servers changed: only the servers now read differently start over; the others' media stays. */
+    fun accountsChanged() {
+        if (generation == 0) return reload()
+        val sources = sources()
+        val now = app.accounts.book.contexts(sources)
+        val changed = sources.filterTo(HashSet()) { contexts[it] != now[it] }
+        val removed = contexts.keys - now.keys
+        contexts = now
+        if (changed.isEmpty() && removed.isEmpty()) return
+        for (source in changed + removed) epochs[source] = (epochs[source] ?: 0) + 1
+        state.resync(sources, changed)
+        publish()
+        val mine = generation
+        if (changed.isNotEmpty()) scope.launch { loadPages(mine, changed) }
     }
 
     fun loadMore() {
@@ -158,10 +181,12 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         }
     }
 
-    private suspend fun loadPages(mine: Int) {
-        val pending = state.pending
-        if (pending.isEmpty()) { loaded = true; publish(); loading = false; return }
+    private suspend fun loadPages(mine: Int, only: Set<FeedSource>? = null) {
+        val pending = state.pending.filter { only == null || it in only }
+        if (pending.isEmpty()) { loaded = true; publish(); loading = inFlight > 0; return }
+        inFlight++
         loading = true
+        val asked = HashMap(epochs)
         val request = RellmDataSource.MediaRequest(activeKind, null, activeSearch.ifEmpty { null }, 0)
         var interrupted = false
         try {
@@ -179,17 +204,18 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
                         }
                     }
                 }.awaitAll().forEach { (source, result, _) ->
-                    if (mine != generation) return@forEach
+                    if (mine != generation || asked[source] != epochs[source]) return@forEach
                     if (result != null) state.record(result.items, result.hasMore, source) else state.fail(source)
                 }
             }
         } catch (e: CancellationException) {
             interrupted = true
-            if (mine == generation) loading = false
+            if (mine == generation) { inFlight--; loading = inFlight > 0 }
             throw e
         }
         if (mine != generation) return
-        loading = false
+        inFlight--
+        loading = inFlight > 0
         if (!interrupted) loaded = true
         publish()
     }
@@ -291,7 +317,9 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
     var viewing by remember { mutableStateOf<RellmMedia?>(null) }
     var editing by remember { mutableStateOf<RellmMedia?>(null) }
     var deleting by remember { mutableStateOf<RellmMedia?>(null) }
-    LaunchedEffect(book.rellm.map { it.id to (it.enabled && !it.needsPassword) }, book.extraServers, book.pausedSources) { media.reload() }
+    // Arriving on the page reads the list; a change of accounts or servers while on it reads only what that changes.
+    LaunchedEffect(media) { media.reload() }
+    LaunchedEffect(book.rellm.map { it.id to (it.enabled && !it.needsPassword) }, book.extraServers, book.pausedSources) { media.accountsChanged() }
     LaunchedEffect(media.search) { delay(311); media.commitSearch() }
     val fixedKind = media.kind
     val columns = when (fixedKind) { MediaKind.VIDEO -> GridCells.Adaptive(220.dp); MediaKind.IMAGE -> GridCells.Adaptive(150.dp); else -> GridCells.Fixed(1) }

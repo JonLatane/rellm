@@ -76,11 +76,16 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
     private val next = HashMap<String, Int?>()
     private val perServer = HashMap<String, List<FeedUser>>()
     private var committed = ""
-    private var generation = 0
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
-    /** The requests that are out. They belong to the *question* they were asked (this search, this set of servers), not to the row that happened to
-     *  trigger them: a new question (another search, a reload) cancels them, as the iOS app's `cancelUnwanted` does -- nothing else does. */
-    private var requests: kotlinx.coroutines.Job? = null
+    /** The requests that are out, by server. They belong to the *question* they were asked (this search, who the reader is on that server), not
+     *  to the row that happened to trigger them: a new question cancels them, as the iOS app's `cancelUnwanted` does -- nothing else does. */
+    private val requests = HashMap<String, kotlinx.coroutines.Job>()
+    /** Bumped when one server starts over (and for all of them on a new search). */
+    private val epochs = HashMap<String, Int>()
+    private val busy = HashSet<String>()
+    private val errors = LinkedHashMap<String, String>()
+    /** How each server's people were read (`AccountBook.context`). */
+    private var readAs: Map<String, List<String>> = emptyMap()
 
     val servers: List<String>
         get() = if (relatedTo != null) listOf(relatedTo.first) else app.accounts.book.let { book -> book.rellmServers(app.endpoint.host).filter { !book.isPaused(FeedSource(SourceKind.RELLM, it)) } }
@@ -90,41 +95,61 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
     fun commitSearch() { if (search != committed) reload() }
     fun toggle(host: String) { hidden = if (host in hidden) hidden - host else hidden + host; publish() }
 
+    private fun contexts(): Map<String, List<String>> = servers.associateWith { app.accounts.book.context(FeedSource(SourceKind.RELLM, it)) }
+
+    /** Forgets what one server sent and whatever is being asked of it. */
+    private fun drop(host: String) {
+        epochs[host] = (epochs[host] ?: 0) + 1
+        requests.remove(host)?.cancel()
+        busy.remove(host); next.remove(host); perServer.remove(host); errors.remove(host)
+    }
+
     fun reload() {
-        val mine = ++generation
         committed = search
-        loading = true; error = null
-        next.clear(); perServer.clear()
-        requests?.cancel()
-        requests = scope.launch {
-            val hosts = servers
-            hosts.forEach { next[it] = 0 }
-            loadAll(hosts, mine)
-            if (mine == generation) loading = false
-        }
+        for (host in (readAs.keys + next.keys + perServer.keys + busy + errors.keys).toSet()) drop(host)
+        readAs = contexts()
+        servers.forEach { next[it] = 0 }
+        publish()
+        load(servers)
+    }
+
+    /** Accounts or servers changed: only the servers now read differently start over; the others' people stay. */
+    fun accountsChanged() {
+        val now = contexts()
+        val changed = now.keys.filter { readAs[it] != now[it] }
+        val removed = readAs.keys - now.keys
+        if (changed.isEmpty() && removed.isEmpty()) return
+        readAs = now
+        for (host in changed + removed) drop(host)
+        changed.forEach { next[it] = 0 }
+        publish()
+        load(changed)
     }
 
     fun more() {
         if (loading) return
-        val mine = generation
-        val hosts = servers.filter { next[it] != null }
-        if (hosts.isEmpty()) return
-        loading = true
-        requests = scope.launch {
-            loadAll(hosts, mine)
-            if (mine == generation) loading = false
-        }
+        load(servers.filter { next[it] != null })
     }
 
     /** Each server in its own request, side by side (every answer is taken in on the main thread, checked against the question it was for). */
-    private suspend fun loadAll(hosts: List<String>, mine: Int) = kotlinx.coroutines.coroutineScope {
-        for (host in hosts) launch { if (mine == generation) loadPage(host, mine) }
+    private fun load(hosts: List<String>) {
+        busy.addAll(hosts)
+        loading = busy.isNotEmpty()
+        error = errors.values.joinToString("\n").ifEmpty { null }
+        for (host in hosts) {
+            val mine = epochs[host] ?: 0
+            requests[host] = scope.launch {
+                loadPage(host, mine)
+                if (mine == (epochs[host] ?: 0)) { busy.remove(host); loading = busy.isNotEmpty() }
+            }
+        }
     }
 
     val canLoadMore: Boolean get() = servers.any { next[it] != null }
 
     private suspend fun loadPage(host: String, mine: Int) {
         val page = next[host] ?: return
+        fun current() = mine == (epochs[host] ?: 0)
         try {
             // A person's follow-request queue is theirs alone: read as the reader's own account with that user ID (never the server's first one,
             // which may be another person's), the same account `RequestAnswer` answers as -- and never as anyone else if it can no longer act.
@@ -132,19 +157,23 @@ class UsersModel(private val app: AppModel, private val listing: Users.UserListi
                 val owner = app.accounts.book.ownRellmAccount(host, relatedTo.second)
                     ?: run {
                         // The owner signed out (or can no longer act): the queue they had read must not stay on screen under the error.
-                        if (mine == generation) { perServer.remove(host); publish() }
+                        if (current()) { perServer.remove(host); publish() }
                         throw org.rellm.core.accounts.AccountException(org.rellm.core.accounts.AccountError.SESSION_ENDED)
                     }
                 app.dataSource(host, owner.id)
             } else app.dataSource(host)
             val result = if (relatedTo != null) ds.relatedUsers(listing, relatedTo.second, committed.ifBlank { null }, page) else ds.users(listing, committed.ifBlank { null }, page)
-            if (mine != generation) return
+            if (!current()) return
             perServer[host] = (perServer[host] ?: emptyList()) + result.users
             next[host] = if (result.hasMore) page + 1 else null
             publish()
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             // Each server that failed says so, with why (a private address the reader hasn't added, a session to renew...).
-            if (mine == generation) { next[host] = null; error = listOfNotNull(error, "$host: ${org.rellm.core.feed.FeedFailure.message(e)}").joinToString("\n") }
+            if (current()) {
+                next[host] = null
+                errors[host] = "$host: ${org.rellm.core.feed.FeedFailure.message(e)}"
+                error = errors.values.joinToString("\n")
+            }
         }
     }
 
@@ -172,7 +201,9 @@ fun UsersList(users: UsersModel, header: Boolean, rowActions: (@Composable (Feed
     val nav = LocalNav.current
     val theme = LocalAppTheme.current
     val book by model.accounts.bookFlow.collectAsState()
-    LaunchedEffect(book) { users.reload() }
+    // Arriving on the page reads the list; a change of accounts or servers while on it reads only what that changes.
+    LaunchedEffect(users) { users.reload() }
+    LaunchedEffect(book) { users.accountsChanged() }
     LaunchedEffect(users.search) { delay(311); users.commitSearch() }
     val state = rememberLazyListState()
     LaunchedEffect(state, users.users.size) {
@@ -283,7 +314,7 @@ fun ProfilePage(ref: ProfileRef) {
         is ProfileRef.Mastodon -> FeedSource(SourceKind.MASTODON, ref.instance)
         is ProfileRef.Bluesky -> FeedSource.BLUESKY
     }
-    LaunchedEffect(ref, book.rellm, reload) {
+    LaunchedEffect(ref, book.context(source), reload) {
         if (data == null || reload > 0) error = null
         try { data = loadProfile(model, ref, host) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = org.rellm.core.feed.FeedFailure.message(e) }
     }
