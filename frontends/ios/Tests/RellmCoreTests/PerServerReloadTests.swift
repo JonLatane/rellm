@@ -69,4 +69,28 @@ final class PerServerReloadTests: XCTestCase {
         pager.resync(sources: [a], resetting: [])
         XCTAssertEqual(pager.safe().map(\.sourceId), ["3"], "a source no longer listed is dropped")
     }
+
+    func testAReplacementPageWithMoreToComeHidesNothingThatWasShown() {
+        func post(_ id: String, _ source: FeedSource, at seconds: Double) -> FeedPost {
+            FeedPost(
+                id: "\(source.id)/\(id)", sourceId: id, source: source,
+                author: FeedAuthor(id: "u", source: source, name: "u", handle: "@u", avatarURL: nil, profile: nil),
+                createdAt: Date(timeIntervalSince1970: seconds), title: nil, content: [], likeCount: 0, boostedBy: nil)
+        }
+        for order in [FeedOrder.recency, .rank] {
+            var pager = FeedPager(sources: [a, b], order: order)
+            pager.land(a, posts: [post("1", a, at: 100)], next: nil)
+            pager.land(b, posts: [post("2", b, at: 90), post("3", b, at: 80), post("4", b, at: 70)], next: nil)
+
+            pager.resync(sources: [a, b], resetting: [a])
+            pager.land(a, posts: [post("5", a, at: 200)], next: "1")
+            XCTAssertTrue(pager.isCatchingUp(a))
+            XCTAssertEqual(pager.sourceToLoadNext(), a)
+            XCTAssertEqual(Set(pager.safe().map(\.sourceId)), ["2", "3", "4", "5"], "\(order)")
+
+            pager.land(a, posts: [post("6", a, at: 75), post("7", a, at: 60), post("8", a, at: 50)], next: "2")
+            XCTAssertFalse(pager.isCatchingUp(a))
+            XCTAssertTrue(Set(pager.safe().map(\.sourceId)).isSuperset(of: ["2", "3", "4", "5"]), "\(order)")
+        }
+    }
 }

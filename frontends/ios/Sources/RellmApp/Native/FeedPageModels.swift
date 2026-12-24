@@ -176,7 +176,11 @@ final class PostsModel: ObservableObject {
         for source in sources where changed.contains(source) && !pager.ignored.contains(source) {
             pager.begin(source)
             isLoading = true
-            Task { [weak self] in await self?.loadPage(source, gen) }
+            Task { [weak self] in
+                await self?.loadPage(source, gen)
+                // (A source still short of how far the list had got asks for its next page.)
+                self?.startPump(initial: false)
+            }
         }
         startPump(initial: false)
     }
@@ -272,7 +276,9 @@ final class PostsModel: ObservableObject {
         }
         while !Task.isCancelled, generation == gen {
             // A source checked again that was never asked is loaded even with a full window: it has nothing to show yet.
-            guard let source = pager.sourceToLoadNext(), window.wantsMoreLoaded(shown) || !pager.hasStarted(source) else { break }
+            guard let source = pager.sourceToLoadNext(),
+                window.wantsMoreLoaded(shown) || !pager.hasStarted(source) || pager.isCatchingUp(source)
+            else { break }
             await loadPage(source, gen)
         }
         if generation == gen {

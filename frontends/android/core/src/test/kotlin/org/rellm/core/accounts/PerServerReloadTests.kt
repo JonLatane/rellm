@@ -1,5 +1,6 @@
 package org.rellm.core.accounts
 
+import org.rellm.core.FeedOrder
 import org.rellm.core.feed.FeedAuthor
 import org.rellm.core.feed.FeedPager
 import org.rellm.core.feed.FeedPost
@@ -9,6 +10,7 @@ import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Switching accounts on one server changes how that server is read, and no other: what every feed compares to decide what to reload. */
 class PerServerReloadTests {
@@ -54,5 +56,25 @@ class PerServerReloadTests {
 
         pager.resync(listOf(a), emptySet())
         assertEquals(listOf("3"), pager.safe().map { it.sourceId }, "a source no longer listed is dropped")
+    }
+
+    @Test fun aReplacementPageWithMoreToComeHidesNothingThatWasShown() {
+        fun post(source: FeedSource, id: String, at: Long) =
+            FeedPost("${source.id}/$id", id, source, FeedAuthor("u", source, "u", "@u", null), Instant.ofEpochSecond(at))
+        for (order in listOf(FeedOrder.RECENCY, FeedOrder.RANK)) {
+            val pager = FeedPager(listOf(a, b), order)
+            pager.land(a, listOf(post(a, "1", 100)), null)
+            pager.land(b, listOf(post(b, "2", 90), post(b, "3", 80), post(b, "4", 70)), null)
+
+            pager.resync(listOf(a, b), setOf(a))
+            pager.land(a, listOf(post(a, "5", 200)), "1")
+            assertTrue(pager.isCatchingUp(a))
+            assertEquals(a, pager.sourceToLoadNext())
+            assertEquals(setOf("2", "3", "4", "5"), pager.safe().map { it.sourceId }.toSet(), "$order")
+
+            pager.land(a, listOf(post(a, "6", 75), post(a, "7", 60), post(a, "8", 50)), "2")
+            assertFalse(pager.isCatchingUp(a))
+            assertTrue(pager.safe().map { it.sourceId }.toSet().containsAll(listOf("2", "3", "4", "5")), "$order")
+        }
     }
 }

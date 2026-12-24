@@ -75,6 +75,8 @@ class PostsModel(
     private var window = FeedWindow()
     private var loadedOnce = false
     private var committedSearch = initialSearch
+    /** The sort the listing on screen was started with: every page of it is asked the same way. */
+    private var listedMode = FeedMode.RECENT
     private var catchUpJob: Job? = null
 
     /** The sort the feed starts in: the reader's own default, else the server's. */
@@ -92,8 +94,10 @@ class PostsModel(
      * have loaded stays on screen.
      */
     private fun accountsChanged() {
+        // A sort that changed meanwhile (the reader's default, the server's) is another listing: the other sources' cursors are not its.
+        if (mode.effective(committedSearch, before) != listedMode) return reload()
         val book = app.accounts.book
-        val sources = FeedLoader.sources(book, app.endpoint.host, effectiveMode, filter)
+        val sources = FeedLoader.sources(book, app.endpoint.host, listedMode, filter)
         val now = book.contexts(sources)
         val changed = sources.filterTo(HashSet()) { contexts[it] != now[it] }
         val removed = contexts.keys - now.keys
@@ -166,6 +170,7 @@ class PostsModel(
         loadedOnce = true
         committedSearch = search
         val mode = effectiveMode
+        listedMode = mode
         val book = app.accounts.book
         val sources = FeedLoader.sources(book, app.endpoint.host, mode, filter)
         contexts = book.contexts(sources)
@@ -215,13 +220,13 @@ class PostsModel(
         while (true) {
             val next = pager.sourceToLoadNext() ?: break
             val fresh = pager.feeds.first { it.source == next }.let { !it.started }
-            if (!fresh && !window.wantsMoreLoaded(visibleCandidates())) break
+            if (!fresh && !pager.isCatchingUp(next) && !window.wantsMoreLoaded(visibleCandidates())) break
             pager.begin(next)
             val cursor = pager.feeds.first { it.source == next }.next
-            val mode = effectiveMode
+            val mode = listedMode
             val job = scope.launch {
                 try {
-                    val page = app.loader.page(next, mode, cursor, emptyList(), filter, search.takeIf { it.isNotBlank() }, before)
+                    val page = app.loader.page(next, mode, cursor, emptyList(), filter, committedSearch.takeIf { it.isNotBlank() }, before)
                     // (Cancelled: the source started over, or left, while this was out.)
                     ensureActive()
                     if (g != generation) return@launch

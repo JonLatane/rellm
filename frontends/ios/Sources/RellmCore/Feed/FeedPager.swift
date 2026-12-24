@@ -45,6 +45,16 @@ struct FeedPager: Equatable, Sendable {
     /// Sources checked again before anything of theirs was ever asked for: they are loaded next, and until their first
     /// page lands they don't blank what the others have shown.
     var joining: Set<FeedSource> = []
+    /// How far down the list reached (in the sources that were kept) when a source started over: until its new pages get that
+    /// far, it holds nothing back, so the posts already shown stay, and it is what is loaded next.
+    private struct CatchUp: Equatable, Sendable {
+        var millis: Double
+        var rank: Int
+        var pages = 0
+    }
+    private var catchUps: [FeedSource: CatchUp] = [:]
+    /// A source still short of its mark after this many pages holds the list back again, like any other.
+    static let catchUpPages = 10
     private var active: [SourceFeed] { feeds.filter { !ignored.contains($0.source) && !held.contains($0.source) } }
 
     /// `FeedPost.id`s that are the same post twice (a Rellm post quoted twice, ...) are shown once.
@@ -69,6 +79,7 @@ struct FeedPager: Equatable, Sendable {
     mutating func land(_ source: FeedSource, posts: [FeedPost], next: String?, replacing: Bool = false, unfinishedAuthors: [String]? = nil) {
         guard let i = index(of: source) else { return }
         if replacing { feeds[i].posts = [] }
+        catchUps[source]?.pages += 1
         var known = Set(feeds[i].posts.map(\.id))
         feeds[i].posts += posts.filter { known.insert($0.id).inserted }
         feeds[i].next = next
@@ -93,10 +104,17 @@ struct FeedPager: Equatable, Sendable {
     /// longer listed are dropped, and the rest keep their posts and cursors. The fresh ones are `joining`, so what the others
     /// have shown stays up while they load.
     mutating func resync(sources: [FeedSource], resetting: Set<FeedSource>) {
+        let kept = safe().filter { !resetting.contains($0.source) && sources.contains($0.source) }
+        let ranks = Dictionary(uniqueKeysWithValues: active.flatMap(Self.ranked).map { ($0.post.id, $0.rank) })
+        let mark = kept.map { $0.sortDate.timeIntervalSince1970 }.min().map { oldest in
+            CatchUp(millis: oldest, rank: kept.map { ranks[$0.id] ?? 0 }.max() ?? 0)
+        }
+        catchUps = catchUps.filter { sources.contains($0.key) }
         let old = Dictionary(feeds.map { ($0.source, $0) }, uniquingKeysWith: { first, _ in first })
         feeds = sources.map { source in
             if !resetting.contains(source), let kept = old[source] { return kept }
             joining.insert(source)
+            catchUps[source] = mark
             return SourceFeed(source: source)
         }
     }
@@ -104,6 +122,7 @@ struct FeedPager: Equatable, Sendable {
     mutating func reset(order: FeedOrder? = nil) {
         if let order { self.order = order }
         joining = []
+        catchUps = [:]
         for i in feeds.indices { feeds[i] = SourceFeed(source: feeds[i].source) }
     }
 
@@ -129,9 +148,20 @@ struct FeedPager: Equatable, Sendable {
         return (rank, feed.posts.map { $0.sortDate.timeIntervalSince1970 }.min() ?? 0)
     }
 
+    /// Whether a source that started over is still short of how far the list had got.
+    func isCatchingUp(_ source: FeedSource) -> Bool { index(of: source).map { isCatchingUp(feeds[$0]) } ?? false }
+
+    private func isCatchingUp(_ feed: SourceFeed) -> Bool {
+        guard let mark = catchUps[feed.source], mark.pages < Self.catchUpPages else { return false }
+        if !feed.started { return true }
+        guard feed.hasMore else { return false }
+        guard let reach = frontier(of: feed) else { return true }
+        return order == .recency ? reach.millis > mark.millis : reach.rank < mark.rank
+    }
+
     /// Frontiers of the sources that still have pages to give.
     private var openFrontiers: [(rank: Int, millis: Double)] {
-        active.filter(\.hasMore).compactMap { frontier(of: $0) }
+        active.filter { $0.hasMore && !isCatchingUp($0) }.compactMap { frontier(of: $0) }
     }
 
     /// Every loaded post in display order, regardless of what is still to come.
@@ -164,12 +194,12 @@ struct FeedPager: Equatable, Sendable {
         switch order {
         case .recency:
             // A source not heard from yet (or with pages left but nothing delivered) could precede anything.
-            if active.contains(where: { (!$0.started && !joining.contains($0.source)) || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
+            if active.contains(where: { (!$0.started && !joining.contains($0.source)) || ($0.hasMore && $0.posts.isEmpty && !isCatchingUp($0)) }) { return [] }
             guard let bound = frontiers.map(\.millis).max() else { return all }
             // Strictly newer: a post *at* the bound can tie (same instant) with one still to come, and the id breaks the tie.
             return all.filter { $0.sortDate.timeIntervalSince1970 > bound }
         case .rank:
-            if active.contains(where: { (!$0.started && !joining.contains($0.source)) || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
+            if active.contains(where: { (!$0.started && !joining.contains($0.source)) || ($0.hasMore && $0.posts.isEmpty && !isCatchingUp($0)) }) { return [] }
             guard let bound = frontiers.map(\.rank).min() else { return all }
             let ranks = Dictionary(uniqueKeysWithValues: active.flatMap(Self.ranked).map { ($0.post.id, $0.rank) })
             return all.filter { (ranks[$0.id] ?? 0) <= bound }
@@ -181,6 +211,7 @@ struct FeedPager: Equatable, Sendable {
     func sourceToLoadNext() -> FeedSource? {
         if let fresh = active.first(where: { !$0.started && !$0.loading }) { return fresh.source }
         let open = active.filter { $0.hasMore && !$0.loading }
+        if let behind = open.first(where: { isCatchingUp($0) }) { return behind.source }
         guard !open.isEmpty else { return nil }
         switch order {
         case .recency:

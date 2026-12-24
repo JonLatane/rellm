@@ -99,7 +99,7 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         private set
     var more by mutableStateOf(false)
         private set
-    /** Which listing [items] belong to: it changes with every reload (a new search, a refresh, another kind). */
+    /** Which listing [items] belong to: it changes with every reload (a new search, a refresh, another kind) and when a server starts over. */
     var listing by androidx.compose.runtime.mutableIntStateOf(0)
         private set
     /** Narrows My Media to one kind (the media pages themselves have a fixed one). */
@@ -127,13 +127,16 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         return book.rellmServers(app.endpoint.host).map { FeedSource(SourceKind.RELLM, it) }.filter { !book.isPaused(it) }
     }
 
+    /** What a change of accounts or servers would have to differ in for this list to read anything again. */
+    fun readKey(): Map<FeedSource, List<String>> = app.accounts.book.contexts(sources())
+
     fun updateSearch(text: String) { search = text }
     fun commitSearch() { if (search.trim() != activeSearch) reload() }
     fun chooseKind(value: MediaKind?) { if (kindFilter != value) { kindFilter = value; reload() } }
 
     fun reload() {
         val mine = ++generation
-        listing = mine
+        listing++
         activeSearch = search.trim()
         activeKind = effectiveKind
         val sources = sources()
@@ -154,6 +157,8 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         contexts = now
         if (changed.isEmpty() && removed.isEmpty()) return
         for (source in changed + removed) epochs[source] = (epochs[source] ?: 0) + 1
+        // An open gallery keeps what it has: pages read as someone else must not join it.
+        listing++
         state.resync(sources, changed)
         publish()
         val mine = generation
@@ -319,7 +324,8 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
     var deleting by remember { mutableStateOf<RellmMedia?>(null) }
     // Arriving on the page reads the list; a change of accounts or servers while on it reads only what that changes.
     LaunchedEffect(media) { media.reload() }
-    LaunchedEffect(book.rellm.map { it.id to (it.enabled && !it.needsPassword) }, book.extraServers, book.pausedSources) { media.accountsChanged() }
+    val readKey = remember(media, book) { media.readKey() }
+    LaunchedEffect(readKey) { media.accountsChanged() }
     LaunchedEffect(media.search) { delay(311); media.commitSearch() }
     val fixedKind = media.kind
     val columns = when (fixedKind) { MediaKind.VIDEO -> GridCells.Adaptive(220.dp); MediaKind.IMAGE -> GridCells.Adaptive(150.dp); else -> GridCells.Fixed(1) }
