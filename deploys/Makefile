@@ -12,7 +12,7 @@
 # single NAMESPACE, so they're carved out of this guard. (This is what lets `rellm deploy
 # create_ingress` etc. work without `-n`.)
 NAMESPACE_FREE_TARGETS := copy_server_configuration copy_server_cluster_configuration copy_server_vapid_configuration get_all_storage_credentials \
-	generate_vapid_push_key_pair native_app_links_plan \
+	generate_vapid_push_key_pair native_app_links_plan native_push_keys_plan \
 	create_ingress remove_ingress deploy_ingress_ensure_namespace deploy_ingress_crds deploy_ingress_controller_create deploy_ingress_controller_update deploy_ingress_controller_delete deploy_ingress_monitor_rollout deploy_ingress_restart get_ingress_external_ip list_ingress_domains \
 	create_email update_email restart_email remove_email create_email_admin_secret deploy_email_get_ip deploy_email_restart deploy_email_monitor_rollout deploy_email_admin_port_forward deploy_email_admin_stop_port_forwarding list_email_domains \
 	create_central_storage update_central_storage delete_central_storage restart_central_storage get_central_storage_all wait_central_postgres_ready wait_central_object_storage_ready get_central_postgres_pvc_size get_central_object_storage_pvc_size resize_central_postgres_pvc resize_central_object_storage_pvc \
@@ -183,6 +183,20 @@ native_app_links:
 native_app_links_plan:
 	@test -n '$(TEAMID)' || { echo "TEAMID is required (your Apple App ID Prefix), e.g. rellm deploy native_app_links_plan --team-id ABCDE12345" >&2; exit 1; }
 	TEAMID='$(TEAMID)' bash ./native_app_links.sh $(NATIVE_APP_LINKS_FLAGS)
+
+# Gives the server the keys to send push notifications to the native apps: the `rellm-apns` (Apple) and `rellm-fcm`
+# (Firebase) secrets, then restarts the server (native_push_keys.sh has the details). TEAMID is required with an Apple key.
+# PUSH_APNS_KEY=<.p8> / PUSH_FCM_KEY=<service account .json> give the key files (--apns-key / --fcm-key through `rellm deploy`;
+# absolute paths here, as recipes run in this directory), and are saved in KEYS_DIR for the next server. Also
+# PUSH_APNS_KEY_ID, PUSH_APNS_SANDBOX_KEY(_ID), PUSH_APNS_PRODUCTION_KEY(_ID). The script reads them all from the environment.
+# PUSH_CREATE_FCM_KEY=<Firebase project ID> (--create-fcm-key) makes the Firebase key with gcloud instead.
+# native_push_keys_plan only prints what native_push_keys would do.
+export TEAMID PUSH_APNS_KEY PUSH_APNS_KEY_ID PUSH_APNS_SANDBOX_KEY PUSH_APNS_SANDBOX_KEY_ID PUSH_APNS_SANDBOX_TEAM_ID PUSH_APNS_PRODUCTION_KEY PUSH_APNS_PRODUCTION_KEY_ID PUSH_APNS_PRODUCTION_TEAM_ID PUSH_FCM_KEY PUSH_CREATE_FCM_KEY
+native_push_keys:
+	NAMESPACE='$(NAMESPACE)' bash ./native_push_keys.sh --apply
+
+native_push_keys_plan:
+	bash ./native_push_keys.sh
 
 # Scales the app to 0 so it can't write to Postgres during maintenance (e.g. upgrade_backend_postgres).
 stop_backend:

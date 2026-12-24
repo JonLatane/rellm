@@ -742,24 +742,32 @@ fn store_embeddings(
     }
     for row in rows {
         let bytes = vectors.get(&row.id).map(|v| vector_to_bytes(v));
-        if bytes.is_some() {
-            stats.embedded += 1;
-        } else {
-            stats.empty += 1;
-        }
-        sql_query(format!(
-            "INSERT INTO {table} ({eid}, model, document_hash, embedding) VALUES ($1, $2, $3, $4) \
+        let embedded = bytes.is_some();
+        // The row was read before the (slow) model ran and may have been deleted since: insert only from a source
+        // row that still exists, locked (as the foreign key would) so it can't go away mid-insert.
+        let written = sql_query(format!(
+            "INSERT INTO {table} ({eid}, model, document_hash, embedding) \
+             SELECT s.{sid}, $2, $3, $4 FROM {source} s WHERE s.{sid} = $1 FOR KEY SHARE \
              ON CONFLICT ({eid}) DO UPDATE SET model = EXCLUDED.model, \
                document_hash = EXCLUDED.document_hash, embedding = EXCLUDED.embedding, \
                embedded_at = NOW(), checked_at = NOW()",
             table = kind.embeddings_table(),
             eid = kind.embeddings_id_column(),
+            source = kind.source_table(),
+            sid = kind.source_id_column(),
         ))
         .bind::<BigInt, _>(row.id)
         .bind::<Text, _>(ctx.spec.id)
         .bind::<BigInt, _>(row.document_hash)
         .bind::<Nullable<Binary>, _>(bytes)
         .execute(conn)?;
+        if written > 0 {
+            if embedded {
+                stats.embedded += 1;
+            } else {
+                stats.empty += 1;
+            }
+        }
     }
     Ok(())
 }

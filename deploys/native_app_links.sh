@@ -73,7 +73,7 @@ done
 [[ "$TEAMID" =~ ^[A-Za-z0-9]{10}$ ]] || { echo "TEAMID must be 10 letters/digits, got '$TEAMID'" >&2; exit 2; }
 if (( apply )); then : "${NAMESPACE:?set NAMESPACE (or --namespace): the namespace of the server; there is deliberately no default}"; fi
 kubectl_flags=(${KUBECTL_FLAGS:-})
-# >>> rellm home migration (identical in docs/rellm_linux.sh, docs/rellm_homebrew.sh and deploys/native_app_links.sh)
+# >>> rellm home migration (identical in docs/rellm_linux.sh, docs/rellm_homebrew.sh, deploys/native_app_links.sh and native_push_keys.sh)
 # ~/.rellm is a directory (`env`, native app keys). It used to be the config file itself, which this moves to
 # ~/.rellm/env. Safe to run twice, or from two processes at once: unlike `mv`, `ln` and `rm -f` leave a directory alone.
 rellm_migrate_home() {

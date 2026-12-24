@@ -40,6 +40,12 @@ for name in linux homebrew; do
   run env KEYS_DIR="$SANDBOX/keys" bash "$launcher" deploy native_app_links_plan --team-id ABCDE12345 --brand bullcity
   check_status "deploy native_app_links_plan --team-id --brand" 0 "$STATUS"
   check_contains "the flags reach native_app_links.sh" "$OUT" "iOS app IDs:        ABCDE12345.org.rellm.bullcity"
+  # A relative key path is relative to where `rellm` runs, not to the bundled deploys/ make runs in.
+  mkdir -p "$SANDBOX/my keys"
+  echo '{"type":"service_account","project_id":"p1","client_email":"a@p1","private_key":"k"}' > "$SANDBOX/my keys/fcm\$1.json"
+  run bash -c 'cd "$1" && KEYS_DIR="$2" bash "$3" deploy native_push_keys_plan --fcm-key "my keys/fcm\$1.json"' _ "$SANDBOX" "$SANDBOX/keys" "$launcher"
+  check_status "deploy native_push_keys_plan --fcm-key <relative path>" 0 "$STATUS"
+  check_contains "the key file reaches native_push_keys.sh" "$OUT" "project p1"
   run bash "$launcher" deploy add_ingress_domain
   check_contains "deploy forwards make's errors (namespace required)" "$OUT" "NAMESPACE is required"
 
@@ -69,7 +75,7 @@ for name in linux homebrew; do
   complete_bash deploy create_ing
   check_eq "deploy cre<TAB> completes targets" "create_ingress" "$OUT"
   complete_bash deploy view_server_logs --
-  check_eq "deploy -- <TAB> completes flags" "--namespace"$'\n'"--domain"$'\n'"--confirm"$'\n'"--team-id"$'\n'"--brand"$'\n'"--tail"$'\n'"--lines" "$OUT"
+  check_eq "deploy -- <TAB> completes flags" "--namespace"$'\n'"--domain"$'\n'"--confirm"$'\n'"--team-id"$'\n'"--brand"$'\n'"--apns-key"$'\n'"--apns-key-id"$'\n'"--apns-sandbox-key"$'\n'"--apns-sandbox-key-id"$'\n'"--apns-sandbox-team-id"$'\n'"--apns-production-key"$'\n'"--apns-production-key-id"$'\n'"--apns-production-team-id"$'\n'"--fcm-key"$'\n'"--create-fcm-key"$'\n'"--tail"$'\n'"--lines" "$OUT"
   stub_releases
   complete_bash deploy set_backend_version 0.5.
   check_eq "set_backend_version <TAB> completes versions, newest first" "0.5.554-20261222-ccc"$'\n'"0.5.554-20261221-bbb"$'\n'"0.5.553-20261201-aaa" "$OUT"
@@ -98,6 +104,7 @@ block="$(migration_block "$REPO_ROOT/docs/rellm_linux.sh")"
 check_contains "the Linux launcher has the migration" "$block" "rellm_migrate_home()"
 check_eq "... as does the Homebrew one" "$block" "$(migration_block "$REPO_ROOT/docs/rellm_homebrew.sh")"
 check_eq "... and native_app_links.sh" "$block" "$(migration_block "$DEPLOYS_SRC/native_app_links.sh")"
+check_eq "... and native_push_keys.sh" "$block" "$(migration_block "$DEPLOYS_SRC/native_push_keys.sh")"
 saved_home="$HOME"
 for launcher in "$LAUNCHER_LINUX" "$LAUNCHER_HOMEBREW"; do
   export HOME="$SANDBOX/migrate"; rm -rf "$HOME"; mkdir -p "$HOME"
@@ -118,6 +125,8 @@ for launcher in "$LAUNCHER_LINUX" "$LAUNCHER_HOMEBREW"; do
   run bash "$launcher" deploy native_app_links_plan --team-id ABCDE12345
   check_status "a plan runs with a ~/.rellm file" 0 "$STATUS"
   check_eq "... and leaves it where it was" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm")"
+  run bash "$launcher" deploy native_push_keys_plan
+  check_eq "a push key plan leaves it too" "DATABASE_URL=postgres://mine" "$(cat "$HOME/.rellm")"
   # A dangling link moves too, and the default config is written through it as before.
   export HOME="$SANDBOX/dangling"; rm -rf "$HOME"; mkdir -p "$HOME"; ln -s dotfile "$HOME/.rellm"
   run bash "$launcher" environment

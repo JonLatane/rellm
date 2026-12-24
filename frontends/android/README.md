@@ -225,7 +225,8 @@ notification (silent while the app is open -- the inbox stream has already updat
    ```bash
    kubectl create secret generic rellm-fcm --from-file=service-account-json=./firebase-service-account.json
    ```
-   and restart the server pods. Locally, put it in `backend/.env` (see `.env-example`). Unset, the server accepts registrations but sends nothing.
+   and restart the server pods -- or let `rellm deploy native_push_keys -n <ns> --fcm-key <file>` do both (see
+   [`deploys/README.md`](../../deploys/README.md#push-notifications-to-the-native-apps); it sets the Apple key too). Locally, put it in `backend/.env` (see `.env-example`). Unset, the server accepts registrations but sends nothing.
    **Or skip the secret and paste the file in the apps**: an admin can save it under *Sign In & Contact -> Firebase Push (FCM)* in the web app, the
    iOS app's server settings or this app's (*Accounts -> a server -> Server Settings -> Sign-in and contact -> Push notifications*, next to the Apple Push keys). It is
    write-only (the server only says one is saved, and its project/email), is checked to be able to sign before it is stored, takes effect within

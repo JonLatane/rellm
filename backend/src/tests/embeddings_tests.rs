@@ -2007,3 +2007,32 @@ fn indexes_that_cannot_stay_current_stop_answering_until_they_are_rebuilt() {
         Ok(())
     });
 }
+
+/// Embeds like `FakeEmbedder`, but the user is deleted (and that committed) while "the model runs".
+struct DeletingEmbedder(i64);
+
+impl TextEmbedder for DeletingEmbedder {
+    fn spec(&self) -> &'static embeddings::ModelSpec {
+        embeddings::default_model()
+    }
+    fn embed_documents(&mut self, texts: &[String]) -> anyhow::Result<Vec<Vec<f32>>> {
+        delete(crate::schema::users::table.find(self.0)).execute(&mut *test_conn())?;
+        FakeEmbedder.embed_documents(texts)
+    }
+    fn embed_query(&mut self, text: &str) -> anyhow::Result<Vec<f32>> {
+        FakeEmbedder.embed_query(text)
+    }
+}
+
+#[test]
+fn a_row_deleted_while_it_is_being_embedded_is_skipped() {
+    // Committed, not inside the test transaction, so that another connection can delete it mid-run.
+    let doomed = create_user(&mut test_conn(), &format!("doomed_{}", uuid::Uuid::new_v4().simple()));
+    let mut conn = test_conn();
+    conn.test_transaction::<_, anyhow::Error, _>(|conn| {
+        let mut ctx = SyncContext::unrestricted();
+        ctx.embedder = Some(Box::new(DeletingEmbedder(doomed.id)));
+        embeddings::sync_embeddings(conn, EmbeddingKind::UserProfile, &mut ctx)?;
+        Ok(())
+    });
+}

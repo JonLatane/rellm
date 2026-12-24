@@ -65,7 +65,7 @@ As a user or a contributor, it's helpful to understand that Rellm deployment is 
 
 Virtually all deployment-related targets will involve `make` calling `kubectl` with either predefinied `.yml`, or after modifying `.template.yml` files.
 
-Every `rellm deploy` argument is either a target (`create_backend_data`), a kubectl-style flag (`-n`/`--namespace`, `--domain`, `--confirm`, `--team-id`/`--brand` for `native_app_links`, and `--tail`/`--lines` for logs), or a `VAR=value` setting (e.g. `SIZE=20Gi`). See [Environment Variables](#environment-variables) for the full list. `rellm help deploys` shows this document in your `$PAGER` (`less`, `more`, ...). Tab-completion is available for targets, for the flags above, and -- after `-n`/`--namespace` -- for the namespaces in your cluster (see the [main README](https://github.com/JonLatane/rellm#deploying-dockerhub-images-to-kubernetes-from-homebrewlinux-rellm-deploy)).
+Every `rellm deploy` argument is either a target (`create_backend_data`), a kubectl-style flag (`-n`/`--namespace`, `--domain`, `--confirm`, `--team-id`/`--brand` for `native_app_links`, `--apns-key`/`--fcm-key` and friends for `native_push_keys`, and `--tail`/`--lines` for logs), or a `VAR=value` setting (e.g. `SIZE=20Gi`). See [Environment Variables](#environment-variables) for the full list. `rellm help deploys` shows this document in your `$PAGER` (`less`, `more`, ...). Tab-completion is available for targets, for the flags above, and -- after `-n`/`--namespace` -- for the namespaces in your cluster (see the [main README](https://github.com/JonLatane/rellm#deploying-dockerhub-images-to-kubernetes-from-homebrewlinux-rellm-deploy)).
 
 ### Basic Deployment
 By following these instructions, you will bring up one namespace as diagrammed here in your Kubernetes cluster:
@@ -232,6 +232,25 @@ rellm deploy native_app_links -n bullcity --team-id ABCDE12345 --brand bullcity
 ```
 
 Android links are verified against the key Google Play signs *installed* apps with: put each brand's "App signing key certificate" SHA-256 (Play Console -> the app -> Test and release -> Setup -> App signing) in `~/.rellm/native-app-keys/<brand>/play-signing.sha256` (or `PLAY_SIGNING_SHA256_<BRAND>`) and re-run; with none, only the iOS secret is set. `GENERATE_KEYS=1` makes missing upload keystores (only when applying: the plan is read-only and says what it would do), `INCLUDE_UPLOAD_KEYS=1` lists upload keys too -- [`native_app_links.sh`](./native_app_links.sh)'s header explains every file it writes and why you should not replace an existing Play app's upload key. The brands (and each app's bundle ID and package) it knows are in [`native_apps.txt`](./native_apps.txt); a test keeps that in step with `docs/branding/brands.txt` and the apps' brand files.
+
+### Push notifications to the native apps
+The iOS/macOS apps are notified through Apple Push (APNs) and the Android apps through Firebase Cloud Messaging, so each server needs a key for each. One command makes the `rellm-apns` and `rellm-fcm` secrets from the key files and restarts the server:
+
+```bash
+# See what it would do first (changes nothing, needs no -n):
+rellm deploy native_push_keys_plan --team-id ABCDE12345 --apns-key ~/Downloads/AuthKey_ABC123DEFG.p8 --fcm-key ~/Downloads/my-project-firebase-adminsdk.json
+# Then do it. The keys are saved in ~/.rellm/native-app-keys/push, so the next server needs no key flags:
+rellm deploy native_push_keys -n rellm --team-id ABCDE12345 --apns-key ~/Downloads/AuthKey_ABC123DEFG.p8 --fcm-key ~/Downloads/my-project-firebase-adminsdk.json
+rellm deploy native_push_keys -n bullcity --team-id ABCDE12345
+```
+
+* **Apple**: [developer portal -> Certificates, Identifiers & Profiles -> Keys](https://developer.apple.com/account/resources/authkeys/list) -> **+** -> *Apple Push Notifications service (APNs)*, environment *Sandbox & Production*. Apple offers the `.p8` download once, and has no API that creates it, so this one is always by hand. One key serves every brand's app of the team. Keys limited to one environment go in `--apns-sandbox-key` / `--apns-production-key`. If such a key belongs to another team, add `--apns-sandbox-team-id` / `--apns-production-team-id`.
+* **Firebase**: let the command make it -- `--create-fcm-key <firebase project ID>` instead of `--fcm-key` (needs `gcloud`, signed in as an Owner of the project; it makes a send-only `rellm-push` service account, once, and saves its key). Or [console -> Project settings -> Service accounts](https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk) -> *Generate new private key* (not `google-services.json`). A server only notifies apps registered in that key's project, and the Android apps need that project's values in their `brand.properties` (see [`frontends/android/README.md`](https://github.com/JonLatane/rellm/blob/main/frontends/android/README.md#push-notifications-firebase-cloud-messaging)).
+* Either key alone is fine; the other secret is left alone. Each secret is written whole from the keys saved and passed, so run it from the machine that has them.
+* A key an admin saved in the app (**Sign In & Contact** -> *Apple Push (APNs)* / *Firebase Push (FCM)*) replaces these secrets for that server.
+* A deployment whose manifest predates these variables never reads the secrets: the command says so, and `rellm deploy update_backend_manifest -n <ns>` fixes it.
+
+[`native_push_keys.sh`](./native_push_keys.sh)'s header lists every file it saves.
 
 ### Deleting your deployment
 You can delete your Rellm deployment piece by piece with `rellm deploy delete_backend delete_backend_postgres -n my_namespace` or simply `kubectl delete namespace my_namespace`. Before deleting a namespace's storage, save its credentials (`rellm deploy get_all_storage_credentials` -- see [Credentials](#credentials)).
@@ -488,6 +507,7 @@ Settings other than the namespace are `VAR=value` arguments to `rellm deploy` (e
 | `DOMAIN` | `add_ingress_domain`, `remove_ingress_domain`, `add_email_domain`, `remove_email_domain` | none (required) | The site's public hostname; what `--domain <domain>` sets |
 | `EXTRA_DOMAINS` | `add_ingress_domain` | empty | Space-separated extra hostnames fronting the same backend (e.g. a CDN proxy) |
 | `TEAMID` | `native_app_links`, `native_app_links_plan` | none (required) | Your Apple App ID Prefix (10 letters/digits); what `--team-id <id>` sets |
+| `PUSH_APNS_KEY`, `PUSH_APNS_SANDBOX_KEY`, `PUSH_APNS_PRODUCTION_KEY` (each with `_ID`; the last two also with `_TEAM_ID`), `PUSH_FCM_KEY`, `PUSH_CREATE_FCM_KEY` | `native_push_keys`, `native_push_keys_plan` | the keys saved in `KEYS_DIR` | The push key files and Apple key IDs; what `--apns-key`, `--apns-key-id`, ..., `--fcm-key` and `--create-fcm-key` set. `TEAMID` is required with an Apple key, and `KEYS_DIR`/`KUBECTL_FLAGS` apply too |
 | `BRAND` | `native_app_links`, `native_app_links_plan` | empty (every brand) | `rellm`, `bullcity`, `oakcity` or `jonline`: name only that brand's app (a server that is that brand's own site); what `--brand <brand>` sets |
 | `GENERATE_KEYS`, `INCLUDE_UPLOAD_KEYS` | `native_app_links`, `native_app_links_plan` | empty | Any value: `--generate-keys` (make missing Android upload keystores) / `--include-upload-keys` (list upload keys beside Play's) |
 | `KEYS_DIR`, `KUBECTL_FLAGS` | `native_app_links`, `native_app_links_plan` | `~/.rellm/native-app-keys`, empty | Where the key files and the lists written to the secrets go; extra `kubectl` flags such as `--context my-cluster` (the script reads both from the environment) |
@@ -569,6 +589,7 @@ And the structure of this document's examples -- keep it when editing them: `-n`
   * `guard_tests.sh`: every target requires a namespace unless it's in `NAMESPACE_FREE_TARGETS`; every `NAMESPACE_FREE_TARGETS` entry is a real target that runs without one; invalid `NAMESPACE`/`STORAGE_NAMESPACE` values are rejected.
   * `passthrough_tests.sh`: every target in `ingress/`, `email/`, `central_storage/` and `generated_certs/` is reachable through a `deploys/Makefile` passthrough (or deliberately listed as not, in that file), and no passthrough points at a missing target.
   * `flags_tests.sh`: `rellm deploy`'s `-n`/`--namespace`/`--tail`/`--lines` translation, under both `bash` and the system bash (3.2 on macOS).
+  * `native_push_tests.sh`: `native_push_keys.sh` through make with a stub `kubectl` and throwaway keys (which secrets, saved keys reused, bad input refused before the cluster, the dry run changes nothing).
   * `native_apps_tests.sh`: `native_apps.txt` matches `docs/branding/brands.txt`, the iOS `brand.xcconfig` bundle IDs and the Android `applicationId`s; `native_app_links.sh` through make with a stub `kubectl` (all brands vs. `BRAND=`, Android secret only with a fingerprint, restart, bad input refused before the cluster).
   * `logs_tests.sh`: `kubernetes_logs.sh`, including timestamp merging, follow-mode reconnects and the tmux layout.
   * `ingress_tests.sh` and `email_tests.sh`: those targets' required variables, generated routes and `kubectl` calls, and that IP-printing targets output nothing but the IP.
@@ -595,8 +616,9 @@ Everything routine is a `make` target; the shell scripts under `deploys/` are fo
   * `set_backend_version.sh` (`make set_backend_version`): sets the version a namespace runs (`kubectl set image`, nothing else); see [Choosing the version a namespace runs](#choosing-the-version-a-namespace-runs).
   * `copy_server_configuration.sh` (`make copy_server_configuration`): copies one `server_configurations` column between two namespaces' databases (per-namespace or central). Convenience wrappers: `make copy_server_cluster_configuration` (`cluster_resources`, rewriting its `namespace_id` to the target) and `make copy_server_vapid_configuration` (`web_push_config`). All take `SOURCE=` and `TARGET=`.
   * `native_app_links.sh` (`make native_app_links`, `native_app_links_plan`): see [Letting the native apps open your server's links](#letting-the-native-apps-open-your-servers-links). It reads `native_apps.txt` (not the repo's brand files: packages bundle only `deploys/`).
+  * `native_push_keys.sh` (`make native_push_keys`, `native_push_keys_plan`): see [Push notifications to the native apps](#push-notifications-to-the-native-apps).
   * `kubernetes_logs.sh` (`make view_logs`, `view_server_logs`, `view_job_logs`, `view_preview_generator_logs`, `view_tmux_logs`): see [Viewing Logs](#viewing-logs).
-  * `distributables.sh`: sourced by the Homebrew/Linux `rellm` launchers; not run directly. It also turns `rellm deploy`'s `-n`/`--namespace`, `--domain`, `--confirm`, `--team-id`, `--brand`, `--tail` and `--lines` flags into `NAMESPACE=`, `DOMAIN=`, `CONFIRM=`, `TEAMID=`, `BRAND=`, `LOG_TAIL=1` and `LOG_LINES=`.
+  * `distributables.sh`: sourced by the Homebrew/Linux `rellm` launchers; not run directly. It also turns `rellm deploy`'s `-n`/`--namespace`, `--domain`, `--confirm`, `--team-id`, `--brand`, `--apns-*`, `--fcm-key`, `--tail` and `--lines` flags into `NAMESPACE=`, `DOMAIN=`, `CONFIRM=`, `TEAMID=`, `BRAND=`, `LOG_TAIL=1` and `LOG_LINES=`.
 * **`central_storage/provision_namespace.sh`** (`make create_backend_central_data`): creates a namespace's database/role, bucket/user and credentials Secret in central storage.
 * **`central_storage/deprovision_namespace.sh`** (`make delete_backend_central_data`): the reverse -- permanently removes a namespace's central-storage data and credentials (smoke-test cleanup, retiring a site).
 * **`data_migrations/`** -- one-time, per-namespace, manual data/credential migrations, kept as a record and for namespaces that haven't had them yet (`cutover_jonline_namespace.sh`, `rename_minio_pvc_to_object_storage.sh`, `adopt_legacy_data_credentials.sh`). Never run by CI or `make`.
