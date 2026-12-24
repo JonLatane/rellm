@@ -46,14 +46,14 @@ struct FeedPager: Equatable, Sendable {
     /// page lands they don't blank what the others have shown.
     var joining: Set<FeedSource> = []
     /// How far down the list reached (in the sources that were kept) when a source started over: until its new pages get that
-    /// far, it holds nothing back, so the posts already shown stay, and it is what is loaded next.
+    /// far, it holds nothing back, so the posts already shown stay.
     private struct CatchUp: Equatable, Sendable {
         var millis: Double
         var rank: Int
         var pages = 0
     }
     private var catchUps: [FeedSource: CatchUp] = [:]
-    /// A source still short of its mark after this many pages holds the list back again, like any other.
+    /// A source still short of its mark after this many pages is no longer loaded ahead of the reader: only as they scroll.
     static let catchUpPages = 10
     private var active: [SourceFeed] { feeds.filter { !ignored.contains($0.source) && !held.contains($0.source) } }
 
@@ -148,15 +148,20 @@ struct FeedPager: Equatable, Sendable {
         return (rank, feed.posts.map { $0.sortDate.timeIntervalSince1970 }.min() ?? 0)
     }
 
-    /// Whether a source that started over is still short of how far the list had got.
-    func isCatchingUp(_ source: FeedSource) -> Bool { index(of: source).map { isCatchingUp(feeds[$0]) } ?? false }
+    /// Whether a source that started over should be loaded now, however full the window is, to get back to where the list was.
+    func isCatchingUp(_ source: FeedSource) -> Bool { index(of: source).map { isLoadedAhead(feeds[$0]) } ?? false }
+
+    private func isLoadedAhead(_ feed: SourceFeed) -> Bool {
+        isCatchingUp(feed) && (catchUps[feed.source]?.pages ?? 0) < Self.catchUpPages
+    }
 
     private func isCatchingUp(_ feed: SourceFeed) -> Bool {
-        guard let mark = catchUps[feed.source], mark.pages < Self.catchUpPages else { return false }
+        guard let mark = catchUps[feed.source] else { return false }
         if !feed.started { return true }
         guard feed.hasMore else { return false }
         guard let reach = frontier(of: feed) else { return true }
-        return order == .recency ? reach.millis > mark.millis : reach.rank < mark.rank
+        // (At the mark isn't past it: `safe` shows only posts strictly newer than a frontier.)
+        return order == .recency ? reach.millis >= mark.millis : reach.rank < mark.rank
     }
 
     /// Frontiers of the sources that still have pages to give.
@@ -211,7 +216,7 @@ struct FeedPager: Equatable, Sendable {
     func sourceToLoadNext() -> FeedSource? {
         if let fresh = active.first(where: { !$0.started && !$0.loading }) { return fresh.source }
         let open = active.filter { $0.hasMore && !$0.loading }
-        if let behind = open.first(where: { isCatchingUp($0) }) { return behind.source }
+        if let behind = open.first(where: { isLoadedAhead($0) }) { return behind.source }
         guard !open.isEmpty else { return nil }
         switch order {
         case .recency:

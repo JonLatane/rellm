@@ -93,4 +93,24 @@ final class PerServerReloadTests: XCTestCase {
             XCTAssertTrue(Set(pager.safe().map(\.sourceId)).isSuperset(of: ["2", "3", "4", "5"]), "\(order)")
         }
     }
+
+    func testASlowCatchUpNeverHidesWhatWasShown() {
+        func post(_ id: String, _ source: FeedSource, at seconds: Double) -> FeedPost {
+            FeedPost(
+                id: "\(source.id)/\(id)", sourceId: id, source: source,
+                author: FeedAuthor(id: "u", source: source, name: "u", handle: "@u", avatarURL: nil, profile: nil),
+                createdAt: Date(timeIntervalSince1970: seconds), title: nil, content: [], likeCount: 0, boostedBy: nil)
+        }
+        var pager = FeedPager(sources: [a, b])
+        pager.land(a, posts: [post("1", a, at: 100)], next: nil)
+        pager.land(b, posts: [post("2", b, at: 10)], next: nil)
+        pager.resync(sources: [a, b], resetting: [a])
+        for page in 0..<FeedPager.catchUpPages {
+            pager.land(a, posts: [post("n\(page)", a, at: 1000 - Double(page))], next: "more")
+        }
+        XCTAssertFalse(pager.isCatchingUp(a), "no longer loaded ahead")
+        XCTAssertTrue(pager.safe().contains { $0.sourceId == "2" })
+        pager.land(a, posts: [post("tie", a, at: 10)], next: "more")
+        XCTAssertTrue(pager.safe().contains { $0.sourceId == "2" }, "a page reaching exactly the mark hides nothing")
+    }
 }

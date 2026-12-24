@@ -77,4 +77,18 @@ class PerServerReloadTests {
             assertTrue(pager.safe().map { it.sourceId }.toSet().containsAll(listOf("2", "3", "4", "5")), "$order")
         }
     }
+
+    @Test fun aSlowCatchUpNeverHidesWhatWasShown() {
+        fun post(source: FeedSource, id: String, at: Long) =
+            FeedPost("${source.id}/$id", id, source, FeedAuthor("u", source, "u", "@u", null), Instant.ofEpochSecond(at))
+        val pager = FeedPager(listOf(a, b))
+        pager.land(a, listOf(post(a, "1", 100)), null)
+        pager.land(b, listOf(post(b, "2", 10)), null)
+        pager.resync(listOf(a, b), setOf(a))
+        repeat(FeedPager.CATCH_UP_PAGES) { pager.land(a, listOf(post(a, "n$it", 1000L - it)), "more") }
+        assertFalse(pager.isCatchingUp(a), "no longer loaded ahead")
+        assertTrue(pager.safe().any { it.sourceId == "2" })
+        pager.land(a, listOf(post(a, "tie", 10)), "more")
+        assertTrue(pager.safe().any { it.sourceId == "2" }, "a page reaching exactly the mark hides nothing")
+    }
 }

@@ -37,7 +37,7 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
 
     /**
      * How far down the list reached (in the sources that were kept) when a source started over: until its new pages get that far, it
-     * holds nothing back, so the posts already shown stay, and it is what is loaded next.
+     * holds nothing back, so the posts already shown stay.
      */
     private data class CatchUp(val millis: Long, val rank: Int, val pages: Int = 0)
     private val catchUps = HashMap<FeedSource, CatchUp>()
@@ -107,16 +107,19 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
         return feed.posts.minOf { it.sortDate.toEpochMilli() }
     }
 
-    /** Whether a source that started over is still short of how far the list had got. */
-    fun isCatchingUp(source: FeedSource): Boolean = feeds.firstOrNull { it.source == source }?.let(::isCatchingUp) == true
+    /** Whether a source that started over should be loaded now, however full the window is, to get back to where the list was. */
+    fun isCatchingUp(source: FeedSource): Boolean = feeds.firstOrNull { it.source == source }?.let(::isLoadedAhead) == true
+
+    private fun isLoadedAhead(feed: SourceFeed): Boolean = isCatchingUp(feed) && (catchUps[feed.source]?.pages ?: 0) < CATCH_UP_PAGES
 
     private fun isCatchingUp(feed: SourceFeed): Boolean {
-        val mark = catchUps[feed.source]?.takeIf { it.pages < CATCH_UP_PAGES } ?: return false
+        val mark = catchUps[feed.source] ?: return false
         if (!feed.started) return true
         if (!feed.hasMore) return false
         if (feed.posts.isEmpty()) return true
         return when (order) {
-            FeedOrder.RECENCY -> (frontierMillis(feed) ?: return true) > mark.millis
+            // (At the mark isn't past it: `safe` shows only posts strictly newer than a frontier.)
+            FeedOrder.RECENCY -> (frontierMillis(feed) ?: return true) >= mark.millis
             FeedOrder.RANK -> feed.posts.size - 1 < mark.rank
         }
     }
@@ -167,7 +170,7 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
     fun sourceToLoadNext(): FeedSource? {
         active.firstOrNull { !it.started && !it.loading }?.let { return it.source }
         val open = active.filter { it.hasMore && !it.loading }
-        open.firstOrNull(::isCatchingUp)?.let { return it.source }
+        open.firstOrNull(::isLoadedAhead)?.let { return it.source }
         if (open.isEmpty()) return null
         return when (order) {
             // The list is safe down to the newest frontier, so the source that stops it there is the one whose next page reveals more.
@@ -182,7 +185,7 @@ class FeedPager(sources: List<FeedSource>, var order: FeedOrder = FeedOrder.RECE
     val loadedCount: Int get() = feeds.sumOf { it.posts.size }
 
     companion object {
-        /** A source still short of its mark after this many pages holds the list back again, like any other. */
+        /** A source still short of its mark after this many pages is no longer loaded ahead of the reader: only as they scroll. */
         const val CATCH_UP_PAGES = 10
     }
 }
