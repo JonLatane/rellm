@@ -14,9 +14,10 @@ import androidx.core.content.ContextCompat
 import org.rellm.app.BuildConfig
 import org.rellm.app.MainActivity
 import org.rellm.app.R
+import org.rellm.core.accounts.NotificationTarget
 import org.rellm.core.accounts.PushPayload
 
-/** Draws a push as a system notification; tapping it opens the link it carries (Messages for a new message) in the app. */
+/** Draws a push as a system notification; tapping it opens the conversation its link names, else the link, in the app. */
 object PushNotifier {
     /**
      * The plain `/messages` page of the app's own server when [url] points at a `/messages` page (`?...` or `#...` stripped), else null.
@@ -30,6 +31,9 @@ object PushNotifier {
         return "https://$ownHost/messages"
     }
 
+    /** Marks the intent of a tapped notification, whose link names a conversation to open. */
+    const val EXTRA_NOTIFICATION = "org.rellm.app.NOTIFICATION"
+
     private const val CHANNEL = "messages"
     private const val TAG = "push"
 
@@ -42,9 +46,10 @@ object PushNotifier {
         // An explicit intent to this app's own activity: the link is data for the app to route (or hand to the browser), never somewhere else to start.
         val open = Intent(context, MainActivity::class.java).apply {
             // (A push with no usable link still opens Messages -- what every push is about -- on the app's own server.)
-            // (A push about a message points at `/messages?messaging_group=...#message-...`, which the app can't open to that conversation yet:
-            // it opens Messages, the way the iOS app's notification tap does, so the link it is handed is the plain page.)
-            val link = payload.url?.let { messagesPage(it, BuildConfig.SERVER_HOST) ?: it } ?: "https://${BuildConfig.SERVER_HOST}/messages"
+            // (A link naming a conversation is kept whole: `Nav.openNotification` reads it. Any other `/messages` link is the plain page.)
+            val link = payload.url?.let { url -> if (NotificationTarget.parse(url) != null) url else messagesPage(url, BuildConfig.SERVER_HOST) ?: url }
+                ?: "https://${BuildConfig.SERVER_HOST}/messages"
+            putExtra(EXTRA_NOTIFICATION, true)
             action = Intent.ACTION_VIEW
             data = Uri.parse(link)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP

@@ -329,7 +329,7 @@ class ThreadModel(private val app: AppModel, private val inbox: InboxModel, priv
     var loadedHistory by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
-    /** Why the last "Mark as unread" didn't go through (null: it did, or none was tried). */
+    /** Why the last "Mark as read/unread" didn't go through (null: it did, or none was tried). */
     var markError by mutableStateOf<String?>(null)
         private set
     /** Counts the read-state writes that succeeded, and the count each message was last written at (and as what): a history read that *began* before a write mustn't put its older state over it. */
@@ -490,10 +490,20 @@ class ThreadModel(private val app: AppModel, private val inbox: InboxModel, priv
         if (!done) heldUnread.remove(id)
     }
 
-    suspend fun markLastUnread() {
-        // The newest message from someone else, else (a conversation with oneself) simply the newest.
-        val last = messages.lastOrNull { it.sender?.id != account.userId } ?: messages.lastOrNull() ?: return
-        markUnread(last.id)
+    /** The reader's own "mark read" (a swipe), without waiting out the time on screen. */
+    suspend fun markReadNow(id: String) {
+        heldUnread.remove(id)
+        timers.remove(id)?.cancel()
+        writes.withLock {
+            try { data.markMessages(listOf(id), unread = false) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                markError = org.rellm.core.feed.FeedFailure.message(e)
+                return@withLock
+            }
+            markError = null
+            inbox.mark(setOf(id), unread = false, accountId = account.id)
+            noteWritten(setOf(id), read = true)
+            messages = messages.map { if (it.id == id) it.copy(read = true) else it }
+        }
     }
 
     companion object { const val READ_DELAY_MS = 3000L }

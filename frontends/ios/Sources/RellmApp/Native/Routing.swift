@@ -82,8 +82,8 @@ extension Rellm_Moderation {
     }
 }
 
-/// A conversation opened by its IDs (a popover's "maximize" from inside a thread): looked up in the inbox, which the page
-/// observes, so it appears when the inbox has loaded.
+/// A conversation opened by its IDs (a popover's "maximize" from inside a thread, a tapped notification): looked up in the
+/// inbox, which the page observes, so it appears when the inbox has it -- which a notification may arrive ahead of.
 private struct MessageThreadRoute: View {
     let accountId: String
     let threadId: String
@@ -96,15 +96,23 @@ private struct MessageThreadRoute: View {
         let accountId: String
         let threadId: String
         @EnvironmentObject private var session: NativeSession
+        /// Read from the conversation's own history: the inbox holds only the newest messages.
+        @State private var fetched: MessageThread?
 
         var body: some View {
             if let account = session.rellmAccounts.first(where: { $0.id == accountId }),
-                let thread = inbox.snapshots[accountId]?.threads.first(where: { $0.id == threadId })
+                let thread = inbox.snapshots[accountId]?.threads.first(where: { $0.id == threadId }) ?? fetched
             {
                 MessageThreadPage(account: account, thread: thread)
             } else {
-                ContentUnavailableView("Conversation not found", systemImage: "envelope")
-                    .task { await inbox.refresh() }
+                AwaitedConversation(inbox: inbox, title: "Conversation not found", systemImage: "envelope")
+                    .task {
+                        guard let account = session.rellmAccounts.first(where: { $0.id == accountId }),
+                            let data = session.dataSource(host: account.host, account: account.id),
+                            let history = try? await data.messageHistory(groupId: threadId)
+                        else { return }
+                        fetched = MessageThread.group(history.messages).first { $0.id == threadId }
+                    }
             }
         }
     }
@@ -116,11 +124,51 @@ private struct FulfillmentThreadRoute: View {
     let admin: Bool
     @EnvironmentObject private var session: NativeSession
 
+    var body: some View { Content(inbox: session.inbox, accountId: accountId, threadId: threadId, admin: admin) }
+
+    private struct Content: View {
+        @ObservedObject var inbox: InboxModel
+        let accountId: String
+        let threadId: String
+        let admin: Bool
+        @EnvironmentObject private var session: NativeSession
+        /// Once the chat has been shown it stays built: the page itself says when the subscription has gone.
+        @State private var found = false
+
+        var body: some View {
+            // (The page is built only once the chat is loaded: it reads it as it opens.)
+            if let account = session.rellmAccounts.first(where: { $0.id == accountId }),
+                found || inbox.thread(threadId, accountId: accountId, admin: admin) != nil
+            {
+                FulfillmentThreadPage(account: account, threadId: threadId, admin: admin)
+                    .onAppear { found = true }
+            } else {
+                AwaitedConversation(inbox: inbox, title: "Subscription not found", systemImage: "shippingbox")
+            }
+        }
+    }
+}
+
+/// A spinner while the inbox may still bring the conversation (a cold launch from a notification, a stream a moment behind
+/// it), then that it isn't there.
+private struct AwaitedConversation: View {
+    let inbox: InboxModel
+    let title: String
+    let systemImage: String
+    @State private var gaveUp = false
+
     var body: some View {
-        if let account = session.rellmAccounts.first(where: { $0.id == accountId }) {
-            FulfillmentThreadPage(account: account, threadId: threadId, admin: admin)
-        } else {
-            ContentUnavailableView("Subscription not found", systemImage: "shippingbox")
+        Group {
+            if gaveUp {
+                ContentUnavailableView(title, systemImage: systemImage)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .task {
+            await inbox.refresh()
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { gaveUp = true }
         }
     }
 }

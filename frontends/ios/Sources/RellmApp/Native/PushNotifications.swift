@@ -3,8 +3,8 @@ import UIKit
 import UserNotifications
 
 /// Push notifications (Apple Push Notification service): asks permission once there is an account to notify, hands the device token to
-/// every signed-in account's server (`AccountService.syncPush`, which decides what to register and unregister), and opens Messages when a
-/// notification is tapped. The server side is `backend/src/web_push/apns.rs`.
+/// every signed-in account's server (`AccountService.syncPush`, which decides what to register and unregister), and opens the
+/// notification's conversation when it is tapped. The server side is `backend/src/web_push/apns.rs`.
 ///
 /// None of this has been run on a device yet: it needs the app's App ID to have the Push Notifications capability and the server to
 /// have its APNs key (`APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`).
@@ -34,8 +34,10 @@ final class PushCenter: ObservableObject {
         }
     }
     private var foregroundObserver: NSObjectProtocol?
-    /// A notification tapped before the app was ready to show where it points (a cold launch from it).
-    private var tappedWhileLaunching = false
+    /// A notification tapped before the app was ready to show where it points (a cold launch from it), and its link.
+    /// Counts taps, so one still waiting for the inbox doesn't open over a later one.
+    private var taps = 0
+    private var tappedWhileLaunching: (link: String?, waiting: Bool) = (nil, false)
     /// Tokens still to come off a server (`AccountService.pushRetirements`): saved, so a removal that failed -- or a launch that ended
     /// before it ran -- is retried at a later sync, however the new token fared.
     private static let retirementsKey = "rellm.push.retirements.v1"
@@ -170,20 +172,41 @@ final class PushCenter: ObservableObject {
 
     // MARK: Taps
 
-    /// A notification was tapped: show Messages (the new message or note is there, and in its Subscriptions / Fulfillment tabs).
-    func openTapped() {
+    /// A notification was tapped: show the conversation its link names (else Messages).
+    func openTapped(link: String?) {
         guard let app, app.phase == .ready else {
-            tappedWhileLaunching = true
+            tappedWhileLaunching = (link, true)
             return
         }
-        app.session.pendingRoute = .messages
+        app.closeOverlays()
+        taps += 1
+        let tap = taps
+        let session = app.session
+        let moves = session.navigationMoves
+        if let route = session.route(forNotification: link) {
+            session.pendingRoute = route
+            return
+        }
+        // A cold launch: whose conversation it is takes the inboxes, which are still on their way.
+        Task {
+            // (Not awaited: a slow server must not hold the others up; the loop below waits for what it needs.)
+            Task { await session.serverBrandings.refresh(session.rellmAccounts.map(\.host)) }
+            await session.inbox.refresh()
+            for _ in 0..<32 where session.route(forNotification: link) == nil {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            // (A later tap wins, and so does wherever the reader has gone while this waited.)
+            guard tap == taps, moves == session.navigationMoves else { return }
+            session.pendingRoute = session.route(forNotification: link, settled: true)
+        }
     }
 
     /// The app became ready (its splash is over): shows what a notification that launched it pointed at.
     func appBecameReady() {
-        guard tappedWhileLaunching else { return }
-        tappedWhileLaunching = false
-        openTapped()
+        guard tappedWhileLaunching.waiting else { return }
+        let link = tappedWhileLaunching.link
+        tappedWhileLaunching = (nil, false)
+        openTapped(link: link)
     }
 }
 
@@ -208,6 +231,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        await MainActor.run { PushCenter.shared.openTapped() }
+        let link = response.notification.request.content.userInfo["url"] as? String
+        await MainActor.run { PushCenter.shared.openTapped(link: link) }
     }
 }

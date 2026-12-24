@@ -22,6 +22,8 @@ data class ServerBranding(
     val federation: FederationDefaults = FederationDefaults(),
     /** How wide the Events calendar starts out; null until a server has said. */
     val calendarSpan: CalendarSpan? = null,
+    /** `ExternalCDNConfig.frontend_host`, lowercased: the public address the server says it has, which its push links name. */
+    val frontendHost: String? = null,
     /** `EventSettings.show_started_or_long_events_by_default`: the Events filter starts *off* when true. */
     val showStartedOrLongEventsByDefault: Boolean? = null,
     val calendarLookbackDays: Int? = null,
@@ -113,6 +115,7 @@ data class ServerBranding(
                     )
                 }
             }
+            if (config.hasExternalCdnConfig()) branding = branding.copy(frontendHost = config.externalCdnConfig.frontendHost.lowercase().ifEmpty { null })
             if (config.hasFederationInfo()) branding = branding.copy(federation = FederationDefaults.from(config.federationInfo))
             if (config.hasCustomTabs()) branding = branding.copy(tabs = NavigationTabs.from(config.customTabs))
             if (config.hasPostSettings()) {

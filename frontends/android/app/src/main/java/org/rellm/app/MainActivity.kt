@@ -122,7 +122,9 @@ class MainActivity : ComponentActivity() {
                 else if (data.scheme == "https") {
                     // The end of a sign-in through the server's own web page (`/auth/app/<payload>`) is the Accounts panel's, not a page to show.
                     val signIn = org.rellm.core.accounts.BrowserSignInLink.payload(data.toString(), model.endpoint.host)
-                    if (signIn != null) model.browserSignInLink(signIn) else model.openIncomingLink(data.toString())
+                    if (signIn != null) model.browserSignInLink(signIn)
+                    else if (intent.getBooleanExtra(org.rellm.app.push.PushNotifier.EXTRA_NOTIFICATION, false)) model.openNotification(data.toString())
+                    else model.openIncomingLink(data.toString())
                 }
             }
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {

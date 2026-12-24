@@ -175,8 +175,9 @@ async fn send_message_notifications(
     }
 
     if let Some(apns_sender) = apns_sender {
-        let payload = apns::ApnsNotification { title: title.clone(), body: body.clone(), url: url.clone(), host: frontend_host.clone() }.payload();
         for device in devices {
+            let url = for_recipient(url.clone(), device.user_id);
+            let payload = apns::ApnsNotification { title: title.clone(), body: body.clone(), url, host: frontend_host.clone() }.payload();
             apns_sender.send(&device, &payload, &mut conn).await;
         }
     }
@@ -184,8 +185,15 @@ async fn send_message_notifications(
     // Android last, with the pooled connection given back first: Google answers slowly now and then, and the pool is small.
     drop(conn);
     if let Some(fcm_sender) = fcm_sender {
-        let notification = fcm::FcmNotification { title, body, url, host: frontend_host };
-        fcm_sender.send_all(android_devices.into_iter().map(|device| (device, notification.clone())).collect(), &pool).await;
+        let deliveries = android_devices
+            .into_iter()
+            .map(|device| {
+                let url = for_recipient(url.clone(), device.user_id);
+                let notification = fcm::FcmNotification { title: title.clone(), body: body.clone(), url, host: frontend_host.clone() };
+                (device, notification)
+            })
+            .collect();
+        fcm_sender.send_all(deliveries, &pool).await;
     }
 
     Ok(())
@@ -383,7 +391,7 @@ async fn send_fulfillment_note_notifications(
             let payload = apns::ApnsNotification {
                 title: title.clone(),
                 body: body.clone(),
-                url: url_for(device.user_id),
+                url: for_recipient(url_for(device.user_id), device.user_id),
                 host: frontend_host.clone(),
             }
             .payload();
@@ -396,7 +404,7 @@ async fn send_fulfillment_note_notifications(
         let deliveries = android_devices
             .into_iter()
             .map(|device| {
-                let notification = fcm::FcmNotification { title: title.clone(), body: body.clone(), url: url_for(device.user_id), host: frontend_host.clone() };
+                let notification = fcm::FcmNotification { title: title.clone(), body: body.clone(), url: for_recipient(url_for(device.user_id), device.user_id), host: frontend_host.clone() };
                 (device, notification)
             })
             .collect();
@@ -452,7 +460,7 @@ fn fulfillment_note_body(note_text: &str, new_status_label: Option<&str>) -> Str
 }
 
 /// Where tapping the notification goes: a buyer reads the chat on their own profile's
-/// subscriptions section, an admin on that order's thread in the Messages page's Fulfillment tab
+/// subscriptions section (`?subscription=<id>` is what the native apps open the chat by; the web page ignores it; native devices also get `to=`, see `for_recipient`), an admin on that order's thread in the Messages page's Fulfillment tab
 /// (`Pages.Messages`' `?fulfillment_order=<id>`; a bare id means this server). `None` without a configured
 /// `frontend_host` (nothing to build an absolute URL against -- same as `notification_url`).
 fn fulfillment_note_url(
@@ -463,7 +471,7 @@ fn fulfillment_note_url(
 ) -> Option<String> {
     frontend_host.map(|host| {
         if recipient_is_buyer {
-            format!("https://{}/{}#subscriptions", host, buyer_username)
+            format!("https://{}/{}?subscription={}#subscriptions", host, buyer_username, subscription_id)
         } else {
             format!("https://{}/messages?fulfillment_order={}", host, subscription_id)
         }
@@ -531,6 +539,20 @@ fn notification_url(
             messaging_group_id.to_proto_id(),
             message_id.to_proto_id()
         )
+    })
+}
+
+/// The link a *native* device is sent: `url` naming, as `to=<user id>`, the account the push is for. A device registers once per
+/// signed-in account, and two on one server can't be told apart by the host; the apps open the conversation as that one
+/// (`NotificationTarget`). Browsers get the plain link.
+fn for_recipient(url: Option<String>, user_id: i64) -> Option<String> {
+    url.map(|url| {
+        let (address, fragment) = match url.find('#') {
+            Some(at) => url.split_at(at),
+            None => (url.as_str(), ""),
+        };
+        let separator = if address.contains('?') { '&' } else { '?' };
+        format!("{}{}to={}{}", address, separator, user_id.to_proto_id(), fragment)
     })
 }
 
@@ -617,6 +639,17 @@ fn validate_private_vapid_key(private_vapid_key: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_native_link_names_its_recipient_before_the_fragment() {
+        let to = 7_i64.to_proto_id();
+        assert_eq!(
+            for_recipient(Some("https://a.b/messages?messaging_group=1#message-2".into()), 7),
+            Some(format!("https://a.b/messages?messaging_group=1&to={to}#message-2"))
+        );
+        assert_eq!(for_recipient(Some("https://a.b/messages".into()), 7), Some(format!("https://a.b/messages?to={to}")));
+        assert_eq!(for_recipient(None, 7), None);
+    }
 
     /// A real 32-byte VAPID private key, base64url-no-pad encoded -- lifted from the `web-push`
     /// crate's own test fixtures (`vapid::builder::tests::PRIVATE_BASE64`), so this is a
@@ -773,7 +806,7 @@ mod tests {
     fn fulfillment_note_url_sends_buyers_to_their_profile_and_admins_to_the_order_thread() {
         assert_eq!(
             fulfillment_note_url(Some("ato.band"), true, "jon", "abc123").as_deref(),
-            Some("https://ato.band/jon#subscriptions")
+            Some("https://ato.band/jon?subscription=abc123#subscriptions")
         );
         assert_eq!(
             fulfillment_note_url(Some("ato.band"), false, "jon", "abc123").as_deref(),

@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
+import org.rellm.core.accounts.NotificationTarget
 import org.rellm.core.content.ProfileRef
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.SourceKind
@@ -49,7 +50,11 @@ enum class Panel { ACCOUNTS, MESSAGES, STARRED, CREATE }
 class Nav(val tabCount: () -> Int) {
     var selectedTab by mutableIntStateOf(0)
     private val stacks = HashMap<Int, SnapshotStateList<Route>>()
-    var panel by mutableStateOf<Panel?>(null)
+    private var shownPanel by mutableStateOf<Panel?>(null)
+    var panel: Panel?
+        get() = shownPanel
+        // Leaving Messages gives up on a tapped notification still waiting there, so it can't take over a later visit.
+        set(value) { if (value != Panel.MESSAGES) messagesTarget = null; shownPanel = value }
     /** What the create sheet opens for (read once by the sheet). */
     var composer by mutableStateOf<ComposerRequest?>(null)
     /** Set to open a link outside the app (the root turns it into a Custom Tab). */
@@ -196,6 +201,16 @@ class Nav(val tabCount: () -> Int) {
             AppRoutes.isMessagesLink(url, setOf(mainHost) + accountHosts) -> open(Panel.MESSAGES)
             else -> openWeb(url)
         }
+    }
+
+    /** The conversation a tapped notification asked for, until the Messages panel has taken it. */
+    var messagesTarget by mutableStateOf<NotificationTarget?>(null)
+
+    /** A tapped notification's link: the Messages panel on the conversation it names, else the link as any other. */
+    fun openNotification(url: String) {
+        val target = NotificationTarget.parse(url) ?: return openLink(url)
+        messagesTarget = target
+        open(Panel.MESSAGES)
     }
 
     fun openProfile(ref: ProfileRef, mainHost: String) {

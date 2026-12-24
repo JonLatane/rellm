@@ -54,11 +54,33 @@ private struct ClearingBarAndKeyboard: ViewModifier {
     @Environment(\.barInset) private var barInset
     @Environment(\.clearsKeyboard) private var clearsKeyboard
     @StateObject private var keyboard = KeyboardObserver()
+    /// How far above the window's bottom the box's container already ends. A navigation stack keeps its pages above the home
+    /// indicator (and may above the keyboard) whatever the views around it ignore: padding the whole inset on top of that left
+    /// a wide gap under the reply box.
+    @State private var roomBelow: CGFloat = 0
 
     func body(content: Content) -> some View {
+        let wanted = clearsKeyboard && keyboard.height > 0 ? keyboard.height : barInset
         content
-            .padding(.bottom, clearsKeyboard && keyboard.height > 0 ? keyboard.height : barInset)
+            .padding(.bottom, max(0, wanted - roomBelow))
+            // (Outside the padding, so its bottom is the container's and the padding can't feed back into it.)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.onChange(of: proxy.frame(in: .global).maxY, initial: true) { _, maxY in
+                        roomBelow = Self.room(below: maxY)
+                    }
+                }
+            }
             .animation(.smooth(duration: 0.25), value: keyboard.height)
+    }
+
+    private static func room(below maxY: CGFloat) -> CGFloat {
+        #if canImport(UIKit)
+        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        return window.map { max(0, $0.bounds.height - maxY) } ?? 0
+        #else
+        return 0
+        #endif
     }
 }
 
