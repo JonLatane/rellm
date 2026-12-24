@@ -147,6 +147,9 @@ fun MessagesPanel() {
     val nav = LocalNav.current
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MessagesTab.MESSAGES) }
     var open by remember { mutableStateOf<OpenThread?>(null) }
+    // A conversation a tapped notification opened over the page the reader was on: its back arrow returns there, not to a list they never saw.
+    var backCloses by remember { mutableStateOf(false) }
+    val back: () -> Unit = { if (backCloses) { nav.closePanel() } else { open = null } }
     val active = rememberAppActive()
     LaunchedEffect(active) { inbox.isActive = active; if (active) inbox.refresh() }
     LaunchedEffect(Unit) { inbox.refresh() }
@@ -175,6 +178,8 @@ fun MessagesPanel() {
         if (account == null && !serversAsked && accounts.any { !it.host.equals(asked.host, ignoreCase = true) }) return@LaunchedEffect
         if (account == null && accounts.any { it.id !in inbox.snapshots && it.id !in inbox.failed }) return@LaunchedEffect
         nav.messagesTarget = null
+        // (A second notification tapped while the first one's conversation is still open keeps its way back.)
+        if (account != null) backCloses = nav.messagesTargetOpensPanel || (backCloses && open != null)
         if (account != null) open = when (wanted) {
             is NotificationTarget.Conversation.Messages -> OpenThread.Conversation(account.id, wanted.groupId)
             is NotificationTarget.Conversation.Subscription -> OpenThread.Chat(account.id, wanted.id, wanted.admin)
@@ -195,9 +200,9 @@ fun MessagesPanel() {
                     } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                 }
                 val thread = held ?: fetched
-                if (account != null && thread != null) { MessageThreadPage(account, thread, inbox, onBack = { open = null }) }
+                if (account != null && thread != null) { MessageThreadPage(account, thread, inbox, onBack = back) }
                 // (A notification can arrive ahead of the inbox: wait for it.)
-                else if (account != null) AwaitedConversation(o, inbox, onBack = { open = null })
+                else if (account != null) AwaitedConversation(o, inbox, onBack = back, onGiveUp = { open = null })
                 else open = null
             }
             // (Keyed: a tapped notification can swap one chat for another, and each keeps its own draft and sends.)
@@ -207,23 +212,23 @@ fun MessagesPanel() {
                 var found by remember { mutableStateOf(false) }
                 if (account != null && (found || inbox.thread(o.threadId, o.accountId, o.admin) != null)) {
                     found = true
-                    FulfillmentThreadPage(account, o.threadId, o.admin, inbox, onBack = { open = null })
+                    FulfillmentThreadPage(account, o.threadId, o.admin, inbox, onBack = back)
                 } else if (account != null) {
-                    AwaitedConversation(o, inbox, onBack = { open = null })
+                    AwaitedConversation(o, inbox, onBack = back, onGiveUp = { open = null })
                 } else {
                     open = null
                 }
             }
             null -> {}
         }
-        if (open == null) MessagesContent(inbox, tab, { nav.messagesTarget = null; tab = it }, { nav.messagesTarget = null; open = it })
+        if (open == null) MessagesContent(inbox, tab, { nav.messagesTarget = null; tab = it }, { nav.messagesTarget = null; backCloses = false; open = it })
     }
 }
 
 /** A spinner while the inbox may still bring the conversation, then back to the list. */
 @Composable
-private fun AwaitedConversation(key: Any, inbox: InboxModel, onBack: () -> Unit) {
-    val giveUp by rememberUpdatedState(onBack)
+private fun AwaitedConversation(key: Any, inbox: InboxModel, onBack: () -> Unit, onGiveUp: () -> Unit) {
+    val giveUp by rememberUpdatedState(onGiveUp)
     LaunchedEffect(key) { inbox.refresh(force = true); delay(8000); giveUp() }
     Column(Modifier.fillMaxWidth()) {
         IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }

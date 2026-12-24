@@ -12,6 +12,33 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(route("https://bullcity.social/event/e-1"), .event(host: "bullcity.social", id: "e-1"))
     }
 
+    func testANotificationsConversationGoesStraightOverThePageTheReaderWasOn() {
+        let thread = AppRoute.messageThread(accountId: "a", threadId: "t")
+        var path: [AppRoute] = []
+        path.show(thread, insideMessages: false)
+        XCTAssertEqual(path, [thread])
+        // Tapped again while it is on top: nothing is added, so one back still leaves it.
+        path.show(thread, insideMessages: false)
+        XCTAssertEqual(path, [thread])
+        XCTAssertTrue(path.leave(thread))
+        XCTAssertEqual(path, [])
+    }
+
+    func testAMaximizedConversationOpensInsideMessages() {
+        let thread = AppRoute.messageThread(accountId: "a", threadId: "t")
+        let chat = AppRoute.fulfillmentThread(accountId: "a", threadId: "s", admin: true)
+        let post = AppRoute.post(host: "rellm.org", id: "p")
+        var path = [post]
+        path.show(thread, insideMessages: true)
+        XCTAssertEqual(path, [post, .messages, thread])
+        XCTAssertTrue(path.leave(thread))
+        path.show(chat, insideMessages: true)
+        XCTAssertEqual(path, [post, .messages, chat])
+        // Only the page on top can be left.
+        XCTAssertFalse(path.leave(post))
+        XCTAssertEqual(path, [post, .messages, chat])
+    }
+
     func testOtherHostsAndOtherPathsAreLeftToTheBrowser() {
         XCTAssertNil(route("https://evil.example/post/abc"))
         XCTAssertNil(route("https://rellm.org/about"))

@@ -762,8 +762,8 @@ private struct TabPage: View {
     /// What a popover's "maximize" (or a tap inside one, or a link that opened the app) asked for: the selected tab shows it.
     private func consumePendingRoute() {
         guard let route = session.pendingRoute, tabIsSelected else { return }
+        let fromNotification = session.pendingFromNotification
         session.pendingRoute = nil
-        // A conversation opens inside the Messages page it was maximized from, so back leads there.
         // (Maximizing what is already open adds nothing.)
         guard router.path.last != route else {
             session.eventPreviews.stayed()
@@ -771,12 +771,10 @@ private struct TabPage: View {
         }
         // (A calendar preview this was tapped in waits for the stack to be this deep again.)
         session.eventPreviews.pushing(tab: item.id, depth: router.path.count)
-        switch route {
-        case .messageThread, .fulfillmentThread:
-            if router.path.last != .messages { router.path.append(.messages) }
-        default: break
-        }
-        router.path.append(route)
+        // One write to the path, however many pages it adds.
+        var path = router.path
+        path.show(route, insideMessages: !fromNotification)
+        router.path = path
     }
 
     var body: some View {
@@ -804,6 +802,7 @@ private struct TabPage: View {
         .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
         .environment(\.barInset, barInset + (playerShown ? 64 : 0))
         .environment(\.openRoute, { router.path.append($0) })
+        .environment(\.leaveRoute, { router.path.leave($0) })
         .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
         .onChange(of: router.path) { _, _ in session.noteNavigation() }
         // A link to this tab's page (`/events`) shows the page itself, not what was pushed over it earlier (a tab switch keeps those).

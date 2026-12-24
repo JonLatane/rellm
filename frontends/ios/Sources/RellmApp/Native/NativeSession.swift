@@ -48,7 +48,18 @@ final class NativeSession: ObservableObject {
     private(set) var navigationMoves = 0
     func noteNavigation() { navigationMoves += 1 }
     /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
-    @Published var pendingRoute: AppRoute? { didSet { if pendingRoute != nil { noteNavigation() } } }
+    @Published var pendingRoute: AppRoute? {
+        didSet {
+            pendingFromNotification = false
+            if pendingRoute != nil { noteNavigation() }
+        }
+    }
+    /// `pendingRoute` is a tapped notification's: a conversation goes straight over the page the reader is on, so back returns there.
+    private(set) var pendingFromNotification = false
+    func showTappedNotification(_ route: AppRoute?) {
+        pendingRoute = route
+        pendingFromNotification = route != nil
+    }
     /// Told when accounts were signed in or out or switched on or off, and once the saved ones are loaded (push registration follows them).
     var onAccountsChanged: (() -> Void)?
     /// The policy prompt on screen: an account whose server's policies changed (`PolicyPrompt` shows it).

@@ -91,10 +91,12 @@ extension View {
     /// Replaces the system navigation bar on a page pushed over a tab with the same tinted Liquid Glass bar the tab's first
     /// page has (top margin, tint, and the Messages, Starred and Create buttons), with a back button and the page's title.
     /// Inside the Messages / Starred popover, which has a bar of its own, the system bar stays.
-    func pageBar() -> some View { modifier(PageBarModifier()) }
+    /// `route` is the page's entry in the tab's path, which back takes off; a page a link pushed directly has none and is dismissed.
+    func pageBar(route: AppRoute? = nil) -> some View { modifier(PageBarModifier(route: route)) }
 }
 
 private struct PageBarModifier: ViewModifier {
+    let route: AppRoute?
     @Environment(\.panelActions) private var panel
     @Environment(\.appTheme) private var theme
     @State private var title: String?
@@ -118,7 +120,7 @@ private struct PageBarModifier: ViewModifier {
                 .toolbar(.hidden, for: .navigationBar)
                 .swipeBackEnabled()
                 .environment(\.reportScrolled, { scrolled = $0 })
-                .safeAreaInset(edge: .top, spacing: 0) { PushedTopBar(title: title ?? "", actions: actions, scrolled: scrolled, showsMessages: !hidesMessages) }
+                .safeAreaInset(edge: .top, spacing: 0) { PushedTopBar(title: title ?? "", actions: actions, scrolled: scrolled, showsMessages: !hidesMessages, route: route) }
         }
     }
 }
@@ -131,7 +133,10 @@ struct PushedTopBar: View {
     let actions: AnyView?
     var scrolled = false
     var showsMessages = true
+    /// The page's entry in the tab's path (nil: a link pushed it directly).
+    var route: AppRoute?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.leaveRoute) private var leaveRoute
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
     @Environment(\.stripBack) private var stripBack
@@ -143,7 +148,7 @@ struct PushedTopBar: View {
     var body: some View {
         HStack(spacing: 2) {
             SidebarBarButton()
-            PushedLeading(stripBack: stripBack, item: tabItem, dark: scheme == .dark, dismiss: { dismiss() })
+            PushedLeading(stripBack: stripBack, item: tabItem, dark: scheme == .dark, dismiss: goBack)
             Text(title)
                 .font(.title3.weight(.medium))
                 .foregroundStyle(theme.onBar)
@@ -164,10 +169,15 @@ struct PushedTopBar: View {
         .onAppear {
             // (A link straight to a view is pushed outside the tab's path: this is where such a move is seen.)
             session.noteNavigation()
-            let action = dismiss
-            stripBack.register(tab: tabItem?.id ?? "", id: pageId, dismiss: { action() })
+            stripBack.register(tab: tabItem?.id ?? "", id: pageId, dismiss: goBack)
         }
         .onDisappear { stripBack.unregister(tab: tabItem?.id ?? "", id: pageId) }
+    }
+
+    /// Takes the page off the tab's path, which is what the stack shows, rather than relying on `dismiss` to find its way there.
+    private func goBack() {
+        if let route, leaveRoute(route) { return }
+        dismiss()
     }
 }
 

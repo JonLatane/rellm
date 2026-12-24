@@ -184,7 +184,7 @@ final class PushCenter: ObservableObject {
         let session = app.session
         let moves = session.navigationMoves
         if let route = session.route(forNotification: link) {
-            session.pendingRoute = route
+            session.showTappedNotification(route)
             return
         }
         // A cold launch: whose conversation it is takes the inboxes, which are still on their way.
@@ -197,7 +197,7 @@ final class PushCenter: ObservableObject {
             }
             // (A later tap wins, and so does wherever the reader has gone while this waited.)
             guard tap == taps, moves == session.navigationMoves else { return }
-            session.pendingRoute = session.route(forNotification: link, settled: true)
+            session.showTappedNotification(session.route(forNotification: link, settled: true))
         }
     }
 
