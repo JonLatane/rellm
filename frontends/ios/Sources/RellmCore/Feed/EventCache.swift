@@ -28,6 +28,39 @@ struct EventCache: Equatable, Sendable {
         return before ? wide.lowerBound..<covered.lowerBound : covered.upperBound..<wide.upperBound
     }
 
+    /// This cache as it will be once the requests still out (`pending`) have answered, as far as that is one stretch around
+    /// `need`: what `rangeToFetch` is asked of, so a step past the edge of a request in flight asks only for what that one
+    /// won't bring.
+    func assuming(_ pending: [Range<Date>], near need: Range<Date>, now: Date) -> EventCache {
+        guard !pending.isEmpty else { return self }
+        let isFresh = fetchedAt.map { now.timeIntervalSince($0) < Self.freshFor } ?? false
+        var spans: [Range<Date>] = []
+        for span in (pending + (isFresh ? [covered].compactMap { $0 } : [])).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = spans.last, span.lowerBound <= last.upperBound {
+                spans[spans.count - 1] = last.lowerBound..<max(last.upperBound, span.upperBound)
+            } else {
+                spans.append(span)
+            }
+        }
+        func overlap(_ span: Range<Date>) -> TimeInterval {
+            min(span.upperBound, need.upperBound).timeIntervalSince(max(span.lowerBound, need.lowerBound))
+        }
+        guard let span = spans.max(by: { overlap($0) < overlap($1) }), overlap(span) >= 0 else { return self }
+        var cache = self
+        cache.covered = span
+        cache.fetchedAt = isFresh ? fetchedAt : now
+        return cache
+    }
+
+    /// What to ask next when the answer to `asked` was cut short before the dates on screen (`need`) were all in: a busy
+    /// server can fill a whole reply with the margin before them. Asking again from the start of `need` brings those first.
+    static func visibleRetry(asked: Range<Date>, coveredUntil: Date?, need: Range<Date>) -> Range<Date>? {
+        guard let coveredUntil, asked.lowerBound < need.lowerBound, need.lowerBound < asked.upperBound,
+            coveredUntil < min(need.upperBound, asked.upperBound)
+        else { return nil }
+        return need.lowerBound..<asked.upperBound
+    }
+
     /// Takes in what the server said when asked for `asked` at `date`. What it returned replaces the copy in hand; what it
     /// didn't is dropped only where the answer was the whole story (up to `coveredUntil`).
     mutating func merge(_ incoming: [FeedEvent], asked: Range<Date>, coveredUntil: Date?, at date: Date) {

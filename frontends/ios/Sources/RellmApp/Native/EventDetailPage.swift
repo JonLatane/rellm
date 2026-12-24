@@ -160,13 +160,17 @@ final class EventDetailModel: ObservableObject {
             return
         }
         if await run({ _ = try await $0.setRsvp(occasionId: occasion.id, existing: occasion.myRsvp, choice: choice, guests: guests, privateNote: note) }) {
+            session.contentChanged()
             await load(force: true)
         }
     }
 
     func removeRsvp() async {
         guard let mine = occasion?.myRsvp else { return }
-        if await run({ try await $0.deleteRsvp(mine) }) { await load(force: true) }
+        if await run({ try await $0.deleteRsvp(mine) }) {
+            session.contentChanged()
+            await load(force: true)
+        }
     }
 
     func savePost(_ edited: EditablePost) async -> Bool {
@@ -194,7 +198,10 @@ final class EventDetailModel: ObservableObject {
     func saveRsvpSettings(allows: Bool, anonymous: Bool, max: Int?) async -> Bool {
         guard let detail else { return false }
         let done = await run { _ = try await $0.updateEventDetails(eventId: detail.id, allowsRsvps: allows, allowsAnonymousRsvps: anonymous, maxAttendees: max) }
-        if done { await load(force: true) }
+        if done {
+            session.contentChanged()
+            await load(force: true)
+        }
         return done
     }
 

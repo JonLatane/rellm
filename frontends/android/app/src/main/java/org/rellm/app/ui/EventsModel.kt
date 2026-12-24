@@ -222,8 +222,8 @@ class EventsModel(
         // A hidden server isn't asked, but what it already sent stays (so turning it back on is instant).
         val asks = sources.filter { bar.shouldFetch(it) }.mapNotNull { source ->
             val key = CacheKey(source, search)
-            if (pending[key].orEmpty().any { it.from <= need.from && it.until >= need.until }) return@mapNotNull null
-            val range = (caches[key] ?: EventCache()).rangeToFetch(need, margin(), asked) ?: return@mapNotNull null
+            val expected = (caches[key] ?: EventCache()).assuming(pending[key].orEmpty(), need, asked)
+            val range = expected.rangeToFetch(need, margin(), asked) ?: return@mapNotNull null
             pending.getOrPut(key) { mutableListOf() }.add(range)
             failedHosts = failedHosts - source.host
             failureReasons = failureReasons - source.host
@@ -231,26 +231,35 @@ class EventsModel(
         }
         recompute()
         loading = pending.isNotEmpty()
-        for ((source, range) in asks) {
-            scope.launch {
-                val key = CacheKey(source, search)
-                val outcome = try {
-                    val request = RellmDataSource.EventsRequest(endsAfter = range.from, startsBefore = range.until, searchText = search.ifEmpty { null })
-                    Result.success(app.dataSource(source.host).eventsListing(request, filter?.rellmUserIds(source.host).orEmpty()))
-                } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
-                if (g != generation) return@launch
-                pending[key]?.remove(range)
-                if (pending[key]?.isEmpty() == true) pending.remove(key)
-                outcome.onSuccess { answer ->
-                    caches[key] = (caches[key] ?: EventCache()).merged(answer.events, range, answer.coveredUntil, asked)
-                    app.learn(source.host)
-                }.onFailure { e ->
-                    failedHosts = failedHosts - source.host + source.host
-                    failureReasons = failureReasons + (source.host to org.rellm.core.feed.FeedFailure.message(e as Exception))
+        for ((source, range) in asks) fetch(source, range, search, asked)
+    }
+
+    private fun fetch(source: FeedSource, range: TimeSpan, search: String, asked: Instant) {
+        val g = generation
+        scope.launch {
+            val key = CacheKey(source, search)
+            val outcome = try {
+                val request = RellmDataSource.EventsRequest(endsAfter = range.from, startsBefore = range.until, searchText = search.ifEmpty { null })
+                Result.success(app.dataSource(source.host).eventsListing(request, filter?.rellmUserIds(source.host).orEmpty()))
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+            if (g != generation) return@launch
+            pending[key]?.remove(range)
+            if (pending[key]?.isEmpty() == true) pending.remove(key)
+            outcome.onSuccess { answer ->
+                caches[key] = (caches[key] ?: EventCache()).merged(answer.events, range, answer.coveredUntil, asked)
+                app.learn(source.host)
+                // Cut short before what is on screen (which may have moved while this was out).
+                val retry = EventCache.visibleRetry(range, answer.coveredUntil, neededRange())
+                if (retry != null && retry !in pending[key].orEmpty()) {
+                    pending.getOrPut(key) { mutableListOf() }.add(retry)
+                    fetch(source, retry, search, Instant.now())
                 }
-                recompute()
-                loading = pending.isNotEmpty()
+            }.onFailure { e ->
+                failedHosts = failedHosts - source.host + source.host
+                failureReasons = failureReasons + (source.host to org.rellm.core.feed.FeedFailure.message(e as Exception))
             }
+            recompute()
+            loading = pending.isNotEmpty()
         }
     }
 

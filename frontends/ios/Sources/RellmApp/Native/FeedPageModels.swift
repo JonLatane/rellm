@@ -578,8 +578,8 @@ final class EventsModel: ObservableObject {
         // A hidden server isn't asked, but what it already sent stays (so turning it back on is instant).
         for source in sources where bar.shouldFetch(source) {
             let key = CacheKey(source: source, search: search)
-            if pending[key, default: []].contains(where: { $0.lowerBound <= need.lowerBound && $0.upperBound >= need.upperBound }) { continue }
-            guard let range = (caches[key] ?? EventCache()).rangeToFetch(for: need, margin: margin, now: asked) else { continue }
+            let expected = (caches[key] ?? EventCache()).assuming(pending[key] ?? [], near: need, now: asked)
+            guard let range = expected.rangeToFetch(for: need, margin: margin, now: asked) else { continue }
             asks.append((source, range))
             pending[key, default: []].append(range)
             failedHosts.removeAll { $0 == source.host }
@@ -588,22 +588,35 @@ final class EventsModel: ObservableObject {
         recompute()
         isLoading = !pending.isEmpty
         guard !asks.isEmpty else { return }
-        await fetch(asks, search: search) { source, range, outcome in
-            guard gen == generation else { return }
-            let key = CacheKey(source: source, search: search)
-            if let i = pending[key]?.firstIndex(of: range) { pending[key]?.remove(at: i) }
-            if pending[key]?.isEmpty == true { pending[key] = nil }
-            switch outcome {
-            case .success(let answer):
-                caches[key, default: EventCache()].merge(answer.events, asked: range, coveredUntil: answer.coveredUntil, at: asked)
-            case .failure(let error):
-                if !(error is CancellationError) && !Task.isCancelled {
-                    failedHosts.append(source.host)
-                    failureMessages[source.host] = FeedFailure.message(for: error)
+        while !asks.isEmpty {
+            var again: [(source: FeedSource, range: Range<Date>)] = []
+            await fetch(asks, search: search) { source, range, outcome in
+                guard gen == generation else { return }
+                let key = CacheKey(source: source, search: search)
+                if let i = pending[key]?.firstIndex(of: range) { pending[key]?.remove(at: i) }
+                if pending[key]?.isEmpty == true { pending[key] = nil }
+                switch outcome {
+                case .success(let answer):
+                    caches[key, default: EventCache()].merge(answer.events, asked: range, coveredUntil: answer.coveredUntil, at: asked)
+                    // Cut short before what is on screen (which may have moved while this was out).
+                    let wanted = anchor == nil ? neededRange : need
+                    if let retry = EventCache.visibleRetry(asked: range, coveredUntil: answer.coveredUntil, need: wanted),
+                        !(pending[key] ?? []).contains(retry)
+                    {
+                        pending[key, default: []].append(retry)
+                        again.append((source, retry))
+                    }
+                case .failure(let error):
+                    if !(error is CancellationError) && !Task.isCancelled {
+                        failedHosts.append(source.host)
+                        failureMessages[source.host] = FeedFailure.message(for: error)
+                    }
                 }
+                recompute()
+                isLoading = !pending.isEmpty
             }
-            recompute()
-            isLoading = !pending.isEmpty
+            guard gen == generation else { return }
+            asks = again
         }
         guard gen == generation else { return }
         await session.reload()

@@ -42,6 +42,23 @@ data class EventCache(
     }
 
     /**
+     * This cache as it will be once the requests still out ([pending]) have answered, as far as that is one stretch around [need]:
+     * what [rangeToFetch] is asked of, so a step past the edge of a request in flight asks only for what that one won't bring.
+     */
+    fun assuming(pending: List<TimeSpan>, need: TimeSpan, now: Instant): EventCache {
+        if (pending.isEmpty()) return this
+        val spans = mutableListOf<TimeSpan>()
+        for (span in (pending + listOfNotNull(covered.takeIf { isFresh(now) })).sortedBy { it.from }) {
+            val last = spans.lastOrNull()
+            if (last != null && span.from <= last.until) spans[spans.lastIndex] = TimeSpan(last.from, maxOf(last.until, span.until))
+            else spans.add(span)
+        }
+        fun overlap(span: TimeSpan): Duration = Duration.between(maxOf(span.from, need.from), minOf(span.until, need.until))
+        val span = spans.maxByOrNull { overlap(it) }?.takeIf { !overlap(it).isNegative } ?: return this
+        return copy(covered = span, fetchedAt = if (isFresh(now)) fetchedAt else now)
+    }
+
+    /**
      * Takes in what the server said when asked for [asked] at [at]. What it returned replaces the copy in hand; what it didn't is
      * dropped only where the answer was the whole story (up to [coveredUntil]).
      */
@@ -67,5 +84,14 @@ data class EventCache(
     companion object {
         /** How long what was fetched is believed before it is asked for again (in the background, the old events staying up). */
         val FRESH_FOR: Duration = Duration.ofMinutes(5)
+
+        /**
+         * What to ask next when the answer to [asked] was cut short before the dates on screen ([need]) were all in: a busy server
+         * can fill a whole reply with the margin before them. Asking again from the start of [need] brings those first.
+         */
+        fun visibleRetry(asked: TimeSpan, coveredUntil: Instant?, need: TimeSpan): TimeSpan? {
+            if (coveredUntil == null || asked.from >= need.from || need.from >= asked.until) return null
+            return if (coveredUntil < minOf(need.until, asked.until)) TimeSpan(need.from, asked.until) else null
+        }
     }
 }

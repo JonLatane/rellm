@@ -2920,15 +2920,23 @@ pagingOrder model =
         Paging.ByRecency
 
 
-{-| One source's loaded posts in this `context`, not by anyone hidden -- what it contributes to the list --
-with the `rank` of each: its place in the source's first page as a fraction (see `ServerFeed.rankBase`).
+{-| One source's loaded posts in this `context`, not by anyone hidden -- what it contributes to the list.
 -}
 feedEntries : Model -> ServerFeed -> List FeedEntry
 feedEntries model feed =
+    contextEntries model feed
+        |> List.filter (\entry -> not (isHidden model feed.host entry.post))
+
+
+{-| One source's loaded posts in this `context`, hidden or not, with the `rank` of each: its place in the
+source's first page as a fraction (see `ServerFeed.rankBase`).
+-}
+contextEntries : Model -> ServerFeed -> List FeedEntry
+contextEntries model feed =
     case feed.status of
         Loaded posts ->
             posts
-                |> List.filter (\post -> post.context == model.context && not (isHidden model feed.host post))
+                |> List.filter (\post -> post.context == model.context)
                 |> List.indexedMap
                     (\index post ->
                         { key = postAnimationKey feed.host post
@@ -2975,11 +2983,13 @@ unfinishedFrontiers model =
         |> Dict.toList
         |> List.filterMap
             (\( key, feed ) ->
-                if feed.next == Nothing then
+                if feed.next == Nothing || Countabilibar.isHostHidden model.hidden feed.host then
                     Nothing
 
                 else
-                    Paging.frontierOf (feedEntries model feed) |> Maybe.map (Tuple.pair key)
+                    -- How far the source has been read counts its hidden authors' posts too: a page of nothing
+                    -- but theirs must still lead to the next one.
+                    Paging.frontierOf (contextEntries model feed) |> Maybe.map (Tuple.pair key)
             )
 
 
@@ -3678,7 +3688,12 @@ postsListView shared model =
                        )
         in
         if List.isEmpty sortedAnimations then
-            p [ class "posts-empty" ] [ text <| "No " ++ postsWord ++ " yet." ]
+            if model.edges.below then
+                -- Nothing to show yet, but more to read (everything so far is by someone hidden).
+                postsListFooter model postsWord
+
+            else
+                p [ class "posts-empty" ] [ text <| "No " ++ postsWord ++ " yet." ]
 
         else
             div []

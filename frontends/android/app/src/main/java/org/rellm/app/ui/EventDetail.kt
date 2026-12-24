@@ -226,7 +226,7 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
 
     if (d != null) when (val open = dialog) {
         ManageDialog.EditEvent -> PostEditDialog(d.editable, "Edit event", onDismiss = { dialog = null }) { edited ->
-            data.updatePost(edited); dialog = null; load()
+            data.updatePost(edited); model.contentChanged(); dialog = null; load()
         }
         ManageDialog.TimeAndPlace -> if (occasion != null) OccasionEditDialog(
             occasion, error = actionError, onDismiss = { dialog = null; actionError = null },

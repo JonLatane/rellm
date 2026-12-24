@@ -16,6 +16,30 @@ private func event(_ id: String, _ start: Double, _ end: Double? = nil) -> FeedE
 }
 
 final class EventCacheTests: XCTestCase {
+    func testAStepPastARequestInFlightAsksOnlyForWhatItWontBring() {
+        let expected = EventCache().assuming([span(-28, 49)], near: span(35, 56), now: now)
+        XCTAssertEqual(expected.rangeToFetch(for: span(35, 56), margin: 28 * day, now: now), span(49, 84))
+        let inFlight = EventCache().assuming([span(-28, 49)], near: span(7, 28), now: now)
+        XCTAssertNil(inFlight.rangeToFetch(for: span(7, 28), margin: 28 * day, now: now))
+        // A gap already being asked for on the edge of what is in hand.
+        var cache = EventCache()
+        cache.merge([], asked: span(-28, 49), coveredUntil: at(49), at: now)
+        XCTAssertNil(cache.assuming([span(49, 84)], near: span(42, 63), now: now).rangeToFetch(for: span(42, 63), margin: 28 * day, now: now))
+        // One far away says nothing about here.
+        let elsewhere = EventCache().assuming([span(300, 400)], near: span(0, 21), now: now)
+        XCTAssertEqual(elsewhere.rangeToFetch(for: span(0, 21), margin: 28 * day, now: now), span(-28, 49))
+    }
+
+    func testAReplyCutShortBeforeTheScreenIsAskedAgainFromTheScreen() {
+        XCTAssertEqual(EventCache.visibleRetry(asked: span(-62, 83), coveredUntil: at(-5), need: span(0, 21)), span(0, 83))
+        XCTAssertEqual(EventCache.visibleRetry(asked: span(-62, 83), coveredUntil: at(10), need: span(0, 21)), span(0, 83))
+        XCTAssertNil(EventCache.visibleRetry(asked: span(-62, 83), coveredUntil: at(30), need: span(0, 21)))
+        XCTAssertNil(EventCache.visibleRetry(asked: span(-62, 83), coveredUntil: .distantFuture, need: span(0, 21)))
+        XCTAssertNil(EventCache.visibleRetry(asked: span(-62, 83), coveredUntil: nil, need: span(0, 21)))
+        // Asking from the screen's start already: nothing better to ask.
+        XCTAssertNil(EventCache.visibleRetry(asked: span(0, 83), coveredUntil: at(10), need: span(0, 21)))
+    }
+
     func testAStepForwardAndBackAsksOnce() {
         var cache = EventCache()
         let first = cache.rangeToFetch(for: span(0, 21), margin: 28 * day, now: now)

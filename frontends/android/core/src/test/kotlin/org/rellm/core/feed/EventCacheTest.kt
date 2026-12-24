@@ -57,4 +57,25 @@ class EventCacheTest {
         cache = cache.merged(emptyList(), span(0, 49), null, now)
         assertEquals(listOf("new", "far"), cache.events.map { it.id })
     }
+
+    @Test fun aStepPastARequestInFlightAsksOnlyForWhatItWontBring() {
+        val expected = EventCache().assuming(listOf(span(-28, 49)), span(35, 56), now)
+        assertEquals(span(49, 84), expected.rangeToFetch(span(35, 56), days(28), now))
+        assertNull(EventCache().assuming(listOf(span(-28, 49)), span(7, 28), now).rangeToFetch(span(7, 28), days(28), now))
+        // A gap already being asked for on the edge of what is in hand.
+        val cache = EventCache().merged(emptyList(), span(-28, 49), at(49), now)
+        assertNull(cache.assuming(listOf(span(49, 84)), span(42, 63), now).rangeToFetch(span(42, 63), days(28), now))
+        // One far away says nothing about here.
+        assertEquals(span(-28, 49), EventCache().assuming(listOf(span(300, 400)), span(0, 21), now).rangeToFetch(span(0, 21), days(28), now))
+    }
+
+    @Test fun aReplyCutShortBeforeTheScreenIsAskedAgainFromTheScreen() {
+        assertEquals(span(0, 83), EventCache.visibleRetry(span(-62, 83), at(-5), span(0, 21)))
+        assertEquals(span(0, 83), EventCache.visibleRetry(span(-62, 83), at(10), span(0, 21)))
+        assertNull(EventCache.visibleRetry(span(-62, 83), at(30), span(0, 21)))
+        assertNull(EventCache.visibleRetry(span(-62, 83), Instant.MAX, span(0, 21)))
+        assertNull(EventCache.visibleRetry(span(-62, 83), null, span(0, 21)))
+        // Asking from the screen's start already: nothing better to ask.
+        assertNull(EventCache.visibleRetry(span(0, 83), at(10), span(0, 21)))
+    }
 }
