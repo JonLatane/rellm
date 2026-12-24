@@ -25,8 +25,9 @@ enum NavBarMetrics {
     /// ...and this when a Live Activity can't be ruled out (`StatusAreaProbe` measured nothing, or "Detect Live Activities" is off):
     /// with one showing the status started ~205 pt in from the edge, from a screenshot. Both are estimates.
     static let topStripActivityStatusWidth: CGFloat = 210
-    /// Between the row's last button and a measured status area.
-    static let topStripStatusMargin: CGFloat = 8
+    /// Added to a measured status area's reach. Negative: the row's last button has its own room around its glyph, and the
+    /// reading reaches past what is drawn, so adding to it left a wide gap on a Duo (screenshots, with and without an activity).
+    static let topStripStatusMargin: CGFloat = -8
     /// The room for the measured reach (`StatusAreaProbe.trailing`).
     static func topStripReserve(_ reach: CGFloat?) -> CGFloat {
         StatusAreaGeometry.trailingReserve(
@@ -164,7 +165,7 @@ enum NavBarMetrics {
         case .leading: return StripRoom(top: max(sideStripLandscapeTopMargin, sideStripCameraClearance), bottom: padding)
         }
     }
-    /// The reserve for a measured status area: what it reaches plus a margin, never less than `floor` (the status with no Live Activity,
+    /// The reserve for a measured status area: what it reaches (the reading already leaves room past what is drawn), never less than `floor` (the status with no Live Activity,
     /// as measured from screenshots -- a reading below it can't be the whole status area) and never more than `maxTopReserve` (a reading
     /// that large is not a status area). Unmeasured, the worst case.
     static func topReserve(_ extent: CGFloat?, floor: CGFloat, worst: CGFloat) -> CGFloat {
@@ -172,17 +173,18 @@ enum NavBarMetrics {
         return min(maxTopReserve, max(floor, extent + sideStripStatusMargin))
     }
     /// The status ends ~190 pt down upright with no Live Activity, ~110 pt on the open display in landscape; a margin below each.
+    /// `sideStripStatusMargin` adds nothing: on a Duo the reading itself reached ~15 pt below what is drawn (screenshots).
     static let sideStripPortraitTopFloor: CGFloat = 200
     static let sideStripOpenLandscapeTopFloor: CGFloat = 120
-    static let sideStripStatusMargin: CGFloat = 12
+    static let sideStripStatusMargin: CGFloat = 0
     static let maxTopReserve: CGFloat = 400
     /// Held upright the status ends ~248 pt down with two Live Activities showing (their pills come first in the strip: in the
     /// screenshots a sports score and a camera indicator) -- ~190 pt with none -- so this is the worst case measured, with a margin. There is no way to ask how
     /// many are showing, so the column always leaves room for two; a third would still overlap it.
-    static let sideStripPortraitTopReserve: CGFloat = 260
+    static let sideStripPortraitTopReserve: CGFloat = 250
     /// The open display's status (clock, connection and battery ring) ends ~110 pt down, ~209 pt with two Live Activities (the same
     /// worst case as upright); a margin below it.
-    static let sideStripOpenLandscapeTopReserve: CGFloat = 220
+    static let sideStripOpenLandscapeTopReserve: CGFloat = 212
     static let sideStripLandscapeTopMargin: CGFloat = 12
     /// How far from its end of the strip the closed screen's camera hole reaches, with a margin. An estimate from screenshots of the
     /// column overlapping it (nothing here has run on a Duo): change this one number if the column still touches it, or leaves too much room.
