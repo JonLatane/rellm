@@ -179,14 +179,16 @@ production_file="$slot_file"; production_id="$slot_id"; production_new="$slot_ne
 slot_team_id() {
   local label="$1" flag="$2" file="$4" dir="$5"
   slot_team="$3"; slot_team_new=0; slot_team_stale=0
-  local candidate same_key=0
+  local candidate same_key=0 public
   if [[ -n "$slot_team" ]]; then
     [[ -n "$file" ]] || { echo "$flag was given, but there is no $label key" >&2; exit 2; }
     slot_team_new=1
   elif [[ -n "$file" && -f "$dir/team-id" ]]; then
-    # A saved team ID goes with the saved key's contents (renaming it keeps it), never with a different key.
+    # A saved team ID goes with the saved key, never with a different one. Compared by public key, not bytes: the same
+    # key renamed, or re-exported with other line endings, is still that key.
+    public="$(openssl ec -in "$file" -pubout 2>/dev/null)"
     for candidate in "$dir"/AuthKey_*.p8; do
-      if [[ -f "$candidate" ]] && cmp -s "$candidate" "$file"; then same_key=1; fi
+      if [[ -f "$candidate" && "$(openssl ec -in "$candidate" -pubout 2>/dev/null || true)" == "$public" ]]; then same_key=1; fi
     done
     if (( same_key )); then slot_team="$(tr -d '[:space:]' < "$dir/team-id")"; else slot_team_stale=1; fi
   fi

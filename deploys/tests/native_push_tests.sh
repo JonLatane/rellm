@@ -94,6 +94,14 @@ check_nonzero "a malformed one is refused" "$STATUS"
 mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_PRODUCTION_TEAM_ID=FFFFFFFFFF
 check_nonzero "a team ID with no key for it is refused" "$STATUS"
 
+# The same key with other line endings is not a replacement.
+sed 's/$/\r/' "$sandbox_p8" > "$src/AuthKey_BBBBBBBBBB.crlf"
+mkdir -p "$src/crlf"; mv "$src/AuthKey_BBBBBBBBBB.crlf" "$src/crlf/AuthKey_BBBBBBBBBB.p8"
+reset_stub_log
+mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_SANDBOX_KEY="$src/crlf/AuthKey_BBBBBBBBBB.p8"
+check_status "re-imports the same key with CRLF line endings" 0 "$STATUS"
+check_contains "... keeping its team ID" "$(stub_calls)" "--from-literal=sandbox-team-id=FFFFFFFFFF"
+
 # A replacement key doesn't inherit the old key's team ID.
 p8 "$src/AuthKey_GGGGGGGGGG.p8"
 reset_stub_log
