@@ -1,28 +1,21 @@
-use std::path::PathBuf;
-
-use rocket::http::uri::Host;
+use rocket::http::uri::{Host, Origin};
 use rocket::{get, post, response::Redirect, State};
 
 use super::{configured_backend_domain, RocketState};
 
-#[get("/<path..>")]
-pub fn redirect_to_secure(state: &State<RocketState>, host: &Host<'_>, path: PathBuf) -> Redirect {
-    let configured_backend_domain = configured_backend_domain(state, host);
-    let redirect_url = format!(
-        "https://{}/{}",
-        configured_backend_domain,
-        path.to_string_lossy()
-    );
-    // format!("Hello from {}. Redirecting to {}", domain, redirect_url)
-    Redirect::to(redirect_url)
+/// The same address over HTTPS, query included.
+fn secure_url(state: &State<RocketState>, host: &Host<'_>, origin: &Origin<'_>) -> String {
+    format!("https://{}{}", configured_backend_domain(state, host), origin)
 }
 
-/// A gRPC-Web call to port 80. `308` rather than the pages' `303`, so the client repeats the very same `POST`.
-#[post("/rellm.Rellm/<method>")]
-pub fn redirect_grpc_to_secure(state: &State<RocketState>, host: &Host<'_>, method: &str) -> Redirect {
-    Redirect::permanent(format!(
-        "https://{}/rellm.Rellm/{}",
-        configured_backend_domain(state, host),
-        rocket::http::RawStr::new(method).percent_encode(),
-    ))
+#[get("/<_..>")]
+pub fn redirect_to_secure(state: &State<RocketState>, host: &Host<'_>, origin: &Origin<'_>) -> Redirect {
+    Redirect::to(secure_url(state, host, origin))
+}
+
+/// A gRPC call to port 80 (any service's: `grpcurl` starts with reflection). `308` rather than the pages' `303`, so a
+/// client that follows it repeats the very same `POST`.
+#[post("/<_..>")]
+pub fn redirect_grpc_to_secure(state: &State<RocketState>, host: &Host<'_>, origin: &Origin<'_>) -> Redirect {
+    Redirect::permanent(secure_url(state, host, origin))
 }

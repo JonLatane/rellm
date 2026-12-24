@@ -336,6 +336,23 @@ async fn port_80_switches_to_redirects_and_8000_stays_once_tls_is_configured() {
         .unwrap();
     assert_eq!(preflight.status(), 200);
     assert_eq!(preflight.headers()["access-control-allow-origin"], "*");
+    // `grpcurl` asks the reflection service first: one small message, on a stream it leaves open.
+    let unfinished = tokio_stream::StreamExt::chain(
+        tokio_stream::once(Ok::<_, std::io::Error>(hyper::body::Frame::data(bytes::Bytes::from_static(&[0; 5])))),
+        tokio_stream::pending(),
+    );
+    let reflection = web_client()
+        .post(format!("{base}/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"))
+        .header("content-type", "application/grpc")
+        .body(reqwest::Body::wrap(http_body_util::StreamBody::new(unfinished)))
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .expect("an answer that doesn't wait for the rest of the call");
+    assert_eq!(reflection.status(), 308);
+    let page = web_client().get(format!("{base}/posts?a=1&b=%20")).header("host", "site.test").send().await.unwrap();
+    assert_eq!(page.status(), 303);
+    assert_eq!(page.headers()["location"], "https://site.test/posts?a=1&b=%20");
     let native = RellmClient::connect(base.clone()).await.unwrap().get_service_version(tonic::Request::new(())).await;
     assert!(native.is_err(), "native gRPC clients don't follow redirects, and must not be served");
 

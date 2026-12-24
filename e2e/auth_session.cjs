@@ -241,7 +241,8 @@ async function deviceNames(host, run) {
   check(host, "once the user renames the session, a refresh no longer changes its name", afterRename.ok && (await nameOf({ access: afterRename.access })) === "Jon's phone");
 
   // Through another site's frontend: the browser's `Origin` says which, and the name says "via" it -- unless it is this server's own frontend.
-  const ownOrigin = `http://${host}:${GRPC_PORT}`;
+  // As a browser writes it: without the port when that is http's own.
+  const ownOrigin = new URL(`http://${host}:${GRPC_PORT}`).origin;
   const viaOther = await loginTokens(host, username, PASSWORD, undefined, { userAgent: FIREFOX_ON_ANDROID, origin: "https://rellm.org" });
   check(host, "a sign-in through another frontend is named via it", (await nameOf(viaOther)) === "Firefox 127 on Android 14 via rellm.org", String(await nameOf(viaOther)));
   const viaOwn = await loginTokens(host, username, PASSWORD, undefined, { userAgent: FIREFOX_ON_ANDROID, origin: ownOrigin });

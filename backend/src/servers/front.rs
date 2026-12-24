@@ -11,16 +11,18 @@
 //! * **443** serves both over TLS, from the moment there is a usable certificate. A renewed certificate
 //!   (`servers::tls_reload`) is used for new connections at once; nothing restarts and no connection is dropped.
 //! * **80** serves both in the clear only on a server with no TLS. Once TLS is configured it only ever redirects to
-//!   HTTPS, gRPC-Web calls included (`308`, which keeps their method and body).
+//!   HTTPS, gRPC calls included (`308`, which keeps their method and body).
 //! * **8000** always serves both in the clear: emergency access, and the origin for a CDN or ingress.
 
 use std::{
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
+    task::{Context, Poll},
     time::Duration,
 };
 
@@ -28,7 +30,10 @@ use ::log::{error, info, warn};
 use http::{header, HeaderMap, HeaderValue, Request, Response, StatusCode, Uri};
 use hyper::body::Incoming;
 use hyper_util::{
-    client::legacy::{connect::HttpConnector, Client},
+    client::legacy::{
+        connect::{Connected, Connection, HttpConnector},
+        Client,
+    },
     rt::{TokioExecutor, TokioIo, TokioTimer},
     server::conn::auto,
 };
@@ -105,7 +110,7 @@ pub async fn start_public_servers(
         client: Client::builder(TokioExecutor::new())
             .pool_timer(TokioTimer::new())
             .pool_idle_timeout(Duration::from_secs(30))
-            .build(connector),
+            .build(connector.map_response(AnswerFirst::over as fn(_) -> _)),
         redirect_only: redirect_only.clone(),
         grpc_needs_client_cert: env_var("CA_CERT").is_some(),
     });
@@ -147,7 +152,7 @@ struct Site {
     grpc: GrpcService,
     app_port: u16,
     redirect_port: u16,
-    client: Client<HttpConnector, Body>,
+    client: Client<ToWebsite, Body>,
     redirect_only: Arc<AtomicBool>,
     /// `CA_CERT` is set: gRPC over TLS is only for clients that present a certificate signed by it. The website on the
     /// same port isn't, so the handshake only *asks* for one and `answer` does the refusing.
@@ -182,11 +187,18 @@ impl Site {
                 };
             }
         }
-        self.forward(request, if redirecting { self.redirect_port } else { self.app_port }).await
+        if redirecting {
+            // A redirect says nothing about the body, so it isn't passed on: Rocket waits for the start of one before
+            // it answers, and a streaming call (`grpcurl list`) sends little and leaves the rest open.
+            let (mut parts, _) = request.into_parts();
+            parts.headers.remove(header::CONTENT_LENGTH);
+            return self.forward(Request::from_parts(parts, Body::empty()), self.redirect_port).await;
+        }
+        self.forward(request.map(Body::new), self.app_port).await
     }
 
     /// Passes a request on to Rocket, and its answer back, streaming both bodies.
-    async fn forward(&self, request: Request<Incoming>, port: u16) -> Response<Body> {
+    async fn forward(&self, request: Request<Body>, port: u16) -> Response<Body> {
         let host = request_host(&request);
         let (mut parts, body) = request.into_parts();
         let path = parts.uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
@@ -206,7 +218,7 @@ impl Site {
             Some(host) => parts.headers.insert(header::HOST, host),
             None => parts.headers.insert(header::HOST, HeaderValue::from_static("")),
         };
-        match self.client.request(Request::from_parts(parts, Body::new(body))).await {
+        match self.client.request(Request::from_parts(parts, body)).await {
             Ok(mut response) => {
                 remove_hop_by_hop(response.headers_mut());
                 *response.version_mut() = http::Version::default();
@@ -217,6 +229,86 @@ impl Site {
                 plain(StatusCode::BAD_GATEWAY, "The web server didn't answer.\n")
             }
         }
+    }
+}
+
+type ToWebsite = tower::util::MapResponse<HttpConnector, fn(TokioIo<TcpStream>) -> AnswerFirst>;
+
+/// A connection to Rocket on which only *reading* fails. Rocket answers some uploads (not signed in, too big) without
+/// reading them, and hangs up; `hyper` would give up on the request at the first write that fails, losing the answer
+/// that is there to be read. If there is none, reading says so.
+struct AnswerFirst {
+    stream: TokioIo<TcpStream>,
+    hung_up: bool,
+}
+
+impl AnswerFirst {
+    fn over(stream: TokioIo<TcpStream>) -> Self {
+        Self { stream, hung_up: false }
+    }
+
+    /// The result of a write, or, once one has failed, `pretended`.
+    fn unless_hung_up<T>(&mut self, result: Poll<io::Result<T>>, pretended: T) -> Poll<io::Result<T>> {
+        match result {
+            Poll::Ready(Err(_)) => {
+                self.hung_up = true;
+                Poll::Ready(Ok(pretended))
+            }
+            other => other,
+        }
+    }
+}
+
+impl hyper::rt::Read for AnswerFirst {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: hyper::rt::ReadBufCursor<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl hyper::rt::Write for AnswerFirst {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        if self.hung_up {
+            return Poll::Ready(Ok(buf.len()));
+        }
+        let result = Pin::new(&mut self.stream).poll_write(cx, buf);
+        self.unless_hung_up(result, buf.len())
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let all = bufs.iter().map(|b| b.len()).sum();
+        if self.hung_up {
+            return Poll::Ready(Ok(all));
+        }
+        let result = Pin::new(&mut self.stream).poll_write_vectored(cx, bufs);
+        self.unless_hung_up(result, all)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let result = Pin::new(&mut self.stream).poll_flush(cx);
+        self.unless_hung_up(result, ())
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let result = Pin::new(&mut self.stream).poll_shutdown(cx);
+        self.unless_hung_up(result, ())
+    }
+}
+
+impl Connection for AnswerFirst {
+    fn connected(&self) -> Connected {
+        self.stream.connected()
     }
 }
 
@@ -472,5 +564,40 @@ mod tests {
         headers.append("range", HeaderValue::from_static("bytes=0-1"));
         remove_hop_by_hop(&mut headers);
         assert_eq!(headers.keys().map(|k| k.as_str()).collect::<Vec<_>>(), ["range"]);
+    }
+}
+
+#[cfg(test)]
+mod answer_first_tests {
+    use super::*;
+    use hyper::rt::{Read, ReadBuf, Write};
+    use tokio::io::AsyncWriteExt;
+
+    /// The website answered and hung up in the middle of an upload: the answer still gets read.
+    #[tokio::test]
+    async fn an_answer_is_read_even_after_writing_has_failed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (mut website, _) = listener.accept().await.unwrap();
+        let mut connection = AnswerFirst::over(TokioIo::new(stream));
+
+        website.write_all(b"HTTP/1.1 401").await.unwrap();
+        drop(website);
+        let part = [0u8; 65536];
+        for _ in 0..200 {
+            let written = std::future::poll_fn(|cx| Pin::new(&mut connection).poll_write(cx, &part)).await;
+            assert!(written.is_ok());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            if connection.hung_up {
+                break;
+            }
+        }
+        assert!(connection.hung_up, "writing should have failed by now");
+        std::future::poll_fn(|cx| Pin::new(&mut connection).poll_flush(cx)).await.unwrap();
+
+        let mut bytes = [0u8; 64];
+        let mut buf = ReadBuf::new(&mut bytes);
+        std::future::poll_fn(|cx| Pin::new(&mut connection).poll_read(cx, buf.unfilled())).await.unwrap();
+        assert_eq!(buf.filled(), b"HTTP/1.1 401");
     }
 }
