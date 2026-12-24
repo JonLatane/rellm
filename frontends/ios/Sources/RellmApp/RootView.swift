@@ -565,6 +565,8 @@ private struct MainTabs: View {
                 .environment(
                     \.openURL,
                     OpenURLAction { url in
+                        // A link under the finger of a pull-down isn't a tap (see `TabSwipeGuard`).
+                        if TabSwipeGuard.swallowsTap { return .handled }
                         if let route = session.route(for: url) {
                             session.eventPreviews.leave(id)
                             session.pendingRoute = route
