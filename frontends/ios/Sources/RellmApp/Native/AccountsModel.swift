@@ -10,10 +10,11 @@ final class AccountsModel: ObservableObject {
     @Published var message: String?
 
     private let session: NativeSession
-    private let clientName: String
+    /// Read at each sign-in: the server's short name may arrive (or change) after this model is made.
+    private let clientName: @MainActor () -> String
     private let presenter = WebAuthPresenter()
 
-    init(session: NativeSession, clientName: String) {
+    init(session: NativeSession, clientName: @escaping @MainActor () -> String) {
         self.session = session
         self.clientName = clientName
     }
@@ -241,7 +242,7 @@ final class AccountsModel: ObservableObject {
         await run {
             let redirect = Self.redirectURI
             let request = try await session.accounts.beginMastodon(
-                instance: instance, redirectURI: redirect, clientName: clientName, website: nil)
+                instance: instance, redirectURI: redirect, clientName: clientName(), website: nil)
             let callback = try await presenter.authenticate(url: request.authorizeURL, callbackScheme: Self.callbackScheme)
             try await session.accounts.finishMastodon(request, callbackURL: callback)
         }
@@ -303,6 +304,7 @@ final class AccountsModel: ObservableObject {
             switch error {
             case .invalidInstance: return "That isn't a valid Mastodon server."
             case .unauthorized: return "Mastodon didn't approve the sign-in."
+            case .http(let status): return "That Mastodon server refused the request (error \(status))."
             default: return "Couldn't reach that Mastodon server."
             }
         }

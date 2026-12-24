@@ -143,4 +143,12 @@ class NetworkWritesTests {
         assertEquals("https://a.example/x", facets[0]["features"][0]["uri"].text)
         assertEquals("tag", facets[1]["features"][0]["tag"].text)
     }
+
+    @Test
+    fun appNameFitsMastodonsLimit() {
+        assertEquals("Rellm", MastodonApi.appName("Rellm"))
+        assertEquals("Rellm", MastodonApi.appName("  "))
+        val long = MastodonApi.appName("🪩".repeat(70))
+        assertEquals(60, long.codePointCount(0, long.length))
+    }
 }

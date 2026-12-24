@@ -349,7 +349,7 @@ class AccountsController(private val app: AppModel) {
     /** Starts the Mastodon sign-in: the server's own authorize page opens in a Custom Tab, and the redirect lands in `MainActivity`. */
     suspend fun beginMastodon(instance: String, open: (String) -> Unit) = run {
         // The request is kept (encrypted) by the account service, so the redirect still finishes it if the app was ended while the browser was open.
-        val request = app.accounts.beginMastodon(instance, "${org.rellm.app.BuildConfig.APPLICATION_ID}:/oauth/mastodon", app.appName, null)
+        val request = app.accounts.beginMastodon(instance, "${org.rellm.app.BuildConfig.APPLICATION_ID}:/oauth/mastodon", app.branding.value.shortDisplayName(app.appName), null)
         open(request.authorizeUrl)
     }
 
@@ -403,6 +403,7 @@ class AccountsController(private val app: AppModel) {
         is MastodonException -> when (e.kind) {
             MastodonException.Kind.INVALID_INSTANCE -> "That isn't a valid Mastodon server."
             MastodonException.Kind.UNAUTHORIZED -> "Mastodon didn't approve the sign-in."
+            MastodonException.Kind.HTTP -> "That Mastodon server refused the request (error ${e.status})."
             else -> "Couldn't reach that Mastodon server."
         }
         is BlueskyException -> when (e.kind) {

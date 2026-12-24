@@ -29,7 +29,7 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
 
     /** [approving]: the reader typed this instance in to sign in to it, which approves it for their network for this call (it may be self-hosted there). */
     suspend fun registerApp(instance: String, redirectUri: String, clientName: String, website: String?, approving: Boolean = false): RegisteredApp {
-        val fields = mutableListOf("client_name" to clientName, "redirect_uris" to redirectUri, "scopes" to SCOPES)
+        val fields = mutableListOf("client_name" to appName(clientName), "redirect_uris" to redirectUri, "scopes" to SCOPES)
         if (website != null) fields += "website" to website
         val json = send(instance, "/api/v1/apps", "POST", form = fields, approving = approving).first
         return RegisteredApp(json["client_id"].text ?: throw MastodonException(MastodonException.Kind.REGISTRATION_FAILED), json["client_secret"].text)
@@ -177,6 +177,12 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
                 return Regex("[?&]max_id=([^&]+)").find(url)?.groupValues?.get(1)
             }
             return null
+        }
+
+        /** Mastodon refuses (422) an app name over 60 characters (code points). */
+        fun appName(name: String): String {
+            val trimmed = name.trim().ifEmpty { "Rellm" }
+            return if (trimmed.codePointCount(0, trimmed.length) <= 60) trimmed else trimmed.substring(0, trimmed.offsetByCodePoints(0, 60))
         }
 
         fun segment(id: String): String = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
