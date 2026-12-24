@@ -30,6 +30,8 @@ struct ServerBranding: Codable, Equatable, Sendable {
     var calendarLookbackDays: Int?
     /// `PostSettings.default_sort`: the feed the Posts page starts on (nil: Recent).
     var defaultPostsSort: DefaultPostsSort?
+    /// `ExternalCDNConfig.frontend_host`, lowercased: the public address the server says it has, which its push links name.
+    var frontendHost: String?
 
     /// Whether the Events filter starts on: unless the server chose to show everything (a server that has said nothing: on).
     var hidesStartedOrLongEventsByDefault: Bool { !(showStartedOrLongEventsByDefault ?? false) }
@@ -253,6 +255,9 @@ extension ServerBranding {
                 if let info = field.value.message { branding.federation = (try? FederationDefaults.decode(federationInfo: info)) ?? FederationDefaults() }
             case 19:
                 if let tabs = field.value.message { branding.tabs = try NavigationTabs.decode(tabSet: tabs) }
+            case 90:
+                // `ServerConfiguration.external_cdn_config = 90`, `ExternalCDNConfig.frontend_host = 1`. Costs only itself if malformed.
+                if let cdn = field.value.message { branding.frontendHost = try? Self.decodeFrontendHost(cdn) }
             case 22:
                 // `PostSettings.default_sort = 7` (absent: RECENT, the proto's zero value). Costs only itself if malformed.
                 if let settings = field.value.message { branding.defaultPostsSort = (try? Self.decodeDefaultPostsSort(settings)) ?? .recent }
@@ -268,6 +273,17 @@ extension ServerBranding {
             }
         }
         return branding
+    }
+
+    private static func decodeFrontendHost(_ bytes: [UInt8]) throws -> String? {
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            if field.number == 1, let raw = field.value.message {
+                let host = String(decoding: raw, as: UTF8.self).lowercased()
+                return host.isEmpty ? nil : host
+            }
+        }
+        return nil
     }
 
     private static func decodeDefaultPostsSort(_ bytes: [UInt8]) throws -> DefaultPostsSort {

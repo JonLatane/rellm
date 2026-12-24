@@ -21,16 +21,18 @@ data class NotificationTarget(
 
     /**
      * The account to open the conversation as, or null while that can't be told (the inbox may still say who has it). User and
-     * conversation IDs mean something only on the server that sent the push, so only accounts on the link's host count, or --
-     * when there is none -- on a subdomain or parent domain of it (`jon.a.b` for `a.b`); never an unrelated server's. Among
-     * those, only the recipient's when the link names one, then whoever has the conversation, or the only one.
+     * conversation IDs mean something only on the server that sent the push, so: only the recipient's accounts, when the link
+     * names one, and of those only the ones on that server -- signed in at the link's host; else at a server that says the
+     * link's host is its public address ([frontendHost]); else on a subdomain or parent domain of it (a user's own site).
+     * Never an unrelated server's. Then whoever has the conversation, or the only one.
      */
-    fun <A> account(accounts: List<A>, host: (A) -> String, userId: (A) -> String, holds: (A) -> Boolean): A? {
-        val names = accounts.associateWith { host(it).lowercase() }
-        val onServer = accounts.filter { names[it] == this.host }
-            .ifEmpty { accounts.filter { names.getValue(it).endsWith(".${this.host}") || this.host.endsWith(".${names[it]}") } }
-        val candidates = if (recipientUserId == null) onServer else onServer.filter { userId(it) == recipientUserId }
-        return candidates.firstOrNull(holds) ?: candidates.singleOrNull()
+    fun <A> account(accounts: List<A>, host: (A) -> String, userId: (A) -> String, frontendHost: (A) -> String?, holds: (A) -> Boolean): A? {
+        val meant = if (recipientUserId == null) accounts else accounts.filter { userId(it) == recipientUserId }
+        fun name(account: A) = host(account).lowercase()
+        val onServer = meant.filter { name(it) == this.host }
+            .ifEmpty { meant.filter { frontendHost(it)?.lowercase() == this.host } }
+            .ifEmpty { meant.filter { name(it).endsWith(".${this.host}") || this.host.endsWith(".${name(it)}") } }
+        return onServer.firstOrNull(holds) ?: onServer.singleOrNull()
     }
 
     companion object {

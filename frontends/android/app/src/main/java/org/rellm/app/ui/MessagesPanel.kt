@@ -153,17 +153,25 @@ fun MessagesPanel() {
     // A tapped notification: its conversation, as the account it was sent to (`NotificationTarget.account`). Held while the inboxes that
     // could say whose it is are still loading.
     val target = nav.messagesTarget
-    LaunchedEffect(target, inbox.accounts.map { it.id }, inbox.snapshots, inbox.failed) {
+    // What each account's server calls itself, asked before a tap is given up on.
+    var serversAsked by remember(target) { mutableStateOf(false) }
+    LaunchedEffect(target, inbox.accounts.map { it.host }) {
+        if (target == null || inbox.accounts.isEmpty()) return@LaunchedEffect
+        model.refreshBrandings(inbox.accounts.map { it.host })
+        serversAsked = true
+    }
+    LaunchedEffect(target, inbox.accounts.map { it.id }, inbox.snapshots, inbox.failed, serversAsked) {
         val asked = target ?: return@LaunchedEffect
         val wanted = asked.conversation
         val accounts = inbox.accounts
         if (accounts.isEmpty()) return@LaunchedEffect
-        val account = asked.account(accounts, { it.host }, { it.userId }) { a ->
+        val account = asked.account(accounts, { it.host }, { it.userId }, { model.brandingOf(it.host)?.frontendHost }) { a ->
             when (wanted) {
                 is NotificationTarget.Conversation.Messages -> inbox.messageThread(wanted.groupId, a.id) != null
                 is NotificationTarget.Conversation.Subscription -> inbox.thread(wanted.id, a.id, wanted.admin) != null
             }
         }
+        if (account == null && !serversAsked && accounts.any { !it.host.equals(asked.host, ignoreCase = true) }) return@LaunchedEffect
         if (account == null && accounts.any { it.id !in inbox.snapshots && it.id !in inbox.failed }) return@LaunchedEffect
         nav.messagesTarget = null
         if (account != null) open = when (wanted) {

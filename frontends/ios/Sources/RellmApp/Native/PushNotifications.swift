@@ -189,6 +189,8 @@ final class PushCenter: ObservableObject {
         }
         // A cold launch: whose conversation it is takes the inboxes, which are still on their way.
         Task {
+            // (Not awaited: a slow server must not hold the others up; the loop below waits for what it needs.)
+            Task { await session.serverBrandings.refresh(session.rellmAccounts.map(\.host)) }
             await session.inbox.refresh()
             for _ in 0..<32 where session.route(forNotification: link) == nil {
                 try? await Task.sleep(for: .milliseconds(250))

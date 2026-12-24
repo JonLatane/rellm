@@ -518,7 +518,8 @@ final class NativeSession: ObservableObject {
     func route(forNotification link: String?, settled: Bool = false) -> AppRoute? {
         guard let link, let target = NotificationTarget(link: link) else { return .messages }
         let accounts = rellmAccounts
-        let account = target.account(among: accounts, host: \.host, userId: \.userId) { account in
+        let frontendHost = { (account: RellmAccount) in self.serverBrandings.branding(for: account.host)?.frontendHost }
+        let account = target.account(among: accounts, host: \.host, userId: \.userId, frontendHost: frontendHost) { account in
             switch target.conversation {
             case .messages(let groupId): return inbox.snapshots[account.id]?.threads.contains { $0.id == groupId } == true
             case .subscription(let id, let admin): return inbox.thread(id, accountId: account.id, admin: admin) != nil
@@ -526,7 +527,9 @@ final class NativeSession: ObservableObject {
         }
         guard let account else {
             let loading = accounts.contains { inbox.snapshots[$0.id] == nil && !inbox.failed.contains($0.id) }
-            return loading && !settled ? nil : .messages
+            // (Or a server hasn't yet been asked what its public address is.)
+            let unasked = accounts.contains { $0.host.lowercased() != target.host && !serverBrandings.hasAsked($0.host) }
+            return (loading || unasked) && !settled ? nil : .messages
         }
         switch target.conversation {
         case .messages(let groupId): return .messageThread(accountId: account.id, threadId: groupId)
