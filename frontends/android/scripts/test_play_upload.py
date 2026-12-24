@@ -1,9 +1,11 @@
 """Retry behavior of play_upload.py, against a fake Play API.  python3 -m unittest discover -s scripts -p 'test_play_upload.py'"""
 import argparse
 import contextlib
+import http.client
 import io
 import tempfile
 import unittest
+import urllib.error
 from unittest import mock
 
 import play_upload
@@ -71,6 +73,19 @@ class RetryTests(unittest.TestCase):
         fake = FakePlay({"commit": [503]})
         self.assertEqual(self.publish(fake), 7)
         self.assertEqual(fake.steps.count("bundle"), 2)
+
+
+class CallTests(unittest.TestCase):
+    def test_a_connection_dropped_in_an_error_body_is_still_temporary(self):
+        class Dropped(io.BytesIO):
+            def read(self, *args):
+                raise http.client.IncompleteRead(b"")
+
+        error = urllib.error.HTTPError("https://play", 503, "Unavailable", {}, Dropped())
+        with mock.patch.object(play_upload.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaises(play_upload.PlayError) as raised:
+                play_upload.call("GET", "https://play", "Reading", {})
+        self.assertTrue(raised.exception.transient)
 
 
 if __name__ == "__main__":

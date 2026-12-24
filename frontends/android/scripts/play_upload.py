@@ -119,7 +119,7 @@ def call(method: str, url: str, what: str, headers: dict, body: bytes | None = N
         try:
             detail = json.loads(error.read()).get("error", {})
             detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
-        except ValueError:
+        except (ValueError, OSError, http.client.HTTPException):  # the connection can drop while the body is read too
             detail = ""
         raise PlayError(what, detail, error.code)
     except (OSError, http.client.HTTPException) as error:  # URLError and TimeoutError are OSErrors
