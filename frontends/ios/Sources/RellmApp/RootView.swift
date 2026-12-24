@@ -40,6 +40,7 @@ struct RootView: View {
                     await model.refreshIfStale()
                     await model.session.inbox.refresh()
                     await model.session.checkPolicies()
+                    await model.session.keepSessionsAlive()
                 }
             }
         }

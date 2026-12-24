@@ -40,6 +40,8 @@ struct MastodonAccount: Codable, Equatable, Identifiable, Sendable {
     var clientSecret: String?
     var enabled = true
     var needsReauth = false
+    /// When the tokens were last issued (`keepSessionsAlive`); nil in a book saved before this was recorded.
+    var refreshedAt: Date?
 
     var id: String { "mastodon:\(instanceHost):\(username.lowercased())" }
     var handle: String { "@\(username)@\(instanceHost)" }
@@ -57,6 +59,8 @@ struct BlueskyAccount: Codable, Equatable, Identifiable, Sendable {
     var refreshJwt: String
     var enabled = true
     var needsReauth = false
+    /// When the session was last issued (`keepSessionsAlive`); nil in a book saved before this was recorded.
+    var refreshedAt: Date?
 
     var id: String { "bluesky:\(did)" }
 }
@@ -205,10 +209,17 @@ struct AccountBook: Codable, Equatable, Sendable {
     }
 
     /// Switches an account on or off. Switching one on also switches its server on (an account on a hidden server
-    /// would be enabled but invisible).
+    /// would be enabled but invisible) and switches off the other accounts on that server: one account per Rellm server
+    /// or Mastodon instance is on at a time, as in the web app.
     mutating func setEnabled(_ enabled: Bool, accountId: String) {
-        if let i = rellm.firstIndex(where: { $0.id == accountId }) { rellm[i].enabled = enabled }
-        if let i = mastodon.firstIndex(where: { $0.id == accountId }) { mastodon[i].enabled = enabled }
+        if let i = rellm.firstIndex(where: { $0.id == accountId }) {
+            if enabled { for j in rellm.indices where j != i && rellm[j].host == rellm[i].host { rellm[j].enabled = false } }
+            rellm[i].enabled = enabled
+        }
+        if let i = mastodon.firstIndex(where: { $0.id == accountId }) {
+            if enabled { for j in mastodon.indices where j != i && mastodon[j].instanceHost == mastodon[i].instanceHost { mastodon[j].enabled = false } }
+            mastodon[i].enabled = enabled
+        }
         if let i = bluesky.firstIndex(where: { $0.id == accountId }) {
             // A Bluesky account is also a server: every Bluesky source reads the same network, so one is on at a time (as in the
             // web app). Switching an account on switches the other accounts -- and the bsky.app server -- off; switching the last
@@ -218,6 +229,19 @@ struct AccountBook: Codable, Equatable, Sendable {
             if !enabled && enabledBluesky.isEmpty { setPaused(true, .bluesky) }
         }
         if enabled, let source = source(ofAccount: accountId) { setPaused(false, source) }
+    }
+
+    /// Brings a book saved when several accounts on one server could be on down to one each (`setEnabled`), keeping the one
+    /// that was being acted as: the first that is on and signed in, else the first that is on.
+    mutating func enforceOneAccountPerServer() {
+        var kept: [String: String] = [:]
+        for a in rellm where a.enabled && !a.needsPassword && kept[a.host] == nil { kept[a.host] = a.id }
+        for a in rellm where a.enabled && kept[a.host] == nil { kept[a.host] = a.id }
+        for i in rellm.indices where rellm[i].enabled && kept[rellm[i].host] != rellm[i].id { rellm[i].enabled = false }
+        var instances: [String: String] = [:]
+        for a in mastodon where a.enabled && !a.needsReauth && instances[a.instanceHost] == nil { instances[a.instanceHost] = a.id }
+        for a in mastodon where a.enabled && instances[a.instanceHost] == nil { instances[a.instanceHost] = a.id }
+        for i in mastodon.indices where mastodon[i].enabled && instances[mastodon[i].instanceHost] != mastodon[i].id { mastodon[i].enabled = false }
     }
 
     /// Whether the bsky.app server (the anonymous AppView) is the Bluesky source in use: switched on, with no Bluesky account on

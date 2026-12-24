@@ -37,13 +37,16 @@ actor AccountService {
     private let browserPending: (any SecretStore)?
     let mastodonAPI: MastodonAPI
     let blueskyAPI: BlueskyAPI
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
     private let deviceName: String?
     /// Demo mode (`DemoAccounts`, the App Store screenshot job): the accounts are made-up and hold no real credentials, so nothing is ever
     /// sent for them -- every token request reads as "no session" -- and nothing marks them signed out.
     let isDemo: Bool
     /// One refresh at a time per account: concurrent callers wait for it and share its result.
     private var refreshes: [String: (approving: Bool, refreshToken: String, task: Task<String, Error>)] = [:]
+    /// Mastodon and Bluesky refreshes in flight (`FederatedAccounts.swift`), by account *and* the refresh token being spent.
+    var mastodonRefreshes: [String: Task<Void, Error>] = [:]
+    var blueskyRefreshes: [String: Task<Void, Error>] = [:]
     /// What this launch has told each server about the push device (see `syncPush`).
     private(set) var pushRegistrations = PushRegistrations()
     /// This install's APNs token, once the app has one (set by `syncPush`).
@@ -191,7 +194,9 @@ actor AccountService {
                 bookUnreadable = false
                 return
             }
-            book = try JSONDecoder().decode(AccountBook.self, from: data)
+            var saved = try JSONDecoder().decode(AccountBook.self, from: data)
+            saved.enforceOneAccountPerServer()
+            book = saved
             bookUnreadable = false
         } catch {
             bookUnreadable = true
@@ -228,7 +233,8 @@ actor AccountService {
     // MARK: Rellm accounts
 
     /// Signs in with a username and password. A second account on a server is allowed; signing in again to one
-    /// that is already there replaces its tokens.
+    /// that is already there replaces its tokens. Either way the account signed in to is switched on, and the server's
+    /// others off.
     @discardableResult
     func signIn(host: String, username: String, password: String) async throws -> RellmAccount {
         var login = Rellm_LoginRequest()
@@ -304,15 +310,36 @@ actor AccountService {
             account.accessTokenExpiresAt = response.accessToken.hasExpiresAt ? response.accessToken.expiresAt.date : nil
         }
         if let index = book.rellm.firstIndex(where: { $0.id == account.id }) {
-            account.enabled = book.rellm[index].enabled
             book.rellm[index] = account
         } else {
             book.rellm.append(account)
-            // A new account is on, so its server is: one a recommendation added switched off would otherwise read nothing.
-            book.setPaused(false, FeedSource(kind: .rellm, host: account.host))
         }
+        // Signing in switches the account on: its server with it (one a recommendation added switched off would otherwise
+        // read nothing), and the server's other accounts off.
+        book.setEnabled(true, accountId: account.id)
         save()
         return account
+    }
+
+    /// How long a session may go unused before `keepSessionsAlive` renews it.
+    static let keepAliveInterval: TimeInterval = 24 * 60 * 60
+
+    /// Renews every signed-in account's session that hasn't been for a day -- switched-off accounts too, which nothing else
+    /// uses -- so none expires while the app is still in use: a Rellm access token is asked for (the server renews a
+    /// refresh token that is close to expiring), a Bluesky session is refreshed, and so is a Mastodon account that was
+    /// given a refresh token (the rest don't expire). Best effort: an unreachable server is asked again next time.
+    func keepSessionsAlive() async {
+        guard !isDemo else { return }
+        let cutoff = now().addingTimeInterval(-Self.keepAliveInterval)
+        // (An access token's expiry is just after it was issued.)
+        let rellm = book.rellm.filter { !$0.needsPassword && ($0.accessTokenExpiresAt ?? .distantPast) < cutoff }.map(\.id)
+        let mastodon = book.mastodon.filter { !$0.needsReauth && $0.refreshToken != nil && ($0.refreshedAt ?? .distantPast) < cutoff }
+        let bluesky = book.bluesky.filter { !$0.needsReauth && ($0.refreshedAt ?? .distantPast) < cutoff }
+        await withTaskGroup(of: Void.self) { group in
+            for id in rellm { group.addTask { _ = try? await self.refresh(id) } }
+            for account in mastodon { group.addTask { try? await self.refreshMastodon(account) } }
+            for account in bluesky { group.addTask { try? await self.refreshBluesky(account) } }
+        }
     }
 
     /// A usable access token for the account, refreshing it first if it is missing or about to expire.

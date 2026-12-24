@@ -81,4 +81,25 @@ class RefreshSingleFlightTests {
         assertEquals(listOf("access1", "access1", "access1", "access1"), results)
         assertEquals("refresh1", service.book.bluesky.single().refreshJwt)
     }
+
+    @Test fun unusedSessionsAreKeptAliveSwitchedOffOnesTooAndOnlyOnceADay() = runBlocking {
+        val network = Network()
+        val service = AccountService(MemoryStore(), mastodonApi = MastodonApi(network), blueskyApi = BlueskyApi(network))
+        service.update {
+            it.copy(
+                mastodon = listOf(
+                    MastodonAccount(instanceHost = "social.example.com", username = "me", accessToken = "old", refreshToken = "refresh0", clientId = "client", enabled = false),
+                    MastodonAccount(instanceHost = "other.example.com", username = "me", accessToken = "forever", clientId = "client"),
+                ),
+                bluesky = listOf(BlueskyAccount(did = "did:plc:abc", handle = "a.example.com", pdsHost = "pds.example.com", accessJwt = "old", refreshJwt = "refresh0", enabled = false)),
+            )
+        }
+        service.keepSessionsAlive()
+        service.keepSessionsAlive()
+        assertEquals(1, network.mastodonRefreshes.get(), "only the account with a refresh token, once")
+        assertEquals(1, network.blueskyRefreshes.get())
+        assertEquals("refresh1", service.book.bluesky.single().refreshJwt)
+        assertFalse(service.book.bluesky.single().enabled)
+        assertFalse(service.book.mastodon.first().enabled)
+    }
 }

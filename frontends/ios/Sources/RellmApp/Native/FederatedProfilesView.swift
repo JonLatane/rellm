@@ -33,10 +33,11 @@ final class FederatedProfilesModel: ObservableObject {
         session.book.rellm.first { FederatedProfiles.sameHost($0.host, host) && $0.userId == userId && $0.enabled && !$0.needsPassword }
     }
 
-    /// The reader's other signed-in accounts that could still be linked: not this person's own, not already listed.
+    /// The reader's other signed-in accounts that could still be linked: not this person's own, not already listed. Switched-off
+    /// ones too (as on the web): another account on the same server is always off while this one is on.
     var linkableAccounts: [RellmAccount] {
         session.book.rellm.filter { account in
-            account.enabled && !account.needsPassword
+            !account.needsPassword
                 && !(FederatedProfiles.sameHost(account.host, host) && account.userId == userId)
                 && !profiles.accounts.contains { FederatedProfiles.sameHost($0.host, account.host) && $0.userId == account.userId }
         }

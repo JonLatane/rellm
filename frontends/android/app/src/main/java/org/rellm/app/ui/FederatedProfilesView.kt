@@ -90,10 +90,13 @@ class FederatedProfilesModel(private val app: AppModel, val host: String, val us
     val ownAccount: RellmAccount?
         get() = app.accounts.book.rellm.firstOrNull { FederatedProfiles.sameHost(it.host, host) && it.userId == userId && it.enabled && !it.needsPassword }
 
-    /** The reader's other signed-in accounts that could still be linked: not this person's own, not already listed. */
+    /**
+     * The reader's other signed-in accounts that could still be linked: not this person's own, not already listed. Switched-off ones too
+     * (as on the web): another account on the same server is always off while this one is on.
+     */
     val linkableAccounts: List<RellmAccount>
         get() = app.accounts.book.rellm.filter { account ->
-            account.enabled && !account.needsPassword &&
+            !account.needsPassword &&
                 !(FederatedProfiles.sameHost(account.host, host) && account.userId == userId) &&
                 profiles.accounts.none { FederatedProfiles.sameHost(it.host, account.host) && it.userId == account.userId }
         }
