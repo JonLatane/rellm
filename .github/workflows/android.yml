@@ -99,6 +99,10 @@ jobs:
       - name: Unit tests
         working-directory: frontends/android
         run: ./gradlew :core:test :app:testDebugUnitTest --console=plain
+      # The Play upload script's retries, against a fake API.
+      - name: Play upload script
+        working-directory: frontends/android
+        run: python3 -m unittest discover -s scripts -p 'test_play_upload.py'
       # The Play Store image scripts (capture + compose): their logic runs here against a fake adb, no emulator needed.
       - name: Store image scripts
         working-directory: frontends/android

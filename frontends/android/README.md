@@ -118,6 +118,8 @@ comes from, so after setting up check *Settings -> Secrets and variables -> Acti
 and delete them. The next push to `main` (or *Actions -> Android -> Run workflow*, which can pick one brand and a track) uploads the brand.
 The upload job runs nothing it downloads while holding signing material: no third-party action and no `pip install` -- `scripts/play_upload.py`
 uses only the Python standard library (and `openssl` to sign the service account's OAuth assertion) to call the Play Developer API.
+A temporary failure from Play (HTTP 429 or 5xx, a dropped or timed-out connection) is waited out and tried again, up to four more times
+(30, 60, 120 and 240 seconds apart). If the failed step was the commit, the script first checks whether the release reached the track anyway.
 A new release is uploaded as `completed` (rolled out to the track's testers) unless you ask for `draft`: a manual run's `status` input, or the
 repository variable `ANDROID_PLAY_STATUS` (*Settings -> Secrets and variables -> Actions -> Variables*; no PR needed), which applies to every brand.
 While an app's setup in Play Console is unfinished Play accepts only `draft` releases; the upload script then sends the release again as a `draft` (and
