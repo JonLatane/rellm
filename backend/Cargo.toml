@@ -178,7 +178,7 @@ required-features = ["embedding-service"]
 
 [dev-dependencies]
 # Only the specs make an RSA key (a throwaway FCM service account, `web_push::test_key`): nothing is committed, so no key can be mistaken for a credential.
-rsa = "0.9"
+rsa = "0.10"
 
 [build-dependencies]
 tonic-prost-build = "0.14.6"

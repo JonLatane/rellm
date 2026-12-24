@@ -11,7 +11,7 @@ use rsa::RsaPrivateKey;
 pub fn pkcs8_pem() -> String {
     static KEY: OnceLock<String> = OnceLock::new();
     KEY.get_or_init(|| {
-        let key = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).expect("generate a test RSA key");
+        let key = RsaPrivateKey::new(&mut rand::rng(), 2048).expect("generate a test RSA key");
         key.to_pkcs8_pem(LineEnding::LF).expect("encode the test key").to_string()
     })
     .clone()
