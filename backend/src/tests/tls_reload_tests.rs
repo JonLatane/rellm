@@ -23,10 +23,20 @@ fn have_openssl() -> bool {
     Command::new("openssl").arg("version").stdout(Stdio::null()).status().map(|s| s.success()).unwrap_or(false)
 }
 
-/// Writes a fresh self-signed certificate/key for `CN=<cn>` to `<dir>/<name>.crt` and `<dir>/<name>.key`.
+/// Writes a fresh self-signed certificate/key for `CN=<cn>` to `<dir>/<name>.crt` and `<dir>/<name>.key`, valid for the
+/// addresses the specs use, so that `web_client` can check it like any other.
 fn mint(dir: &Path, name: &str, cn: &str) {
+    let config = dir.join(format!("{name}.cnf"));
+    std::fs::write(
+        &config,
+        "[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n\
+         [ext]\nbasicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:site.test,IP:127.0.0.1\n",
+    )
+    .unwrap();
     let status = Command::new("openssl")
         .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", &format!("/CN={cn}")])
+        .arg("-config")
+        .arg(&config)
         .arg("-keyout")
         .arg(dir.join(format!("{name}.key")))
         .arg("-out")
@@ -171,23 +181,24 @@ async fn eventually(what: &str, mut check: impl AsyncFnMut() -> bool) {
     }
 }
 
-/// Like a browser: trusts nothing in particular here, and doesn't follow redirects (so specs can see them).
-fn web_client_builder() -> reqwest::ClientBuilder {
+/// Trusts only the certificates `mint`ed in `dir`, and doesn't follow redirects (so specs can see them).
+fn web_client_builder(dir: &Path) -> reqwest::ClientBuilder {
     crate::init_crypto();
+    let minted = ["one.crt", "two.crt"].iter().filter_map(|name| std::fs::read(dir.join(name)).ok());
     reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
+        .tls_certs_only(minted.map(|pem| reqwest::Certificate::from_pem(&pem).unwrap()))
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
 }
 
-fn web_client() -> reqwest::Client {
-    web_client_builder().build().unwrap()
+fn web_client(dir: &Path) -> reqwest::Client {
+    web_client_builder(dir).build().unwrap()
 }
 
 /// `GetServiceVersion` (needs no database) over gRPC-Web; an empty message is a five-byte frame of zeros.
-async fn grpc_web(base: &str) -> reqwest::Response {
-    web_client()
+async fn grpc_web(dir: &Path, base: &str) -> reqwest::Response {
+    web_client(dir)
         .post(format!("{base}/rellm.Rellm/GetServiceVersion"))
         .header("content-type", "application/grpc-web+proto")
         .header("x-grpc-web", "1")
@@ -197,8 +208,8 @@ async fn grpc_web(base: &str) -> reqwest::Response {
         .expect("an answer")
 }
 
-async fn assert_serves_grpc_web(base: &str) {
-    let response = grpc_web(base).await;
+async fn assert_serves_grpc_web(dir: &Path, base: &str) {
+    let response = grpc_web(dir, base).await;
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["content-type"], "application/grpc-web+proto");
     let body = response.bytes().await.unwrap();
@@ -212,12 +223,12 @@ async fn assert_serves_native_grpc(port: u16) {
     assert!(!version.version.is_empty());
 }
 
-async fn assert_serves_website(base: &str) {
+async fn assert_serves_website(dir: &Path, base: &str) {
     // Addressed by name, as visitors do: `Host` over HTTP/1.1, `:authority` over HTTP/2.
     let mut url = reqwest::Url::parse(base).unwrap().join("/backend_host").unwrap();
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], url.port().unwrap()));
     url.set_host(Some("site.test")).unwrap();
-    let client = web_client_builder().resolve("site.test", address).build().unwrap();
+    let client = web_client_builder(dir).resolve("site.test", address).build().unwrap();
     let response = client.get(url).send().await.unwrap();
     assert_eq!(response.status(), 200);
     assert_eq!(response.text().await.unwrap(), "site.test", "the website sees the host the client asked for");
@@ -244,9 +255,9 @@ async fn secure_port_serves_renewed_certificates_without_restart() {
     let wait = |cn: &'static str| tokio::task::spawn_blocking(move || wait_until_serving(port, cn));
     wait("cert-one").await.unwrap();
     let base = format!("https://127.0.0.1:{port}");
-    assert_serves_grpc_web(&base).await;
-    assert_serves_website(&base).await;
-    let page = web_client().get(format!("{base}/backend_host")).send().await.unwrap();
+    assert_serves_grpc_web(dir.path(), &base).await;
+    assert_serves_website(dir.path(), &base).await;
+    let page = web_client(dir.path()).get(format!("{base}/backend_host")).send().await.unwrap();
     assert_eq!(page.version(), reqwest::Version::HTTP_2, "negotiated with ALPN");
 
     // Garbage in the files (a half-written Secret), then a key that isn't the certificate's: keep serving the current one.
@@ -260,7 +271,7 @@ async fn secure_port_serves_renewed_certificates_without_restart() {
     // The renewal lands.
     install(dir.path(), "two");
     wait("cert-two").await.unwrap();
-    assert_serves_grpc_web(&base).await;
+    assert_serves_grpc_web(dir.path(), &base).await;
 
     server.abort();
     clear_tls_env();
@@ -283,7 +294,7 @@ async fn never_falls_back_to_unencrypted_once_tls_is_configured() {
     eventually("port 80 is up", async || listening(plain)).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!listening(secure), "must not listen while the certificate is unusable");
-    assert_eq!(grpc_web(&format!("http://127.0.0.1:{plain}")).await.status(), 308, "no unencrypted gRPC either");
+    assert_eq!(grpc_web(dir.path(), &format!("http://127.0.0.1:{plain}")).await.status(), 308, "no unencrypted gRPC either");
 
     install(dir.path(), "one");
     tokio::task::spawn_blocking(move || wait_until_serving(secure, "cert-one")).await.unwrap();
@@ -303,18 +314,18 @@ async fn port_80_switches_to_redirects_and_8000_stays_once_tls_is_configured() {
     eventually("both ports are up", async || listening(web) && listening(emergency)).await;
     for port in [web, emergency] {
         let base = format!("http://127.0.0.1:{port}");
-        assert_serves_website(&base).await;
-        assert_serves_grpc_web(&base).await;
+        assert_serves_website(dir.path(), &base).await;
+        assert_serves_grpc_web(dir.path(), &base).await;
         assert_serves_native_grpc(port).await;
     }
 
     std::fs::write(dir.path().join("tls.crt"), "not a certificate").unwrap();
     let base = format!("http://127.0.0.1:{web}");
     eventually("port 80 redirects", async || {
-        web_client().get(format!("{base}/events")).send().await.unwrap().status().is_redirection()
+        web_client(dir.path()).get(format!("{base}/events")).send().await.unwrap().status().is_redirection()
     })
     .await;
-    let call = web_client()
+    let call = web_client(dir.path())
         .post(format!("{base}/rellm.Rellm/GetServiceVersion"))
         .header("host", "site.test")
         .header("origin", "http://elsewhere.test")
@@ -327,7 +338,7 @@ async fn port_80_switches_to_redirects_and_8000_stays_once_tls_is_configured() {
     assert_eq!(call.headers()["location"], "https://site.test/rellm.Rellm/GetServiceVersion");
     assert_eq!(call.headers()["access-control-allow-origin"], "*", "or a browser wouldn't follow it");
     // A browser asks first, and wouldn't follow a redirect of the question.
-    let preflight = web_client()
+    let preflight = web_client(dir.path())
         .request(reqwest::Method::OPTIONS, format!("{base}/rellm.Rellm/GetServiceVersion"))
         .header("origin", "http://elsewhere.test")
         .header("access-control-request-method", "POST")
@@ -341,7 +352,7 @@ async fn port_80_switches_to_redirects_and_8000_stays_once_tls_is_configured() {
         tokio_stream::once(Ok::<_, std::io::Error>(hyper::body::Frame::data(bytes::Bytes::from_static(&[0; 5])))),
         tokio_stream::pending(),
     );
-    let reflection = web_client()
+    let reflection = web_client(dir.path())
         .post(format!("{base}/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"))
         .header("content-type", "application/grpc")
         .body(reqwest::Body::wrap(http_body_util::StreamBody::new(unfinished)))
@@ -350,15 +361,15 @@ async fn port_80_switches_to_redirects_and_8000_stays_once_tls_is_configured() {
         .await
         .expect("an answer that doesn't wait for the rest of the call");
     assert_eq!(reflection.status(), 308);
-    let page = web_client().get(format!("{base}/posts?a=1&b=%20")).header("host", "site.test").send().await.unwrap();
+    let page = web_client(dir.path()).get(format!("{base}/posts?a=1&b=%20")).header("host", "site.test").send().await.unwrap();
     assert_eq!(page.status(), 303);
     assert_eq!(page.headers()["location"], "https://site.test/posts?a=1&b=%20");
     let native = RellmClient::connect(base.clone()).await.unwrap().get_service_version(tonic::Request::new(())).await;
     assert!(native.is_err(), "native gRPC clients don't follow redirects, and must not be served");
 
     let base = format!("http://127.0.0.1:{emergency}");
-    assert_serves_website(&base).await;
-    assert_serves_grpc_web(&base).await;
+    assert_serves_website(dir.path(), &base).await;
+    assert_serves_grpc_web(dir.path(), &base).await;
     assert_serves_native_grpc(emergency).await;
 
     server.abort();
@@ -401,8 +412,8 @@ async fn a_client_ca_guards_grpc_but_not_the_website() {
     };
     eventually("the secure port is up", async || listening(port)).await;
     let base = format!("https://127.0.0.1:{port}");
-    assert_serves_website(&base).await;
-    assert_eq!(grpc_web(&base).await.status(), 403);
+    assert_serves_website(dir.path(), &base).await;
+    assert_eq!(grpc_web(dir.path(), &base).await.status(), 403);
 
     server.abort();
     clear_tls_env();

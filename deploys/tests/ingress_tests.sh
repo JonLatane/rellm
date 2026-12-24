@@ -28,11 +28,14 @@ reset_stub_log
 mk add_ingress_domain NAMESPACE=my-site DOMAIN=a.example.com
 check_status "add_ingress_domain NAMESPACE=my-site DOMAIN=a.example.com" 0 "$STATUS"
 check_contains "applies the generated routes into the site's namespace" "$(stub_calls)" "kubectl apply -f k8s/rellm-routes.my-site.generated.yaml -n my-site"
+check_contains "removes the routes earlier versions made" "$(stub_calls)" "kubectl delete ingressroute/rellm-http-alt ingressroutetcp/rellm-grpc -n my-site --ignore-not-found"
+check_not_contains "the controller doesn't listen on 8000" "$(cat "$SANDBOX/deploys/ingress/k8s/traefik.yaml")" ":8000"
 if [ -f "$routes" ]; then
   yaml="$(cat "$routes")"
   check_contains "routes match the domain by Host" "$yaml" 'Host(`a.example.com`)'
   check_contains "routes match the domain by SNI" "$yaml" 'HostSNI(`a.example.com`)'
   check_not_contains "no leftover placeholders" "$yaml" '${'
+  check_not_contains "port 8000 (always unencrypted) isn't routed" "$yaml" 'port: 8000'
 else
   fail "add_ingress_domain should generate $routes"
 fi

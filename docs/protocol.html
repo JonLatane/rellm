@@ -923,7 +923,7 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <ul>
               <li>Port 443 will serve up a secure HTTPS (and gRPC) server, once the server has a TLS certificate.</li>
               <li>Port 80 will serve up either an unsecured set of Rellm's HTTP endpoints, or a redirect to the HTTPS/443 server if TLS is configured (<code>303</code> for pages, <code>308</code> for gRPC-Web calls).</li>
-              <li>Port 8000 <em>always</em> serves up an unsecured Rellm UI, in case something goes horribly wrong with 80 and 443. It can probably not be exposed in your load balancer/to the web.</li>
+              <li>Port 8000 <em>always</em> serves up an unsecured Rellm UI, in case something goes horribly wrong with 80 and 443. It should not be exposed in your load balancer/to the web (the default Traefik ingress doesn't), and the server's <code>--no-port-8000</code> flag turns it off.</li>
             </ul>
           </li>
           <li>Port 27705 is a <a href="#internal-http-server-27705">private, unsecured HTTP server</a> meant for communication with other non-web facing services on your computer or in your cluster. It should not be exposed to the web.
@@ -1969,8 +1969,8 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       will simply redirect to HTTPS.
     </p>
     <p>
-      The server on port 8000 will always serve up unsecured HTTP. It is up to server admins to block this
-      port if they find that necessary.
+      The server on port 8000 will always serve up unsecured HTTP. Start the server with <code>--no-port-8000</code>
+      to turn it off, or block the port where the server meets the web.
     </p>
     <h5 id="get-backend_host-http-based-client-host-negotiation-for-external-cdns"><a class="anchor" aria-hidden="true" tabindex="-1" href="#get-backend_host-http-based-client-host-negotiation-for-external-cdns"><span class="octicon octicon-link"></span></a><code>GET /backend_host</code>: HTTP-based client host negotiation (for external CDNs)</h5>
     <p>

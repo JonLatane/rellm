@@ -75,6 +75,7 @@ rellm local_db_create # Requires a local Postgres instance. literally just: crea
 rellm local_object_storage_start # literally "just": docker start rellm-dev-object-storage || docker run -d -p 9000:9000 -p 9090:9090 --name rellm-dev-object-storage -v $(MAKEFILE_DIR)/.object-storage-data:/data -e "MINIO_ROOT_USER=ROOTNAME" -e "MINIO_ROOT_PASSWORD=CHANGEME123" pgsty/silo:latest server /data --console-address ":9090"
 
 # Launch the server (and its background jobs). The website and gRPC share ports 80 and 8000, and 443 if TLS is configured.
+# Port 8000 is always unencrypted; `rellm server_and_jobs --no-port-8000` turns it off.
 rellm server_and_jobs
 
 # Once the server is running (presumably in another tab, or the background, or a daemon),
@@ -149,6 +150,7 @@ rellm local_db_create # Requires a local Postgres instance. literally just: crea
 rellm local_object_storage_start # literally "just": docker start rellm-dev-object-storage || docker run -d -p 9000:9000 -p 9090:9090 --name rellm-dev-object-storage -v $(MAKEFILE_DIR)/.object-storage-data:/data -e "MINIO_ROOT_USER=ROOTNAME" -e "MINIO_ROOT_PASSWORD=CHANGEME123" pgsty/silo:latest server /data --console-address ":9090"
 
 # Launch the server (and its background jobs). The website and gRPC share ports 80 and 8000, and 443 if TLS is configured.
+# Port 8000 is always unencrypted; `rellm server_and_jobs --no-port-8000` turns it off.
 rellm server_and_jobs
 
 # Once the server is running (presumably in another tab, or the background, or a daemon),

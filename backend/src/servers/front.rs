@@ -12,7 +12,7 @@
 //!   (`servers::tls_reload`) is used for new connections at once; nothing restarts and no connection is dropped.
 //! * **80** serves both in the clear only on a server with no TLS. Once TLS is configured it only ever redirects to
 //!   HTTPS, gRPC calls included (`308`, which keeps their method and body).
-//! * **8000** always serves both in the clear: emergency access, and the origin for a CDN or ingress.
+//! * **8000** always serves both in the clear: emergency access. `--no-port-8000` turns it off.
 
 use std::{
     io,
@@ -87,9 +87,15 @@ pub enum PortMode {
     AlwaysPlain,
 }
 
-/// The public ports of a running server.
-pub const PUBLIC_PORTS: [(u16, PortMode); 3] =
-    [(443, PortMode::Secure), (80, PortMode::RedirectWhenSecure), (8000, PortMode::AlwaysPlain)];
+/// The public ports of a server run with these command line arguments: all of them, but 8000 only without
+/// `--no-port-8000`.
+pub fn public_ports(args: &[String]) -> Vec<(u16, PortMode)> {
+    let mut ports = vec![(443, PortMode::Secure), (80, PortMode::RedirectWhenSecure)];
+    if !args.iter().any(|arg| arg == "--no-port-8000") {
+        ports.push((8000, PortMode::AlwaysPlain));
+    }
+    ports
+}
 
 /// Starts the website and the gRPC API behind `ports`. The returned task ends once the process has been asked to stop
 /// and every port has drained.
@@ -554,6 +560,18 @@ fn server_config(material: &TlsMaterial) -> Result<ServerConfig, Box<dyn std::er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn port_8000_is_served_unless_turned_off() {
+        let ports = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            public_ports(&args).into_iter().map(|(port, _)| port).collect::<Vec<_>>()
+        };
+        assert_eq!(ports(&["rellm"]), [443, 80, 8000]);
+        assert_eq!(ports(&["rellm", "--no-internal-server"]), [443, 80, 8000]);
+        assert_eq!(ports(&["rellm", "--no-internal-server", "--no-port-8000"]), [443, 80]);
+        assert!(public_ports(&[]).contains(&(8000, PortMode::AlwaysPlain)), "never redirects, never TLS");
+    }
 
     #[test]
     fn connection_headers_are_not_passed_on() {

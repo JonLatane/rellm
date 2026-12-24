@@ -51,7 +51,7 @@ use ::rellm::{bind_address, env_var, init_crypto, init_service_logging, report_e
 use diesel::*;
 use futures::future::join_all;
 use marshaling::ToProtoServerConfiguration;
-use servers::{start_public_servers, start_rocket_internal, PUBLIC_PORTS};
+use servers::{public_ports, start_public_servers, start_rocket_internal};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
@@ -75,7 +75,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ┗┛ ┗┛ ┛┗ ┗┛ ┻ ┛┗ ┗┛
  (Rellm Server)
 A Rust server for Rellm services: HTTP and gRPC together on port 443 (with TLS)
-or 80 (without), and always, unencrypted, on 8000
+or 80 (without), and always, unencrypted, on 8000 (unless --no-port-8000)
 (providing a \"Twitter-like with events\" experience with no feeds and a
 privacy-conscious design), plus an internal-only HTTP mail delivery endpoint
 (27705, see deploys/email) used by a Stalwart mail server.
@@ -121,6 +121,8 @@ Supported flags:
     --version               Print the server version and exit
     --no-internal-server    Don't start the internal-only mail delivery server (27705) used by
                              a Stalwart mail server (deploys/email) -- irrelevant to most deploys
+    --no-port-8000          Don't serve port 8000, the always-unencrypted website and API kept for
+                             emergency access (when something is wrong with TLS)
 "
     );
 
@@ -164,9 +166,9 @@ Supported flags:
 
     log::info!("Loaded server configuration: {:?}", &server_configuration);
 
-    // Port 443 (once there is a certificate), 80 and 8000: the website and gRPC on each. See `servers::front`.
+    // Port 443 (once there is a certificate), 80 and (unless --no-port-8000) 8000: the website and gRPC on each. See `servers::front`.
     let mut handles: Vec<JoinHandle<()>> = vec![
-        start_public_servers(&PUBLIC_PORTS, pool.clone(), bucket.clone(), tempdir.clone())
+        start_public_servers(&public_ports(&args), pool.clone(), bucket.clone(), tempdir.clone())
             .await
             .map_err(|e| e as Box<dyn std::error::Error>)?,
     ];

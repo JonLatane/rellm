@@ -171,6 +171,9 @@ Commands:
                                                      delivery server (27705) used by a
                                                      Stalwart mail server -- irrelevant to
                                                      most deploys
+                             --no-port-8000         Don't serve port 8000, the always-
+                                                     unencrypted website and API kept for
+                                                     emergency access
     jobs                     Run background jobs on a loop (@@JOBS_SCRIPT_PATH@@) --
                              delete_expired_tokens every 2m, delete_unowned_media every 8h,
                              sync_sources every 1m, update_user_counts every 1h,

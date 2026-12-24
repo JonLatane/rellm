@@ -87,7 +87,6 @@ spec:
           args:
             - --providers.kubernetescrd
             - --entryPoints.web.address=:80
-            - --entryPoints.web-alt.address=:8000
             - --entryPoints.websecure.address=:443
             # Plain TCP passthrough for the shared Stalwart mail server (see
             # ../../email/README.md) -- unlike web/websecure above, this entrypoint's
@@ -101,9 +100,6 @@ spec:
           ports:
             - name: web
               containerPort: 80
-              protocol: TCP
-            - name: web-alt
-              containerPort: 8000
               protocol: TCP
             - name: websecure
               containerPort: 443
@@ -128,10 +124,6 @@ spec:
       protocol: TCP
       port: 80
       targetPort: 80
-    - name: web-alt
-      protocol: TCP
-      port: 8000
-      targetPort: 8000
     - name: websecure
       protocol: TCP
       port: 443

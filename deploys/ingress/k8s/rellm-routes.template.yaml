@@ -11,6 +11,8 @@
 # its own TLS exactly as it does today (server_internal.yaml, not
 # server_internal_insecure.yaml -- passthrough has nothing to forward to
 # otherwise).
+#
+# Port 8000 (always unencrypted, for emergencies) is deliberately not routed: see ../README.md.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -24,20 +26,6 @@ spec:
       services:
         - name: rellm
           port: 80
----
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
-metadata:
-  name: rellm-http-alt
-spec:
-  entryPoints:
-    - web-alt
-  routes:
-    - kind: Rule
-      match: ${HOST_MATCH}
-      services:
-        - name: rellm
-          port: 8000
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRouteTCP

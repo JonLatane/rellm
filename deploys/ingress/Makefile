@@ -68,7 +68,7 @@ get_ingress_external_ip:
 # EXTRA_DOMAINS (optional, space-separated) lets other hostnames that front
 # the same backend -- e.g. a Cloudflare/CDN proxy in front of DOMAIN using its
 # own name -- match to this same namespace too. This matters because SNI
-# passthrough (443) and Host-based routing (80/8000) both key off the
+# passthrough (443) and Host-based routing (80) both key off the
 # hostname the *client at Traefik's doorstep* presents: if something in front
 # of Traefik (a CDN, a proxy) connects to it using a different hostname than
 # DOMAIN, Traefik won't recognize it unless it's listed here as well.
@@ -86,11 +86,17 @@ k8s/rellm-routes.$(NAMESPACE).generated.yaml: k8s/rellm-routes.template.yaml
 	  sed -e 's/$${HOST_MATCH}/$(HOST_MATCH)/g' -e 's/$${SNI_MATCH}/$(SNI_MATCH)/g' \
 	  > k8s/rellm-routes.$(NAMESPACE).generated.yaml
 
+# Routes that older versions of the template had and this one doesn't: port 8000 (unencrypted, no longer
+# exposed) and the gRPC-only port (gRPC is on 443 now). `kubectl apply` wouldn't remove them.
+DELETE_RETIRED_ROUTES = kubectl delete ingressroute/rellm-http-alt ingressroutetcp/rellm-grpc -n $(NAMESPACE) --ignore-not-found
+
 add_ingress_domain: k8s/rellm-routes.$(NAMESPACE).generated.yaml
 	kubectl apply -f k8s/rellm-routes.$(NAMESPACE).generated.yaml -n $(NAMESPACE)
+	$(DELETE_RETIRED_ROUTES)
 
 remove_ingress_domain: k8s/rellm-routes.$(NAMESPACE).generated.yaml
 	kubectl delete -f k8s/rellm-routes.$(NAMESPACE).generated.yaml -n $(NAMESPACE)
+	$(DELETE_RETIRED_ROUTES)
 	rm k8s/rellm-routes.$(NAMESPACE).generated.yaml
 
 # Lists every namespace currently wired up to the shared ingress, straight

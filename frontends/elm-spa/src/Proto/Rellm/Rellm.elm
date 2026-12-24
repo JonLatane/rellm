@@ -30,7 +30,7 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
       * [Public HTTP Endpoints](#external-http-servers-80-8000-443) and the Elm [Web UI](#web-ui-paths) are served up on multiple ports:
           * Port 443 will serve up a secure HTTPS (and gRPC) server, once the server has a TLS certificate.
           * Port 80 will serve up either an unsecured set of Rellm's HTTP endpoints, or a redirect to the HTTPS/443 server if TLS is configured (`303` for pages, `308` for gRPC-Web calls).
-          * Port 8000 *always* serves up an unsecured Rellm UI, in case something goes horribly wrong with 80 and 443. It can probably not be exposed in your load balancer/to the web.
+          * Port 8000 *always* serves up an unsecured Rellm UI, in case something goes horribly wrong with 80 and 443. It should not be exposed in your load balancer/to the web (the default Traefik ingress doesn't), and the server's `--no-port-8000` flag turns it off.
       * Port 27705 is a [private, unsecured HTTP server](#internal-http-server-27705) meant for communication with other non-web facing services on your computer or in your cluster. It should not be exposed to the web.
           * Currently this just has an `/email` endpoint. It is designed for [email/SMTP support via an integration with Stalwart](https://github.com/JonLatane/rellm/tree/main/deploys/email).
 
@@ -856,8 +856,8 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  Note that, if the TLS server on port 443 starts up successfully, the server on port 80
  will simply redirect to HTTPS.
 
- The server on port 8000 will always serve up unsecured HTTP. It is up to server admins to block this
- port if they find that necessary.
+ The server on port 8000 will always serve up unsecured HTTP. Start the server with `--no-port-8000`
+ to turn it off, or block the port where the server meets the web.
 
  ##### `GET /backend_host`: HTTP-based client host negotiation (for external CDNs)
  When first negotiating the gRPC connection to a host, say, `jonline.io`, before attempting

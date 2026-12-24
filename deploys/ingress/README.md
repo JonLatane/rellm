@@ -8,7 +8,15 @@ This whole setup is domain-agnostic and cluster-agnostic: nothing you type here 
 
 Your `rellm` backend already terminates its own TLS (see `create_internal_backend`/`update_internal_backend` in `../Makefile`, and `k8s/server_internal.yaml`) using the Cert-Manager certs set up per [`../generated_certs/README.md`](../generated_certs/README.md). This ingress does **not** re-terminate that TLS. Instead it reads the plaintext SNI hostname out of the TLS handshake's first message (the same mechanism that lets any single IP host multiple HTTPS sites) to decide which namespace's `rellm` Service to forward the still-encrypted bytes to, then gets out of the way. Your certs, your `rellm-generated-tls` secrets, and Cert-Manager's renewal all keep working completely untouched, in their existing per-namespace locations.
 
-Plain HTTP (ports 80 and 8000) is routed the normal way, by `Host` header.
+Plain HTTP (port 80) is routed the normal way, by `Host` header.
+
+Port 8000 is **not** exposed. Every Rellm server serves the website and API there unencrypted, always, as a way in when something is wrong with TLS, so it has no business on the web. To use it, tunnel to it from your own computer:
+
+```bash
+kubectl port-forward service/rellm 8000:8000 -n mynamespace
+```
+
+An ingress set up before this did expose it. Close it with `make deploy_ingress_controller_update`, then re-run `add_ingress_domain` (below) for each domain to clear out its old route.
 
 This controller also carries a plain TCP passthrough entrypoint on port 25 for the shared Stalwart mail server (see [`../email/README.md`](../email/README.md)) - unlike the ports above, there's nothing to route *between* there (Stalwart is cluster-wide, not per-namespace), so its `IngressRouteTCP` just catches everything with ``HostSNI(`*`)`` and forwards it straight through.
 
@@ -62,7 +70,7 @@ Doing this out of order - switching off the old LoadBalancer before DNS has actu
 
 ### Fronting a domain with a CDN/proxy (e.g. Cloudflare)
 
-If something sits in front of Traefik and connects to it under a *different* hostname than `DOMAIN` - e.g. Cloudflare proxying `jonline.io` to an origin that's actually `jonline.io.getj.online` - you need to tell Traefik about that extra hostname too, or it won't recognize the connection (SNI passthrough on 443 and Host-routing on 80/8000 both key off whatever hostname is presented *to Traefik*, not the one your Cert-Manager certs were issued for). Pass it via `EXTRA_DOMAINS` (space-separated if there's more than one):
+If something sits in front of Traefik and connects to it under a *different* hostname than `DOMAIN` - e.g. Cloudflare proxying `jonline.io` to an origin that's actually `jonline.io.getj.online` - you need to tell Traefik about that extra hostname too, or it won't recognize the connection (SNI passthrough on 443 and Host-routing on 80 both key off whatever hostname is presented *to Traefik*, not the one your Cert-Manager certs were issued for). Pass it via `EXTRA_DOMAINS` (space-separated if there's more than one):
 
 ```bash
 NAMESPACE=mynamespace DOMAIN=my.domain.example.com EXTRA_DOMAINS=my.cdn-fronted-domain.com make add_ingress_domain
