@@ -137,6 +137,32 @@ struct AccountBook: Codable, Equatable, Sendable {
         return parts
     }
 
+    /// The part of `feedContext` that decides how one source is read, and as whom. A feed that merges several sources compares
+    /// these source by source, so that switching accounts on one server reloads that server's items only. (Sorted, so reordering
+    /// the accounts isn't a change.)
+    func context(for source: FeedSource) -> [String] {
+        var parts: [String] = isPaused(source) ? ["paused"] : []
+        switch source.kind {
+        case .rellm:
+            if extraServers.contains(source.host) { parts.append("server") }
+            if autoAddedServers.contains(source.host) { parts.append("recommended") }
+            parts += rellm.filter { $0.host == source.host }.map { "\($0.id):\($0.enabled):\($0.needsPassword)" }.sorted()
+        case .mastodon:
+            if autoAddedMastodon.contains(source.host) { parts.append("recommended") }
+            if browsedMastodon.contains(source.host) { parts.append("browse") }
+            parts += mastodon.filter { $0.instanceHost == source.host }.map { "\($0.id):\($0.enabled):\($0.needsReauth)" }.sorted()
+        case .bluesky:
+            if let appView = browsedBluesky { parts.append("browse:\(appView)") }
+            parts += bluesky.map { "\($0.id):\($0.enabled):\($0.needsReauth)" }.sorted()
+        }
+        return parts
+    }
+
+    /// `context(for:)` of each of `sources`.
+    func contexts(_ sources: [FeedSource]) -> [FeedSource: [String]] {
+        Dictionary(sources.map { ($0, context(for: $0)) }, uniquingKeysWith: { first, _ in first })
+    }
+
     var isEmpty: Bool { rellm.isEmpty && mastodon.isEmpty && bluesky.isEmpty }
 
     func rellmAccounts(on host: String) -> [RellmAccount] { rellm.filter { $0.host == host } }

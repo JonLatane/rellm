@@ -85,8 +85,10 @@ class EventsModel(
     /** The stretches being asked for now, so stepping back and forth quickly doesn't ask twice. */
     private val pending = HashMap<CacheKey, MutableList<TimeSpan>>()
     private var generation = 0
-    /** The servers and accounts what is cached was read as, and the content revision it was read at. */
-    private var context: List<String>? = null
+    /** How each server's cached events were read (`AccountBook.context`). */
+    private var contexts: Map<FeedSource, List<String>> = emptyMap()
+    /** Bumped when one server starts over, so an answer asked for as someone else is dropped. */
+    private val epochs = HashMap<FeedSource, Int>()
     private var revision = 0
     private var started = false
     private var committedSearch = ""
@@ -135,8 +137,23 @@ class EventsModel(
 
     /** The page is on screen (again): what is missing or has gone stale is asked for, and nothing else. */
     fun ensure() {
-        val seen = context
-        if (seen != null && (seen != app.accounts.book.feedContext || revision != app.contentRevision)) reload() else load()
+        // (`load` drops and asks again for any server now read differently, and only those.)
+        if (started && revision != app.contentRevision) reload() else load()
+    }
+
+    /** Forgets what was read from each server that is now read differently (or no longer at all), and only that. */
+    private fun syncContexts() {
+        val now = app.accounts.book.contexts(sources)
+        val changed = (contexts.keys + now.keys).filterTo(HashSet()) { contexts[it] != now[it] }
+        contexts = now
+        if (changed.isEmpty()) return
+        for (source in changed) {
+            epochs[source] = (epochs[source] ?: 0) + 1
+            failedHosts = failedHosts - source.host
+            failureReasons = failureReasons - source.host
+        }
+        caches.keys.removeAll { it.source in changed }
+        pending.keys.removeAll { it.source in changed }
     }
 
     fun chooseLayout(new: EventLayout) {
@@ -174,14 +191,13 @@ class EventsModel(
     /** Whether the bar has anything unchecked (the "show all" affordance). */
     val hasHidden: Boolean get() = bar.hasHidden
 
-    /** Something changed (a pull to refresh, the accounts or servers, an RSVP): everything is asked for again, what is shown staying up. */
+    /** Something changed (a pull to refresh, an RSVP, something created or deleted): everything is asked for again, what is shown staying up. */
     fun reload() {
         generation++
         job.cancelChildren()
         pending.clear()
-        val now = app.accounts.book.feedContext
-        if (context != now) caches.clear() else caches.replaceAll { _, cache -> cache.expired() }
-        context = now
+        syncContexts()
+        caches.replaceAll { _, cache -> cache.expired() }
         revision = app.contentRevision
         failedHosts = emptyList()
         failureReasons = emptyMap()
@@ -213,8 +229,9 @@ class EventsModel(
 
     /** Asks each shown server for what the page needs and isn't in hand. */
     private fun load() {
+        if (!started) revision = app.contentRevision
         started = true
-        if (context == null) { context = app.accounts.book.feedContext; revision = app.contentRevision }
+        syncContexts()
         val g = generation
         val search = committedSearch
         val need = neededRange()
@@ -236,13 +253,14 @@ class EventsModel(
 
     private fun fetch(source: FeedSource, range: TimeSpan, search: String, asked: Instant) {
         val g = generation
+        val epoch = epochs[source]
         scope.launch {
             val key = CacheKey(source, search)
             val outcome = try {
                 val request = RellmDataSource.EventsRequest(endsAfter = range.from, startsBefore = range.until, searchText = search.ifEmpty { null })
                 Result.success(app.dataSource(source.host).eventsListing(request, filter?.rellmUserIds(source.host).orEmpty()))
             } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
-            if (g != generation) return@launch
+            if (g != generation || epoch != epochs[source]) return@launch
             pending[key]?.remove(range)
             if (pending[key]?.isEmpty() == true) pending.remove(key)
             outcome.onSuccess { answer ->

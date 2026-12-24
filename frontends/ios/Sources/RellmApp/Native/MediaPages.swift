@@ -20,7 +20,7 @@ struct MediaKindPage: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
-        .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
+        .onChange(of: session.book.feedContext) { _, _ in Task { await model.accountsChanged() } }
     }
 
     @MainActor
@@ -80,7 +80,7 @@ struct MediaTabPage: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
-        .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
+        .onChange(of: session.book.feedContext) { _, _ in Task { await model.accountsChanged() } }
     }
 
     @MainActor

@@ -102,13 +102,16 @@ struct HomePage: View {
             Task { if config.showsEventsStrip { await models.strip.reload() } }
         }
         .onChange(of: session.book.feedContext) { _, _ in
-            models.posts.reload()
+            models.posts.accountsChanged()
             Task {
                 // The strip only runs when it is shown, and the full Events page only when Home is the Events.
-                if config.showsEventsStrip { await models.strip.reload() }
-                if config.target == .events { await models.events.reload() }
-                await models.pinned.load(ids: config.pinnedPostIds, session: session)
+                if config.showsEventsStrip { await models.strip.accountsChanged() }
+                if config.target == .events { await models.events.accountsChanged() }
             }
+        }
+        // The pinned posts are the app's own server's.
+        .onChange(of: session.book.context(for: FeedSource(kind: .rellm, host: session.mainHost))) { _, _ in
+            Task { await models.pinned.load(ids: config.pinnedPostIds, session: session) }
         }
     }
 

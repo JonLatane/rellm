@@ -291,8 +291,10 @@ private struct MarketContent: View {
         .refreshable { await model.reload() }
         .onChange(of: session.marketRevision) { _, _ in Task { await model.reload() } }
         .task { await model.reload() }
-        .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
-        .onChange(of: model.host) { _, _ in Task { await model.reload() } }
+        // Another server picked, or the reader switched accounts on the one shown (not on some other one).
+        .onChange(of: [model.host] + session.book.context(for: FeedSource(kind: .rellm, host: model.host))) { _, _ in
+            Task { await model.reload() }
+        }
         .sheet(item: $checkout, onDismiss: { Task { await model.reload() } }) { SafariView(url: $0.url).ignoresSafeArea() }
         .confirmationDialog(
             "Resume this subscription?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),

@@ -286,7 +286,7 @@ struct EventsPage: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
-        .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
+        .onChange(of: session.book.feedContext) { _, _ in Task { await model.accountsChanged() } }
         .onChange(of: session.contentRevision) { _, _ in Task { await model.reload() } }
         // The server says how wide its calendar starts (the cached copy first, then the live one).
         .onChange(of: app.branding.calendarSpan) { _, span in
