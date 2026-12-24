@@ -25,7 +25,8 @@ struct NotificationTarget: Equatable, Sendable {
         frontendHost: (Account) -> String?, holds: (Account) -> Bool
     ) -> Account? {
         let meant = recipientUserId.map { id in accounts.filter { userId($0) == id } } ?? accounts
-        let name = { (account: Account) in accountHost(account).lowercased() }
+        // A nested function, not a closure held in a `let`: that would be an escaping use of `accountHost`.
+        func name(_ account: Account) -> String { accountHost(account).lowercased() }
         var onServer = meant.filter { name($0) == host }
         if onServer.isEmpty { onServer = meant.filter { frontendHost($0)?.lowercased() == host } }
         if onServer.isEmpty { onServer = meant.filter { name($0).hasSuffix(".\(host)") || host.hasSuffix(".\(name($0))") } }
