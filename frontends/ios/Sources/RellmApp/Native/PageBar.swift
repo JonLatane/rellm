@@ -137,7 +137,7 @@ struct PushedTopBar: View {
                 .foregroundStyle(theme.onBar)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .padding(.leading, 2)
+                .padding(.leading, 8)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if let actions { actions.foregroundStyle(theme.onBar) }
@@ -173,7 +173,11 @@ private struct PushedLeading: View {
                 .padding(.leading, 8)
                 .accessibilityHidden(true)
         } else {
-            Button(action: dismiss) { BarGlyph(systemName: "chevron.backward") }
+            // Round glass at the sidebar button's size (`SidebarBarButton`).
+            Button(action: dismiss) {
+                BarGlyph(systemName: "chevron.backward")
+                    .glassSurface(in: Circle(), interactive: true)
+            }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back")
         }
