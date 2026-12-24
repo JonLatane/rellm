@@ -1,5 +1,6 @@
-//! Specs for `ConfigureServer`'s handling of `FederationInfo.facebook_auth_config.app_secret` and
-//! `FederationInfo.x_twitter_auth_config.client_secret`: both are write-only (never sent back to a
+//! Specs for `ConfigureServer`'s handling of `FederationInfo.facebook_auth_config.app_secret`,
+//! `FederationInfo.x_twitter_auth_config.client_secret` and
+//! `FederationInfo.mastodon_servers[].app_secret`: all are write-only (never sent back to a
 //! client) and an empty incoming value is a deliberate no-op rather than a clear (see
 //! `configure_server`'s own doc comment). Everything else about `ConfigureServer` is exercised
 //! incidentally by other RPC specs' setup, not tested here.
@@ -13,7 +14,10 @@ use crate::logic::{
 };
 use crate::logic::stripe_payments::server_stripe_config;
 use crate::protos::*;
-use crate::rpcs::{configure_server, get_server_configuration, get_server_configuration_proto};
+use crate::rpcs::{
+    configure_server, get_server_configuration, get_server_configuration_model,
+    get_server_configuration_proto,
+};
 use crate::tests::factories::*;
 
 /// `configure_server` (like every real caller -- see `validate_configuration`'s
@@ -1139,6 +1143,38 @@ fn mastodon_app_secret_can_be_updated_and_blank_preserves_it() {
         configure_server(mastodon_request(conn, "mastodon.test", "id-2", "secret-2"), &admin, conn)
             .expect("update configure should succeed");
         assert_eq!(stored_mastodon_secret(conn, "mastodon.test"), "secret-2");
+
+        Ok(())
+    });
+}
+
+#[test]
+fn mastodon_app_secret_is_never_returned_and_a_blank_one_keeps_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let admin = create_user(conn, "cst_mastodon_secret");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+
+        let mut config = get_server_configuration_proto(conn).expect("failed to fetch base config");
+        config.federation_info.get_or_insert_with(Default::default).mastodon_servers =
+            vec![MastodonServer {
+                domain: "mastodon.example".to_string(),
+                app_id: "app-1".to_string(),
+                app_secret: "super-secret".to_string(),
+                ..Default::default()
+            }];
+        let updated = configure_server(config, &admin, conn).expect("configure should succeed");
+        assert_eq!(updated.federation_info.clone().unwrap().mastodon_servers[0].app_secret, "");
+        let anonymous = get_server_configuration((), &None, conn).expect("anonymous read");
+        assert_eq!(anonymous.federation_info.unwrap().mastodon_servers[0].app_secret, "");
+
+        // Saving what was read back (blank secret) keeps the stored one.
+        configure_server(updated, &admin, conn).expect("second configure should succeed");
+        let stored: FederationInfo = serde_json::from_value(
+            get_server_configuration_model(conn)?.federation_info,
+        )
+        .unwrap();
+        assert_eq!(stored.mastodon_servers[0].app_secret, "super-secret");
 
         Ok(())
     });
