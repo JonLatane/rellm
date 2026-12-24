@@ -173,7 +173,8 @@ fun MessagesPanel() {
     }
     Column(Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
         when (val o = open) {
-            is OpenThread.Conversation -> {
+            // (Keyed: a tapped notification can show the same group as another account, which starts from its own read state.)
+            is OpenThread.Conversation -> key(o) {
                 val account = model.accounts.book.rellm.firstOrNull { it.id == o.accountId }
                 // The inbox holds only the newest messages: an older conversation a notification names is read by its own history.
                 var fetched by remember(o) { mutableStateOf<MessageThread?>(null) }
@@ -185,10 +186,10 @@ fun MessagesPanel() {
                     } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                 }
                 val thread = held ?: fetched
-                if (account != null && thread != null) { MessageThreadPage(account, thread, inbox, onBack = { open = null }); return@Column }
+                if (account != null && thread != null) { MessageThreadPage(account, thread, inbox, onBack = { open = null }) }
                 // (A notification can arrive ahead of the inbox: wait for it.)
-                if (account != null) { AwaitedConversation(o, inbox, onBack = { open = null }); return@Column }
-                open = null
+                else if (account != null) AwaitedConversation(o, inbox, onBack = { open = null })
+                else open = null
             }
             // (Keyed: a tapped notification can swap one chat for another, and each keeps its own draft and sends.)
             is OpenThread.Chat -> key(o) {
@@ -206,7 +207,7 @@ fun MessagesPanel() {
             }
             null -> {}
         }
-        if (open !is OpenThread.Chat) MessagesContent(inbox, tab, { nav.messagesTarget = null; tab = it }, { nav.messagesTarget = null; open = it })
+        if (open == null) MessagesContent(inbox, tab, { nav.messagesTarget = null; tab = it }, { nav.messagesTarget = null; open = it })
     }
 }
 

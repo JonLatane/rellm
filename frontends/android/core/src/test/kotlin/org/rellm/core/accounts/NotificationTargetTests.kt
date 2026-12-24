@@ -23,9 +23,12 @@ class NotificationTargetTests {
         fun pick(link: String, holds: String? = null) =
             NotificationTarget.parse(link)?.account(accounts, { it.first }, { it.second }) { it.first == holds }
         assertEquals("a.b" to "2", pick("https://a.b/messages?messaging_group=g&to=2#message-1"))
-        // A name the reader didn't sign in through: two accounts have that ID, so only who has the conversation tells.
-        assertNull(pick("https://www.a.b/messages?messaging_group=g&to=2"))
-        assertEquals("c.d" to "2", pick("https://www.a.b/messages?messaging_group=g&to=2", holds = "c.d"))
+        // A subdomain of the link's server, or its parent, is that server; anything else never is, even holding the same ID.
+        assertEquals("a.b" to "1", pick("https://www.a.b/messages?messaging_group=g&to=1"))
+        assertEquals("a.b" to "2", pick("https://www.a.b/messages?messaging_group=g&to=2", holds = "c.d"))
+        assertNull(pick("https://x.y/messages?messaging_group=g&to=1", holds = "a.b"))
+        // The recipient is gone from that server: the same ID elsewhere is somebody else.
+        assertNull(pick("https://c.d/messages?messaging_group=g&to=1"))
         assertNull(pick("https://a.b/messages?messaging_group=g"))
         assertNull(pick("https://a.b/messages?messaging_group=g&to=9"))
     }

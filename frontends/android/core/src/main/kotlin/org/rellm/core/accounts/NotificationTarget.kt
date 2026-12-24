@@ -20,13 +20,16 @@ data class NotificationTarget(
     }
 
     /**
-     * The account to open the conversation as, or null while that can't be told (the inbox may still say who has it). Only the
-     * recipient's, when the link names one; on the link's own server first -- a server can name itself otherwise than the address
-     * the reader signed in through, and then whoever has the conversation, or the only candidate.
+     * The account to open the conversation as, or null while that can't be told (the inbox may still say who has it). User and
+     * conversation IDs mean something only on the server that sent the push, so only accounts on the link's host count, or --
+     * when there is none -- on a subdomain or parent domain of it (`jon.a.b` for `a.b`); never an unrelated server's. Among
+     * those, only the recipient's when the link names one, then whoever has the conversation, or the only one.
      */
     fun <A> account(accounts: List<A>, host: (A) -> String, userId: (A) -> String, holds: (A) -> Boolean): A? {
-        val meant = if (recipientUserId == null) accounts else accounts.filter { userId(it) == recipientUserId }
-        val candidates = meant.filter { host(it).equals(this.host, ignoreCase = true) }.ifEmpty { meant }
+        val names = accounts.associateWith { host(it).lowercase() }
+        val onServer = accounts.filter { names[it] == this.host }
+            .ifEmpty { accounts.filter { names.getValue(it).endsWith(".${this.host}") || this.host.endsWith(".${names[it]}") } }
+        val candidates = if (recipientUserId == null) onServer else onServer.filter { userId(it) == recipientUserId }
         return candidates.firstOrNull(holds) ?: candidates.singleOrNull()
     }
 

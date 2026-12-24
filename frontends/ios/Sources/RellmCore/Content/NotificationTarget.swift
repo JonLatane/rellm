@@ -16,14 +16,20 @@ struct NotificationTarget: Equatable, Sendable {
     var recipientUserId: String?
 
     /// The account to open the conversation as, or nil while that can't be told (the inbox may still say who has it).
-    /// Only the recipient's, when the link names one; on the link's own server first -- a server can name itself otherwise
-    /// than the address the reader signed in through, and then whoever has the conversation, or the only candidate.
+    /// User and conversation IDs mean something only on the server that sent the push, so only accounts on the link's host
+    /// count, or -- when there is none -- on a subdomain or parent domain of it (`jon.a.b` for `a.b`); never an unrelated
+    /// server's. Among those, only the recipient's when the link names one, then whoever has the conversation, or the only one.
     func account<Account>(
         among accounts: [Account], host accountHost: (Account) -> String, userId: (Account) -> String, holds: (Account) -> Bool
     ) -> Account? {
-        let meant = recipientUserId.map { id in accounts.filter { userId($0) == id } } ?? accounts
-        let onHost = meant.filter { accountHost($0).lowercased() == host }
-        let candidates = onHost.isEmpty ? meant : onHost
+        var onServer = accounts.filter { accountHost($0).lowercased() == host }
+        if onServer.isEmpty {
+            onServer = accounts.filter {
+                let name = accountHost($0).lowercased()
+                return name.hasSuffix(".\(host)") || host.hasSuffix(".\(name)")
+            }
+        }
+        let candidates = recipientUserId.map { id in onServer.filter { userId($0) == id } } ?? onServer
         return candidates.first(where: holds) ?? (candidates.count == 1 ? candidates.first : nil)
     }
 
