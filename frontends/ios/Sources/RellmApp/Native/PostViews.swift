@@ -342,7 +342,9 @@ struct MediaGrid: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(Array(media.enumerated()), id: \.offset) { index, item in
                     MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden, zoomSpace: zoomSpace) { opened in
-                        let selected = MediaItem(attachment: opened, source: source)
+                        // (A video's expand button has no guard of its own.)
+                    guard !TabSwipeGuard.swallowsTap else { return }
+                    let selected = MediaItem(attachment: opened, source: source)
                         // A video playing in its tile carries on in the gallery's page for it.
                         if opened.kind == .video {
                             video.moveInline(from: "\(location)|\(scope)#\(index)", to: galleryHostKey(selected.id))
@@ -357,7 +359,7 @@ struct MediaGrid: View {
             .blur(radius: hidden ? 30 : 0)
             .allowsHitTesting(!hidden)
             if hidden {
-                Button { withAnimation { hidden = false } } label: {
+                Button { if !TabSwipeGuard.swallowsTap { withAnimation { hidden = false } } } label: {
                     Label("Sensitive content", systemImage: "eye.slash").padding(10).background(.ultraThinMaterial, in: Capsule())
                 }
                 .buttonStyle(.plain)
