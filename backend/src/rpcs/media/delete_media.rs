@@ -81,8 +81,8 @@ pub async fn delete_media(
         if let Some(owner_id) = owner_id {
             if let Err(e) = update_media_storage_used(owner_id, conn) {
                 log::error!(
-                    "Failed to update media_storage_bytes_used for user {}: {:?}",
-                    owner_id,
+                    "Failed to update media_storage_bytes_used after deleting media {}: {:?}",
+                    media_id,
                     crate::logic::log_redaction::safe_error(&e)
                 );
             }
