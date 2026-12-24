@@ -379,6 +379,17 @@ async fn port_80_switches_to_redirects_and_8000_stays_once_tls_is_configured() {
 /// `CA_CERT` limits gRPC to clients with a certificate of that authority; the website on the same port stays open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_ca_guards_grpc_but_not_the_website() {
+    client_ca_guards_grpc_only(|dir| std::fs::read_to_string(dir.join("one.crt")).unwrap()).await;
+}
+
+/// A `CA_CERT` that can't be read refuses gRPC to everyone, but doesn't take the website down with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unusable_client_ca_closes_grpc_but_not_the_website() {
+    client_ca_guards_grpc_only(|_| "not a certificate".to_string()).await;
+    client_ca_guards_grpc_only(|_| "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".to_string()).await;
+}
+
+async fn client_ca_guards_grpc_only(ca: impl Fn(&Path) -> String) {
     if !have_openssl() {
         eprintln!("openssl not installed; skipping");
         return;
@@ -389,7 +400,7 @@ async fn a_client_ca_guards_grpc_but_not_the_website() {
     install(dir.path(), "one");
     let port = free_port();
     clear_tls_env();
-    let ca = std::fs::read_to_string(dir.path().join("one.crt")).unwrap();
+    let ca = ca(dir.path());
     let server = {
         // `start` clears the environment, so the CA is set by hand around the same steps.
         crate::servers::tls_reload::reset_active_for_test();
@@ -415,6 +426,40 @@ async fn a_client_ca_guards_grpc_but_not_the_website() {
     assert_serves_website(dir.path(), &base).await;
     assert_eq!(grpc_web(dir.path(), &base).await.status(), 403);
 
+    server.abort();
+    clear_tls_env();
+}
+
+/// Jobs reach a cluster conductor on the port its website is on, or, if it is from before that (its website answers there,
+/// but not gRPC), on the old gRPC-only one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_conductor_from_before_the_shared_port_is_still_reached() {
+    use crate::logic::first_answering;
+    let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let grpc_port = free_port();
+    let server = start(dir.path(), &[(grpc_port, PortMode::AlwaysPlain)]).await;
+    eventually("the port is up", async || listening(grpc_port)).await;
+    let website_only = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let website_port = website_only.local_addr().unwrap().port();
+    let website = tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        while let Ok((mut stream, _)) = website_only.accept().await {
+            let _ = stream.read(&mut [0u8; 1024]).await;
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+        }
+    });
+
+    let endpoint = |port: u16| {
+        tonic::transport::Endpoint::from_shared(format!("http://127.0.0.1:{port}")).unwrap().timeout(Duration::from_secs(5))
+    };
+    let answers = async |ports: &[u16]| first_answering(ports.iter().map(|&p| endpoint(p)).collect()).await.is_ok();
+    assert!(answers(&[grpc_port, website_port]).await, "the shared port");
+    assert!(answers(&[website_port, grpc_port]).await, "falls back to the old one");
+    assert!(answers(&[free_port(), grpc_port]).await, "nothing listening on the first");
+    assert!(!answers(&[website_port, free_port()]).await, "neither");
+
+    website.abort();
     server.abort();
     clear_tls_env();
 }

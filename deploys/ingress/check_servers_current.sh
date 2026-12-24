@@ -2,20 +2,21 @@
 # Usage: check_servers_current.sh [namespace]
 #
 # Refuses to go on while a site is still running a Rellm server from before gRPC moved to port 443 (0.5.555):
-# removing that site's route for the old gRPC-only port would cut its apps off. Only sites that still have that
-# route are looked at (in every namespace, or just the one named), so once they are all updated this does nothing.
+# the ingress only routes ports 80 and 443, so that site's apps would be cut off. Given a namespace, it looks at the
+# server there, whether or not the ingress routes to it yet. Otherwise it looks at every site that still has a route
+# for the old gRPC-only port, so once they are all updated it does nothing.
 # SKIP_SERVER_CHECK=1 skips it.
 set -euo pipefail
 
 REQUIRED=0.5.555
 [ "${SKIP_SERVER_CHECK:-}" != 1 ] || exit 0
 
-namespaces="$(kubectl get ingressroutetcp -A --field-selector metadata.name=rellm-grpc \
+namespaces="${1:-}"
+[ -n "$namespaces" ] || namespaces="$(kubectl get ingressroutetcp -A --field-selector metadata.name=rellm-grpc \
   -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}')"
 
 failed=""
 for namespace in $namespaces; do
-  [ -z "${1:-}" ] || [ "$namespace" = "$1" ] || continue
   image="$(kubectl get deployment rellm -n "$namespace" --ignore-not-found \
     -o jsonpath='{.spec.template.spec.containers[0].image}')"
   [ -n "$image" ] || continue # No server here: nothing to cut off.

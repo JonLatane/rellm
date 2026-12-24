@@ -44,6 +44,11 @@ reset_stub_log
 mk add_ingress_domain NAMESPACE=site-b DOMAIN=b.example.com
 check_nonzero "add_ingress_domain refuses for that site too" "$STATUS"
 check_not_contains "... applies nothing" "$(stub_calls)" "kubectl apply"
+reset_stub_log
+mk add_ingress_domain NAMESPACE=site-c DOMAIN=c.example.com
+check_nonzero "add_ingress_domain refuses for an old server the ingress doesn't route to yet" "$STATUS"
+check_contains "... names the command that updates it" "$OUT" "rellm deploy update_backend -n site-c"
+check_not_contains "... applies nothing" "$(stub_calls)" "kubectl apply"
 for version in 0.5.556 0.6.0-1-a 1.0.0; do
   export STUB_SITE_B_VERSION="$version"
   mk update_ingress

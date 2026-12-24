@@ -122,6 +122,8 @@ case "$1" in
       *"--field-selector metadata.name=rellm-http-alt"*) printf 'site-a\nsite-b\n' ;;
       *"--field-selector metadata.name=rellm-grpc"*) printf 'site-b\n' ;;
       *"get deployment rellm -n site-b"*) printf 'docker.io/jonlatane/rellm:%s' "${STUB_SITE_B_VERSION:-0.5.555-20261225000000-abc1234}" ;;
+      # A site the ingress doesn't route to yet (it has its own LoadBalancer).
+      *"get deployment rellm -n site-c"*) printf 'docker.io/jonlatane/rellm:0.5.554' ;;
       *"get ingressroute"*)
         printf '{"items":[{"metadata":{"name":"rellm-http","namespace":"site-a"},"spec":{"routes":[{"match":"Host(`a.example.com`)"}]}},{"metadata":{"name":"other","namespace":"x"},"spec":{"routes":[{"match":"Host(`no`)"}]}}]}\n'
         ;;

@@ -46,7 +46,7 @@ use tokio::{
 use tokio_rustls::{
     rustls::{
         pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
-        server::WebPkiClientVerifier,
+        server::{danger::ClientCertVerifier, WebPkiClientVerifier},
         RootCertStore, ServerConfig,
     },
     TlsAcceptor,
@@ -59,7 +59,7 @@ use super::{
     tls_reload::{self, TlsMaterial},
     tonic::{grpc_service, is_grpc, request_host, GrpcService},
 };
-use crate::{db_connection::PgPool, env_var, report_error};
+use crate::{db_connection::PgPool, env_var, logic::log_redaction::safe_error, report_error};
 
 /// How long a client has to complete its TLS handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -231,7 +231,7 @@ impl Site {
                 response.map(Body::new)
             }
             Err(e) => {
-                warn!("The web server didn't answer: {}", crate::logic::log_redaction::safe_error(&e));
+                warn!("The web server didn't answer: {}", safe_error(&e));
                 plain(StatusCode::BAD_GATEWAY, "The web server didn't answer.\n")
             }
         }
@@ -369,7 +369,7 @@ async fn serve_port(
         // HTTPS is up: port 80 (if it started without TLS) switches to redirect-only.
         tls_reload::mark_active();
     }
-    info!("Serving the website and gRPC on {}:{} ({:?})", ip, port, mode);
+    info!("Serving the website and gRPC on port {} ({:?})", port, mode);
 
     let mut connections = JoinSet::new();
     loop {
@@ -497,7 +497,7 @@ impl ReloadingTls {
             match server_config(&candidate) {
                 Ok(config) => break (candidate, config),
                 Err(e) => {
-                    warn!("This TLS certificate can't be used: {}", e);
+                    warn!("This TLS certificate can't be used: {}", safe_error(&e));
                     bad = Some(candidate);
                 }
             }
@@ -515,7 +515,7 @@ impl ReloadingTls {
                         bad = None;
                     }
                     Err(e) => {
-                        warn!("The new TLS certificate can't be used, so the current one stays: {}", e);
+                        warn!("The new TLS certificate can't be used, so the current one stays: {}", safe_error(&e));
                         bad = Some(candidate);
                     }
                 }
@@ -539,22 +539,29 @@ fn server_config(material: &TlsMaterial) -> Result<ServerConfig, Box<dyn std::er
     let chain = CertificateDer::pem_slice_iter(material.cert.as_bytes()).collect::<Result<Vec<_>, _>>()?;
     let key = PrivateKeyDer::from_pem_slice(material.key.as_bytes())?;
     let builder = ServerConfig::builder();
-    let builder = match env_var("CA_CERT") {
-        Some(ca_cert) => {
-            let mut roots = RootCertStore::empty();
-            for certificate in CertificateDer::pem_slice_iter(ca_cert.as_bytes()) {
-                roots.add(certificate?)?;
-            }
-            // Asked for, not required: the website shares the port. See `Site::grpc_needs_client_cert`.
-            builder.with_client_cert_verifier(
-                WebPkiClientVerifier::builder(Arc::new(roots)).allow_unauthenticated().build()?,
-            )
+    let builder = match env_var("CA_CERT").map(|ca_cert| client_verifier(&ca_cert)) {
+        Some(Ok(verifier)) => builder.with_client_cert_verifier(verifier),
+        // The website doesn't need the CA, so it stays up. With no verifier no client can present a certificate, so
+        // `Site::answer` refuses every gRPC call: a CA that can't be read never opens gRPC to everyone.
+        Some(Err(e)) => {
+            error!("CA_CERT can't be used, so gRPC is refused on port 443: {}", safe_error(&e));
+            builder.with_no_client_auth()
         }
         None => builder.with_no_client_auth(),
     };
     let mut config = builder.with_single_cert(chain, key)?;
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Ok(config)
+}
+
+/// Checks client certificates against `ca_cert` (PEM). They are asked for, not required: the website shares the port.
+/// See `Site::grpc_needs_client_cert`.
+fn client_verifier(ca_cert: &str) -> Result<Arc<dyn ClientCertVerifier>, Box<dyn std::error::Error + Send + Sync>> {
+    let mut roots = RootCertStore::empty();
+    for certificate in CertificateDer::pem_slice_iter(ca_cert.as_bytes()) {
+        roots.add(certificate?)?;
+    }
+    Ok(WebPkiClientVerifier::builder(Arc::new(roots)).allow_unauthenticated().build()?)
 }
 
 #[cfg(test)]
