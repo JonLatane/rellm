@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
+import org.rellm.core.accounts.NotificationTarget
 import org.rellm.core.content.ProfileRef
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.SourceKind
@@ -196,6 +197,16 @@ class Nav(val tabCount: () -> Int) {
             AppRoutes.isMessagesLink(url, setOf(mainHost) + accountHosts) -> open(Panel.MESSAGES)
             else -> openWeb(url)
         }
+    }
+
+    /** The conversation a tapped notification asked for, until the Messages panel has taken it. */
+    var messagesTarget by mutableStateOf<NotificationTarget?>(null)
+
+    /** A tapped notification's link: the Messages panel on the conversation it names, else the link as any other. */
+    fun openNotification(url: String) {
+        val target = NotificationTarget.parse(url) ?: return openLink(url)
+        messagesTarget = target
+        open(Panel.MESSAGES)
     }
 
     fun openProfile(ref: ProfileRef, mainHost: String) {

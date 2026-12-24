@@ -284,6 +284,8 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     // A link to a post or event on this server opens in the app; what another app shared starts a post.
     val incomingLink by model.incomingLink.collectAsState()
     LaunchedEffect(incomingLink) { incomingLink?.let { model.consumeIncomingLink(); nav.openLink(it) } }
+    val incomingNotification by model.incomingNotification.collectAsState()
+    LaunchedEffect(incomingNotification) { incomingNotification?.let { model.consumeIncomingNotification(); nav.openNotification(it) } }
     // A link to a page asked for a tab: select it once the bar has it (a dynamic one is added a moment before).
     val requestedTab by model.requestedTab.collectAsState()
     LaunchedEffect(requestedTab, tabs) {

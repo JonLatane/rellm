@@ -61,7 +61,15 @@ struct PageBarActionsKey: PreferenceKey {
     static func reduce(value: inout PageBarActions?, nextValue: () -> PageBarActions?) { value = nextValue() ?? value }
 }
 
+/// A page of Messages itself: its bar leaves out the button that would open Messages over it.
+struct HidesMessagesButtonKey: PreferenceKey {
+    static var defaultValue: Bool { false }
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = nextValue() || value }
+}
+
 extension View {
+    func hidesMessagesButton() -> some View { preference(key: HidesMessagesButtonKey.self, value: true) }
+
     /// The page's title: the system bar's, and the title of the bar `pageBar()` draws.
     func barTitle(_ title: String) -> some View {
         navigationTitle(title).preference(key: PageBarTitleKey.self, value: title)
@@ -92,6 +100,7 @@ private struct PageBarModifier: ViewModifier {
     @State private var title: String?
     @State private var actions: AnyView?
     @State private var scrolled = false
+    @State private var hidesMessages = false
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -105,10 +114,11 @@ private struct PageBarModifier: ViewModifier {
                 .background { PageSafeAreaPin(isOn: true).ignoresSafeArea() }
                 .onPreferenceChange(PageBarTitleKey.self) { title = $0 }
                 .onPreferenceChange(PageBarActionsKey.self) { actions = $0?.view }
+                .onPreferenceChange(HidesMessagesButtonKey.self) { hidesMessages = $0 }
                 .toolbar(.hidden, for: .navigationBar)
                 .swipeBackEnabled()
                 .environment(\.reportScrolled, { scrolled = $0 })
-                .safeAreaInset(edge: .top, spacing: 0) { PushedTopBar(title: title ?? "", actions: actions, scrolled: scrolled) }
+                .safeAreaInset(edge: .top, spacing: 0) { PushedTopBar(title: title ?? "", actions: actions, scrolled: scrolled, showsMessages: !hidesMessages) }
         }
     }
 }
@@ -120,6 +130,7 @@ struct PushedTopBar: View {
     let title: String
     let actions: AnyView?
     var scrolled = false
+    var showsMessages = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @Environment(\.stripBack) private var stripBack
@@ -141,7 +152,7 @@ struct PushedTopBar: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if let actions { actions.foregroundStyle(theme.onBar) }
-            TopBarActionButtons()
+            TopBarActionButtons(showsMessages: showsMessages)
         }
         .padding(.horizontal, TopBarMetrics.rowPadding)
         .frame(height: TopBarMetrics.height)

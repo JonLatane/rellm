@@ -331,6 +331,12 @@ class AppModel(context: Context) {
     fun openIncomingLink(url: String) { _incomingLink.value = url }
     fun consumeIncomingLink() { _incomingLink.value = null }
 
+    // A tapped notification's link, for the shell to open its conversation.
+    private val _incomingNotification = MutableStateFlow<String?>(null)
+    val incomingNotification: StateFlow<String?> = _incomingNotification.asStateFlow()
+    fun openNotification(url: String) { _incomingNotification.value = url }
+    fun consumeIncomingNotification() { _incomingNotification.value = null }
+
     // Tabs for pages the server's navigation has none for (a link to /audio on a site with no Audio tab): kept for the session, at most
     // `TabLinks.MAX_DYNAMIC_TABS`, and dropped once the server has a tab of its own for the page (see `TabLinks`).
     private val _dynamicTabs = MutableStateFlow<List<NavigationTab>>(emptyList())

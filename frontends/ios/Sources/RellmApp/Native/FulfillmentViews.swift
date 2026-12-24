@@ -134,6 +134,7 @@ private struct FulfillmentThreadContent: View {
         .background(inGlassPanel ? Color.clear : theme.background)
         .barTitle(thread?.title ?? "Subscription")
         .navigationBarTitleDisplayMode(.inline)
+        .hidesMessagesButton()
         .onAppear {
             visible = true
             Task { await readWhileOpen() }  // what came in while the chat was out of view (or before it was shown)

@@ -509,6 +509,25 @@ final class NativeSession: ObservableObject {
 
     func route(for url: URL) -> AppRoute? { AppRoute(url: url, knownHosts: knownHosts) }
 
+    /// Where a tapped notification leads: its conversation, as the signed-in account on that server (a server that names itself
+    /// otherwise than the address the reader signed in through is found by who has the conversation), else Messages.
+    func route(forNotification link: String?) -> AppRoute {
+        guard let link, let target = NotificationTarget(link: link) else { return .messages }
+        let accounts = rellmAccounts
+        let holder = accounts.first { account in
+            switch target.conversation {
+            case .messages(let groupId): return inbox.snapshots[account.id]?.threads.contains { $0.id == groupId } == true
+            case .subscription(let id, let admin): return inbox.thread(id, accountId: account.id, admin: admin) != nil
+            }
+        }
+        guard let account = accounts.first(where: { $0.host.lowercased() == target.host }) ?? holder ?? (accounts.count == 1 ? accounts.first : nil)
+        else { return .messages }
+        switch target.conversation {
+        case .messages(let groupId): return .messageThread(accountId: account.id, threadId: groupId)
+        case .subscription(let id, let admin): return .fulfillmentThread(accountId: account.id, threadId: id, admin: admin)
+        }
+    }
+
     /// Tells the feeds on screen to load again.
     func contentChanged() { contentRevision += 1 }
 

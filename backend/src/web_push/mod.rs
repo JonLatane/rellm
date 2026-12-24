@@ -452,7 +452,7 @@ fn fulfillment_note_body(note_text: &str, new_status_label: Option<&str>) -> Str
 }
 
 /// Where tapping the notification goes: a buyer reads the chat on their own profile's
-/// subscriptions section, an admin on that order's thread in the Messages page's Fulfillment tab
+/// subscriptions section (`?subscription=<id>` is what the native apps open the chat by; the web page ignores it), an admin on that order's thread in the Messages page's Fulfillment tab
 /// (`Pages.Messages`' `?fulfillment_order=<id>`; a bare id means this server). `None` without a configured
 /// `frontend_host` (nothing to build an absolute URL against -- same as `notification_url`).
 fn fulfillment_note_url(
@@ -463,7 +463,7 @@ fn fulfillment_note_url(
 ) -> Option<String> {
     frontend_host.map(|host| {
         if recipient_is_buyer {
-            format!("https://{}/{}#subscriptions", host, buyer_username)
+            format!("https://{}/{}?subscription={}#subscriptions", host, buyer_username, subscription_id)
         } else {
             format!("https://{}/messages?fulfillment_order={}", host, subscription_id)
         }
@@ -773,7 +773,7 @@ mod tests {
     fn fulfillment_note_url_sends_buyers_to_their_profile_and_admins_to_the_order_thread() {
         assert_eq!(
             fulfillment_note_url(Some("ato.band"), true, "jon", "abc123").as_deref(),
-            Some("https://ato.band/jon#subscriptions")
+            Some("https://ato.band/jon?subscription=abc123#subscriptions")
         );
         assert_eq!(
             fulfillment_note_url(Some("ato.band"), false, "jon", "abc123").as_deref(),
