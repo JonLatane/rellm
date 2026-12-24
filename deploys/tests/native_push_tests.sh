@@ -83,6 +83,29 @@ check_status "applies a replacement key" 0 "$STATUS"
 check_eq "... saved in the old one's place" "present absent present" \
   "$(exists "$KEYS_DIR/push/apns/AuthKey_DDDDDDDDDD.p8") $(exists "$saved") $(exists "$saved.old")"
 
+# Fields `apply` never set would survive it: an existing secret is replaced whole.
+cat > "$SANDBOX/bin/kubectl" <<'STUB'
+#!/bin/bash
+echo "kubectl $*" >> "$STUB_LOG"
+case "$*" in *" -f -"*) cat > /dev/null ;; *"get secret"*) echo "secret/existing" ;; *"get deployment rellm"*) echo "APNS_TEAM_ID APNS_KEY_ID APNS_PRIVATE_KEY" ;; esac
+exit 0
+STUB
+reset_stub_log
+mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_SANDBOX_KEY="$sandbox_p8"
+check_status "applies over existing secrets" 0 "$STATUS"
+check_contains "... replacing them" "$(stub_calls)" "kubectl -n my-site replace -f -"
+check_not_contains "... never merging into them" "$(stub_calls)" "apply -f -"
+check_contains "... warning that the sandbox key won't be read" "$OUT" "doesn't read APNS_SANDBOX_KEY_ID APNS_SANDBOX_PRIVATE_KEY"
+
+# A corrected key ID is remembered.
+mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_KEY_ID=EEEEEEEEEE
+check_status "corrects a saved key's ID" 0 "$STATUS"
+reset_stub_log
+mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM
+check_contains "... for later runs too" "$(stub_calls)" "--from-literal=key-id=EEEEEEEEEE"
+check_eq "... under its new name only" "present absent" \
+  "$(exists "$KEYS_DIR/push/apns/AuthKey_EEEEEEEEEE.p8") $(exists "$KEYS_DIR/push/apns/AuthKey_DDDDDDDDDD.p8")"
+
 # Firebase alone leaves the Apple secret alone.
 export KEYS_DIR="$SANDBOX/fcm-only"
 reset_stub_log
@@ -136,6 +159,10 @@ reset_stub_log
 mk native_push_keys NAMESPACE=other PUSH_CREATE_FCM_KEY=made-proj
 check_status "the next server reuses it" 0 "$STATUS"
 check_not_contains "... making no second key" "$(stub_calls)" "gcloud"
+reset_stub_log
+mk native_push_keys NAMESPACE=other PUSH_CREATE_FCM_KEY=another-proj
+check_nonzero "a saved key for another project is refused" "$STATUS"
+check_not_contains "... before the cluster" "$(stub_calls)" "kubectl"
 
 export KEYS_DIR="$SANDBOX/failed"
 printf '#!/bin/bash\nexit 1\n' > "$SANDBOX/bin/kubectl"

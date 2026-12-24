@@ -131,16 +131,21 @@ is_apple_id() { [[ "$1" =~ ^[A-Za-z0-9]{10}$ ]]; }
 # apns_slot <label> <flag> <given file> <given key ID> <saved directory>
 # Sets slot_file (empty when this slot has no key), slot_id and slot_new (1 when the file was given and should be saved).
 apns_slot() {
-  local label="$1" flag="$2" given id="$4" dir="$5" name saved=() candidate
+  local label="$1" flag="$2" given id="$4" dir="$5" name candidate count=0 found=""
   given="$(expand "$3")"
   slot_file=""; slot_id=""; slot_new=0
   if [[ -n "$given" ]]; then
     [[ -f "$given" ]] || { echo "$flag: no such file: $given (with 'make -C deploys', give an absolute path)" >&2; exit 1; }
     slot_file="$given"; slot_new=1
   else
-    for candidate in "$dir"/AuthKey_*.p8; do [[ -f "$candidate" ]] && saved+=("$candidate"); done
-    (( ${#saved[@]} <= 1 )) || { echo "$dir holds more than one .p8 key; keep the one to use (or pass $flag)" >&2; exit 1; }
-    if (( ${#saved[@]} )); then slot_file="${saved[0]}"; fi
+    # Counted by hand: macOS's bash 3.2 can't be trusted with indexes into an appended-to empty array.
+    for candidate in "$dir"/AuthKey_*.p8; do
+      if [[ -f "$candidate" ]]; then count=$((count + 1)); found="$candidate"; fi
+    done
+    (( count <= 1 )) || { echo "$dir holds more than one .p8 key; keep the one to use (or pass $flag)" >&2; exit 1; }
+    slot_file="$found"
+    # A corrected key ID is saved (as the file's name), so later runs don't go back to the wrong one.
+    if [[ -n "$found" && -n "$id" && "$(basename "$found")" != "AuthKey_$id.p8" ]]; then slot_new=1; fi
   fi
   if [[ -z "$slot_file" ]]; then
     [[ -z "$id" ]] || { echo "$flag-id was given, but there is no $label key: pass $flag <file>" >&2; exit 2; }
@@ -219,11 +224,15 @@ BANNER
 }
 
 # --- Firebase
+# The first string value of a top-level-looking field; enough to check and name a Google key file without needing jq.
+json_field() { tr -d '\r\n' < "$1" | grep -o "\"$2\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//' || true; }
 create_fcm=0
 if [[ -n "$fcm_project" ]]; then
   [[ -z "$fcm_key" ]] || { echo "pass --fcm-key or --create-fcm-key, not both" >&2; exit 2; }
   [[ "$fcm_project" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || { echo "--create-fcm-key needs a Firebase project ID (as in the console's Project settings), got '$fcm_project'" >&2; exit 2; }
   if [[ -f "$push_dir/fcm-service-account.json" ]]; then
+    saved_project="$(json_field "$push_dir/fcm-service-account.json" project_id)"
+    [[ "$saved_project" == "$fcm_project" ]] || { echo "the saved Firebase key ($push_dir/fcm-service-account.json) is for project '$saved_project', not '$fcm_project': move it away to make a new one, or drop --create-fcm-key to use it" >&2; exit 1; }
     echo "A Firebase key is already saved at $push_dir/fcm-service-account.json: using it (move it away to make a new one)."
   else
     command -v gcloud >/dev/null 2>&1 || { echo "--create-fcm-key needs gcloud (brew install --cask google-cloud-sdk; then gcloud auth login)" >&2; exit 1; }
@@ -261,10 +270,8 @@ if [[ -n "$fcm_file" ]]; then
 elif [[ -f "$push_dir/fcm-service-account.json" ]]; then
   fcm_file="$push_dir/fcm-service-account.json"
 fi
-# The first string value of a top-level-looking field; enough to check and name a Google key file without needing jq.
-json_field() { tr -d '\r\n' < "$fcm_file" | grep -o "\"$1\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" | head -1 | sed 's/.*:[[:space:]]*"//; s/"$//' || true; }
 if [[ -n "$fcm_file" ]]; then
-  [[ "$(json_field type)" == service_account && -n "$(json_field project_id)" && -n "$(json_field client_email)" && -n "$(json_field private_key)" ]] \
+  [[ "$(json_field "$fcm_file" type)" == service_account && -n "$(json_field "$fcm_file" project_id)" && -n "$(json_field "$fcm_file" client_email)" && -n "$(json_field "$fcm_file" private_key)" ]] \
     || { echo "$fcm_file is not a Firebase service account key (Project settings -> Service accounts -> Generate new private key; google-services.json is a different file)" >&2; exit 1; }
 fi
 
@@ -287,7 +294,7 @@ else
   echo "Apple Push: no key; rellm-apns is left as it is."
   apns_howto
 fi
-if [[ -n "$fcm_file" ]]; then echo "Firebase (Android): project $(json_field project_id), $(json_field client_email)"
+if [[ -n "$fcm_file" ]]; then echo "Firebase (Android): project $(json_field "$fcm_file" project_id), $(json_field "$fcm_file" client_email)"
 elif (( create_fcm )); then echo "Firebase (Android): a new key for project $fcm_project"
 else echo "Firebase (Android): no key; rellm-fcm is left as it is."; fcm_howto; fi
 
@@ -313,14 +320,18 @@ if (( sandbox_new )); then save "$sandbox_file" "$push_dir/apns/sandbox" "AuthKe
 if (( production_new )); then save "$production_file" "$push_dir/apns/production" "AuthKey_$production_id.p8" 'AuthKey_*.p8'; production_file="$saved_as"; fi
 if (( fcm_new )); then save "$fcm_file" "$push_dir" fcm-service-account.json fcm-service-account.json; fcm_file="$saved_as"; fi
 
-secret() {  # secret <name> <--from-literal=... | --from-file=...>...: create or update
-  local name="$1"; shift
+# secret <name> <--from-literal=... | --from-file=...>...: create, or replace whole. Not `apply` over an existing one: that keeps
+# fields it didn't set itself, and an old sandbox/production key left in rellm-apns would still be the one the server uses.
+secret() {
+  local name="$1" existing verb=create; shift
   if (( apply )); then
+    existing="$(kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$namespace" get secret "$name" --ignore-not-found -o name)"
+    if [[ -n "$existing" ]]; then verb=replace; fi
     kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$namespace" create secret generic "$name" "$@" --dry-run=client -o yaml \
-      | kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$namespace" apply -f -
+      | kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$namespace" "$verb" -f -
   else
     printf 'would run: kubectl %s -n %s create secret generic %s' "${kubectl_flags[*]:-}" "${namespace:-<NAMESPACE>}" "$name"
-    printf ' %q' "$@"; echo ' | kubectl apply -f -'
+    printf ' %q' "$@"; echo ' | kubectl create -f - (or replace, if it exists)'
   fi
 }
 if (( have_apns )); then
@@ -335,14 +346,24 @@ elif (( create_fcm )); then secret rellm-fcm "--from-file=service-account-json=$
 
 # A namespace set up before these variables were added to the manifests would never read the secrets.
 if (( apply )); then
-  env_names=" $(kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$namespace" get deployment rellm \
-    -o 'jsonpath={.spec.template.spec.containers[*].env[*].name}' 2>/dev/null || true) "
-  missing=()
-  if (( have_apns )) && [[ "$env_names" != "  " && "$env_names" != *" APNS_KEY_ID "* ]]; then missing+=(APNS_KEY_ID); fi
-  if [[ -n "$fcm_file" && "$env_names" != "  " && "$env_names" != *" FCM_SERVICE_ACCOUNT_JSON "* ]]; then missing+=(FCM_SERVICE_ACCOUNT_JSON); fi
-  if (( ${#missing[@]} )); then
-    echo "WARNING: the rellm deployment in $namespace doesn't read ${missing[*]} -- its manifest is out of date." >&2
-    echo "         Update it, or nothing is sent: rellm deploy update_backend_manifest -n $namespace" >&2
+  if env_names="$(kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$namespace" get deployment rellm \
+      -o 'jsonpath={.spec.template.spec.containers[*].env[*].name}')"; then
+    needed=()
+    if (( have_apns )); then needed+=(APNS_TEAM_ID); fi
+    if [[ -n "$shared_file" ]]; then needed+=(APNS_KEY_ID APNS_PRIVATE_KEY); fi
+    if [[ -n "$sandbox_file" ]]; then needed+=(APNS_SANDBOX_KEY_ID APNS_SANDBOX_PRIVATE_KEY); fi
+    if [[ -n "$production_file" ]]; then needed+=(APNS_PRODUCTION_KEY_ID APNS_PRODUCTION_PRIVATE_KEY); fi
+    if [[ -n "$fcm_file" ]]; then needed+=(FCM_SERVICE_ACCOUNT_JSON); fi
+    missing=""
+    for name in ${needed[@]+"${needed[@]}"}; do
+      if [[ " $env_names " != *" $name "* ]]; then missing="$missing $name"; fi
+    done
+    if [[ -n "$missing" ]]; then
+      echo "WARNING: the rellm deployment in $namespace doesn't read$missing -- its manifest is out of date." >&2
+      echo "         Update it, or nothing is sent with those: rellm deploy update_backend_manifest -n $namespace" >&2
+    fi
+  else
+    echo "WARNING: couldn't read the rellm deployment in $namespace, so its manifest wasn't checked for the key variables." >&2
   fi
 fi
 
