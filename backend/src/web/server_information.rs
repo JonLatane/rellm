@@ -1,7 +1,10 @@
 use std::path::Path;
 use std::str::FromStr;
 
-use super::{load_media_file_data, load_media_file_data_preferring, open_named_file, RocketState};
+use super::{
+    elm_preview::ServerSummaryInfo, load_media_file_data, load_media_file_data_preferring, open_named_file,
+    RocketState,
+};
 use crate::{
     logic::ImageMagick,
     protos::{MediaConversion, ServerInfo, ServerLogo},
@@ -49,7 +52,8 @@ async fn info_shield(state: &State<RocketState>) -> Result<CacheResponse<Redirec
     let mut conn = state.pool.get().unwrap();
     let server_configuration = get_server_configuration_proto(&mut conn).unwrap();
     let server_info = server_configuration.server_info.as_ref().unwrap();
-    let server_name = server_info.name.as_ref().unwrap();
+    // The short name when the server has one, else its full name.
+    let server_name = server_configuration.short_name();
     let colors = server_info.colors.as_ref().unwrap();
     let primary_color_int = colors.primary.unwrap();
     let nav_color_int = colors.navigation.unwrap();
