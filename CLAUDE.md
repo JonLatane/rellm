@@ -9,7 +9,7 @@ Rellm (formerly Jonline; the checkout directory and some old docs/memory still s
 - `protos/*.proto` — the API contract. `rellm.proto` defines the `Rellm` service; other files hold messages. **Source of truth for every client.**
 - `backend/` — Rust (edition 2024) server: tonic, Rocket, Diesel + Postgres, S3-compatible object storage (Silo, `pgsty/silo`, locally).
 - `frontends/elm-spa/` — Elm SPA (elm-spa 6). The only frontend; served by the backend at `/`.
-- `deploys/` — Kubernetes/Docker/release scripts (own Makefile); `docs/` — protocol docs generated from protos, and the Docker Hub pages (`docs/dockerhub/`, copied there by hand; update them when an image's ports, variables, flags or `/opt` tools change); `.github/workflows/` — CI/CD.
+- `deploys/` — Kubernetes/Docker/release scripts (own Makefile); `docs/` — protocol docs generated from protos, and the Docker Hub pages (`docs/dockerhub/`, published by CI after each release; update them when an image's ports, variables, flags or `/opt` tools change); `.github/workflows/` — CI/CD.
 
 Repo-local skills in `.claude/skills/` (run-backend, run-elm, **elm-sandbox** (compile/elm-review/test/browser-check Elm inside the Claude cloud sandbox -- run its `check.sh` before pushing Elm changes), **ios-crash-triage** (read a crash log from the native app, map its TestFlight build number to a commit, ship a mitigation labeled as one), rebuild-protos, **ios-swift-protos** (regenerate the iOS app's Swift protos and run its Linux tests in the cloud sandbox), elm-call-rpc, elm-add-panel, elm-add-drag-reorder, **elm-add-public-script** (a new top-level script in `public/index.html` needs a root route in `elm_web.rs`, or root-served sites go blank), add-background-job) cover the detailed procedures below — use them.
 

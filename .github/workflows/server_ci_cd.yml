@@ -1695,6 +1695,29 @@ jobs:
             docker buildx imagetools create --tag "$REGISTRY_USER/$image:latest" "$REGISTRY_USER/$image:$version"
           done
 
+  # The text of the images' Docker Hub pages (docs/dockerhub), which describes the release. Nothing waits for it.
+  update_dockerhub_descriptions:
+    name: "DockerHub: Descriptions"
+    needs: create_github_release
+    if: github.ref == 'refs/heads/main' && needs.create_github_release.outputs.superseded != 'true'
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # Asked here too: re-running only this job keeps the release job's earlier answer.
+      - name: Check whether a newer release exists
+        id: newer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/workflows/scripts/check_newer_release.sh
+
+      - name: Update the descriptions
+        if: steps.newer.outputs.superseded != 'true'
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: .github/workflows/scripts/update_dockerhub_descriptions.py
+
   deploy_bullcitysocial:
     name: Deploy Bull City Social
     needs: create_github_release
