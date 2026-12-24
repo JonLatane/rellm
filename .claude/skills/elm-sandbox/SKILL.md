@@ -40,7 +40,7 @@ node .claude/skills/elm-sandbox/ui-check-starred.cjs       # worked example, see
 
 Rebuild (`check.sh build`, ~1 min) after each Elm change; the server serves whatever is in `public/` live. CSS under `public/style/` is served directly, no rebuild.
 
-There is no Rellm backend in the sandbox (needs Postgres + MinIO), and no Bluesky/Mastodon accounts, so **stub the network**. `ui-check-starred.cjs` is a worked example for the Starred panel:
+There is no Rellm backend in the sandbox (needs Postgres + Silo), and no Bluesky/Mastodon accounts, so **stub the network**. `ui-check-starred.cjs` is a worked example for the Starred panel:
 
 - `context.route(url => host isn't localhost, handler)` intercepts every outbound request; answer with fake Bluesky XRPC JSON (`getActorLikes`, `getPosts`, `getPostThread`, `createRecord`, `deleteRecord`) and a 404 for anything else. Answer `OPTIONS` preflights with `access-control-allow-origin: *`.
 - Seed a connected account before the page loads with `ctx.addInitScript(() => localStorage.setItem(...))`. Persisted state keys (all in `public/index.html`): `rellmBlueskyAccounts` (array of `{handle, accessToken, refreshToken, enabled, avatarUrl, displayName, sortOrder, needsReauth, pdsHost}`), `rellmMastodonAccountsAndServers`, `rellmStarredPosts`, `rellmState`, `rellmUserPreferences`.

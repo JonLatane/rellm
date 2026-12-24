@@ -188,6 +188,8 @@ Rellm has an intuitive (helm-less) mechanism and conventions for templating Rell
 
 [![DockerHub Server Images](https://img.shields.io/docker/v/jonlatane/rellm?label=dockerhub:rellm)](https://hub.docker.com/r/jonlatane/rellm/tags) [![DockerHub Preview Generator Images](https://img.shields.io/docker/v/jonlatane/rellm_preview_generator?label=dockerhub:rellm_preview_generator)](https://hub.docker.com/r/jonlatane/rellm_preview_generator/tags) [![DockerHub Embeddings Images](https://img.shields.io/docker/v/jonlatane/rellm_embeddings?label=dockerhub:rellm_embeddings)](https://hub.docker.com/r/jonlatane/rellm_embeddings/tags)
 
+To run Rellm with plain Docker, follow the [Docker Compose quick start](./docs/dockerhub/rellm.md#quick-start-with-docker-compose).
+
 #### Deploying DockerHub images to Kubernetes from Homebrew/Linux (`rellm deploy`)
 
 If you installed Rellm via [Homebrew](#macos-install-and-run-via-homebrew) or the [Linux package](#linux-self-updateable-tarbz2-with-arm64-and-amd64-binaries-and-launcher), both bundle a full copy of the `deploys/` directory - so `rellm deploy <targets...>` runs the exact same `kubectl`-powered `make` targets described in [Quick deploy to your own cluster](#quick-deploy-to-your-own-cluster) and [`deploys/README.md`](https://github.com/JonLatane/rellm/blob/main/deploys/README.md), without cloning this repo. For example: `rellm deploy create_backend_data create_external_backend NAMESPACE=my-rellm-instance-namespace`.
