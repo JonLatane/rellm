@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -184,12 +185,14 @@ fun CountabilibarView(
                 androidx.compose.material3.FilterChip(
                     selected = !chip.isHidden,
                     onClick = { onToggleSource(chip.source) },
+                    // A finger-sized target: taller than Material's chip.
+                    modifier = Modifier.heightIn(min = 44.dp),
                     label = { Text("${chip.title}  ${chip.label}", maxLines = 1, color = if (chip.isHidden) theme.muted else look.onChip) },
                     leadingIcon = if (look.logoUrl != null) ({ AsyncImage(look.logoUrl, null, Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))) }) else null,
                     trailingIcon = if (chip.authors.size > 1 && onToggleAuthor != null) ({
-                        Icon(
-                            if (expanded == chip.id) Icons.Filled.Clear else Icons.Filled.Search, "People", Modifier.size(16.dp).clickable { expanded = if (expanded == chip.id) null else chip.id },
-                        )
+                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).clickable { expanded = if (expanded == chip.id) null else chip.id }, contentAlignment = Alignment.Center) {
+                            Icon(if (expanded == chip.id) Icons.Filled.Clear else Icons.Filled.Search, "People", Modifier.size(20.dp))
+                        }
                     }) else null,
                     colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = look.chip, containerColor = Color.Transparent),
                 )
@@ -200,7 +203,7 @@ fun CountabilibarView(
             Row(Modifier.fadingHorizontalScroll().padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (author in open.authors) {
                     androidx.compose.material3.FilterChip(
-                        selected = !author.isHidden, onClick = { onToggleAuthor(author.author) },
+                        selected = !author.isHidden, onClick = { onToggleAuthor(author.author) }, modifier = Modifier.heightIn(min = 44.dp),
                         label = { Text("${author.author.name}  ${author.label}", maxLines = 1) },
                         leadingIcon = { Avatar(author.author, 18.dp) },
                     )

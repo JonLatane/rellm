@@ -344,7 +344,7 @@ final class RellmDataSourceTests: XCTestCase {
         _ = try await data.events(.init(endsAfter: start, startsBefore: start.addingTimeInterval(86400)))
         let request = try Rellm_GetEventsRequest(serializedBytes: fake.calls("GetEvents")[0].body)
         XCTAssertEqual(request.timeFilter.endsAfter.date, start)
-        XCTAssertEqual(request.timeFilter.startsBefore.date, start.addingTimeInterval(86400))
+        XCTAssertFalse(request.timeFilter.hasStartsBefore, "the listing stops itself once past it")
         XCTAssertFalse(request.timeFilter.hasStartsAfter)
     }
 

@@ -117,10 +117,9 @@ struct EventsCalendarView: View {
             }
             model.beginJump(to: target, direction: direction)
             Task {
-                // Its events first (but not for long: a slow server shouldn't hold the slide up, nor is it waited for).
+                // Its events first (but not for long: a slow server shouldn't hold the slide up; a late answer still lands).
                 let load = Task { await model.preload(around: target) }
                 await Deadline.race(milliseconds: 900) { await load.value }
-                load.cancel()
                 pager.slide(direction) { model.finishJump(selecting: calendar.calendar.startOfDay(for: Date())) }
             }
         }

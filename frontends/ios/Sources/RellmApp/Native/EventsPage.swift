@@ -14,6 +14,8 @@ struct EventsContent: View {
     /// Whether the events have a search box of their own (a strip never does; Home's is over everything it shows).
     var showsSearch = true
     @Environment(\.appTheme) private var theme
+    @Environment(\.tabIsFront) private var tabIsFront
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
@@ -31,7 +33,7 @@ struct EventsContent: View {
                     CountabilibarView(
                         chips: model.chips, hasHidden: model.bar.hasHidden,
                         toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
-                        showAll: { Task { await model.showAllAndReload() } },
+                        showAll: { model.showAll() },
                         failures: model.failures)
                 }
             }
@@ -44,6 +46,10 @@ struct EventsContent: View {
         }
         .padding(.horizontal, strip ? 0 : 12)
         .task { await model.loadIfNeeded() }
+        // Coming back to it (another tab, the app from the background) asks again only for what is missing or stale.
+        .onChange(of: tabIsFront && scenePhase == .active) { _, showing in
+            if showing { Task { await model.loadIfNeeded() } }
+        }
         // A list that is open as an event starts shouldn't keep it (the filter leaves started events out).
         .task {
             while !Task.isCancelled {
@@ -256,7 +262,7 @@ struct EventsBarAccessory: View {
         CountabilibarView(
             chips: model.chips, hasHidden: model.bar.hasHidden,
             toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
-            showAll: { Task { await model.showAllAndReload() } },
+            showAll: { model.showAll() },
             failures: model.failures,
             inset: CountabilibarView.inBar)
     }

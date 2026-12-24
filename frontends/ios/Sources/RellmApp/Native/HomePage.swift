@@ -87,7 +87,7 @@ struct HomePage: View {
         }
         // Home turning into the Events (the server changed its target): load it for the span it now starts as.
         .onChange(of: config.target) { _, target in
-            if target == .events { Task { await models.events.reload() } }
+            if target == .events { Task { await models.events.loadIfNeeded() } }
             // The combined feed has no "Posts Before" row, so a cutoff set while Home was the Posts page must not stay applied.
             if target == .feed { models.posts.setBefore(nil) }
             forwardSearch(searchText, to: models, config: config)
@@ -241,8 +241,8 @@ struct HomeCountabilibar: View {
             },
             showAll: {
                 if usesPosts { posts.showAll() }
-                if usesStrip { Task { await strip.showAllAndReload() } }
-                if usesEvents { Task { await events.showAllAndReload() } }
+                if usesStrip { strip.showAll() }
+                if usesEvents { events.showAll() }
             },
             failures: failures, inset: CountabilibarView.inBar)
     }

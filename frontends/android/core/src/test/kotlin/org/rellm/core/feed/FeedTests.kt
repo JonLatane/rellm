@@ -88,9 +88,8 @@ class CountabilibarTests {
         assertTrue(bar.counts(bar.filteredPosts(posts).map { it.countable() }, listOf(rellmA, rellmB)).any { it.source == rellmB && it.isHidden })
     }
 
-    @Test fun excludedAuthorIdsAreSorted() {
+    @Test fun showingAllUnchecksNothing() {
         val bar = Countabilibar().toggle(author(rellmA, "b")).toggle(author(rellmA, "a"))
-        assertEquals(listOf("a", "b"), bar.excludedAuthorIds(rellmA))
         assertTrue(bar.hasHidden)
         assertFalse(bar.showAll().hasHidden)
     }

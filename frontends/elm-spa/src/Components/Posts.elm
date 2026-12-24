@@ -128,8 +128,7 @@ account if any (so e.g. followed-user/group posts are included too) --
 otherwise identical to `fetchPost`. `authorUserId`, if given, restricts the
 results to that user's posts (see `GetPostsRequest`'s `{listing_type:
 AuthorPosts, author_user_id:}` form), for `Components.Pages.PostsPage`'s use
-on a user's own posts page. `excludedAuthorUserIds` leaves those users' posts out
-(`GetPostsRequest.excluded_author_user_ids`) -- what hiding a user in `Shared.Countabilibar` sends.
+on a user's own posts page.
 
 `searchText`, if non-blank (leading/trailing whitespace is trimmed, and a
 blank string is treated the same as empty), switches the request to
@@ -162,14 +161,13 @@ fetchPosts :
     AccountsPanel.Model
     -> AccountsPanel.MaybeAccountServer
     -> Maybe String
-    -> List String
     -> String
     -> PostContext
     -> FeedOrder
     -> Maybe Time.Posix
     -> Int
     -> Task Grpc.Error ( Maybe AccountsPanel.Msg, GetPostsResponse )
-fetchPosts accountsPanelModel maybeAccountServer authorUserId excludedAuthorUserIds searchText context order publishedOrCreatedBefore page =
+fetchPosts accountsPanelModel maybeAccountServer authorUserId searchText context order publishedOrCreatedBefore page =
     let
         trimmedSearchText : String
         trimmedSearchText =
@@ -180,7 +178,6 @@ fetchPosts accountsPanelModel maybeAccountServer authorUserId excludedAuthorUser
             if String.isEmpty trimmedSearchText then
                 { defaultGetPostsRequest
                     | authorUserId = authorUserId
-                    , excludedAuthorUserIds = excludedAuthorUserIds
                     , context = Just context
                     , listingType =
                         case order of
@@ -197,7 +194,6 @@ fetchPosts accountsPanelModel maybeAccountServer authorUserId excludedAuthorUser
             else
                 { defaultGetPostsRequest
                     | authorUserId = authorUserId
-                    , excludedAuthorUserIds = excludedAuthorUserIds
                     , listingType = TEXTSEARCH
                     , searchText = Just trimmedSearchText
                     , context = Just context

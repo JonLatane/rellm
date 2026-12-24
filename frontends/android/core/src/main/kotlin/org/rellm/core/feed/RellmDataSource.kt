@@ -131,11 +131,17 @@ class RellmDataSource(
         val searchText: String? = null,
     )
 
-    data class EventsResult(val events: List<FeedEvent>, val isComplete: Boolean)
+    /**
+     * [coveredUntil]: every matching event that starts before it (and ends after the request's `endsAfter`) is in [events];
+     * [Instant.MAX] when the server had nothing more, null when nothing can be said.
+     */
+    data class EventsResult(val events: List<FeedEvent>, val isComplete: Boolean, val coveredUntil: Instant? = null)
 
     /** Reads every page (up to 10) of the events a calendar needs, in start order. */
     suspend fun eventsListing(options: EventsRequest): EventsResult {
         val events = mutableListOf<FeedEvent>()
+        // A listing is in start order (a search is in relevance order): everything before the latest start is in hand.
+        fun reached(): Instant? = if (options.searchText?.trim().isNullOrEmpty()) events.maxOfOrNull { it.startsAt } else null
         for (page in 0 until MAX_EVENT_PAGES) {
             val request = eventsRequest(options).setPage(page).build()
             val response = try {
@@ -143,19 +149,23 @@ class RellmDataSource(
             } catch (e: Exception) {
                 // A later page failing keeps what the earlier ones brought (flagged incomplete); the first failing is an error.
                 if (page == 0 || e is CancellationException) throw e
-                return EventsResult(events, false)
+                return EventsResult(events, false, reached())
             }
             val pageEvents = response.eventsList.flatMap(adapter::events)
             events += pageEvents
             // An older server ignores `page` (it would answer page 0 again), so it is not paged: a full answer may be cut short.
-            if (!response.hasHasNextPage()) return EventsResult(events, response.eventsCount < EVENTS_PAGE_SIZE)
-            if (!response.hasNextPage) return EventsResult(events, true)
+            if (!response.hasHasNextPage()) {
+                val complete = response.eventsCount < EVENTS_PAGE_SIZE
+                return EventsResult(events, complete, if (complete) Instant.MAX else reached())
+            }
+            if (!response.hasNextPage) return EventsResult(events, true, Instant.MAX)
             // Listing pages come in start order and the server does not apply `starts_before`: once a page reaches past it,
             // later pages hold only events the caller would discard. (A search is in relevance order, so it reads on.)
             val before = options.startsBefore
-            if (request.searchText.isEmpty() && before != null && pageEvents.maxOfOrNull { it.startsAt }?.isAfter(before) == true) return EventsResult(events, true)
+            val last = pageEvents.maxOfOrNull { it.startsAt }
+            if (request.searchText.isEmpty() && before != null && last?.isAfter(before) == true) return EventsResult(events, true, last)
         }
-        return EventsResult(events, false)
+        return EventsResult(events, false, reached())
     }
 
     suspend fun events(options: EventsRequest): List<FeedEvent> = eventsListing(options).events
@@ -165,7 +175,7 @@ class RellmDataSource(
         val filter = Events.TimeFilter.newBuilder()
         options.startsAfter?.let { filter.startsAfter = it.toTimestamp() }
         options.endsAfter?.let { filter.endsAfter = it.toTimestamp() }
-        options.startsBefore?.let { filter.startsBefore = it.toTimestamp() }
+        // (`startsBefore` is not sent: the listing stops itself once past it, which keeps `coveredUntil` exact.)
         options.endsBefore?.let { filter.endsBefore = it.toTimestamp() }
         request.timeFilter = filter.build()
         options.authorUserId?.let { request.authorUserId = it }
@@ -210,6 +220,7 @@ class RellmDataSource(
         if (authors.size <= 1) return eventsListing(authors.firstOrNull()?.let { options.copy(authorUserId = it) } ?: options)
         val events = mutableListOf<FeedEvent>()
         var complete = true
+        var until: Instant? = Instant.MAX
         var answered = false
         var failure: Exception? = null
         val seen = HashSet<String>()
@@ -218,16 +229,18 @@ class RellmDataSource(
                 val result = eventsListing(options.copy(authorUserId = id))
                 answered = true
                 complete = complete && result.isComplete
+                until = until?.let { so -> result.coveredUntil?.let { minOf(so, it) } }
                 events += result.events.filter { seen.add(it.id) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 failure = failure ?: e
                 complete = false
+                until = null
             }
         }
         if (!answered && failure != null) throw failure
-        return EventsResult(events, complete)
+        return EventsResult(events, complete, until)
     }
 
     suspend fun users(listing: Users.UserListingType = Users.UserListingType.EVERYONE, search: String? = null, page: Int = 0): UsersResult {

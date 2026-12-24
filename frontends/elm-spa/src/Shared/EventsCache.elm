@@ -67,6 +67,9 @@ type alias Snapshot =
     -- The cutoff `feeds` were last fetched with (`EventsPage.Model.endsAfter`): on the "Upcoming Events" tab that is
     -- the clock at the time, which is what tells the events that had ended by then from those still to come.
     , endsAfter : Maybe Time.Posix
+
+    -- How far back the calendar had widened the query (`EventsPage.Model.calendarFrom`).
+    , calendarFrom : Maybe Int
     }
 
 
@@ -89,7 +92,6 @@ type alias CachedFeed =
     { events : List ( Event, Occasion )
     , accountId : Maybe String
     , host : String
-    , excludedAuthorIds : List String
     , fetchedAt : Maybe Time.Posix
     }
 

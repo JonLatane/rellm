@@ -148,7 +148,7 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
     suspend fun act(work: suspend (RellmDataSource) -> Unit): Boolean {
         if (account == null) { actionError = "Sign in to do that."; return false }
         busy = true; actionError = null
-        return try { work(data); load(); true } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e); false } finally { busy = false }
+        return try { work(data); model.contentChanged(); load(); true } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e); false } finally { busy = false }
     }
     LaunchedEffect(host, eventId, account?.id) { load() }
     LaunchedEffect(account?.id) { viewer = if (account != null) runCatching { data.viewer() }.getOrNull() else null }
@@ -226,7 +226,7 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
 
     if (d != null) when (val open = dialog) {
         ManageDialog.EditEvent -> PostEditDialog(d.editable, "Edit event", onDismiss = { dialog = null }) { edited ->
-            data.updatePost(edited); dialog = null; load()
+            data.updatePost(edited); model.contentChanged(); dialog = null; load()
         }
         ManageDialog.TimeAndPlace -> if (occasion != null) OccasionEditDialog(
             occasion, error = actionError, onDismiss = { dialog = null; actionError = null },

@@ -45,8 +45,8 @@ extension FeedEvent: Countable { var boostedBy: FeedAuthor? { nil }; var countKi
 extension FeedUser: Countable { var boostedBy: FeedAuthor? { nil }; var countKind: CountKind { .person } }
 
 /// The model behind the Countabilibar: a row of per-source chips ("rellm.org 12", "mastodon.social 7") with
-/// checkboxes, and per-author counts inside each. Unchecking a source or an author hides their posts, and for a Rellm
-/// server it also becomes `excluded_author_user_ids` in the next fetch so the server doesn't send them at all.
+/// checkboxes, and per-author counts inside each. Unchecking a source or an author hides their posts at once, from what
+/// is already loaded.
 /// The port of `Shared.Countabilibar` (without its animation: SwiftUI animates the reorder itself).
 struct Countabilibar: Equatable, Sendable {
     struct AuthorCount: Equatable, Identifiable, Sendable {
@@ -110,12 +110,8 @@ struct Countabilibar: Equatable, Sendable {
 
     mutating func showAll() { hiddenSources = []; hiddenAuthors = [:] }
 
-    /// What to send as `excluded_author_user_ids` to a Rellm server: the authors the reader unchecked there.
-    /// (A hidden *server* isn't asked at all; see `shouldFetch`.)
-    func excludedAuthorIds(for source: FeedSource) -> [String] {
-        (hiddenAuthors[source] ?? []).sorted()
-    }
-
+    /// A hidden source isn't asked for anything while hidden (what it already sent is kept). Hiding an *author* never
+    /// changes what is asked: their items are only left out of what is shown, so checking them again needs no request.
     func shouldFetch(_ source: FeedSource) -> Bool { !isHidden(source) }
 
     // MARK: Counting

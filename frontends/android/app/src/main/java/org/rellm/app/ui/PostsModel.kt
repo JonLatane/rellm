@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -71,6 +72,7 @@ class PostsModel(
     private var loadedOnce = false
     private var committedSearch = initialSearch
     private var lastAccountsKey = ""
+    private var catchUpJob: Job? = null
 
     /** The sort the feed starts in: the reader's own default, else the server's. */
     val mode: FeedMode
@@ -101,14 +103,24 @@ class PostsModel(
     fun toggle(source: FeedSource) {
         bar = bar.toggle(source)
         pager.ignored = bar.hiddenSources
+        if (!bar.isHidden(source) && !pager.hasStarted(source)) pager.joining = pager.joining + source
         publish()
-        pump()
+        catchUp()
     }
 
     fun toggle(author: FeedAuthor) {
         bar = bar.toggle(author)
-        // The server leaves the person out of the next pages too, so what was loaded stays and what follows is without them.
-        reload()
+        publish()
+        catchUp()
+    }
+
+    /** Fetches what a change of the checkboxes left short, after a moment: unchecking and checking again asks for nothing. */
+    private fun catchUp() {
+        catchUpJob?.cancel()
+        catchUpJob = scope.launch {
+            delay(400)
+            pump()
+        }
     }
 
     fun setHidden(hidden: Boolean, source: FeedSource) { if (bar.isHidden(source) != hidden) toggle(source) }
@@ -122,7 +134,14 @@ class PostsModel(
         if (loadedOnce) reload()
     }
 
-    fun showAll() { bar = bar.showAll(); reload() }
+    fun showAll() {
+        val returning = bar.hiddenSources
+        bar = bar.showAll()
+        pager.ignored = emptySet()
+        pager.joining = pager.joining + returning.filter { !pager.hasStarted(it) }
+        publish()
+        catchUp()
+    }
 
     /** Takes the sort the server now says its feed starts in, unless the reader picked one. */
     fun applyServerDefault() { if (chosenMode == null && followsDefaultFeed && app.prefs.defaultFeed == null) reload() }
@@ -174,7 +193,7 @@ class PostsModel(
         // Counted as shown: the hidden are still listed (as unchecked chips), the rest by what is loaded.
         val chips = bar.counts(everything.map { it.countable() }, pager.feeds.map { it.source })
         state = PostsState(
-            posts = window.visible(safe), chips = chips, loading = pager.isLoading || (pager.feeds.isNotEmpty() && pager.feeds.any { !it.started }),
+            posts = window.visible(safe), chips = chips, loading = pager.isLoading || pager.feeds.any { !it.started && it.source !in pager.ignored },
             finished = pager.isFinished, failures = pager.failures, hasMoreToReveal = window.remaining(safe) > 0 || !pager.isFinished,
         )
     }
@@ -189,10 +208,9 @@ class PostsModel(
             pager.begin(next)
             val cursor = pager.feeds.first { it.source == next }.next
             val mode = effectiveMode
-            val excluded = bar.excludedAuthorIds(next)
             val job = scope.launch {
                 try {
-                    val page = app.loader.page(next, mode, cursor, excluded, filter, search.takeIf { it.isNotBlank() }, before)
+                    val page = app.loader.page(next, mode, cursor, emptyList(), filter, search.takeIf { it.isNotBlank() }, before)
                     if (g != generation) return@launch
                     pager.land(next, page.posts, page.next, unfinishedAuthors = page.unfinishedAuthors)
                 } catch (e: CancellationException) {

@@ -205,9 +205,7 @@ type alias Model =
 
     -- The servers/users `Shared.Countabilibar` had unchecked as of this page's last `update` (see
     -- `applyHidden`) -- always `Countabilibar.noneHidden` for a feed scoped to one profile, which hiding
-    -- would only blank. `syncAnimations` (which has no `Shared.Model`) filters by it, and
-    -- `relevantServers`/`fetchRellmPosts` leave a hidden server out entirely, resp. ask each server to
-    -- leave its hidden users out.
+    -- would only blank. It only filters what is shown (`isHidden`): hidden sources and people are fetched like any other.
     , hidden : Countabilibar.Hidden
 
     -- Which of the popover's two "Copy X Link" buttons (if either) most recently fired within
@@ -367,11 +365,6 @@ type alias ServerFeed =
     -- after the search was cleared) -- and is dropped by `GotFeedPosts` rather than overwriting the
     -- current results.
     , requestId : Int
-
-    -- The `GetPostsRequest.excluded_author_user_ids` the fetch behind `status` was sent with -- a
-    -- different set now (someone was hidden or unhidden in `Shared.Countabilibar`) means a refetch, same
-    -- as a changed `accountId` does.
-    , excludedAuthorIds : List String
 
     -- Whether a fetch is in flight -- including a refetch of an already-`Loaded` feed, whose `status`
     -- stays as it was meanwhile (see `refetchFeeds`). `Countabilibar` counts leave such a feed's host
@@ -899,7 +892,8 @@ federatedAuthorsChanged =
 update : Shared.Model -> Msg -> Model -> ( Model, Effect Msg )
 update shared msg model =
     let
-        ( hiddenModel, hiddenEffect ) =
+        hiddenModel : Model
+        hiddenModel =
             applyHidden shared model
 
         ( clockedModel, clockEffect ) =
@@ -913,8 +907,7 @@ update shared msg model =
     in
     ( newModel
     , Effect.batch
-        [ hiddenEffect
-        , clockEffect
+        [ clockEffect
         , effect
         , revealEffect
         , storeEffect msg newModel
@@ -1008,7 +1001,6 @@ snapshotOf model =
                                     , { posts = posts
                                       , accountId = feed.accountId
                                       , host = feed.host
-                                      , excludedAuthorIds = feed.excludedAuthorIds
                                       , next = feed.next
                                       , rankBase = feed.rankBase
                                       , fetchedAt = feed.fetchedAt
@@ -1053,7 +1045,6 @@ seedFromSnapshot snapshot model =
                             , accountId = cached.accountId
                             , host = cached.host
                             , requestId = -1
-                            , excludedAuthorIds = cached.excludedAuthorIds
                             , refreshing = False
                             , next = cached.next
                             , loadingMore = False
@@ -1169,12 +1160,10 @@ scopedToOneProfile model =
 
 
 {-| Brings `model.hidden` up to date with `Shared.Countabilibar`'s (checked on every `update`, so it
-doesn't matter which message caused the change): hidden posts fade out right away (`syncAnimations`),
-and what's fetched changes -- hidden servers stop being fetched, and servers with newly hidden/unhidden
-users are refetched without/with them, which also fills the space they took up with other users' posts
-(see `fetchNewFeeds`).
+doesn't matter which message caused the change). Only what is shown changes (`isHidden`): nothing is fetched, so
+checking something back on is instant. Hidden sources don't hold the list back or ask for more pages.
 -}
-applyHidden : Shared.Model -> Model -> ( Model, Effect Msg )
+applyHidden : Shared.Model -> Model -> Model
 applyHidden shared model =
     let
         current : Countabilibar.Hidden
@@ -1186,11 +1175,10 @@ applyHidden shared model =
                 Countabilibar.hidden shared.countabilibar
     in
     if current == model.hidden then
-        ( model, Effect.none )
+        model
 
     else
-        fetchNewFeeds shared { model | hidden = current }
-            |> Tuple.mapFirst syncAnimations
+        syncAnimations { model | hidden = current }
 
 
 {-| Keeps `Shared.Countabilibar`'s counts in step with what this feed is showing -- see
@@ -1234,7 +1222,7 @@ shownPosts model =
                                         (Maybe.withDefault [] existing
                                             ++ List.filterMap
                                                 (\post ->
-                                                    if post.context == POST && not (isHiddenAuthor model feed.host post) then
+                                                    if post.context == POST && not (isHidden model feed.host post) then
                                                         Maybe.map (\author -> ( author, post.id )) post.author
 
                                                     else
@@ -1274,14 +1262,18 @@ pendingHosts model =
         |> Set.fromList
 
 
-isHiddenAuthor : Model -> String -> Post -> Bool
-isHiddenAuthor model host post =
-    case post.author of
-        Just author ->
-            Countabilibar.isAuthorHidden model.hidden host author.userId
+{-| Whether `Shared.Countabilibar` has hidden `post`: its source, or its author there.
+-}
+isHidden : Model -> String -> Post -> Bool
+isHidden model host post =
+    Countabilibar.isHostHidden model.hidden host
+        || (case post.author of
+                Just author ->
+                    Countabilibar.isAuthorHidden model.hidden host author.userId
 
-        Nothing ->
-            False
+                Nothing ->
+                    False
+           )
 
 
 {-| Asks `Shared.QuoteLinks` for the quoted post of every Rellm `POST` this page is showing that links to one
@@ -1925,8 +1917,8 @@ pushStatusKey postId syncDestinationId =
     postId ++ "|" ++ syncDestinationId
 
 
-{-| The servers this page should ever fetch from: every enabled server (but those hidden in
-`Shared.Countabilibar`) for an unfiltered feed (`model.author == Nothing`, e.g. `Pages.Home_`), or, once
+{-| The servers this page should ever fetch from: every enabled server
+for an unfiltered feed (`model.author == Nothing`, e.g. `Pages.Home_`), or, once
 `author` restricts the feed to one user, _only_ that user's own resolved
 host -- looked up via `RellmServers.rellmServerForHost` (not `enabledServers`),
 since a user profile can be resolved, and its posts fetched anonymously,
@@ -1947,7 +1939,6 @@ relevantServers shared model =
 
         Nothing ->
             AccountsPanel.enabledServers shared.accounts
-                |> List.filter (\server -> not (Countabilibar.isHostHidden model.hidden server.frontendHost))
                 -- Every caller (context/date refetches included), not just `relevantFeedSources`:
                 -- a signed-out server would answer "Following" with `UNAUTHENTICATED`.
                 |> List.filter (followingServerAllowed shared model)
@@ -2062,32 +2053,22 @@ relevantFeedSources shared model =
                         -- home timeline (fetched through its `MastodonInstance`, see `fetchFeedSource`) and
                         -- a connected Bluesky account's home timeline. Never an anonymous AppView or browsed
                         -- instance.
-                        ([ List.map MastodonInstance (followingMastodonHosts shared)
-                         , List.map BlueskyFeed (List.filter .enabled shared.accounts.blueskyAccounts)
-                         ]
-                            |> List.concat
-                            |> List.filter (\source -> not (Countabilibar.isHostHidden model.hidden (feedSourceKey source)))
-                        )
+                        List.map MastodonInstance (followingMastodonHosts shared)
+                            ++ List.map BlueskyFeed (List.filter .enabled shared.accounts.blueskyAccounts)
 
                     else
                         -- A Mastodon instance's public timeline can't be searched anonymously, so while
                         -- there's search text it has nothing matching to contribute -- showing its
                         -- unfiltered posts under a search would break "every result matches".
-                        -- Hidden in `Shared.Countabilibar` (by the same key the feed is counted under) means
-                        -- not fetched at all, like a hidden Rellm server (see `relevantServers`).
-                        ([ List.map MastodonInstance
+                        List.map MastodonInstance
                             (if String.isEmpty (String.trim model.searchText) then
                                 mastodonHostsToFetch shared
 
                              else
                                 []
                             )
-                         , List.map BlueskyFeed (List.filter .enabled shared.accounts.blueskyAccounts)
-                         , List.map (.host >> BlueskyAppViewFeed) (List.filter .enabled shared.accounts.blueskyAppViews)
-                         ]
-                            |> List.concat
-                            |> List.filter (\source -> not (Countabilibar.isHostHidden model.hidden (feedSourceKey source)))
-                        )
+                            ++ List.map BlueskyFeed (List.filter .enabled shared.accounts.blueskyAccounts)
+                            ++ List.map (.host >> BlueskyAppViewFeed) (List.filter .enabled shared.accounts.blueskyAppViews)
                    )
 
 
@@ -2156,21 +2137,6 @@ beforeCutoff model =
         Nothing
 
 
-{-| The users `source`'s server should leave out of its response --
-`Shared.Countabilibar`'s hidden ones on that server. Hiding one makes room for the others' posts in the
-response (it holds a fixed number of posts), which filtering them out of what's already loaded
-couldn't. Always none for any other kind of source.
--}
-feedSourceExcludedAuthorIds : Model -> FeedSource -> List String
-feedSourceExcludedAuthorIds model source =
-    case source of
-        RellmServer server ->
-            Countabilibar.hiddenAuthorIds model.hidden server.frontendHost
-
-        _ ->
-            []
-
-
 {-| One real `GetPosts` fetch of `server`, scoped to `authorId` (the page's own `author`, or one `RellmFederatedAuthor`'s profile) and settling as `source`'s own `GotFeedPosts`. `cursor` is the page number to ask for (`fromServerResult` hands out the next one), `Nothing` for the first. -}
 fetchRellmPosts : Shared.Model -> Model -> Int -> Maybe String -> FeedSource -> RellmServer -> Maybe String -> Effect Msg
 fetchRellmPosts shared model requestId cursor source server authorId =
@@ -2189,7 +2155,6 @@ fetchRellmPosts shared model requestId cursor source server authorId =
         , server.frontendHost
         )
         authorId
-        (feedSourceExcludedAuthorIds model source)
         model.searchText
         model.context
         (feedOrder shared model)
@@ -2387,7 +2352,6 @@ refetchFeeds shared model sourcesToFetch =
                     , accountId = accountId
                     , host = feedSourceHost source
                     , requestId = requestId
-                    , excludedAuthorIds = feedSourceExcludedAuthorIds model source
                     , refreshing = True
                     , next = feedIfSameAccount |> Maybe.andThen .next
                     , loadingMore = False
@@ -2492,7 +2456,7 @@ fetchNewFeeds shared model =
                                 True
 
                             Just feed ->
-                                feed.accountId /= feedSourceAccountId shared source || feed.excludedAuthorIds /= feedSourceExcludedAuthorIds model source
+                                feed.accountId /= feedSourceAccountId shared source
                     )
     in
     refetchFeeds shared model sourcesToFetch
@@ -2956,15 +2920,23 @@ pagingOrder model =
         Paging.ByRecency
 
 
-{-| One source's loaded posts in this `context`, not by anyone hidden -- what it contributes to the list --
-with the `rank` of each: its place in the source's first page as a fraction (see `ServerFeed.rankBase`).
+{-| One source's loaded posts in this `context`, not by anyone hidden -- what it contributes to the list.
 -}
 feedEntries : Model -> ServerFeed -> List FeedEntry
 feedEntries model feed =
+    contextEntries model feed
+        |> List.filter (\entry -> not (isHidden model feed.host entry.post))
+
+
+{-| One source's loaded posts in this `context`, hidden or not, with the `rank` of each: its place in the
+source's first page as a fraction (see `ServerFeed.rankBase`).
+-}
+contextEntries : Model -> ServerFeed -> List FeedEntry
+contextEntries model feed =
     case feed.status of
         Loaded posts ->
             posts
-                |> List.filter (\post -> post.context == model.context && not (isHiddenAuthor model feed.host post))
+                |> List.filter (\post -> post.context == model.context)
                 |> List.indexedMap
                     (\index post ->
                         { key = postAnimationKey feed.host post
@@ -3011,11 +2983,13 @@ unfinishedFrontiers model =
         |> Dict.toList
         |> List.filterMap
             (\( key, feed ) ->
-                if feed.next == Nothing then
+                if feed.next == Nothing || Countabilibar.isHostHidden model.hidden feed.host then
                     Nothing
 
                 else
-                    Paging.frontierOf (feedEntries model feed) |> Maybe.map (Tuple.pair key)
+                    -- How far the source has been read counts its hidden authors' posts too: a page of nothing
+                    -- but theirs must still lead to the next one.
+                    Paging.frontierOf (contextEntries model feed) |> Maybe.map (Tuple.pair key)
             )
 
 
@@ -3052,6 +3026,8 @@ sourcesHaveMore : Model -> Bool
 sourcesHaveMore model =
     model.postsByServer
         |> Dict.values
+        -- A hidden source's further pages aren't wanted until it is checked again.
+        |> List.filter (\feed -> not (Countabilibar.isHostHidden model.hidden feed.host))
         |> List.any
             (\feed ->
                 feed.next
@@ -3712,7 +3688,12 @@ postsListView shared model =
                        )
         in
         if List.isEmpty sortedAnimations then
-            p [ class "posts-empty" ] [ text <| "No " ++ postsWord ++ " yet." ]
+            if model.edges.below then
+                -- Nothing to show yet, but more to read (everything so far is by someone hidden).
+                postsListFooter model postsWord
+
+            else
+                p [ class "posts-empty" ] [ text <| "No " ++ postsWord ++ " yet." ]
 
         else
             div []

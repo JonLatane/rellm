@@ -55,13 +55,7 @@ struct CountabilibarView: View {
     }
 
     private func sourceChip(_ chip: Countabilibar.SourceCount, _ style: SourceStyle) -> some View {
-        HStack(spacing: 6) {
-            Button { toggleSource(chip.source) } label: {
-                Image(systemName: chip.isHidden ? "square" : "checkmark.square.fill")
-                    .foregroundStyle(chip.isHidden ? Color.secondary : style.anchor)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(chip.isHidden ? "Show \(chip.title)" : "Hide \(chip.title)")
+        HStack(spacing: 0) {
             let label = HStack(spacing: 4) {
                 SourceLabel(style: style, logoSize: 22)
                 // ("3 events, 5 posts" where the count mixes kinds -- Home counts its events and its posts together.)
@@ -70,25 +64,35 @@ struct CountabilibarView: View {
                     Text("−\(chip.hiddenAuthorCount)").font(.caption2).foregroundStyle(.orange)
                 }
             }
+            .opacity(chip.isHidden ? 0.6 : 1)
+            // A finger-sized target: the box is small, what takes the tap is not. (Never disabled, and never dimmed: only
+            // what it hides is.)
+            let box = Image(systemName: chip.isHidden ? "square" : "checkmark.square.fill")
+                .font(.title3)
+                .foregroundStyle(style.anchor)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
             if showsAuthors {
+                Button { toggleSource(chip.source) } label: { box }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(chip.isHidden ? "Show \(chip.title)" : "Hide \(chip.title)")
                 Button {
                     withAnimation(Motion.smooth) { expanded = expanded == chip.id ? nil : chip.id }
-                } label: { label }
+                } label: { label.frame(minHeight: 44).padding(.trailing, 12).contentShape(Rectangle()) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(chip.title), \(chip.spoken(noun: noun))")
             } else {
-                // (Nothing to open: the count is plain content, not a control.)
-                label
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(chip.title), \(chip.spoken(noun: noun))")
+                // (Nothing to open, so the whole chip is the checkbox.)
+                Button { toggleSource(chip.source) } label: {
+                    HStack(spacing: 0) { box; label.padding(.trailing, 12) }.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(chip.isHidden ? "Show" : "Hide") \(chip.title), \(chip.spoken(noun: noun))")
             }
         }
         .font(.subheadline)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
         .background(Color(hex: style.theme.theme.primaryColor).opacity(chip.isHidden ? 0.06 : 0.16), in: Capsule())
         .overlay(Capsule().strokeBorder(style.border, lineWidth: 1.5))
-        .opacity(chip.isHidden ? 0.6 : 1)
     }
 
     private func authors(_ chip: Countabilibar.SourceCount) -> some View {
@@ -96,7 +100,7 @@ struct CountabilibarView: View {
         ScrollView {
             authorRows(chip)
         }
-        .frame(height: min(CGFloat(chip.authors.count) * 30 + 20, 200))
+        .frame(height: min(CGFloat(chip.authors.count) * 44 + 20, 240))
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         // The system's label colors, named outright: the bar paints its content in the server's contrast color (for its own
         // tinted glass), and a bare `.primary` here would be a shade of *that* -- dark text on this dark list, or light on light.
@@ -104,18 +108,20 @@ struct CountabilibarView: View {
     }
 
     private func authorRows(_ chip: Countabilibar.SourceCount) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(chip.authors) { entry in
                 Button { toggleAuthor(entry.author) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: entry.isHidden ? "square" : "checkmark.square.fill")
-                            .foregroundStyle(entry.isHidden ? Color.secondary : theme.anchor)
+                            .font(.title3)
+                            .foregroundStyle(theme.anchor)
                         AvatarView(url: entry.author.avatarURL, name: entry.author.name, size: 22)
                         Text(entry.author.name).lineLimit(1).foregroundStyle(Color.primary)
                         Spacer()
                         Text(entry.label).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(1)
                     }
                     .font(.subheadline)
+                    .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

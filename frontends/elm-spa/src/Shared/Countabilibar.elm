@@ -9,7 +9,6 @@ module Shared.Countabilibar exposing
     , bar
     , closePanel
     , hidden
-    , hiddenAuthorIds
     , init
     , isAuthorHidden
     , isHostHidden
@@ -44,14 +43,12 @@ counts (and hidden servers/users) never leak into the next.
 ## Hiding
 
 Hiding is just a flag from this module's point of view -- `PostsPage`/`EventsPage` read it back (see
-`hidden`) and do the actual work: they stop fetching a hidden server entirely, ask the others to leave
-a hidden user out (`GetPostsRequest.excluded_author_user_ids`/`GetEventsRequest.excluded_author_user_ids`,
-so the space their posts took up in a response goes to everyone else instead of staying empty), and
-fade whatever's already on screen out. Since the page then has nothing to count for them,
+`hidden`) and do the actual work: they filter what is hidden out of what they show. Nothing is fetched or
+dropped, so checking it again is instant. Since the page then has nothing to count for it,
 `HideHost`/`HideAuthor` copy their counts into `hiddenHosts`/`hiddenAuthors` first -- that cache is
 what the bar keeps showing next to the unchecked box. Counts sent for something hidden are ignored, and
-`ShowHost`/`ShowAuthor` restore the cache right away (the page's own refetch then corrects it), so the
-entry doesn't blink out while the page is still fetching.
+`ShowHost`/`ShowAuthor` restore the cache right away (the page's next count then corrects it), so the
+entry doesn't blink out.
 
 
 ## Animation
@@ -309,13 +306,6 @@ isHostHidden state host =
 isAuthorHidden : Hidden -> String -> String -> Bool
 isAuthorHidden state host userId =
     Dict.get host state.authors |> Maybe.map (Set.member userId) |> Maybe.withDefault False
-
-
-{-| The user ids hidden on `host`, in a stable order -- what goes in `excluded_author_user_ids`.
--}
-hiddenAuthorIds : Hidden -> String -> List String
-hiddenAuthorIds state host =
-    Dict.get host state.authors |> Maybe.map Set.toList |> Maybe.withDefault []
 
 
 {-| Whether `msg` can change which servers/users are hidden (or forget them), and so is something

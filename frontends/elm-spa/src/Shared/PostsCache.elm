@@ -97,7 +97,6 @@ type alias CachedFeed =
     { posts : List Post
     , accountId : Maybe String
     , host : String
-    , excludedAuthorIds : List String
     , next : Maybe String
     , rankBase : Int
     , fetchedAt : Maybe Time.Posix

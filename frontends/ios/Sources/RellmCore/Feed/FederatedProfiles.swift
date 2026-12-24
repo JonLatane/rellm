@@ -132,6 +132,7 @@ extension RellmDataSource {
         }
         var events: [FeedEvent] = []
         var complete = true
+        var until: Date? = .distantFuture
         var answered = false
         var failure: Error?
         var seen = Set<String>()
@@ -142,13 +143,15 @@ extension RellmDataSource {
                 let result = try await eventsListing(one)
                 answered = true
                 complete = complete && result.isComplete
+                until = until.flatMap { so in result.coveredUntil.map { min(so, $0) } }
                 events += result.events.filter { seen.insert($0.id).inserted }
             } catch {
                 failure = failure ?? error
                 complete = false
+                until = nil
             }
         }
         if !answered, let failure { throw failure }
-        return EventsResult(events: events, isComplete: complete)
+        return EventsResult(events: events, isComplete: complete, coveredUntil: until)
     }
 }

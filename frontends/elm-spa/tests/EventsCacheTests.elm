@@ -25,7 +25,6 @@ feed host accountId eventIds =
             eventIds
     , accountId = accountId
     , host = host
-    , excludedAuthorIds = []
     , fetchedAt = Just (Time.millisToPosix 1000)
     }
 
@@ -35,6 +34,7 @@ snapshot snapshotSettings feeds =
     { feeds = feeds |> List.map (\f -> ( f.host, f )) |> Dict.fromList
     , settings = snapshotSettings
     , endsAfter = Just (Time.millisToPosix 2000)
+    , calendarFrom = Nothing
     }
 
 

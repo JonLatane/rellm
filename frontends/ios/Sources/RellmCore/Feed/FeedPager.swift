@@ -42,6 +42,9 @@ struct FeedPager: Equatable, Sendable {
     /// to fetch next, so they neither blank the other sources nor get paged while their posts can't be shown. Letting go of one
     /// (`held` shrinks) puts it back in the merge.
     var held: Set<FeedSource> = []
+    /// Sources checked again before anything of theirs was ever asked for: they are loaded next, and until their first
+    /// page lands they don't blank what the others have shown.
+    var joining: Set<FeedSource> = []
     private var active: [SourceFeed] { feeds.filter { !ignored.contains($0.source) && !held.contains($0.source) } }
 
     /// `FeedPost.id`s that are the same post twice (a Rellm post quoted twice, ...) are shown once.
@@ -83,8 +86,12 @@ struct FeedPager: Equatable, Sendable {
         feeds[i].failure = message
     }
 
+    /// Whether the source has been asked for anything yet.
+    func hasStarted(_ source: FeedSource) -> Bool { index(of: source).map { feeds[$0].started } ?? false }
+
     mutating func reset(order: FeedOrder? = nil) {
         if let order { self.order = order }
+        joining = []
         for i in feeds.indices { feeds[i] = SourceFeed(source: feeds[i].source) }
     }
 
@@ -145,12 +152,12 @@ struct FeedPager: Equatable, Sendable {
         switch order {
         case .recency:
             // A source not heard from yet (or with pages left but nothing delivered) could precede anything.
-            if active.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
+            if active.contains(where: { (!$0.started && !joining.contains($0.source)) || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
             guard let bound = frontiers.map(\.millis).max() else { return all }
             // Strictly newer: a post *at* the bound can tie (same instant) with one still to come, and the id breaks the tie.
             return all.filter { $0.sortDate.timeIntervalSince1970 > bound }
         case .rank:
-            if active.contains(where: { !$0.started || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
+            if active.contains(where: { (!$0.started && !joining.contains($0.source)) || ($0.hasMore && $0.posts.isEmpty) }) { return [] }
             guard let bound = frontiers.map(\.rank).min() else { return all }
             let ranks = Dictionary(uniqueKeysWithValues: active.flatMap(Self.ranked).map { ($0.post.id, $0.rank) })
             return all.filter { (ranks[$0.id] ?? 0) <= bound }

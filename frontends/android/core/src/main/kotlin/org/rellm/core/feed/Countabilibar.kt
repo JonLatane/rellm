@@ -100,7 +100,7 @@ data class Countabilibar(
 
     fun showAll() = copy(hiddenSources = emptySet(), hiddenAuthors = emptyMap())
 
-    fun excludedAuthorIds(source: FeedSource): List<String> = hiddenAuthors[source].orEmpty().sorted()
+    /** A hidden source isn't asked for anything while hidden. Hiding an *author* never changes what is asked, only what is shown. */
     fun shouldFetch(source: FeedSource): Boolean = !isHidden(source)
 
     /** Remembers the people and servers seen, so hidden ones stay listed (they are what the reader needs to undo). */
