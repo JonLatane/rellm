@@ -19,7 +19,7 @@ docker run -d --name rellm-previews --restart unless-stopped \
   jonlatane/rellm_preview_generator:0.5.555
 ```
 
-- **Same settings as the server:** give it the same database and object storage variables, and use the same version. There is no `latest` tag. Start the server first, since it sets up the database.
+- **Same settings as the server:** give it the same database and object storage variables, and use the same version tag. Start the server first, since it sets up the database.
 - **Run one per site.** A second one only repeats the work.
 - **It needs internet access** to open the linked pages. It doesn't need any ports published.
 - It waits up to two minutes after starting, then looks for new posts every two minutes.

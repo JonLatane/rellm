@@ -76,7 +76,7 @@ On Kubernetes, use `rellm deploy create_central_embedding`, then `rellm deploy c
 
 - **Never publish these ports to the internet.** They are for your own Rellm servers, on a private network. Private posts are sent to them, so only connect sites you run.
 - **Memory:** allow 1 GB for the embedding service with the default model.
-- **Use the same version as your server.** There is no `latest` tag. Images are `linux/amd64` only.
+- **Use the same version tag as your server.** Images are `linux/amd64` only.
 - If a service is down, search falls back to what still works, and to full-text search at worst.
 
 ## Environment variables

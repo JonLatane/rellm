@@ -8,8 +8,7 @@
 
 ## Tags
 
-**There is no `latest` tag.** Always name a version:
-
+- `latest`: the latest release. Fine for a quick look, but name a version for a server you keep: starting a newer one updates its database for good.
 - `0.5.555`: a version. It moves to the newest build of that version.
 - `0.5.555-<date>-<commit>`: one exact build, which never changes. Best for production.
 
