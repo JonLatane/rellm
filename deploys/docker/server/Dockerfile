@@ -83,6 +83,6 @@ RUN apt-get update && apt-get -y install libpq5 curl postgresql-client libc6 ima
 # grpcurl is useful to have on a rellm instance!
 RUN curl -sSL "https://github.com/fullstorydev/grpcurl/releases/download/v1.8.9/grpcurl_1.8.9_linux_x86_64.tar.gz" | tar -xz -C /opt
 
-EXPOSE 27707 8000 80 443 8001-9000
+EXPOSE 8000 80 443 8001-9000
 
 ENTRYPOINT ["/opt/rellm"]

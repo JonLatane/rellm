@@ -1558,12 +1558,10 @@ nonisolated struct Rellm_ExternalCDNConfig: Sendable {
   /// Clears the value of `mediaIpv6Allowlist`. Subsequent reads from it will return its default value.
   mutating func clearMediaIpv6Allowlist() {self._mediaIpv6Allowlist = nil}
 
-  /// (TODO) When implemented, this actually changes the whole Rellm protocol (in terms of ports).
-  /// When enabled, Rellm should *not* server a secure site on HTTPS, and instead serve
-  /// the Tonic gRPC server there (on port 443). Jonine clients will need to be updated to
-  /// always seek out a secure client on port 443 when this feature is enabled.
-  /// This would let Rellm leverage Cloudflare's DDOS protection and performance on gRPC as well as HTTP.
-  /// (This is a Cloudflare-specific feature requirement.)
+  /// When set, clients send their gRPC calls through the CDN as well: `GET /backend_host` answers with the host it was
+  /// asked at (the frontend's) rather than `backend_host`. The CDN has to pass gRPC(-Web) on to port 443, where the server
+  /// answers it beside the website. This lets Rellm leverage Cloudflare's DDOS protection and performance on gRPC as well as
+  /// HTTP. It changes nothing about which ports the server itself listens on.
   var cdnGrpc: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()

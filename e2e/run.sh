@@ -53,10 +53,10 @@ done
 # Wait for every gRPC port (migrations run first, so allow a while).
 for host in "${SERVER_HOSTS[@]}"; do
   for _ in $(seq 1 120); do
-    (exec 3<>"/dev/tcp/$host/27707") 2>/dev/null && break
+    (exec 3<>"/dev/tcp/$host/80") 2>/dev/null && break
     sleep 1
   done
-  (exec 3<>"/dev/tcp/$host/27707") 2>/dev/null || { echo "server on $host never came up; its log:" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 30 "$f" >&2; done; exit 1; }
+  (exec 3<>"/dev/tcp/$host/80") 2>/dev/null || { echo "server on $host never came up; its log:" >&2; for f in "$LOGS"/server_*.log; do echo "== $f" >&2; tail -n 30 "$f" >&2; done; exit 1; }
 done
 
 # A separate scalar: `HOSTS` must not be the array above (bash does not export arrays, so the Node scripts would

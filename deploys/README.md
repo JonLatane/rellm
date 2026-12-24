@@ -129,7 +129,7 @@ pod/rellm-postgres-0                           1/1     Running   0          53m
 pod/rellm-preview-generator-6b7d8f5c9-tq4wz    1/1     Running   0          36s
 
 NAME                           TYPE           CLUSTER-IP       EXTERNAL-IP       PORT(S)                                                     AGE
-service/rellm                  LoadBalancer   10.245.199.164   178.128.137.194   27707:30679/TCP,443:32401/TCP,80:30932/TCP,8000:30414/TCP   20d
+service/rellm                  LoadBalancer   10.245.199.164   178.128.137.194   443:32401/TCP,80:30932/TCP,8000:30414/TCP                   20d
 service/rellm-object-storage   ClusterIP      None             <none>            9000/TCP                                                    4d22h
 service/rellm-postgres         ClusterIP      None             <none>            5432/TCP                                                    53m
 
@@ -162,18 +162,18 @@ Finally, once the IP is set, to test the service from your own computer, use `re
 ```bash
 $ rellm deploy deploy_test_be_unsecured -n rellm
 Getting services on target server...
-grpcurl -plaintext 188.166.203.133:27707 list
+grpcurl -plaintext 188.166.203.133:80 list
 grpc.reflection.v1alpha.ServerReflection
 rellm.Rellm
 
 Getting Rellm service version...
-grpcurl -plaintext 188.166.203.133:27707 rellm.Rellm/GetServiceVersion
+grpcurl -plaintext 188.166.203.133:80 rellm.Rellm/GetServiceVersion
 {
   "version": "0.1.18"
 }
 
 Getting available Rellm RPCs...
-grpcurl -plaintext 188.166.203.133:27707 list rellm.Rellm
+grpcurl -plaintext 188.166.203.133:80 list rellm.Rellm
 rellm.Rellm.CreateAccount
 rellm.Rellm.GetCurrentUser
 rellm.Rellm.GetServiceVersion
@@ -271,6 +271,10 @@ Note that multiple *external* deployments will each have a Kubernetes LoadBalanc
 rellm deploy create_ingress
 # Once per domain, after that domain's own basic deployment already exists:
 rellm deploy add_ingress_domain -n my_namespace --domain my.domain.example.com
+# After upgrading Rellm (CI doesn't touch the ingress):
+rellm deploy update_ingress
+# Emergency access to a server's always-unencrypted port 8000, which the ingress doesn't expose:
+rellm deploy port_forward_backend -n my_namespace
 ```
 
 See [`deploys/ingress/README.md`](./ingress/README.md) for the full walkthrough, including how to cut a domain over from its own LoadBalancer without downtime.
@@ -413,7 +417,7 @@ Per site (shown for namespace `my-site` and domain `my-site.example.com`; the na
    rellm deploy add_ingress_domain -n my-site --domain my-site.example.com
    ```
 
-   Verify with `curl -I https://my-site.example.com` and `grpcurl my-site.example.com:27707 list`. If the site 404s or hangs right after, bounce Traefik (`rellm deploy deploy_ingress_restart`, or `kubectl rollout restart deployment traefik -n traefik-ingress`) - it briefly interrupts every domain, so only if needed.
+   Verify with `curl -I https://my-site.example.com` and `grpcurl my-site.example.com:443 list`. If the site 404s or hangs right after, bounce Traefik (`rellm deploy deploy_ingress_restart`, or `kubectl rollout restart deployment traefik -n traefik-ingress`) - it briefly interrupts every domain, so only if needed.
 5. **Email (optional)** - Stalwart must already be set up (above) and step 2 deployed, since the mail hook calls this namespace's `rellm` on port 27705:
 
    ```bash
@@ -519,7 +523,7 @@ Settings other than the namespace are `VAR=value` arguments to `rellm deploy` (e
 | `PG_PASSWORD` | Postgres dump/restore/upgrade targets | read from the namespace's `rellm-data-credentials` Secret | Override the Postgres password |
 | `PG_BACKUP_DIR` | Postgres dump/restore/upgrade targets | `backups` | Where dumps are written/read |
 | `PG_UPGRADE_LOCAL_PORT` | Postgres dump/restore/upgrade targets | `15432` | Local port for the temporary port-forward |
-| `TEST_GRPC_TARGET` | `deploy_test_be*` | `<the backend's external IP>:27707` | What the smoke tests connect to |
+| `TEST_GRPC_TARGET` | `deploy_test_be*` | `<the backend's external IP>:443` (`:80` for `deploy_test_be_unsecured`) | What the smoke tests connect to |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | `create_email_admin_secret` and the `*_email_domain` targets | `admin`; none (required) | Stalwart's admin credentials |
 | `STALWART_ADMIN_URL` | the `*_email_domain` targets | `http://localhost:8080/jmap` | Stalwart's Management API |
 | `INGRESS_NAMESPACE`, `TRAEFIK_VERSION` | ingress targets | `traefik-ingress`; pinned in `ingress/Makefile` | Where the shared Traefik runs, and its version |

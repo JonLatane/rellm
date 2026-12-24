@@ -32,15 +32,15 @@ suite =
             [ test "a local dev host tries plaintext first, so it connects on the first guess" <|
                 \_ ->
                     RellmServers.candidatePorts False "armothy.local"
-                        |> Expect.equal [ ( 27707, False ), ( 80, False ), ( 8000, False ), ( 27707, True ), ( 443, True ) ]
+                        |> Expect.equal [ ( 80, False ), ( 8000, False ), ( 443, True ), ( 27707, False ), ( 27707, True ) ]
             , test "a public host on an insecure page still tries TLS first" <|
                 \_ ->
                     RellmServers.candidatePorts False "bullcity.social"
-                        |> Expect.equal [ ( 27707, True ), ( 443, True ), ( 27707, False ), ( 80, False ), ( 8000, False ) ]
+                        |> Expect.equal [ ( 443, True ), ( 80, False ), ( 8000, False ), ( 27707, True ), ( 27707, False ) ]
             , test "a secure page only ever uses TLS, for any host" <|
                 \_ ->
                     ( RellmServers.candidatePorts True "armothy.local", RellmServers.candidatePorts True "rellm.org" )
-                        |> Expect.equal ( [ ( 27707, True ), ( 443, True ) ], [ ( 27707, True ), ( 443, True ) ] )
+                        |> Expect.equal ( [ ( 443, True ), ( 27707, True ) ], [ ( 443, True ), ( 27707, True ) ] )
             ]
         , describe "persisted servers"
             [ test "round-trips how a connected server was last reached" <|
@@ -49,14 +49,14 @@ suite =
                         server : RellmServers.RellmServer
                         server =
                             RellmServers.rellmServerFrom
-                                { frontendHost = "armothy.local", backendHost = "armothy.local", port_ = 27707, tls = False }
+                                { frontendHost = "armothy.local", backendHost = "armothy.local", port_ = 80, tls = False }
                                 True
                                 defaultServerConfiguration
                     in
                     Encode.encode 0 (RellmServers.encodePersistedRellmServer server)
                         |> Decode.decodeString RellmServers.persistedRellmServerDecoder
                         |> Result.map .lastConnection
-                        |> Expect.equal (Ok (Just { backendHost = "armothy.local", port_ = 27707, tls = False }))
+                        |> Expect.equal (Ok (Just { backendHost = "armothy.local", port_ = 80, tls = False }))
             , test "a disconnected server persists no hint" <|
                 \_ ->
                     RellmServers.disconnectedRellmServer { frontendHost = "x.example", enabled = True, sortOrder = 3, lastConnection = Nothing }

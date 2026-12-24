@@ -84,7 +84,7 @@ digraph G {
     parse_host [shape = parallelogram;label = "Parse SNI";];
     resolve_namespace [shape = parallelogram;label = "Resolve Namespace from SNI based on Trafik Configuration";];
     // traefik -> resolve_namespace [weight = 8;];
-    traefik -> parse_host [weight = 8; label = "web :80, web-alt :8000,\nwebsecure :443, grpc :27707";];
+    traefik -> parse_host [weight = 8; label = "web :80,\nwebsecure :443";];
     parse_host -> resolve_namespace [weight = 8;];
     
     

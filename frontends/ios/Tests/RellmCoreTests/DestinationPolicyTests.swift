@@ -239,7 +239,7 @@ final class DestinationPolicyTests: XCTestCase {
         XCTAssertTrue(none.requests.isEmpty, "not even at 443: a pinned private recommendation reads nothing until the reader adds it or signs in")
         let approved = FakeTransport { _ in (Data(), 404, [:]) }
         _ = try? await RellmServerClient(transport: approved, trust: DestinationTrust(["192.168.1.5"])).fetchBranding(for: ServerEndpoint("192.168.1.5")!)
-        XCTAssertTrue(approved.requests.contains { $0.url?.port == 27707 }, "a private TLS deployment the reader approved still uses its gRPC port")
+        XCTAssertTrue(approved.requests.contains { $0.url?.port == 27707 }, "a private deployment the reader approved is probed at every port")
         let open = FakeTransport { _ in (Data(), 404, [:]) }
         _ = try? await RellmServerClient(transport: open, trust: DestinationTrust()).fetchBranding(for: ServerEndpoint("public.example")!)
         XCTAssertTrue(open.requests.contains { $0.url?.port == 27707 }, "a public server is probed as always")
@@ -329,13 +329,13 @@ final class DestinationPolicyTests: XCTestCase {
         func ask() async { let _: Rellm_RefreshTokenResponse? = try? await rpc.call("Login", Rellm_LoginRequest(), on: endpoint) }
         await ask()
         XCTAssertTrue(said.requests.isEmpty, "unapproved: nothing at all")
-        trust.set(["192.168.1.5"])  // approval gained: the gRPC port is tried, not the remembered fallback
+        trust.set(["192.168.1.5"])  // approval gained: it is asked
         await ask()
-        XCTAssertTrue(said.requests.contains { $0.url?.port == 27707 })
+        XCTAssertTrue(said.requests.contains { $0.url?.port == 443 && $0.url?.path != "/backend_host" })
         let before = said.requests.count
         await ask()  // remembered under this approval: one request, to the port that answered
         XCTAssertEqual(said.requests.count, before + 1)
-        trust.set([])  // approval revoked: nothing is sent, the remembered 27707 isn't used
+        trust.set([])  // approval revoked: nothing is sent, the remembered port isn't used
         let revoked = said.requests.count
         await ask()
         XCTAssertEqual(said.requests.count, revoked)
@@ -375,8 +375,8 @@ final class DestinationPolicyTests: XCTestCase {
         }
         let rpc = RellmRPC(transport: said, trust: DestinationTrust(["192.168.1.5"]))
         func ask(_ host: String) async { let _: Rellm_RefreshTokenResponse? = try? await rpc.call("Login", Rellm_LoginRequest(), on: ServerEndpoint(host)!) }
-        await ask("192.168.1.5")  // approved: its backend answers on 27707, which is remembered
-        XCTAssertTrue(said.requests.contains { $0.url?.host == "shared.lan" && $0.url?.port == 27707 }, "the approved frontend reached the backend's gRPC port")
+        await ask("192.168.1.5")  // approved: its backend answers on 443, which is remembered
+        XCTAssertTrue(said.requests.contains { $0.url?.host == "shared.lan" && $0.url?.port == 443 }, "the approved frontend reached the backend's gRPC port")
         let before = said.requests.count
         await ask("shared.lan")  // not approved: nothing, whatever the other learned
         XCTAssertEqual(said.requests.count, before, "an unapproved private frontend is sent nothing")

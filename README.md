@@ -74,7 +74,8 @@ rellm edit_environment # literally just: $EDITOR ~/.rellm/env. Edit those databa
 rellm local_db_create # Requires a local Postgres instance. literally just: createdb rellm_dev
 rellm local_object_storage_start # literally "just": docker start rellm-dev-object-storage || docker run -d -p 9000:9000 -p 9090:9090 --name rellm-dev-object-storage -v $(MAKEFILE_DIR)/.object-storage-data:/data -e "MINIO_ROOT_USER=ROOTNAME" -e "MINIO_ROOT_PASSWORD=CHANGEME123" pgsty/silo:latest server /data --console-address ":9090"
 
-# Launch the server (and its background jobs). HTTP on ports 80 and 8000, 27707 (gRPC), and HTTPS on 443 if TLS is configured.
+# Launch the server (and its background jobs). The website and gRPC share ports 80 and 8000, and 443 if TLS is configured.
+# Port 8000 is always unencrypted; `rellm server_and_jobs --no-port-8000` turns it off.
 rellm server_and_jobs
 
 # Once the server is running (presumably in another tab, or the background, or a daemon),
@@ -148,7 +149,8 @@ rellm edit_environment # literally just: $EDITOR ~/.rellm/env. Edit those databa
 rellm local_db_create # Requires a local Postgres instance. literally just: createdb rellm_dev
 rellm local_object_storage_start # literally "just": docker start rellm-dev-object-storage || docker run -d -p 9000:9000 -p 9090:9090 --name rellm-dev-object-storage -v $(MAKEFILE_DIR)/.object-storage-data:/data -e "MINIO_ROOT_USER=ROOTNAME" -e "MINIO_ROOT_PASSWORD=CHANGEME123" pgsty/silo:latest server /data --console-address ":9090"
 
-# Launch the server (and its background jobs). HTTP on ports 80 and 8000, 27707 (gRPC), and HTTPS on 443 if TLS is configured.
+# Launch the server (and its background jobs). The website and gRPC share ports 80 and 8000, and 443 if TLS is configured.
+# Port 8000 is always unencrypted; `rellm server_and_jobs --no-port-8000` turns it off.
 rellm server_and_jobs
 
 # Once the server is running (presumably in another tab, or the background, or a daemon),
@@ -185,6 +187,8 @@ rellm uninstall
 Rellm has an intuitive (helm-less) mechanism and conventions for templating Rellm server/Postgres/object storage containers into Kubernetes namespaces. Helm-ification or other improvements, if "friendlily" documented, are very welcome.
 
 [![DockerHub Server Images](https://img.shields.io/docker/v/jonlatane/rellm?label=dockerhub:rellm)](https://hub.docker.com/r/jonlatane/rellm/tags) [![DockerHub Preview Generator Images](https://img.shields.io/docker/v/jonlatane/rellm_preview_generator?label=dockerhub:rellm_preview_generator)](https://hub.docker.com/r/jonlatane/rellm_preview_generator/tags) [![DockerHub Embeddings Images](https://img.shields.io/docker/v/jonlatane/rellm_embeddings?label=dockerhub:rellm_embeddings)](https://hub.docker.com/r/jonlatane/rellm_embeddings/tags)
+
+To run Rellm with plain Docker, follow the [Docker Compose quick start](./docs/dockerhub/rellm.md#quick-start-with-docker-compose).
 
 #### Deploying DockerHub images to Kubernetes from Homebrew/Linux (`rellm deploy`)
 
@@ -344,7 +348,7 @@ Rellm is also a protocol, much like ActivityPub. It's worth skimming both the [A
 
 Notably, while ActivityPub specifies a server-to-server federation protocol, Rellm simply lets servers "recommend" other servers by hostname, with the "federation" done on the client side by communicating with the recommended servers based on user authorization. (Yes, this could barely defined as "federation" at all - but it's cheaper and effectively the same to users. The Rellm protocol simply calls this [delightful federation](https://rellm.org/docs/protocol#delightful-federation).)
 
-While ActivityPub is defined using HTTP(S) and JSON, Rellm is defined with gRPC (on port 27707, with optional TLS), using HTTP(S) for media and CDN-based host negotiation only (no JSON, anywhere). Broadly speaking, Rellm may be called "more opinionated" than ActivityPub as a social networking protocol, and covers more things than just social activity (including things like user-facing server configuration data, privacy policy, etc.).
+While ActivityPub is defined using HTTP(S) and JSON, Rellm is defined with gRPC (on the same ports as its website: 443, or 80 without TLS), using HTTP(S) for media and CDN-based host negotiation only (no JSON, anywhere). Broadly speaking, Rellm may be called "more opinionated" than ActivityPub as a social networking protocol, and covers more things than just social activity (including things like user-facing server configuration data, privacy policy, etc.).
 
 Whereas ActivityPub has a flexible Activity model capable of holding varied metadata, Rellm's API definitions deliberately avoid allowing for metadata, and focus on statically-typed, specific models for Posts and Events. The Rellm data model is designed using composition, with Events' titles, descriptions, moderation, etc. belonging to a Post owned by them, over inheritance (i.e. making Event "extend" Post in OOP). Rellm leverages this to implement visibility and moderation controls for Posts and Events across the system all in one place.
 

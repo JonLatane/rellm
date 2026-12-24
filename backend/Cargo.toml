@@ -1,6 +1,6 @@
 [package]
 name = "rellm"
-version = "0.5.554"
+version = "0.5.555"
 edition = "2024"
 
 authors = ["Jon Latané <jonlatane@gmail.com>"]
@@ -26,6 +26,7 @@ tokio = { version = "1.20.0", features = [
   "sync",
   "time",
   "signal",
+  "net",
 ] }
 tokio-stream = "0.1.15"
 tonic = { version = "0.14.6", features = [
@@ -41,7 +42,19 @@ tower = "0.5" # the `RequestHostLayer` that tells Tonic RPCs which (sub)domain a
 tower-http = { version = "0.7.0", features = [
   "cors",
 ] } # used to configure CORS for Tonic Web
-rocket = { version = "0.5.2", features = ["tls"] }
+# `servers::front`: the public ports, shared by Rocket and Tonic (same versions Tonic itself uses).
+hyper = { version = "1.12", features = ["server", "client", "http1", "http2"] }
+hyper-util = { version = "0.1.21", features = [
+  "client-legacy",
+  "http1",
+  "http2",
+  "server-auto",
+  "tokio",
+] }
+http-body-util = "0.1.5"
+# `ring` only: see the note on `reqwest`.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+rocket = "0.5.2"
 rocket_async_compression = "0.6.1"
 async-compression = "0.4.12"
 rocket-cache-response = "0.7.0"

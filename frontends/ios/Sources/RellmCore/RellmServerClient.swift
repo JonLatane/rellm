@@ -199,7 +199,7 @@ struct RellmServerClient: Sendable {
     }
 
     /// The ports to try for `backend` (reached through `frontend`): both for a public server or an approved one; a private
-    /// address that isn't approved is never probed on the gRPC port (`permits` refuses it outright; this is the second line).
+    /// address that isn't approved is never probed on the older gRPC port (`permits` refuses it outright; this is the second line).
     static func ports(backend: String, frontend: String, trust: DestinationTrust) -> [Int] {
         DestinationPolicy.isPublic(backend) || trust.contains(frontend) || trust.contains(backend) ? grpcPorts : [443]
     }
@@ -271,9 +271,10 @@ struct RellmServerClient: Sendable {
     }
 
     /// Where a Rellm backend serves gRPC-Web over TLS, in the order the web clients try them (Elm's `candidatePorts`):
-    /// 27707 is the dedicated gRPC port production servers use; 443 is for a server whose HTTPS port speaks gRPC too.
+    /// 443 serves gRPC beside the website; 27707 is where a server from before the two shared a port still has it (its 443
+    /// answers a gRPC call with a 404, so asking there first costs little).
     /// (A production server's 443 is its *web* server, which answers a gRPC path with a 404.)
-    static let grpcPorts = [27707, 443]
+    static let grpcPorts = [443, 27707]
 
     /// How long a port that isn't the last candidate gets: a wrong guess has to fail fast (a closed port may just
     /// hang), or every launch on a 443-only server would wait out the full timeout first.

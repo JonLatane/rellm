@@ -1020,23 +1020,26 @@ isLocalNetworkHost host =
 
 
 {-| Candidate (port, tls) combinations to try, in order, against a server's backend host, once we know it. A
-page loaded over TLS can only use TLS ones (a secure page can't make plaintext requests): the standard gRPC
-port, then the standard HTTPS port. An insecure page also tries plaintext on the gRPC port, then 80, then 8000
--- and *which comes first* depends on the host: for a public server a plaintext connection is the unlikely
-case, so TLS goes first; for a local / LAN development machine (`isLocalNetworkHost`) it's the other way
-around -- plaintext gRPC (27707) is what a dev backend serves, so it's tried first and a dev server connects
-on the first guess, instead of only after two TLS ones that, on some networks and devices, don't fail fast.
+page loaded over TLS can only use TLS ones (a secure page can't make plaintext requests). A server answers gRPC
+on the same ports as its website: 443 with TLS, or 80 and 8000 without. *Which comes first* on an insecure page
+depends on the host: for a public server a plaintext connection is the unlikely case, so TLS goes first; for a
+local / LAN development machine (`isLocalNetworkHost`) it's the other way around -- plaintext is what a dev
+backend serves, so it's tried first and a dev server connects on the first guess, instead of only after TLS
+ones that, on some networks and devices, don't fail fast.
+
+27707 is where servers from before gRPC moved to the website's ports still serve it (their 443 answers a gRPC
+call with a 404, which fails fast), so it comes last.
 -}
 candidatePorts : Bool -> String -> List ( Int, Bool )
 candidatePorts pageIsSecure host =
     if pageIsSecure then
-        [ ( 27707, True ), ( 443, True ) ]
+        [ ( 443, True ), ( 27707, True ) ]
 
     else if isLocalNetworkHost host then
-        [ ( 27707, False ), ( 80, False ), ( 8000, False ), ( 27707, True ), ( 443, True ) ]
+        [ ( 80, False ), ( 8000, False ), ( 443, True ), ( 27707, False ), ( 27707, True ) ]
 
     else
-        [ ( 27707, True ), ( 443, True ), ( 27707, False ), ( 80, False ), ( 8000, False ) ]
+        [ ( 443, True ), ( 80, False ), ( 8000, False ), ( 27707, True ), ( 27707, False ) ]
 
 
 {-| Reuses an already-connected server's known-good connection and cached

@@ -52,7 +52,7 @@ final class RellmServerClientTests: XCTestCase {
 
         let requests = transport.requests
         XCTAssertEqual(requests.map { $0.url!.absoluteString }, [
-            "https://rellm.org/backend_host", "https://backend.rellm.org:27707/rellm.Rellm/GetServerConfiguration",
+            "https://rellm.org/backend_host", "https://backend.rellm.org:443/rellm.Rellm/GetServerConfiguration",
         ])
         let call = requests[1]
         XCTAssertEqual(call.httpMethod, "POST")
@@ -73,20 +73,7 @@ final class RellmServerClientTests: XCTestCase {
         XCTAssertEqual(transport.requests.compactMap(\.url?.port), [443], "the advertised :443 is used as given; 27707 is never probed")
     }
 
-    /// What a production server does: gRPC-Web on 27707, a plain web server (404) on 443.
-    func testUsesTheGrpcPortAndFallsBackTo443() async throws {
-        let on27707 = FakeTransport { request in
-            switch (request.url!.path, request.url!.port) {
-            case ("/backend_host", _): return (Data(), 404, [:])
-            case (_, 27707): return (Self.grpcOK(PB.serverConfiguration(name: "On 27707")), 200, [:])
-            default: return (Data("not found".utf8), 404, [:])
-            }
-        }
-        let first = try await RellmServerClient(transport: on27707).fetchBranding(for: endpoint)
-        XCTAssertEqual(first.name, "On 27707")
-        XCTAssertEqual(on27707.requests.compactMap(\.url?.port), [27707], "no second attempt once one answers")
-
-        // 27707 closed (the connection fails), 443 speaks gRPC-Web.
+    func testUses443AndFallsBackToAnOlderServersGrpcPort() async throws {
         let on443 = FakeTransport { request in
             switch (request.url!.path, request.url!.port) {
             case ("/backend_host", _): return (Data(), 404, [:])
@@ -94,9 +81,47 @@ final class RellmServerClientTests: XCTestCase {
             default: throw URLError(.cannotConnectToHost)
             }
         }
-        let second = try await RellmServerClient(transport: on443).fetchBranding(for: endpoint)
-        XCTAssertEqual(second.name, "On 443")
-        XCTAssertEqual(on443.requests.filter { $0.url!.path != "/backend_host" }.compactMap(\.url?.port), [27707, 443])
+        let first = try await RellmServerClient(transport: on443).fetchBranding(for: endpoint)
+        XCTAssertEqual(first.name, "On 443")
+        XCTAssertEqual(on443.requests.filter { $0.url!.path != "/backend_host" }.compactMap(\.url?.port), [443], "no second attempt once one answers")
+
+        // A server from before gRPC moved to 443: a plain web server (404) there, gRPC-Web on 27707.
+        let on27707 = FakeTransport { request in
+            switch (request.url!.path, request.url!.port) {
+            case (_, 27707): return (Self.grpcOK(PB.serverConfiguration(name: "On 27707")), 200, [:])
+            default: return (Data("not found".utf8), 404, [:])
+            }
+        }
+        let second = try await RellmServerClient(transport: on27707).fetchBranding(for: endpoint)
+        XCTAssertEqual(second.name, "On 27707")
+        XCTAssertEqual(on27707.requests.filter { $0.url!.path != "/backend_host" }.compactMap(\.url?.port), [443, 27707])
+    }
+
+    /// The port that answered is remembered, but not past the server moving: an upgrade while the app runs takes 27707 away.
+    func testARememberedPortIsForgottenWhenItStopsAnswering() async throws {
+        final class Upgraded: @unchecked Sendable { var value = false }
+        let upgraded = Upgraded()
+        let transport = FakeTransport { request in
+            if request.url!.path == "/backend_host" { return (Data(), 404, [:]) }
+            guard (request.url!.port == 443) == upgraded.value else {
+                if upgraded.value { throw URLError(.cannotConnectToHost) }
+                return (Data("not found".utf8), 404, [:])
+            }
+            return (Data(), 200, ["grpc-status": "16", "grpc-message": "not_authorized"])
+        }
+        let rpc = RellmRPC(transport: transport, trust: DestinationTrust())
+        func ask() async -> [Int] {
+            let before = transport.requests.count
+            let _: Rellm_RefreshTokenResponse? = try? await rpc.call("Login", Rellm_LoginRequest(), on: endpoint)
+            return transport.requests.dropFirst(before).filter { $0.url!.path != "/backend_host" }.compactMap(\.url?.port)
+        }
+        let probed = await ask(), remembered = await ask()
+        XCTAssertEqual(probed, [443, 27707])
+        XCTAssertEqual(remembered, [27707])
+        upgraded.value = true
+        let failed = await ask(), moved = await ask()
+        XCTAssertEqual(failed, [27707])
+        XCTAssertEqual(moved, [443])
     }
 
     func testAllPortsFailingThrowsTheLastError() async {

@@ -21,6 +21,16 @@ EXTRA_DOMAINS ?=
 # per domain you want to route through it.
 create_ingress: deploy_ingress_crds deploy_ingress_controller_create
 
+# update_ingress: brings an existing shared ingress up to date with this version of Rellm. Covers every
+# domain at once: their current routes are left alone (nothing about a domain has to be typed again), and
+# only routes this version no longer uses are deleted. Changes nothing while a site's server is too old for
+# it (check_servers_current.sh). Safe to re-run.
+update_ingress: check_ingress_servers_current deploy_ingress_controller_update delete_retired_ingress_routes
+	@echo "The shared ingress is up to date."
+
+check_ingress_servers_current:
+	@./check_servers_current.sh
+
 # remove_ingress: tears down the shared controller itself (the reverse of
 # create_ingress). Deliberately does NOT touch the Traefik CRDs (deleting
 # those would delete every IngressRoute/IngressRouteTCP object -- i.e. every
@@ -68,7 +78,7 @@ get_ingress_external_ip:
 # EXTRA_DOMAINS (optional, space-separated) lets other hostnames that front
 # the same backend -- e.g. a Cloudflare/CDN proxy in front of DOMAIN using its
 # own name -- match to this same namespace too. This matters because SNI
-# passthrough (443/27707) and Host-based routing (80/8000) both key off the
+# passthrough (443) and Host-based routing (80) both key off the
 # hostname the *client at Traefik's doorstep* presents: if something in front
 # of Traefik (a CDN, a proxy) connects to it using a different hostname than
 # DOMAIN, Traefik won't recognize it unless it's listed here as well.
@@ -79,6 +89,8 @@ get_ingress_external_ip:
 HOST_MATCH := $(shell printf '%s\n' $(DOMAIN) $(EXTRA_DOMAINS) | sed 's/.*/Host(`&`)/' | paste -sd'~' - | sed 's/~/ || /g')
 SNI_MATCH := $(shell printf '%s\n' $(DOMAIN) $(EXTRA_DOMAINS) | sed 's/.*/HostSNI(`&`)/' | paste -sd'~' - | sed 's/~/ || /g')
 
+# Phony: always regenerated, since DOMAIN/EXTRA_DOMAINS can change while the template doesn't.
+.PHONY: k8s/rellm-routes.$(NAMESPACE).generated.yaml
 k8s/rellm-routes.$(NAMESPACE).generated.yaml: k8s/rellm-routes.template.yaml
 	@test -n "$(NAMESPACE)" || (echo "NAMESPACE is required, e.g. NAMESPACE=bullcitysocial DOMAIN=bullcity.social.example.com make add_ingress_domain" && exit 1)
 	@test -n "$(DOMAIN)" || (echo "DOMAIN is required, e.g. NAMESPACE=bullcitysocial DOMAIN=bullcity.social.example.com make add_ingress_domain" && exit 1)
@@ -86,11 +98,26 @@ k8s/rellm-routes.$(NAMESPACE).generated.yaml: k8s/rellm-routes.template.yaml
 	  sed -e 's/$${HOST_MATCH}/$(HOST_MATCH)/g' -e 's/$${SNI_MATCH}/$(SNI_MATCH)/g' \
 	  > k8s/rellm-routes.$(NAMESPACE).generated.yaml
 
+# Routes that older versions of the template had and this one doesn't: port 8000 (unencrypted, no longer
+# exposed) and the gRPC-only port (gRPC is on 443 now). `kubectl apply` wouldn't remove them.
+RETIRED_ROUTES := ingressroute/rellm-http-alt ingressroutetcp/rellm-grpc
+DELETE_RETIRED_ROUTES = kubectl delete $(RETIRED_ROUTES) -n $(NAMESPACE) --ignore-not-found
+
+# The same, in every namespace that still has one.
+delete_retired_ingress_routes: check_ingress_servers_current
+	@set -e; for route in $(RETIRED_ROUTES); do \
+	  namespaces="$$(kubectl get $${route%%/*} -A --field-selector metadata.name=$${route#*/} -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}')"; \
+	  for namespace in $$namespaces; do kubectl delete $$route -n $$namespace --ignore-not-found; done; \
+	done
+
 add_ingress_domain: k8s/rellm-routes.$(NAMESPACE).generated.yaml
+	@./check_servers_current.sh $(NAMESPACE)
 	kubectl apply -f k8s/rellm-routes.$(NAMESPACE).generated.yaml -n $(NAMESPACE)
+	$(DELETE_RETIRED_ROUTES)
 
 remove_ingress_domain: k8s/rellm-routes.$(NAMESPACE).generated.yaml
 	kubectl delete -f k8s/rellm-routes.$(NAMESPACE).generated.yaml -n $(NAMESPACE)
+	$(DELETE_RETIRED_ROUTES)
 	rm k8s/rellm-routes.$(NAMESPACE).generated.yaml
 
 # Lists every namespace currently wired up to the shared ingress, straight

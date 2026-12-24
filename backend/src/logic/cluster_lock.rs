@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use tonic::transport::{Channel, ClientTlsConfig};
+use tonic::transport::{Channel, ClientTlsConfig, Endpoint};
 
 use crate::protos::rellm_client::RellmClient;
 use crate::protos::{
@@ -16,6 +16,9 @@ use crate::protos::{
 
 const LOCK_POLL_INTERVAL: Duration = Duration::from_secs(5);
 const LOCK_MAX_WAIT: Duration = Duration::from_secs(180);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Where conductors from before 0.5.555 serve gRPC: instances of a cluster are upgraded one by one.
+const LEGACY_GRPC_PORT: u16 = 27707;
 
 /// Polls `LockClusterResources` on the conductor until it grants every resource in `wanted` to
 /// this instance or `LOCK_MAX_WAIT` elapses (returning `false` in the latter case -- there's no
@@ -81,7 +84,8 @@ pub async fn release_cluster_lock(resources: &ClusterResources, held: &[ClusterR
     }
 }
 
-/// Connects to `resources.conductor_host` on the standard Rellm gRPC port, first resolving it
+/// Connects to `resources.conductor_host` on the port its website and gRPC share (or an older
+/// conductor's gRPC-only one, see `first_answering`), first resolving it
 /// through the usual [`GET /backend_host`](#http-based-client-host-negotiation-for-external-cdns-get-backend_host)
 /// negotiation (see `ClusterResources.conductor_host`'s own doc) in case it sits behind an
 /// external CDN. Uses plaintext HTTP (no TLS) when `conductor_host` is literally `localhost` --
@@ -94,22 +98,38 @@ pub async fn release_cluster_lock(resources: &ClusterResources, held: &[ClusterR
 /// Cert-Manager cert (and Traefik's SNI-based routing) actually expect.
 async fn cluster_client(resources: &ClusterResources) -> Result<RellmClient<Channel>, anyhow::Error> {
     let host = discover_backend_host(&resources.conductor_host).await;
-    let scheme = if resources.conductor_host == "localhost" {
-        "http"
-    } else {
-        "https"
-    };
-    let mut endpoint =
-        Channel::from_shared(format!("{scheme}://{host}:27707"))?.timeout(Duration::from_secs(10));
-    if scheme == "https" {
-        endpoint = endpoint.tls_config(
-            ClientTlsConfig::new()
-                .with_enabled_roots()
-                .domain_name(resources.conductor_host.clone()),
-        )?;
+    let (scheme, port) = if resources.conductor_host == "localhost" { ("http", 80) } else { ("https", 443) };
+    let endpoints = [port, LEGACY_GRPC_PORT]
+        .into_iter()
+        .map(|port| {
+            let endpoint = Channel::from_shared(format!("{scheme}://{host}:{port}"))?.timeout(Duration::from_secs(10));
+            if scheme == "http" {
+                return Ok(endpoint);
+            }
+            let tls = ClientTlsConfig::new().with_enabled_roots().domain_name(resources.conductor_host.clone());
+            Ok(endpoint.tls_config(tls)?)
+        })
+        .collect::<Result<Vec<_>, anyhow::Error>>()?;
+    first_answering(endpoints).await
+}
+
+/// A client for the first of `endpoints` that answers a gRPC call. Connecting isn't enough: a conductor from before
+/// 0.5.555 has only its website on 443. Asked with a call that changes nothing, so that a lock request is only ever
+/// sent to one endpoint. If none answers, the first one's error is the one that counts.
+pub(crate) async fn first_answering(endpoints: Vec<Endpoint>) -> Result<RellmClient<Channel>, anyhow::Error> {
+    let mut first_error = None;
+    for endpoint in endpoints {
+        let answer = async {
+            let mut client = RellmClient::new(endpoint.connect_timeout(CONNECT_TIMEOUT).connect().await?);
+            client.get_service_version(tonic::Request::new(())).await?;
+            Ok::<_, anyhow::Error>(client)
+        };
+        match answer.await {
+            Ok(client) => return Ok(client),
+            Err(e) => first_error = first_error.or(Some(e)),
+        }
     }
-    let channel = endpoint.connect().await?;
-    Ok(RellmClient::new(channel))
+    Err(first_error.unwrap_or_else(|| anyhow::anyhow!("no endpoint to ask")))
 }
 
 async fn discover_backend_host(host: &str) -> String {

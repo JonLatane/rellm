@@ -13,7 +13,8 @@ It is skipped when a push/PR changes only `frontends/ios/**`/`.github/workflows/
 5. Deploy to BullCity.Social and OakCity.Social.
 6. Deploy the Preview Generator everywhere.
 7. After the GitHub release is created, build a macOS (Apple Silicon) binary release and push an updated `Formula/rellm.rb` to the [jonlatane/homebrew-rellm](https://github.com/jonlatane/homebrew-rellm) tap (`create_homebrew_release`), so `brew install jonlatane/rellm/rellm` stays up to date.
-8. Also build amd64 and arm64 Linux binaries (statically linked against libpq) and assemble/upload a self-updating `rellm-<version>-linux.tar.bz2` release asset (`create_linux_release`), extractable on any Linux machine - see `docs/rellm_linux.sh` for the bundled `bin/rellm` launcher (`update`/`show_latest`/`cleanup_updates` commands).
+8. Point the `latest` tag of the three Docker images at the release's build (`tag_latest_images`) and update their Docker Hub pages from `docs/dockerhub` (`update_dockerhub_descriptions`), unless a newer release is already out.
+9. Also build amd64 and arm64 Linux binaries (statically linked against libpq) and assemble/upload a self-updating `rellm-<version>-linux.tar.bz2` release asset (`create_linux_release`), extractable on any Linux machine - see `docs/rellm_linux.sh` for the bundled `bin/rellm` launcher (`update`/`show_latest`/`cleanup_updates` commands).
 
 ## Server E2E Videos
 `server_e2e_videos.yml` records the Jonline.io and Rellm.org Simulation videos (10, against the live servers). It is run by hand only (Actions -> "Server E2E Videos" -> Run workflow, for both or one); the videos are artifacts of the run and aren't attached to releases.

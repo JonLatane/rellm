@@ -146,6 +146,15 @@ class RellmRpc(
         lock.withLock { if (current(generation)) authorities[route.cacheKey] = authority }
     }
 
+    /**
+     * [authority] didn't answer as a gRPC server: the next call tries every port again. (A server that was upgraded while the app was running has
+     * moved from 27707 to 443.)
+     */
+    private suspend fun forget(route: Route, authority: String) {
+        val generation = route.generation ?: return
+        lock.withLock { if (current(generation)) authorities.remove(route.cacheKey, authority) }
+    }
+
     suspend fun <R> call(
         method: String, request: MessageLite, on: ServerEndpoint, accessToken: String? = null, approving: Boolean = false, parse: (ByteArray) -> R,
     ): R {
@@ -172,6 +181,7 @@ class RellmRpc(
                 // A cancelled call stops here -- whatever it became on the way (an `IOException("Canceled")`, a timeout racing it): another port would
                 // only be tried on behalf of a call nobody wants.
                 currentCoroutineContext().ensureActive()
+                forget(route, authority)
                 // The address rule refused it: nothing was sent, and the reason is one the reader can act on (add the server).
                 if (e.isPrivateAddressRefusal()) { if (!mayHaveBeenSent) last = DestinationRefusedException() } else { mayHaveBeenSent = true; last = e }
             }
@@ -213,6 +223,7 @@ class RellmRpc(
             } catch (e: Exception) {
                 http?.close()
                 currentCoroutineContext().ensureActive()
+                forget(route, authority)
                 last = if (e.isPrivateAddressRefusal()) DestinationRefusedException() else e
             }
         }
@@ -240,8 +251,11 @@ class RellmRpc(
     }
 
     companion object {
-        /** Where a Rellm backend serves gRPC-Web over TLS, in the order the web clients try them. */
-        val GRPC_PORTS = listOf(27707, 443)
+        /**
+         * Where a Rellm backend serves gRPC-Web over TLS, in the order the web clients try them: beside the website, else on the port where a
+         * server from before the two shared one still has it (its 443 answers a gRPC call with a 404, so asking there first costs little).
+         */
+        val GRPC_PORTS = listOf(443, 27707)
         const val PROBE_TIMEOUT_MS = 4_000L
 
         /** The server sends a frame at least every 25 s; a stream silent for three times that is dead (a proxy or NAT dropped it) and is reopened. */

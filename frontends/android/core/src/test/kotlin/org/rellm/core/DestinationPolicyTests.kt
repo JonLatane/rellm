@@ -120,7 +120,7 @@ class DestinationPolicyTests {
         assertTrue(none.urls.isEmpty(), "not even at 443 (a pinned private recommendation reads nothing until the reader adds it or signs in)")
         val approved = Fake { notFound }
         login(RellmRpc(approved, trust = DestinationTrust(listOf("192.168.1.5"))), "192.168.1.5")
-        assertTrue(27707 in approved.ports, "a private deployment the reader approved still uses its gRPC port")
+        assertTrue(27707 in approved.ports, "a private deployment the reader approved is probed at every port")
         val open = Fake { notFound }
         login(RellmRpc(open, trust = DestinationTrust()), "public.example")
         assertTrue(27707 in open.ports, "a public server is probed as always")
@@ -151,7 +151,7 @@ class DestinationPolicyTests {
         assertTrue(said.urls.isEmpty(), "unapproved: nothing at all")
         trust.set(listOf("192.168.1.5"))
         login(rpc, "192.168.1.5")
-        assertTrue(27707 in said.ports, "approval gained: the gRPC port is tried, not the remembered fallback")
+        assertTrue(said.urls.any { it.startsWith("https://192.168.1.5:443/rellm.Rellm/") }, "approval gained: it is asked")
         val before = said.urls.size
         login(rpc, "192.168.1.5")
         assertEquals(before + 1, said.urls.size, "remembered under this approval: one request")
@@ -159,6 +159,31 @@ class DestinationPolicyTests {
         val revoked = said.urls.size
         login(rpc, "192.168.1.5")
         assertEquals(revoked, said.urls.size, "approval revoked: nothing is sent, the remembered port isn't used")
+    }
+
+    /** The port that answered is remembered, but not past the server moving: an upgrade while the app runs takes 27707 away. */
+    @Test fun aRememberedPortIsForgottenWhenItStopsAnswering() = runBlocking {
+        var upgraded = false
+        val fake = Fake { request ->
+            val on443 = ":443/" in request.url
+            when {
+                request.url.endsWith("/backend_host") -> notFound
+                on443 == upgraded -> Answer(200, headers = mapOf("grpc-status" to "16", "grpc-message" to "not_authorized"))
+                upgraded -> throw java.io.IOException("refused")
+                else -> notFound
+            }
+        }
+        val rpc = RellmRpc(fake, trust = DestinationTrust())
+        suspend fun ports(): List<Int> {
+            val before = fake.urls.size
+            login(rpc, "public.example")
+            return fake.urls.drop(before).filter { "/rellm.Rellm/" in it }.map { it.substringAfterLast(":").substringBefore("/").toInt() }
+        }
+        assertEquals(listOf(443, 27707), ports())
+        assertEquals(listOf(27707), ports())
+        upgraded = true
+        assertEquals(listOf(27707), ports())
+        assertEquals(listOf(443), ports())
     }
 
     @Test fun aProfileDoesNotMakeTheFeedsReadAPrivateServerItNames() {

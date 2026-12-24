@@ -123,10 +123,10 @@ test_list_services: prepare_integration_test
 	$(MAKE) local_instances_stop
 
 test_authentication_local: local_db_reset prepare_integration_test
-	grpcurl -plaintext -d '{"username": "test", "password": "testpass"}' localhost:27707 rellm.Rellm/CreateAccount
-	! grpcurl -plaintext -d '{"username": "test", "password": "expect_error_dup_username"}' localhost:27707 rellm.Rellm/CreateAccount
-	grpcurl -plaintext -d '{"username": "test", "password": "testpass"}' localhost:27707 rellm.Rellm/Login
-	! grpcurl -plaintext -d '{"username": "test", "password": "expect_error_wrong_password"}' localhost:27707 rellm.Rellm/Login
+	grpcurl -plaintext -d '{"username": "test", "password": "testpass"}' localhost:80 rellm.Rellm/CreateAccount
+	! grpcurl -plaintext -d '{"username": "test", "password": "expect_error_dup_username"}' localhost:80 rellm.Rellm/CreateAccount
+	grpcurl -plaintext -d '{"username": "test", "password": "testpass"}' localhost:80 rellm.Rellm/Login
+	! grpcurl -plaintext -d '{"username": "test", "password": "expect_error_wrong_password"}' localhost:80 rellm.Rellm/Login
 	@echo ''
 	@echo 'Authentication test successful.'
 	@echo ''

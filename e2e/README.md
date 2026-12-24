@@ -6,7 +6,7 @@ real Elm SPA -- against each other. Nothing is stubbed.
 - **Isolation:** each server has its **own database** on the shared local Postgres (`rellm_e2e_a`, `rellm_e2e_b`) and its **own
   bucket** on the shared local Silo (`rellm-e2e-a`, `rellm-e2e-b`), separate from `rellm_dev`/`rellm_test`.
 - **Addresses:** each server binds its own loopback address (`RELLM_BIND_ADDRESS`: `127.0.0.2`, `127.0.0.3`), so both keep the
-  standard ports (gRPC 27707, HTTP 80/8000) and clients need no port configuration. `127.0.0.1` is left free: it is
+  standard ports (80 and 8000, which the website and gRPC share) and clients need no port configuration. `127.0.0.1` is left free: it is
   `localhost`, the Elm app's own origin.
 - **`multi_server.cjs`** (backend, plain gRPC-web from Node): both servers answer, the same username can be created on each,
   each lists only its own posts, and a user created on one cannot log in on the other.

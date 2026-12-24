@@ -911,7 +911,7 @@
 <ellipse fill="#c1b2ff" stroke="#c1b2ff" cx="3013" cy="-2289.06" rx="87.85" ry="87.85"/>
 <ellipse fill="none" stroke="#c1b2ff" cx="3013" cy="-2289.06" rx="91.86" ry="91.86"/>
 <text text-anchor="start" x="2963" y="-2296.86" font-family="Times,serif" font-weight="bold" font-size="14.00">gRPC(+TLS)</text>
-<text text-anchor="start" x="2972" y="-2274.86" font-family="Times,serif" font-size="14.00">27707, 443</text>
+<text text-anchor="start" x="2972" y="-2274.86" font-family="Times,serif" font-size="14.00">80, 443, 8000</text>
 </g>
 <!-- browser&#45;&gt;grpc -->
 <g id="edge71" class="edge">

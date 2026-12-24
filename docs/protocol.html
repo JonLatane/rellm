@@ -912,7 +912,7 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
     <h3 id="ports--protocols"><a class="anchor" aria-hidden="true" tabindex="-1" href="#ports--protocols"><span class="octicon octicon-link"></span></a>Ports &#x26; Protocols</h3>
     <p>Rellm servers interact across several ports:</p>
     <ul>
-      <li>gRPC (27707) - The main <a href="#grpc-api">Rellm gRPC API</a>. This is the primary port for all Rellm clients. It may or may not be TLS-enabled (443).
+      <li>gRPC (443, or 80 on a server without TLS) - The main <a href="#grpc-api">Rellm gRPC API</a>, as native gRPC (e.g. <code>grpcurl my-site.example.com:443 list</code>) and gRPC-Web. It shares its ports with the website: the server tells the two apart per request.
         <ul>
           <li>Clients are expected to negotiate the gRPC host via the <a href="#http-based-client-host-negotiation-for-external-cdns"><code>backend_host</code> HTTP endpoint (see below)</a> on port 80/443.</li>
         </ul>
@@ -921,9 +921,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
         <ul>
           <li><a href="#external-http-servers-80-8000-443">Public HTTP Endpoints</a> and the Elm <a href="#web-ui-paths">Web UI</a> are served up on multiple ports:
             <ul>
-              <li>Port 443 will serve up a secure HTTPS server. If it fails to startup, Rellm handles this gracefully and degrades to plain HTTP.</li>
-              <li>Port 80 will serve up either an unsecured set of Rellm's HTTP endpoints, or a redirect to the HTTPS/443 server if that one launched successfully.</li>
-              <li>Port 8000 <em>always</em> serves up an unsecured Rellm UI, in case something goes horribly wrong with 80 and 443. It can probably not be exposed in your load balancer/to the web.</li>
+              <li>Port 443 will serve up a secure HTTPS (and gRPC) server, once the server has a TLS certificate.</li>
+              <li>Port 80 will serve up either an unsecured set of Rellm's HTTP endpoints, or a redirect to the HTTPS/443 server if TLS is configured (<code>303</code> for pages, <code>308</code> for gRPC-Web calls).</li>
+              <li>Port 8000 <em>always</em> serves up an unsecured Rellm UI, in case something goes horribly wrong with 80 and 443. It should not be exposed in your load balancer/to the web (the default Traefik ingress doesn't), and the server's <code>--no-port-8000</code> flag turns it off.</li>
             </ul>
           </li>
           <li>Port 27705 is a <a href="#internal-http-server-27705">private, unsecured HTTP server</a> meant for communication with other non-web facing services on your computer or in your cluster. It should not be exposed to the web.
@@ -1136,8 +1136,8 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
       HTTPS and instead serves the web client directly, with <code>frontend_host</code>/<code>backend_host</code> telling the web
       client which domains to use instead of <code>window.location.hostname</code>. <code>secure_media</code>
       plus its <code>media_ipv4_allowlist</code>/<code>media_ipv6_allowlist</code> are a (TODO, not yet enforced) way to restrict media
-      downloads on the unsecured server to the CDN's own IP ranges; <code>cdn_grpc</code> is a further (TODO) mode that would move
-      the gRPC server itself onto port 443 to ride along Cloudflare's gRPC support.
+      downloads on the unsecured server to the CDN's own IP ranges; <code>cdn_grpc</code> sends clients' gRPC calls through the CDN too
+      (it is always served on port 443, beside the website), for CDNs that support that, like Cloudflare.
     </p>
     <h4 id="user"><a class="anchor" aria-hidden="true" tabindex="-1" href="#user"><span class="octicon octicon-link"></span></a>User</h4>
     <p>
@@ -1542,7 +1542,7 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
       </li>
       <li>
         <em>Route the domain:</em> <code>rellm deploy add_ingress_domain -n my-site --domain my-site.example.com</code>. Verify with
-        <code>curl -I https://my-site.example.com</code> and <code>grpcurl my-site.example.com:27707 list</code>. If it 404s or hangs, bounce Traefik
+        <code>curl -I https://my-site.example.com</code> and <code>grpcurl my-site.example.com:443 list</code>. If it 404s or hangs, bounce Traefik
         (<code>rellm deploy deploy_ingress_restart</code>) - that briefly interrupts every domain, so only if needed.
       </li>
       <li>
@@ -1969,17 +1969,17 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       will simply redirect to HTTPS.
     </p>
     <p>
-      The server on port 8000 will always serve up unsecured HTTP. It is up to server admins to block this
-      port if they find that necessary.
+      The server on port 8000 will always serve up unsecured HTTP. Start the server with <code>--no-port-8000</code>
+      to turn it off, or block the port where the server meets the web.
     </p>
     <h5 id="get-backend_host-http-based-client-host-negotiation-for-external-cdns"><a class="anchor" aria-hidden="true" tabindex="-1" href="#get-backend_host-http-based-client-host-negotiation-for-external-cdns"><span class="octicon octicon-link"></span></a><code>GET /backend_host</code>: HTTP-based client host negotiation (for external CDNs)</h5>
     <p>
       When first negotiating the gRPC connection to a host, say, <code>jonline.io</code>, before attempting
-      to connect to <code>jonline.io</code> via gRPC on 27707/443, the client
+      to connect to <code>jonline.io</code> via gRPC on 443 (or 80, without TLS), the client
       is expected to first attempt to <code>GET jonline.io/backend_host</code> over HTTP (port 80) or HTTPS (port 443)
       (depending upon whether the gRPC server is expected to have TLS). If the <code>backend_host</code> string resource
       is a valid domain, say, <code>jonline.io.itsj.online</code>, the client is expected to connect
-      to <code>jonline.io.itsj.online</code> on port 27707/443 instead. To users, the server should still <em>generally</em> appear to
+      to <code>jonline.io.itsj.online</code> on port 443 (or 80) instead. To users, the server should still <em>generally</em> appear to
       be <code>jonline.io</code>. The client can trust <code>jonline.io/backend_host</code> to always point to the correct backend host for
       <code>jonline.io</code>.
     </p>
@@ -9188,7 +9188,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>cdn_grpc</td>
           <td><a href="#bool">bool</a></td>
           <td></td>
-          <td>(TODO) When implemented, this actually changes the whole Rellm protocol (in terms of ports). When enabled, Rellm should <em>not</em> server a secure site on HTTPS, and instead serve the Tonic gRPC server there (on port 443). Jonine clients will need to be updated to always seek out a secure client on port 443 when this feature is enabled. This would let Rellm leverage Cloudflare's DDOS protection and performance on gRPC as well as HTTP. (This is a Cloudflare-specific feature requirement.)</td>
+          <td>When set, clients send their gRPC calls through the CDN as well: <code>GET /backend_host</code> answers with the host it was asked at (the frontend's) rather than <code>backend_host</code>. The CDN has to pass gRPC(-Web) on to port 443, where the server answers it beside the website. This lets Rellm leverage Cloudflare's DDOS protection and performance on gRPC as well as HTTP. It changes nothing about which ports the server itself listens on.</td>
         </tr>
       </tbody>
     </table>

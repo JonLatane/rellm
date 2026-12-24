@@ -1,6 +1,6 @@
 // Minimal gRPC-web client for the e2e tests: a tiny protobuf codec (just the handful of messages used) and the
 // few Rellm RPCs they call. Dependency-free (Node >= 18).
-const GRPC_PORT = process.env.GRPC_PORT || "27707";
+const GRPC_PORT = process.env.GRPC_PORT || "80";
 const PASSWORD = "e2e-password-1234";
 
 // ---- minimal protobuf ------------------------------------------------------------------------------------------

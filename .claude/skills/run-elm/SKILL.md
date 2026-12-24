@@ -79,7 +79,7 @@ An empty `log` (no `transitionrun` at all) means the browser never started the t
 
 ### Recipe: log in as a fresh test account
 
-Needed any time a change touches something behind a signed-in account (e.g. an Accounts Panel chip action). Against the local dev backend (`localhost`, candidate port 27707 tried automatically — see `AccountsPanel.candidatePorts`), account creation has no email/approval step, so this is fully scriptable:
+Needed any time a change touches something behind a signed-in account (e.g. an Accounts Panel chip action). Against the local dev backend (`localhost`, candidate port 80 tried automatically — see `AccountsPanel.candidatePorts`), account creation has no email/approval step, so this is fully scriptable:
 
 ```
 node .claude/skills/run-elm/driver.mjs <<'EOF'
