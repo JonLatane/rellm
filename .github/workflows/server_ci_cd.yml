@@ -1065,7 +1065,7 @@ jobs:
         if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: kubectl rollout status deployment/rellm -n jonline --timeout 5m
 
-      # Traefik's TLS-passthrough IngressRouteTCP routing (see rellm-https/rellm-grpc)
+      # Traefik's TLS-passthrough IngressRouteTCP routing (see rellm-https)
       # can get wedged pointing at stale backend pod IPs after a rollout replaces pods --
       # this refreshes it so jonline.io doesn't silently start 404ing/hanging post-deploy.
       - name: Bounce Traefik to refresh routing

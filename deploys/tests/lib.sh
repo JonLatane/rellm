@@ -119,6 +119,9 @@ case "$1" in
       *"get service"*)
         printf 'NAME    TYPE         CLUSTER-IP   EXTERNAL-IP   PORT(S)   AGE\nrellm   LoadBalancer 10.0.0.1     203.0.113.7   443/TCP   1d\n'
         ;;
+      *"--field-selector metadata.name=rellm-http-alt"*) printf 'site-a\nsite-b\n' ;;
+      *"--field-selector metadata.name=rellm-grpc"*) printf 'site-b\n' ;;
+      *"get deployment rellm -n site-b"*) printf 'docker.io/jonlatane/rellm:%s' "${STUB_SITE_B_VERSION:-0.5.555-20261225000000-abc1234}" ;;
       *"get ingressroute"*)
         printf '{"items":[{"metadata":{"name":"rellm-http","namespace":"site-a"},"spec":{"routes":[{"match":"Host(`a.example.com`)"}]}},{"metadata":{"name":"other","namespace":"x"},"spec":{"routes":[{"match":"Host(`no`)"}]}}]}\n'
         ;;

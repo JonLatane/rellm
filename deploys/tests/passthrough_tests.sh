@@ -21,8 +21,8 @@ not_passed_through_central_storage="
   check_delete_central_storage_confirmed
   create_central_embedding_credentials check_delete_central_embedding_confirmed"
 
-# The CONFIRM check deploy_ingress_controller_delete (and so remove_ingress) depends on.
-not_passed_through_ingress="check_ingress_delete_confirmed"
+# Checks that other targets run first: CONFIRM for remove_ingress, the servers' versions for update_ingress.
+not_passed_through_ingress="check_ingress_delete_confirmed check_ingress_servers_current"
 
 # generated_certs/Makefile duplicates these verbatim "for standalone use from within that directory";
 # deploys/Makefile defines them itself.

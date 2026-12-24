@@ -13,7 +13,7 @@
 # create_ingress` etc. work without `-n`.)
 NAMESPACE_FREE_TARGETS := copy_server_configuration copy_server_cluster_configuration copy_server_vapid_configuration get_all_storage_credentials \
 	generate_vapid_push_key_pair native_app_links_plan native_push_keys_plan \
-	create_ingress remove_ingress deploy_ingress_ensure_namespace deploy_ingress_crds deploy_ingress_controller_create deploy_ingress_controller_update deploy_ingress_controller_delete deploy_ingress_monitor_rollout deploy_ingress_restart get_ingress_external_ip list_ingress_domains \
+	create_ingress update_ingress delete_retired_ingress_routes remove_ingress deploy_ingress_ensure_namespace deploy_ingress_crds deploy_ingress_controller_create deploy_ingress_controller_update deploy_ingress_controller_delete deploy_ingress_monitor_rollout deploy_ingress_restart get_ingress_external_ip list_ingress_domains \
 	create_email update_email restart_email remove_email create_email_admin_secret deploy_email_get_ip deploy_email_restart deploy_email_monitor_rollout deploy_email_admin_port_forward deploy_email_admin_stop_port_forwarding list_email_domains \
 	create_central_storage update_central_storage delete_central_storage restart_central_storage get_central_storage_all wait_central_postgres_ready wait_central_object_storage_ready get_central_postgres_pvc_size get_central_object_storage_pvc_size resize_central_postgres_pvc resize_central_object_storage_pvc \
 	create_central_embedding update_central_embedding delete_central_embedding restart_central_embedding wait_central_embedding_ready \
@@ -536,6 +536,11 @@ get_backend_generated_certs:
 get_backend_generated_ca_certs:
 	kubectl get configmap rellm-generated-ca -n $(NAMESPACE)
 
+# Emergency access to a server: its always-unencrypted port 8000 (which the shared ingress doesn't expose)
+# at http://localhost:8000 on your own computer, until you press Ctrl-C.
+port_forward_backend:
+	kubectl port-forward service/rellm -n $(NAMESPACE) 8000:8000
+
 # Web Push-related targets
 # Generates a VAPID keypair for Web Push notifications (see `backend/src/web_push`) -- paste the
 # printed Public/Private Key into a server's Web Push Configuration (FederationTab.elm, as an
@@ -550,6 +555,10 @@ generate_vapid_push_key_pair:
 ############################################################################
 create_ingress:
 	@$(MAKE) -C ingress create_ingress
+update_ingress:
+	@$(MAKE) -C ingress update_ingress
+delete_retired_ingress_routes:
+	@$(MAKE) -C ingress delete_retired_ingress_routes
 remove_ingress:
 	@$(MAKE) -C ingress remove_ingress
 deploy_ingress_ensure_namespace:

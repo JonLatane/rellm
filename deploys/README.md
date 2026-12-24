@@ -271,6 +271,10 @@ Note that multiple *external* deployments will each have a Kubernetes LoadBalanc
 rellm deploy create_ingress
 # Once per domain, after that domain's own basic deployment already exists:
 rellm deploy add_ingress_domain -n my_namespace --domain my.domain.example.com
+# After upgrading Rellm (CI doesn't touch the ingress):
+rellm deploy update_ingress
+# Emergency access to a server's always-unencrypted port 8000, which the ingress doesn't expose:
+rellm deploy port_forward_backend -n my_namespace
 ```
 
 See [`deploys/ingress/README.md`](./ingress/README.md) for the full walkthrough, including how to cut a domain over from its own LoadBalancer without downtime.
