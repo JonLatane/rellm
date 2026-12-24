@@ -45,6 +45,7 @@ for SHELL_UNDER_TEST in bash /bin/bash; do
   check_args "--apns-key <file>" "native_push_keys PUSH_APNS_KEY=/k/A.p8" native_push_keys --apns-key /k/A.p8
   check_args "--apns-key=<file>, relative" "native_push_keys PUSH_APNS_KEY=$PWD/A.p8" native_push_keys --apns-key=A.p8
   check_args "--apns-sandbox-key and its ID" "native_push_keys PUSH_APNS_SANDBOX_KEY=/k/s.p8 PUSH_APNS_SANDBOX_KEY_ID=ABCDE12345" native_push_keys --apns-sandbox-key /k/s.p8 --apns-sandbox-key-id ABCDE12345
+  check_args "--apns-sandbox-team-id" "native_push_keys PUSH_APNS_SANDBOX_TEAM_ID=ABCDE12345" native_push_keys --apns-sandbox-team-id ABCDE12345
   check_args "--apns-production-key(-id)=" "native_push_keys PUSH_APNS_PRODUCTION_KEY=/k/p.p8 PUSH_APNS_PRODUCTION_KEY_ID=ABCDE12345" native_push_keys --apns-production-key=/k/p.p8 --apns-production-key-id=ABCDE12345
   check_args "--fcm-key <file>" "native_push_keys PUSH_FCM_KEY=/k/f.json" native_push_keys --fcm-key /k/f.json
   check_args "--create-fcm-key <project>" "native_push_keys PUSH_CREATE_FCM_KEY=my-proj" native_push_keys --create-fcm-key my-proj

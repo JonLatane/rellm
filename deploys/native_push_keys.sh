@@ -12,6 +12,8 @@
 #     app of the team. --apns-key <file>; --team-id is required with it; the key ID is read from the file name, or --apns-key-id.
 #     A key Apple limited to ONE environment can't sign for the other: give each its own with --apns-sandbox-key (builds run from
 #     Xcode) and/or --apns-production-key (TestFlight and App Store), with --apns-sandbox-key-id / --apns-production-key-id.
+#     If such a key belongs to a different team than --team-id: --apns-sandbox-team-id / --apns-production-team-id (remembered
+#     with the key; delete <KEYS_DIR>/push/apns/<environment>/team-id to go back to the shared one).
 #   * Firebase: console -> Project settings -> Service accounts -> Generate new private key (a .json file; *not*
 #     google-services.json). --fcm-key <file>. A server only notifies apps registered in that key's Firebase project.
 #     **Or let this script make it**: --create-fcm-key <firebase project ID> (needs `gcloud`, signed in with `gcloud auth login`
@@ -46,6 +48,7 @@ team_id="${TEAMID:-}"
 # Not APNS_KEY_ID and friends: those are the *server's* variables, which ~/.rellm/env (sourced by the launchers) may hold.
 apns_key="${PUSH_APNS_KEY:-}";                   apns_id="${PUSH_APNS_KEY_ID:-}"
 apns_sandbox_key="${PUSH_APNS_SANDBOX_KEY:-}";   apns_sandbox_id="${PUSH_APNS_SANDBOX_KEY_ID:-}"
+sandbox_team="${PUSH_APNS_SANDBOX_TEAM_ID:-}";  production_team="${PUSH_APNS_PRODUCTION_TEAM_ID:-}"
 apns_production_key="${PUSH_APNS_PRODUCTION_KEY:-}"; apns_production_id="${PUSH_APNS_PRODUCTION_KEY_ID:-}"
 fcm_key="${PUSH_FCM_KEY:-}"
 fcm_project="${PUSH_CREATE_FCM_KEY:-}"
@@ -55,7 +58,7 @@ while [[ $# -gt 0 ]]; do
     --apply) apply=1; shift; continue ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     --*=*) value="${option#*=}"; option="${option%%=*}"; shift ;;
-    --team-id|--namespace|-n|--apns-key|--apns-key-id|--apns-sandbox-key|--apns-sandbox-key-id|--apns-production-key|--apns-production-key-id|--fcm-key|--create-fcm-key)
+    --team-id|--namespace|-n|--apns-key|--apns-key-id|--apns-sandbox-key|--apns-sandbox-key-id|--apns-sandbox-team-id|--apns-production-key|--apns-production-key-id|--apns-production-team-id|--fcm-key|--create-fcm-key)
       [[ $# -ge 2 ]] || { echo "$option needs a value" >&2; exit 2; }
       value="$2"; shift 2 ;;
     *) echo "unknown option: $option (see --help)" >&2; exit 2 ;;
@@ -67,8 +70,10 @@ while [[ $# -gt 0 ]]; do
     --apns-key-id) apns_id="$value" ;;
     --apns-sandbox-key) apns_sandbox_key="$value" ;;
     --apns-sandbox-key-id) apns_sandbox_id="$value" ;;
+    --apns-sandbox-team-id) sandbox_team="$value" ;;
     --apns-production-key) apns_production_key="$value" ;;
     --apns-production-key-id) apns_production_id="$value" ;;
+    --apns-production-team-id) production_team="$value" ;;
     --fcm-key) fcm_key="$value" ;;
     --create-fcm-key) fcm_project="$value" ;;
     *) echo "unknown option: $option (see --help)" >&2; exit 2 ;;
@@ -169,11 +174,32 @@ sandbox_file="$slot_file"; sandbox_id="$slot_id"; sandbox_new="$slot_new"
 apns_slot "production APNs" --apns-production-key "$apns_production_key" "$apns_production_id" "$push_dir/apns/production"
 production_file="$slot_file"; production_id="$slot_id"; production_new="$slot_new"
 
+# slot_team_id <label> <flag> <given team ID> <key file> <saved directory>: sets slot_team (empty: the shared team) and
+# slot_team_new (1 when it was given and should be saved).
+slot_team_id() {
+  local label="$1" flag="$2" file="$4" dir="$5"
+  slot_team="$3"; slot_team_new=0
+  if [[ -n "$slot_team" ]]; then
+    [[ -n "$file" ]] || { echo "$flag was given, but there is no $label key" >&2; exit 2; }
+    slot_team_new=1
+  elif [[ -n "$file" && -f "$dir/team-id" ]]; then
+    slot_team="$(tr -d '[:space:]' < "$dir/team-id")"
+  fi
+  [[ -z "$slot_team" ]] || is_apple_id "$slot_team" || { echo "the $label team ID must be 10 letters/digits, got '$slot_team'" >&2; exit 2; }
+}
+slot_team_id "sandbox APNs" --apns-sandbox-team-id "$sandbox_team" "$sandbox_file" "$push_dir/apns/sandbox"
+sandbox_team="$slot_team"; sandbox_team_new="$slot_team_new"
+slot_team_id "production APNs" --apns-production-team-id "$production_team" "$production_file" "$push_dir/apns/production"
+production_team="$slot_team"; production_team_new="$slot_team_new"
+
 have_apns=0
 if [[ -n "$shared_file$sandbox_file$production_file" ]]; then
   have_apns=1
-  [[ -n "$team_id" ]] || { echo "TEAMID (or --team-id) is required with an APNs key: your Apple team ID, 10 letters/digits" >&2; exit 2; }
-  is_apple_id "$team_id" || { echo "TEAMID must be 10 letters/digits, got '$team_id'" >&2; exit 2; }
+  # Not needed if every key has a team of its own.
+  if [[ -n "$shared_file" || ( -n "$sandbox_file" && -z "$sandbox_team" ) || ( -n "$production_file" && -z "$production_team" ) ]]; then
+    [[ -n "$team_id" ]] || { echo "TEAMID (or --team-id) is required with an APNs key: your Apple team ID, 10 letters/digits" >&2; exit 2; }
+  fi
+  [[ -z "$team_id" ]] || is_apple_id "$team_id" || { echo "TEAMID must be 10 letters/digits, got '$team_id'" >&2; exit 2; }
 fi
 
 apns_howto() {
@@ -284,10 +310,10 @@ if (( ! have_apns && ! create_fcm )) && [[ -z "$fcm_file" ]]; then
 fi
 
 if (( have_apns )); then
-  echo "Apple Push (team $team_id):"
+  echo "Apple Push (team ${team_id:-per key}):"
   [[ -z "$shared_file" ]] || echo "  key $shared_id for sandbox and production"
-  [[ -z "$sandbox_file" ]] || echo "  key $sandbox_id for sandbox only"
-  [[ -z "$production_file" ]] || echo "  key $production_id for production only"
+  [[ -z "$sandbox_file" ]] || echo "  key $sandbox_id for sandbox only${sandbox_team:+ (team $sandbox_team)}"
+  [[ -z "$production_file" ]] || echo "  key $production_id for production only${production_team:+ (team $production_team)}"
   if [[ -z "$shared_file" && -z "$production_file" ]]; then echo "  NOTE: no production key -- TestFlight and App Store installs get no pushes."; fi
   if [[ -z "$shared_file" && -z "$sandbox_file" ]]; then echo "  NOTE: no sandbox key -- builds run from Xcode get no pushes."; fi
 else
@@ -318,6 +344,13 @@ save() {
 if (( shared_new )); then save "$shared_file" "$push_dir/apns" "AuthKey_$shared_id.p8" 'AuthKey_*.p8'; shared_file="$saved_as"; fi
 if (( sandbox_new )); then save "$sandbox_file" "$push_dir/apns/sandbox" "AuthKey_$sandbox_id.p8" 'AuthKey_*.p8'; sandbox_file="$saved_as"; fi
 if (( production_new )); then save "$production_file" "$push_dir/apns/production" "AuthKey_$production_id.p8" 'AuthKey_*.p8'; production_file="$saved_as"; fi
+save_team() {  # save_team <team ID> <slot directory>
+  if (( ! apply )); then echo "would save the team ID $1 in $2/team-id"; return 0; fi
+  mkdir -p "$2"; chmod 700 "$keys_dir" "$push_dir" "$2"
+  printf '%s\n' "$1" > "$2/team-id"
+}
+if (( sandbox_team_new )); then save_team "$sandbox_team" "$push_dir/apns/sandbox"; fi
+if (( production_team_new )); then save_team "$production_team" "$push_dir/apns/production"; fi
 if (( fcm_new )); then save "$fcm_file" "$push_dir" fcm-service-account.json fcm-service-account.json; fcm_file="$saved_as"; fi
 
 # secret <name> <--from-literal=... | --from-file=...>...: create, or replace whole. Not `apply` over an existing one: that keeps
@@ -335,10 +368,13 @@ secret() {
   fi
 }
 if (( have_apns )); then
-  args=("--from-literal=team-id=$team_id")
+  args=()
+  if [[ -n "$team_id" ]]; then args+=("--from-literal=team-id=$team_id"); fi
   if [[ -n "$shared_file" ]]; then args+=("--from-literal=key-id=$shared_id" "--from-file=private-key=$shared_file"); fi
   if [[ -n "$sandbox_file" ]]; then args+=("--from-literal=sandbox-key-id=$sandbox_id" "--from-file=sandbox-private-key=$sandbox_file"); fi
+  if [[ -n "$sandbox_team" ]]; then args+=("--from-literal=sandbox-team-id=$sandbox_team"); fi
   if [[ -n "$production_file" ]]; then args+=("--from-literal=production-key-id=$production_id" "--from-file=production-private-key=$production_file"); fi
+  if [[ -n "$production_team" ]]; then args+=("--from-literal=production-team-id=$production_team"); fi
   secret rellm-apns "${args[@]}"
 fi
 if [[ -n "$fcm_file" ]]; then secret rellm-fcm "--from-file=service-account-json=$fcm_file"
@@ -349,7 +385,9 @@ if (( apply )); then
   if env_names="$(kubectl ${kubectl_flags[@]+"${kubectl_flags[@]}"} -n "$namespace" get deployment rellm \
       -o 'jsonpath={.spec.template.spec.containers[*].env[*].name}')"; then
     needed=()
-    if (( have_apns )); then needed+=(APNS_TEAM_ID); fi
+    if [[ -n "$team_id" ]] && (( have_apns )); then needed+=(APNS_TEAM_ID); fi
+    if [[ -n "$sandbox_team" ]]; then needed+=(APNS_SANDBOX_TEAM_ID); fi
+    if [[ -n "$production_team" ]]; then needed+=(APNS_PRODUCTION_TEAM_ID); fi
     if [[ -n "$shared_file" ]]; then needed+=(APNS_KEY_ID APNS_PRIVATE_KEY); fi
     if [[ -n "$sandbox_file" ]]; then needed+=(APNS_SANDBOX_KEY_ID APNS_SANDBOX_PRIVATE_KEY); fi
     if [[ -n "$production_file" ]]; then needed+=(APNS_PRODUCTION_KEY_ID APNS_PRODUCTION_PRIVATE_KEY); fi

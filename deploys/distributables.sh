@@ -94,7 +94,7 @@ _rellm_deploys_run() {
         make_args+=("NAMESPACE=${value#=}")
         shift
         ;;
-      --apns-key|--apns-key-id|--apns-sandbox-key|--apns-sandbox-key-id|--apns-production-key|--apns-production-key-id|--fcm-key|--create-fcm-key)
+      --apns-key|--apns-key-id|--apns-sandbox-key|--apns-sandbox-key-id|--apns-sandbox-team-id|--apns-production-key|--apns-production-key-id|--apns-production-team-id|--fcm-key|--create-fcm-key)
         if [ $# -lt 2 ]; then
           echo "rellm deploy: $1 needs a value." >&2
           exit 1

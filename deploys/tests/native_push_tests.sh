@@ -83,6 +83,17 @@ check_status "applies a replacement key" 0 "$STATUS"
 check_eq "... saved in the old one's place" "present absent present" \
   "$(exists "$KEYS_DIR/push/apns/AuthKey_DDDDDDDDDD.p8") $(exists "$saved") $(exists "$saved.old")"
 
+# A scoped key from another team keeps its team ID, for later runs too.
+mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_SANDBOX_TEAM_ID=FFFFFFFFFF
+check_status "takes a sandbox team ID" 0 "$STATUS"
+reset_stub_log
+mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM
+check_contains "... and keeps it" "$(stub_calls)" "--from-literal=sandbox-team-id=FFFFFFFFFF"
+mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_SANDBOX_TEAM_ID=bad
+check_nonzero "a malformed one is refused" "$STATUS"
+mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_PRODUCTION_TEAM_ID=FFFFFFFFFF
+check_nonzero "a team ID with no key for it is refused" "$STATUS"
+
 # Fields `apply` never set would survive it: an existing secret is replaced whole.
 cat > "$SANDBOX/bin/kubectl" <<'STUB'
 #!/bin/bash
@@ -95,7 +106,7 @@ mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_SANDBOX_KEY="$sandb
 check_status "applies over existing secrets" 0 "$STATUS"
 check_contains "... replacing them" "$(stub_calls)" "kubectl -n my-site replace -f -"
 check_not_contains "... never merging into them" "$(stub_calls)" "apply -f -"
-check_contains "... warning that the sandbox key won't be read" "$OUT" "doesn't read APNS_SANDBOX_KEY_ID APNS_SANDBOX_PRIVATE_KEY"
+check_contains "... warning that the sandbox key won't be read" "$OUT" "APNS_SANDBOX_KEY_ID APNS_SANDBOX_PRIVATE_KEY"
 
 # A corrected key ID is remembered.
 mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_KEY_ID=EEEEEEEEEE
