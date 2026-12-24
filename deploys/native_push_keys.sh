@@ -175,22 +175,27 @@ apns_slot "production APNs" --apns-production-key "$apns_production_key" "$apns_
 production_file="$slot_file"; production_id="$slot_id"; production_new="$slot_new"
 
 # slot_team_id <label> <flag> <given team ID> <key file> <saved directory>: sets slot_team (empty: the shared team) and
-# slot_team_new (1 when it was given and should be saved).
+# slot_team_new (1 when it was given and should be saved) and slot_team_stale (1 when a saved one belongs to a replaced key).
 slot_team_id() {
   local label="$1" flag="$2" file="$4" dir="$5"
-  slot_team="$3"; slot_team_new=0
+  slot_team="$3"; slot_team_new=0; slot_team_stale=0
+  local candidate same_key=0
   if [[ -n "$slot_team" ]]; then
     [[ -n "$file" ]] || { echo "$flag was given, but there is no $label key" >&2; exit 2; }
     slot_team_new=1
   elif [[ -n "$file" && -f "$dir/team-id" ]]; then
-    slot_team="$(tr -d '[:space:]' < "$dir/team-id")"
+    # A saved team ID goes with the saved key's contents (renaming it keeps it), never with a different key.
+    for candidate in "$dir"/AuthKey_*.p8; do
+      if [[ -f "$candidate" ]] && cmp -s "$candidate" "$file"; then same_key=1; fi
+    done
+    if (( same_key )); then slot_team="$(tr -d '[:space:]' < "$dir/team-id")"; else slot_team_stale=1; fi
   fi
   [[ -z "$slot_team" ]] || is_apple_id "$slot_team" || { echo "the $label team ID must be 10 letters/digits, got '$slot_team'" >&2; exit 2; }
 }
 slot_team_id "sandbox APNs" --apns-sandbox-team-id "$sandbox_team" "$sandbox_file" "$push_dir/apns/sandbox"
-sandbox_team="$slot_team"; sandbox_team_new="$slot_team_new"
+sandbox_team="$slot_team"; sandbox_team_new="$slot_team_new"; sandbox_team_stale="$slot_team_stale"
 slot_team_id "production APNs" --apns-production-team-id "$production_team" "$production_file" "$push_dir/apns/production"
-production_team="$slot_team"; production_team_new="$slot_team_new"
+production_team="$slot_team"; production_team_new="$slot_team_new"; production_team_stale="$slot_team_stale"
 
 have_apns=0
 if [[ -n "$shared_file$sandbox_file$production_file" ]]; then
@@ -351,6 +356,11 @@ save_team() {  # save_team <team ID> <slot directory>
 }
 if (( sandbox_team_new )); then save_team "$sandbox_team" "$push_dir/apns/sandbox"; fi
 if (( production_team_new )); then save_team "$production_team" "$push_dir/apns/production"; fi
+forget_team() {  # forget_team <slot directory>: its saved team ID was for the key just replaced
+  if (( apply )); then rm -f "$1/team-id"; else echo "would forget the team ID saved for the replaced key in $1"; fi
+}
+if (( sandbox_team_stale )); then forget_team "$push_dir/apns/sandbox"; fi
+if (( production_team_stale )); then forget_team "$push_dir/apns/production"; fi
 if (( fcm_new )); then save "$fcm_file" "$push_dir" fcm-service-account.json fcm-service-account.json; fcm_file="$saved_as"; fi
 
 # secret <name> <--from-literal=... | --from-file=...>...: create, or replace whole. Not `apply` over an existing one: that keeps

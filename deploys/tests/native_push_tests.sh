@@ -94,6 +94,14 @@ check_nonzero "a malformed one is refused" "$STATUS"
 mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_PRODUCTION_TEAM_ID=FFFFFFFFFF
 check_nonzero "a team ID with no key for it is refused" "$STATUS"
 
+# A replacement key doesn't inherit the old key's team ID.
+p8 "$src/AuthKey_GGGGGGGGGG.p8"
+reset_stub_log
+mk native_push_keys NAMESPACE=my-site TEAMID=$TEAM PUSH_APNS_SANDBOX_KEY="$src/AuthKey_GGGGGGGGGG.p8"
+check_status "applies a replacement sandbox key" 0 "$STATUS"
+check_not_contains "... without the old key's team" "$(stub_calls)" "sandbox-team-id"
+check_eq "... which is forgotten" "absent" "$(exists "$KEYS_DIR/push/apns/sandbox/team-id")"
+
 # Fields `apply` never set would survive it: an existing secret is replaced whole.
 cat > "$SANDBOX/bin/kubectl" <<'STUB'
 #!/bin/bash
