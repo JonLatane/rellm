@@ -157,6 +157,7 @@ fun MessagesPanel() {
     var serversAsked by remember(target) { mutableStateOf(false) }
     LaunchedEffect(target, inbox.accounts.map { it.host }) {
         if (target == null || inbox.accounts.isEmpty()) return@LaunchedEffect
+        serversAsked = false
         model.refreshBrandings(inbox.accounts.map { it.host })
         serversAsked = true
     }

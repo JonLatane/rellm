@@ -103,6 +103,7 @@ class AppModel(context: Context) {
     val inboxLoadedFlow = MutableStateFlow(false)
 
     private var started = false
+    private var startupRefresh: kotlinx.coroutines.Job? = null
     private var refreshing = false
     private var lastRefresh = 0L
 
@@ -152,6 +153,7 @@ class AppModel(context: Context) {
         scope.launch {
             val minimum = launch { delay(MINIMUM_SPLASH_MS) }
             val first = launch { refresh() }
+            startupRefresh = first
             if (!hadCachedBranding) {
                 // First launch on this device: give the server a moment, so even the first screen is branded.
                 kotlinx.coroutines.withTimeoutOrNull(FIRST_LAUNCH_PATIENCE_MS) { first.join() }
@@ -232,15 +234,26 @@ class AppModel(context: Context) {
     /** Servers that didn't answer the last time they were asked (their chip says "Disconnected"). */
     val unreachable = MutableStateFlow<Set<String>>(emptySet())
     private val brandingAskedAt = HashMap<String, Long>()
+    private val brandingRequests = HashMap<String, kotlinx.coroutines.Job>()
 
-    /** Asks the servers that haven't been asked lately (`force`: all of them now -- a "Reconnect"). */
+    /**
+     * Asks the servers that haven't been asked lately (`force`: all of them now -- a "Reconnect") and waits for their answers. The
+     * requests belong to the model, not the caller: a caller that is cancelled doesn't stop them, and the next one joins them. For
+     * the app's own server it waits for the launch's refresh.
+     */
     suspend fun refreshBrandings(hosts: List<String>, force: Boolean = false) {
-        for (host in hosts) {
-            if (host == endpoint.host) continue
-            val last = brandingAskedAt[host]
-            if (!force && last != null && System.currentTimeMillis() - last < STALE_MS) continue
-            brandingAskedAt[host] = System.currentTimeMillis()
-            val on = ServerEndpoint(host) ?: continue
+        hosts.distinct().mapNotNull { host -> brandingRequest(host, force) }.forEach { it.join() }
+    }
+
+    /** The request that will say what `host` is, or null when there is nothing to wait for. */
+    private fun brandingRequest(host: String, force: Boolean): kotlinx.coroutines.Job? {
+        if (host == endpoint.host) return startupRefresh
+        brandingRequests[host]?.takeIf { it.isActive }?.let { return it }
+        val last = brandingAskedAt[host]
+        if (!force && last != null && System.currentTimeMillis() - last < STALE_MS) return null
+        val on = ServerEndpoint(host) ?: return null
+        brandingAskedAt[host] = System.currentTimeMillis()
+        return scope.launch {
             try {
                 val fresh = fetchBranding(on)
                 save(host, fresh)
@@ -250,7 +263,7 @@ class AppModel(context: Context) {
                 unreachable.update { it + host }
                 loadCached(host)?.let { c -> _others.update { m -> if (host in m) m else m + (host to c) } }
             }
-        }
+        }.also { brandingRequests[host] = it }
     }
 
     /** Mastodon instances' logos (their chips and account rows show them once known). */
