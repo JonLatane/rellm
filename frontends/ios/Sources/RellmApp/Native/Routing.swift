@@ -96,14 +96,23 @@ private struct MessageThreadRoute: View {
         let accountId: String
         let threadId: String
         @EnvironmentObject private var session: NativeSession
+        /// Read from the conversation's own history: the inbox holds only the newest messages.
+        @State private var fetched: MessageThread?
 
         var body: some View {
             if let account = session.rellmAccounts.first(where: { $0.id == accountId }),
-                let thread = inbox.snapshots[accountId]?.threads.first(where: { $0.id == threadId })
+                let thread = inbox.snapshots[accountId]?.threads.first(where: { $0.id == threadId }) ?? fetched
             {
                 MessageThreadPage(account: account, thread: thread)
             } else {
                 AwaitedConversation(inbox: inbox, title: "Conversation not found", systemImage: "envelope")
+                    .task {
+                        guard let account = session.rellmAccounts.first(where: { $0.id == accountId }),
+                            let data = session.dataSource(host: account.host, account: account.id),
+                            let history = try? await data.messageHistory(groupId: threadId)
+                        else { return }
+                        fetched = MessageThread.group(history.messages).first { $0.id == threadId }
+                    }
             }
         }
     }

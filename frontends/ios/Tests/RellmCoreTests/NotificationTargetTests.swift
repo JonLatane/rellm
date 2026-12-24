@@ -20,6 +20,20 @@ final class NotificationTargetTests: XCTestCase {
             .subscription(id: "s2", admin: false))
     }
 
+    func testTheRecipientPicksAmongAccountsOnOneServer() {
+        let accounts = [(host: "a.b", user: "1"), (host: "a.b", user: "2"), (host: "c.d", user: "2")]
+        func pick(_ link: String, holds: String? = nil) -> String? {
+            NotificationTarget(link: link)?.account(among: accounts, host: \.host, userId: \.user, holds: { $0.host == holds })
+                .map { "\($0.user)@\($0.host)" }
+        }
+        XCTAssertEqual(pick("https://a.b/messages?messaging_group=g&to=2#message-1"), "2@a.b")
+        // A name the reader didn't sign in through: two accounts have that ID, so only who has the conversation tells.
+        XCTAssertNil(pick("https://www.a.b/messages?messaging_group=g&to=2"))
+        XCTAssertEqual(pick("https://www.a.b/messages?messaging_group=g&to=2", holds: "c.d"), "2@c.d")
+        XCTAssertNil(pick("https://a.b/messages?messaging_group=g"))
+        XCTAssertNil(pick("https://a.b/messages?messaging_group=g&to=9"))
+    }
+
     func testALinkThatNamesNoConversationIsNone() {
         for link in [
             "https://rellm.org/messages", "https://rellm.org/jon#subscriptions", "http://rellm.org/messages?messaging_group=a",

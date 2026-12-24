@@ -18,6 +18,19 @@ class NotificationTargetTests {
     }
 
     @Test
+    fun theRecipientPicksAmongAccountsOnOneServer() {
+        val accounts = listOf("a.b" to "1", "a.b" to "2", "c.d" to "2")
+        fun pick(link: String, holds: String? = null) =
+            NotificationTarget.parse(link)?.account(accounts, { it.first }, { it.second }) { it.first == holds }
+        assertEquals("a.b" to "2", pick("https://a.b/messages?messaging_group=g&to=2#message-1"))
+        // A name the reader didn't sign in through: two accounts have that ID, so only who has the conversation tells.
+        assertNull(pick("https://www.a.b/messages?messaging_group=g&to=2"))
+        assertEquals("c.d" to "2", pick("https://www.a.b/messages?messaging_group=g&to=2", holds = "c.d"))
+        assertNull(pick("https://a.b/messages?messaging_group=g"))
+        assertNull(pick("https://a.b/messages?messaging_group=g&to=9"))
+    }
+
+    @Test
     fun aLinkThatNamesNoConversationIsNone() {
         for (link in listOf(
             "https://rellm.org/messages", "https://rellm.org/jon#subscriptions", "http://rellm.org/messages?messaging_group=a",

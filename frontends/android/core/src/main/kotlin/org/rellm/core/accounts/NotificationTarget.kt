@@ -11,10 +11,23 @@ data class NotificationTarget(
     /** The server's frontend host (with any port), lowercased. */
     val host: String,
     val conversation: Conversation,
+    /** The user the push was sent to (`to=`), when the server says: what tells two accounts on one server apart. */
+    val recipientUserId: String? = null,
 ) {
     sealed interface Conversation {
         data class Messages(val groupId: String) : Conversation
         data class Subscription(val id: String, val admin: Boolean) : Conversation
+    }
+
+    /**
+     * The account to open the conversation as, or null while that can't be told (the inbox may still say who has it). Only the
+     * recipient's, when the link names one; on the link's own server first -- a server can name itself otherwise than the address
+     * the reader signed in through, and then whoever has the conversation, or the only candidate.
+     */
+    fun <A> account(accounts: List<A>, host: (A) -> String, userId: (A) -> String, holds: (A) -> Boolean): A? {
+        val meant = if (recipientUserId == null) accounts else accounts.filter { userId(it) == recipientUserId }
+        val candidates = meant.filter { host(it).equals(this.host, ignoreCase = true) }.ifEmpty { meant }
+        return candidates.firstOrNull(holds) ?: candidates.singleOrNull()
     }
 
     companion object {
@@ -30,7 +43,7 @@ data class NotificationTarget(
             } else {
                 value("subscription")?.let { Conversation.Subscription(it, admin = false) }
             }
-            return conversation?.let { NotificationTarget(if (uri.port >= 0) "$name:${uri.port}" else name, it) }
+            return conversation?.let { NotificationTarget(if (uri.port >= 0) "$name:${uri.port}" else name, it, value("to")) }
         }
     }
 }

@@ -509,19 +509,21 @@ final class NativeSession: ObservableObject {
 
     func route(for url: URL) -> AppRoute? { AppRoute(url: url, knownHosts: knownHosts) }
 
-    /// Where a tapped notification leads: its conversation, as the signed-in account on that server (a server that names itself
-    /// otherwise than the address the reader signed in through is found by who has the conversation), else Messages.
-    func route(forNotification link: String?) -> AppRoute {
+    /// Where a tapped notification leads: its conversation, as the account it was sent to (`NotificationTarget.account`), else
+    /// Messages. Nil while an inbox that could still say whose it is hasn't loaded, unless `settled`.
+    func route(forNotification link: String?, settled: Bool = false) -> AppRoute? {
         guard let link, let target = NotificationTarget(link: link) else { return .messages }
         let accounts = rellmAccounts
-        let holder = accounts.first { account in
+        let account = target.account(among: accounts, host: \.host, userId: \.userId) { account in
             switch target.conversation {
             case .messages(let groupId): return inbox.snapshots[account.id]?.threads.contains { $0.id == groupId } == true
             case .subscription(let id, let admin): return inbox.thread(id, accountId: account.id, admin: admin) != nil
             }
         }
-        guard let account = accounts.first(where: { $0.host.lowercased() == target.host }) ?? holder ?? (accounts.count == 1 ? accounts.first : nil)
-        else { return .messages }
+        guard let account else {
+            let loading = accounts.contains { inbox.snapshots[$0.id] == nil && !inbox.failed.contains($0.id) }
+            return loading && !settled ? nil : .messages
+        }
         switch target.conversation {
         case .messages(let groupId): return .messageThread(accountId: account.id, threadId: groupId)
         case .subscription(let id, let admin): return .fulfillmentThread(accountId: account.id, threadId: id, admin: admin)

@@ -12,6 +12,20 @@ struct NotificationTarget: Equatable, Sendable {
     /// The server's frontend host (with any port), lowercased.
     var host: String
     var conversation: Conversation
+    /// The user the push was sent to (`to=`), when the server says: what tells two accounts on one server apart.
+    var recipientUserId: String?
+
+    /// The account to open the conversation as, or nil while that can't be told (the inbox may still say who has it).
+    /// Only the recipient's, when the link names one; on the link's own server first -- a server can name itself otherwise
+    /// than the address the reader signed in through, and then whoever has the conversation, or the only candidate.
+    func account<Account>(
+        among accounts: [Account], host accountHost: (Account) -> String, userId: (Account) -> String, holds: (Account) -> Bool
+    ) -> Account? {
+        let meant = recipientUserId.map { id in accounts.filter { userId($0) == id } } ?? accounts
+        let onHost = meant.filter { accountHost($0).lowercased() == host }
+        let candidates = onHost.isEmpty ? meant : onHost
+        return candidates.first(where: holds) ?? (candidates.count == 1 ? candidates.first : nil)
+    }
 
     init?(link: String) {
         guard let parts = URLComponents(string: link), parts.scheme == "https", let name = parts.host?.lowercased(), !name.isEmpty
@@ -23,6 +37,7 @@ struct NotificationTarget: Equatable, Sendable {
             let id = String(raw.prefix { $0 != "@" })
             return !id.isEmpty && id.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" } ? id : nil
         }
+        recipientUserId = value("to")
         if parts.path == "/messages" {
             if let group = value("messaging_group") {
                 conversation = .messages(groupId: group)

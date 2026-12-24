@@ -35,6 +35,8 @@ final class PushCenter: ObservableObject {
     }
     private var foregroundObserver: NSObjectProtocol?
     /// A notification tapped before the app was ready to show where it points (a cold launch from it), and its link.
+    /// Counts taps, so one still waiting for the inbox doesn't open over a later one.
+    private var taps = 0
     private var tappedWhileLaunching: (link: String?, waiting: Bool) = (nil, false)
     /// Tokens still to come off a server (`AccountService.pushRetirements`): saved, so a removal that failed -- or a launch that ended
     /// before it ran -- is retried at a later sync, however the new token fared.
@@ -177,7 +179,23 @@ final class PushCenter: ObservableObject {
             return
         }
         app.closeOverlays()
-        app.session.pendingRoute = app.session.route(forNotification: link)
+        taps += 1
+        let tap = taps
+        let session = app.session
+        if let route = session.route(forNotification: link) {
+            session.pendingRoute = route
+            return
+        }
+        // A cold launch: whose conversation it is takes the inboxes, which are still on their way.
+        Task {
+            await session.inbox.refresh()
+            for _ in 0..<32 where session.route(forNotification: link) == nil {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            // (A later tap wins.)
+            guard tap == taps else { return }
+            session.pendingRoute = session.route(forNotification: link, settled: true)
+        }
     }
 
     /// The app became ready (its splash is over): shows what a notification that launched it pointed at.

@@ -62,6 +62,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -149,22 +150,21 @@ fun MessagesPanel() {
     val active = rememberAppActive()
     LaunchedEffect(active) { inbox.isActive = active; if (active) inbox.refresh() }
     LaunchedEffect(Unit) { inbox.refresh() }
-    // A tapped notification: its conversation, as the signed-in account on that server (a server that names itself otherwise than the address
-    // the reader signed in through is found by who has the conversation).
+    // A tapped notification: its conversation, as the account it was sent to (`NotificationTarget.account`). Held while the inboxes that
+    // could say whose it is are still loading.
     val target = nav.messagesTarget
-    LaunchedEffect(target, inbox.accounts.size) {
+    LaunchedEffect(target, inbox.accounts.map { it.id }, inbox.snapshots, inbox.failed) {
         val asked = target ?: return@LaunchedEffect
         val wanted = asked.conversation
         val accounts = inbox.accounts
-        val account = accounts.firstOrNull { it.host.equals(asked.host, ignoreCase = true) }
-            ?: accounts.firstOrNull { a ->
-                when (wanted) {
-                    is NotificationTarget.Conversation.Messages -> inbox.messageThread(wanted.groupId, a.id) != null
-                    is NotificationTarget.Conversation.Subscription -> inbox.thread(wanted.id, a.id, wanted.admin) != null
-                }
-            }
-            ?: accounts.singleOrNull()
         if (accounts.isEmpty()) return@LaunchedEffect
+        val account = asked.account(accounts, { it.host }, { it.userId }) { a ->
+            when (wanted) {
+                is NotificationTarget.Conversation.Messages -> inbox.messageThread(wanted.groupId, a.id) != null
+                is NotificationTarget.Conversation.Subscription -> inbox.thread(wanted.id, a.id, wanted.admin) != null
+            }
+        }
+        if (account == null && accounts.any { it.id !in inbox.snapshots && it.id !in inbox.failed }) return@LaunchedEffect
         nav.messagesTarget = null
         if (account != null) open = when (wanted) {
             is NotificationTarget.Conversation.Messages -> OpenThread.Conversation(account.id, wanted.groupId)
@@ -175,26 +175,38 @@ fun MessagesPanel() {
         when (val o = open) {
             is OpenThread.Conversation -> {
                 val account = model.accounts.book.rellm.firstOrNull { it.id == o.accountId }
-                val thread = inbox.messageThread(o.threadId, o.accountId)
+                // The inbox holds only the newest messages: an older conversation a notification names is read by its own history.
+                var fetched by remember(o) { mutableStateOf<MessageThread?>(null) }
+                val held = inbox.messageThread(o.threadId, o.accountId)
+                LaunchedEffect(o, held == null) {
+                    if (held != null || account == null) return@LaunchedEffect
+                    fetched = try {
+                        MessageThread.group(model.dataSource(account.host, account.id).messageHistory(o.threadId).messages).firstOrNull { it.id == o.threadId }
+                    } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                }
+                val thread = held ?: fetched
                 if (account != null && thread != null) { MessageThreadPage(account, thread, inbox, onBack = { open = null }); return@Column }
                 // (A notification can arrive ahead of the inbox: wait for it.)
                 if (account != null) { AwaitedConversation(o, inbox, onBack = { open = null }); return@Column }
                 open = null
             }
-            is OpenThread.Chat -> {
+            // (Keyed: a tapped notification can swap one chat for another, and each keeps its own draft and sends.)
+            is OpenThread.Chat -> key(o) {
                 val account = model.accounts.book.rellm.firstOrNull { it.id == o.accountId }
                 // (The chat page reads the chat as it opens, so it is built once the chat is loaded -- and stays built.)
-                var found by remember(o) { mutableStateOf(false) }
+                var found by remember { mutableStateOf(false) }
                 if (account != null && (found || inbox.thread(o.threadId, o.accountId, o.admin) != null)) {
                     found = true
-                    FulfillmentThreadPage(account, o.threadId, o.admin, inbox, onBack = { open = null }); return@Column
+                    FulfillmentThreadPage(account, o.threadId, o.admin, inbox, onBack = { open = null })
+                } else if (account != null) {
+                    AwaitedConversation(o, inbox, onBack = { open = null })
+                } else {
+                    open = null
                 }
-                if (account != null) { AwaitedConversation(o, inbox, onBack = { open = null }); return@Column }
-                open = null
             }
             null -> {}
         }
-        MessagesContent(inbox, tab, { tab = it }, { open = it })
+        if (open !is OpenThread.Chat) MessagesContent(inbox, tab, { tab = it }, { nav.messagesTarget = null; open = it })
     }
 }
 
