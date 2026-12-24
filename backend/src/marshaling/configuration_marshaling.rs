@@ -181,6 +181,11 @@ impl ToProtoServerConfiguration for models::ServerConfiguration {
                     client_secret: String::new(),
                     ..c
                 });
+        // `MastodonServer.app_secret` is write-only too (same merge-on-blank counterpart, by
+        // `domain`); this configuration is served to anonymous visitors.
+        for server in federation_info.mastodon_servers.iter_mut() {
+            server.app_secret = String::new();
+        }
         let group_settings: FeatureSettings =
             serde_json::from_value(self.group_settings.to_owned()).unwrap();
         let people_settings: FeatureSettings =
