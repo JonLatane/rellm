@@ -38,8 +38,7 @@ pub fn get_sync_sources_for_user(
         .load::<(SyncSource, Author)>(conn)
         .map_err(|e| {
             log::error!(
-                "Failed to load sync sources for user_id={}: {:?}",
-                user_id,
+                "Failed to load sync sources for a user: {:?}",
                 crate::logic::log_redaction::safe_error(&e)
             );
             Status::new(Code::Internal, "failed_to_load_sync_sources")
@@ -65,8 +64,7 @@ pub fn get_sync_sources_for_users(
         .load::<(SyncSource, Author)>(conn)
         .map_err(|e| {
             log::error!(
-                "Failed to load sync sources for user_ids={:?}: {:?}",
-                user_ids,
+                "Failed to load sync sources for a list of users: {:?}",
                 crate::logic::log_redaction::safe_error(&e)
             );
             Status::new(Code::Internal, "failed_to_load_sync_sources")

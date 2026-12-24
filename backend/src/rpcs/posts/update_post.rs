@@ -63,12 +63,7 @@ pub fn update_post(
     let self_update = existing_post.user_id == Some(user.id);
     // Only the moderation decision applies: nothing of the title, content, media or visibility the request carries.
     let moderation_only = request.moderation_only.unwrap_or(false);
-    log::info!(
-        "self_update: {}, admin: {}, moderator: {}",
-        self_update,
-        admin,
-        moderator
-    );
+    log::info!("admin: {}, moderator: {}", admin, moderator);
 
     // The narrow write is the moderator's: an author with no moderation permission has nothing to apply, and must not be able to write back
     // the moderation state they read (a moderator may have decided since).
