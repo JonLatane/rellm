@@ -225,6 +225,15 @@ final class MastodonAccountFlowTests: XCTestCase {
         return try await accounts.finishMastodon(request, callbackURL: callback.url!)
     }
 
+    func testAppNameFitsMastodonsLimit() {
+        XCTAssertEqual(MastodonAPI.appName("Rellm"), "Rellm")
+        XCTAssertEqual(MastodonAPI.appName("  "), "Rellm")
+        let long = "Rellm.org | Delightful, interoperable, unobtrusive social media"
+        XCTAssertEqual(MastodonAPI.appName(long).unicodeScalars.count, 60)
+        // Code points are what Mastodon counts: a flag is two.
+        XCTAssertEqual(MastodonAPI.appName(String(repeating: "🇺🇸", count: 40)).unicodeScalars.count, 60)
+    }
+
     func testSigningInToARecommendedButSwitchedOffInstanceSwitchesItOn() async throws {
         let accounts = service(routes())
         await accounts.update { $0.apply(FederationDefaults(mastodon: [.init(host: "mastodon.example", configured: true)]), main: "main.example") }

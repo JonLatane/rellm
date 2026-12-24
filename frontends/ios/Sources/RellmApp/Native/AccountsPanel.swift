@@ -22,7 +22,7 @@ struct AccountsPanel: View {
     let close: () -> Void
 
     var body: some View {
-        let model = holder.model(session: session, name: app.displayName)
+        let model = holder.model(session: session, name: { [app] in app.shortName })
         AccountsPanelContent(
             model: model, details: holder.details(session: session), brandings: session.serverBrandings, logos: session.networkLogos,
             maxHeight: maxHeight, keyboardRoom: keyboardRoom, availableWidth: availableWidth, isOpen: isOpen, close: close)
@@ -33,7 +33,7 @@ struct AccountsPanel: View {
     final class Holder: ObservableObject {
         private var created: AccountsModel?
         private var detailsModel: AccountDetailsModel?
-        func model(session: NativeSession, name: String) -> AccountsModel {
+        func model(session: NativeSession, name: @escaping @MainActor () -> String) -> AccountsModel {
             if let created { return created }
             let model = AccountsModel(session: session, clientName: name)
             created = model

@@ -35,10 +35,17 @@ struct MastodonAPI: Sendable {
         var clientSecret: String?
     }
 
+    /// Mastodon refuses (422) an app name over 60 characters. It counts code points, not Swift's characters.
+    static func appName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "Rellm" }
+        return String(String.UnicodeScalarView(trimmed.unicodeScalars.prefix(60)))
+    }
+
     /// `POST /api/v1/apps`: registers this app on the instance, for this redirect URI. `approving`: the reader typed this instance in
     /// to sign in to it, which approves it for their network for this call (before an account exists to approve it).
     func registerApp(instance: String, redirectURI: String, clientName: String, website: String?, approving: Bool = false) async throws -> RegisteredApp {
-        var fields = [("client_name", clientName), ("redirect_uris", redirectURI), ("scopes", Self.scopes)]
+        var fields = [("client_name", Self.appName(clientName)), ("redirect_uris", redirectURI), ("scopes", Self.scopes)]
         if let website { fields.append(("website", website)) }
         let json = try await send(instance: instance, path: "/api/v1/apps", method: "POST", form: fields, approving: approving)
         guard let id = json["client_id"]?.text else { throw MastodonError.registrationFailed }
