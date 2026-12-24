@@ -2,8 +2,8 @@ use std::path::Path;
 use std::str::FromStr;
 
 use super::{
-    elm_preview::ServerSummaryInfo, load_media_file_data, load_media_file_data_preferring, open_named_file,
-    RocketState,
+    RocketState, elm_preview::ServerSummaryInfo, load_media_file_data,
+    load_media_file_data_preferring, open_named_file,
 };
 use crate::{
     logic::ImageMagick,
