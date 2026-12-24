@@ -319,7 +319,7 @@
 <path fill="none" stroke="black" d="M2129.73,-2889.79C2010.62,-2871.61 1810.19,-2835.02 1646.06,-2775.44 1632.12,-2770.38 1617.54,-2763.35 1604.71,-2756.5"/>
 <polygon fill="black" stroke="black" points="1606.62,-2753.56 1596.17,-2751.82 1603.26,-2759.69 1606.62,-2753.56"/>
 <text text-anchor="middle" x="1882.26" y="-2813.14" font-family="Times,serif" font-size="14.00">web :80, web&#45;alt :8000,</text>
-<text text-anchor="middle" x="1882.26" y="-2796.64" font-family="Times,serif" font-size="14.00">websecure :443, grpc :27707</text>
+<text text-anchor="middle" x="1882.26" y="-2796.64" font-family="Times,serif" font-size="14.00">websecure :443</text>
 </g>
 <!-- smtp_catchall -->
 <g id="node21" class="node">

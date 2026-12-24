@@ -24,12 +24,12 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
 
  ### Ports & Protocols
  Rellm servers interact across several ports:
- * gRPC (27707) - The main [Rellm gRPC API](#grpc-api). This is the primary port for all Rellm clients. It may or may not be TLS-enabled (443).
+ * gRPC (443, or 80 on a server without TLS) - The main [Rellm gRPC API](#grpc-api), as native gRPC (e.g. `grpcurl my-site.example.com:443 list`) and gRPC-Web. It shares its ports with the website: the server tells the two apart per request.
       * Clients are expected to negotiate the gRPC host via the [`backend_host` HTTP endpoint (see below)](#http-based-client-host-negotiation-for-external-cdns) on port 80/443.
  * HTTP (80, 8000, 27705), HTTPS (443) - The main Rellm HTTP API. This is used for some endpoints, including media upload/download, and for negotiating the gRPC host.
       * [Public HTTP Endpoints](#external-http-servers-80-8000-443) and the Elm [Web UI](#web-ui-paths) are served up on multiple ports:
-          * Port 443 will serve up a secure HTTPS server. If it fails to startup, Rellm handles this gracefully and degrades to plain HTTP.
-          * Port 80 will serve up either an unsecured set of Rellm's HTTP endpoints, or a redirect to the HTTPS/443 server if that one launched successfully.
+          * Port 443 will serve up a secure HTTPS (and gRPC) server, once the server has a TLS certificate.
+          * Port 80 will serve up either an unsecured set of Rellm's HTTP endpoints, or a redirect to the HTTPS/443 server if TLS is configured (`303` for pages, `308` for gRPC-Web calls).
           * Port 8000 *always* serves up an unsecured Rellm UI, in case something goes horribly wrong with 80 and 443. It can probably not be exposed in your load balancer/to the web.
       * Port 27705 is a [private, unsecured HTTP server](#internal-http-server-27705) meant for communication with other non-web facing services on your computer or in your cluster. It should not be exposed to the web.
           * Currently this just has an `/email` endpoint. It is designed for [email/SMTP support via an integration with Stalwart](https://github.com/JonLatane/rellm/tree/main/deploys/email).
@@ -207,8 +207,8 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  HTTPS and instead serves the web client directly, with `frontend_host`/`backend_host` telling the web
  client which domains to use instead of `window.location.hostname`. `secure_media`
  plus its `media_ipv4_allowlist`/`media_ipv6_allowlist` are a (TODO, not yet enforced) way to restrict media
- downloads on the unsecured server to the CDN's own IP ranges; `cdn_grpc` is a further (TODO) mode that would move
- the gRPC server itself onto port 443 to ride along Cloudflare's gRPC support.
+ downloads on the unsecured server to the CDN's own IP ranges; `cdn_grpc` sends clients' gRPC calls through the CDN too
+ (it is always served on port 443, beside the website), for CDNs that support that, like Cloudflare.
 
  #### User
  A [`User`](#rellm-User) is a Rellm account: username, real name, bio, avatar, contact methods, and
@@ -534,7 +534,7 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
     domain and an admin email), wait for `kubectl get certificate -n my-site -w` to show `READY=True`, then
     `rellm deploy restart_backend -n my-site` (the pods read the certificate at startup).
  6. *Route the domain:* `rellm deploy add_ingress_domain -n my-site --domain my-site.example.com`. Verify with
-    `curl -I https://my-site.example.com` and `grpcurl my-site.example.com:27707 list`. If it 404s or hangs, bounce Traefik
+    `curl -I https://my-site.example.com` and `grpcurl my-site.example.com:443 list`. If it 404s or hangs, bounce Traefik
     (`rellm deploy deploy_ingress_restart`) - that briefly interrupts every domain, so only if needed.
  7. *Email (optional):* `rellm deploy add_email_domain -n my-site --domain my-site.example.com`, then
     `rellm deploy list_email_domains`; post the `MX` (`@` -> `my-site.example.com.`, priority 10), `TXT @`
@@ -861,11 +861,11 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
 
  ##### `GET /backend_host`: HTTP-based client host negotiation (for external CDNs)
  When first negotiating the gRPC connection to a host, say, `jonline.io`, before attempting
- to connect to `jonline.io` via gRPC on 27707/443, the client
+ to connect to `jonline.io` via gRPC on 443 (or 80, without TLS), the client
  is expected to first attempt to `GET jonline.io/backend_host` over HTTP (port 80) or HTTPS (port 443)
  (depending upon whether the gRPC server is expected to have TLS). If the `backend_host` string resource
  is a valid domain, say, `jonline.io.itsj.online`, the client is expected to connect
- to `jonline.io.itsj.online` on port 27707/443 instead. To users, the server should still *generally* appear to 
+ to `jonline.io.itsj.online` on port 443 (or 80) instead. To users, the server should still *generally* appear to 
  be `jonline.io`. The client can trust `jonline.io/backend_host` to always point to the correct backend host for
  `jonline.io`.
 

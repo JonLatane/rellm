@@ -27,7 +27,7 @@ sender's MTA -> DNS MX lookup for yourdomain.com -> Traefik (:25, shared LoadBal
                               message in object storage, and indexes it in Postgres per recipient
 ```
 
-Because Stalwart is the one thing that has to be a well-behaved, spam-resistant internet-facing SMTP server, this is a **single shared component per cluster** - like `deploys/ingress`'s Traefik, not like each namespace's own `rellm` Deployment. Unlike `rellm`, though, it sits *behind* that same shared Traefik ingress rather than getting its own LoadBalancer: `deploys/ingress` has to peek at the TLS SNI on 443/27707 to decide which of several namespaces to forward to, but there's no such decision for SMTP - Stalwart is the only possible destination cluster-wide (it does its own per-domain acceptance internally, after Traefik hands it the connection). So it's wired up as a plain TCP passthrough on a dedicated `smtp` entrypoint (port 25) with a catch-all ``HostSNI(`*`)`` route, requiring nothing from Traefik beyond "forward every byte" - see `../ingress/k8s/traefik.yaml` and `k8s/stalwart.yaml`'s `IngressRouteTCP`. STARTTLS is transparent to this: it just upgrades the same already-routed connection in place, it doesn't open a new one Traefik would need to re-route.
+Because Stalwart is the one thing that has to be a well-behaved, spam-resistant internet-facing SMTP server, this is a **single shared component per cluster** - like `deploys/ingress`'s Traefik, not like each namespace's own `rellm` Deployment. Unlike `rellm`, though, it sits *behind* that same shared Traefik ingress rather than getting its own LoadBalancer: `deploys/ingress` has to peek at the TLS SNI on 443 to decide which of several namespaces to forward to, but there's no such decision for SMTP - Stalwart is the only possible destination cluster-wide (it does its own per-domain acceptance internally, after Traefik hands it the connection). So it's wired up as a plain TCP passthrough on a dedicated `smtp` entrypoint (port 25) with a catch-all ``HostSNI(`*`)`` route, requiring nothing from Traefik beyond "forward every byte" - see `../ingress/k8s/traefik.yaml` and `k8s/stalwart.yaml`'s `IngressRouteTCP`. STARTTLS is transparent to this: it just upgrades the same already-routed connection in place, it doesn't open a new one Traefik would need to re-route.
 
 This means **`deploys/ingress`'s shared controller must already be installed** (`make create_ingress`) before `create_email` below is useful - Stalwart has no external IP of its own.
 
@@ -86,7 +86,7 @@ Per domain, still in Cloudflare (or wherever it's hosted):
 
 | Record | Example | Notes |
 |---|---|---|
-| MX | `my.domain.example.com. MX 10 <target>.` | `<target>` resolves to the shared ingress's IP from `make deploy_email_get_ip` - the same IP your other domains' 443/27707 records may already point at. |
+| MX | `my.domain.example.com. MX 10 <target>.` | `<target>` resolves to the shared ingress's IP from `make deploy_email_get_ip` - the same IP your other domains' 443 records may already point at. |
 | A/AAAA (`<target>`) | `<target> A <ingress-ip>` | **Must be DNS-only ("grey cloud")** if you're on Cloudflare - the proxy doesn't handle SMTP at all, only HTTP(S). |
 | SPF | `my.domain.example.com. TXT "v=spf1 mx ~all"` | Helps other servers trust anything you bounce, even before you're sending real outbound mail. |
 | DMARC | `_dmarc.my.domain.example.com TXT "v=DMARC1; p=none; rua=mailto:you@..."` | Start at `p=none` (report-only). |

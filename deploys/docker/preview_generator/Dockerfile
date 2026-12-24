@@ -55,6 +55,6 @@ RUN apt-get -y install brave-browser
 # Chrome ad/cookie blockers for screenshot generator
 # COPY backend/docker/preview_generator/preview_generator_extensions /opt/preview_generator_extensions
 
-EXPOSE 27707 8000 80 443 8001-9000 9222
+EXPOSE 8000 80 443 8001-9000 9222
 
 ENTRYPOINT ["bash", "/opt/preview_generator_job.sh"]

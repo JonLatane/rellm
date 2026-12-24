@@ -590,7 +590,7 @@ jobs:
           cp backend/.env-example backend/.env
           make -C backend local_e2e_db_create local_e2e_buckets_create
 
-      # Each server listens on its own loopback address but on the standard ports (80/8000/27707), and the runner
+      # Each server listens on its own loopback address but on the standard ports (80/8000), and the runner
       # user can't bind port 80 by default.
       - name: Allow binding port 80
         run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0

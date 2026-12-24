@@ -21,7 +21,7 @@
       - [Deploying your image](#deploying-your-image)
 
 
-The backend of Rellm is built in Rust, with [Tonic](https://github.com/hyperium/tonic), [Rocket](http://rocket.rs), and [Diesel](https://diesel.rs), atop PostreSQL. A Tonic thread serves up the Rellm gRPC backend on port 27707, while Rocket threads serve up the Elm web frontend on ports 80, 8000, and 443 if TLS is configured.
+The backend of Rellm is built in Rust, with [Tonic](https://github.com/hyperium/tonic), [Rocket](http://rocket.rs), and [Diesel](https://diesel.rs), atop PostreSQL. Tonic (the Rellm gRPC API, native gRPC and gRPC-Web) and Rocket (the Elm web frontend, media and other HTTP endpoints) share ports 80 and 8000, and 443 if TLS is configured: a small front server (`src/servers/front.rs`) owns the ports and hands each request to one or the other.
 
 ## gRPC implementation
 Rellm's BE uses [Tonic](https://github.com/hyperium/tonic), which uses [Prost](https://github.com/tokio-rs/prost) for Protobuf codegen. The BE implementation is unique from the FE implementations in that the BE codebase does *not* include the generated client/structs/traits/etc. Instead, the `.proto` files themselves integrate into the Cargo build system to essentially function as `.rs` source files to the build system.
@@ -115,12 +115,12 @@ Once you've deployed, get the EXTERNAL-IP of your instance/community:
 ```sh
 $ kubectl get services     
 NAME               TYPE           CLUSTER-IP       EXTERNAL-IP       PORT(S)           AGE
-rellm            LoadBalancer   10.245.181.122   178.128.143.154   27707:31509/TCP   5d7h
+rellm            LoadBalancer   10.245.181.122   178.128.143.154   443:31509/TCP     5d7h
 rellm-postgres   ClusterIP      10.245.56.115    <none>            5432/TCP          38m
 kubernetes         ClusterIP      10.245.0.1       <none>            443/TCP           106d
 ```
 
-You should be able to `grpcurl 178.128.143.154:27707` list and see both Rellm and the gRPC reflection service (that lets you list services)! You can test against my instance with `grpcurl be.jonline.io:27707`. list
+You should be able to `grpcurl -plaintext 178.128.143.154:80 list` (or, once TLS is configured, `grpcurl my-site.example.com:443 list`) and see both Rellm and the gRPC reflection service (that lets you list services)! You can test against my instance with `grpcurl jonline.io.getj.online:443 list`.
 
 ## Building and Deploying Your Own Image
 If you're interested in building your own version of Rellm, you must fork this repo and have your own Docker registry. The registry can be private as long as your k8s cluster can talk to it. You must update the [`image` in `k8s/server_external.yaml`](https://github.com/JonLatane/rellm/blob/main/backend/k8s/server_external.yaml#L32) and the [`CLOUD_REGISTRY` in `Makefile`](https://github.com/JonLatane/rellm/blob/main/Makefile#L5) to point at your registry.

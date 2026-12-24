@@ -32,7 +32,7 @@
 #      here): `brew install minio/stable/mc`.
 #   5. Issues a new TLS certificate (rellm-generated-tls, via a new
 #      cert-manager Certificate resource, rellm-letsencrypt-cert) for
-#      HTTPS/gRPC (ports 443/27707). TLS_KEY/TLS_CERT are `optional: true`
+#      HTTPS/gRPC (port 443). TLS_KEY/TLS_CERT are `optional: true`
 #      secretKeyRefs, so the app doesn't crash without them -- it just
 #      silently gets an empty cert, which accepts the TCP connection but
 #      fails the TLS handshake. Reuses the existing letsencrypt-prod Issuer
@@ -156,7 +156,7 @@ echo
 echo "== 5. Issue a new TLS certificate (rellm-generated-tls) =="
 echo "   TLS_KEY/TLS_CERT are optional: true, so the app didn't crash when the renamed"
 echo "   rellm-generated-tls secret didn't exist -- it just silently got an empty cert,"
-echo "   which is why port 443/27707 accept the TCP connection but fail the TLS handshake."
+echo "   which is why port 443 accept the TCP connection but fail the TLS handshake."
 if kubectl get secret rellm-generated-tls -n "$NAMESPACE" >/dev/null 2>&1; then
   echo "   'rellm-generated-tls' already exists -- skipping issuance."
 else

@@ -24,7 +24,7 @@ jobs:
     env:
       # The *.getj.online names are the shared ingress' origin certificates (what cert-manager manages and
       # what the server loads; the public names may sit behind Cloudflare, which shows its own edge cert).
-      # :27707 is the gRPC listener, which loads (and reloads) its certificate separately from the web one on 443.
+      # (gRPC shares 443 and its certificate with the website.)
       # Add a host here when you add a site.
       HOSTS: >-
         ato.band.getj.online
@@ -32,12 +32,6 @@ jobs:
         jonline.io.getj.online
         oakcity.social.getj.online
         backend.rellm.org
-        ato.band.getj.online:27707
-        bullcity.social.getj.online:27707
-        jonline.io.getj.online:27707
-        oakcity.social.getj.online:27707
-        backend.rellm.org:27707
-        neurospicysteve.bullcity.social:27707
         neurospicysteve.bullcity.social
         rellm.org
         ato.band

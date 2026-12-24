@@ -89,14 +89,13 @@ spec:
             - --entryPoints.web.address=:80
             - --entryPoints.web-alt.address=:8000
             - --entryPoints.websecure.address=:443
-            - --entryPoints.grpc.address=:27707
             # Plain TCP passthrough for the shared Stalwart mail server (see
-            # ../../email/README.md) -- unlike web/websecure/grpc above, this entrypoint's
+            # ../../email/README.md) -- unlike web/websecure above, this entrypoint's
             # IngressRouteTCP (in deploys/email/k8s/stalwart.yaml) has nothing to route
             # *between*, since Stalwart is the only possible destination (it does its own
             # per-domain acceptance internally). So it matches on HostSNI(`*`), Traefik's
             # catch-all for non-TLS TCP -- there's no SNI to peek at on a plaintext SMTP
-            # connection the way there is on 443/27707's TLS ClientHellos; STARTTLS just
+            # connection the way there is on 443's TLS ClientHellos; STARTTLS just
             # upgrades the same already-routed connection in place.
             - --entryPoints.smtp.address=:25
           ports:
@@ -108,9 +107,6 @@ spec:
               protocol: TCP
             - name: websecure
               containerPort: 443
-              protocol: TCP
-            - name: grpc
-              containerPort: 27707
               protocol: TCP
             - name: smtp
               containerPort: 25
@@ -140,10 +136,6 @@ spec:
       protocol: TCP
       port: 443
       targetPort: 443
-    - name: grpc
-      protocol: TCP
-      port: 27707
-      targetPort: 27707
     - name: smtp
       protocol: TCP
       port: 25

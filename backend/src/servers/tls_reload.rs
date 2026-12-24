@@ -1,12 +1,12 @@
-//! Where the secure listeners (Rocket on 443, tonic gRPC on 27707) get their TLS certificate from, and how
-//! they find out it was renewed.
+//! Where the secure listener (443, shared by the website and gRPC: `servers::front`) gets its TLS certificate from, and
+//! how it finds out it was renewed.
 //!
 //! cert-manager renews the certificate into a Kubernetes Secret ~30 days before expiry. Env vars
 //! (`secretKeyRef`) are only read when a container *starts*, so a server configured with `TLS_CERT`/`TLS_KEY`
 //! keeps serving the old, eventually expired, certificate until something happens to restart it. Mounted
 //! Secret *files* are refreshed in place by the kubelet, so the manifests mount the Secret and set
-//! `TLS_CERT_FILE`/`TLS_KEY_FILE`; [`wait_for_change`] polls them, and the listeners gracefully re-launch
-//! themselves with the new material when it changes (see `servers::rocket` and `servers::tonic`).
+//! `TLS_CERT_FILE`/`TLS_KEY_FILE`; [`wait_for_change`] polls them, and the listener uses the new material for
+//! every connection made after it changes, without restarting (see `servers::front`).
 //!
 //! `TLS_CERT`/`TLS_KEY` (PEM contents in env vars) still work as a fallback -- used when the files aren't
 //! set or readable -- but can never be reloaded.
@@ -36,8 +36,8 @@ pub struct TlsMaterial {
 
 impl TlsMaterial {
     /// A cheap sanity check, so that a half-written or empty file doesn't take down a working listener.
-    /// (It doesn't verify the key matches the certificate; a listener that fails to launch with new
-    /// material falls back to the last material that worked.)
+    /// (It doesn't verify the key matches the certificate; a listener that can't use new material
+    /// keeps the last material that worked.)
     pub fn is_plausible(&self) -> bool {
         self.cert.contains("-----BEGIN CERTIFICATE-----") && self.key.contains("PRIVATE KEY-----")
     }
@@ -192,7 +192,7 @@ pub fn env_material() -> Option<TlsMaterial> {
 /// certificate is still being issued): this resolves once the first one appears. Never resolves when TLS isn't
 /// file-based, since env vars can't change under a running process.
 ///
-/// `bad` is material that already failed to launch (the listener reverted to `serving`), so that it isn't
+/// `bad` is material that already turned out to be unusable (the listener kept `serving`), so that it isn't
 /// retried until the files change again.
 pub async fn wait_for_change(serving: Option<&TlsMaterial>, bad: Option<TlsMaterial>) -> TlsMaterial {
     wait_for_change_with(serving, bad, poll_interval(), SETTLE).await
@@ -218,7 +218,7 @@ async fn wait_for_change_with(
                 if let Some(settled) = read_files(&cert_path, &key_path) {
                     if Some(&settled) != serving {
                         if settled.is_plausible() {
-                            info!("TLS certificate files changed; reloading listeners.");
+                            info!("TLS certificate files changed; reloading.");
                             return settled;
                         }
                         warn!("TLS certificate files changed but don't look like a PEM certificate and key; keeping the current certificate.");

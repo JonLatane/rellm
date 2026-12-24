@@ -25,7 +25,7 @@ across several servers at once, switch which one's "active," and the app tracks 
 account's own tokens, permissions, and server independently. Adding a server runs it
 through the same connectivity negotiation every Rellm client needs: discover the
 real backend host behind a CDN (`GET /backend_host`), then try TLS/plaintext and
-27707/443/80/8000 candidates in turn until one actually answers.
+443/80/8000 candidates in turn until one actually answers.
 
 **An Accounts Panel that looks like the servers it's showing.** Each server's card,
 badge, and buttons are tinted with that server's own primary/nav colors — computed

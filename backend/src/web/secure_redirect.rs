@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use rocket::http::uri::Host;
-use rocket::{get, response::Redirect, State};
+use rocket::{get, post, response::Redirect, State};
 
 use super::{configured_backend_domain, RocketState};
 
@@ -15,4 +15,14 @@ pub fn redirect_to_secure(state: &State<RocketState>, host: &Host<'_>, path: Pat
     );
     // format!("Hello from {}. Redirecting to {}", domain, redirect_url)
     Redirect::to(redirect_url)
+}
+
+/// A gRPC-Web call to port 80. `308` rather than the pages' `303`, so the client repeats the very same `POST`.
+#[post("/rellm.Rellm/<method>")]
+pub fn redirect_grpc_to_secure(state: &State<RocketState>, host: &Host<'_>, method: &str) -> Redirect {
+    Redirect::permanent(format!(
+        "https://{}/rellm.Rellm/{}",
+        configured_backend_domain(state, host),
+        rocket::http::RawStr::new(method).percent_encode(),
+    ))
 }

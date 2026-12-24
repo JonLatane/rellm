@@ -44,12 +44,12 @@ Once a namespace already has its own `rellm` backend, Postgres, object storage a
 NAMESPACE=mynamespace DOMAIN=my.domain.example.com make add_ingress_domain
 ```
 
-**Before touching DNS**, validate the route directly against the shared ingress's IP (from `make get_ingress_external_ip`), for all 4 ports:
+**Before touching DNS**, validate the route directly against the shared ingress's IP (from `make get_ingress_external_ip`), for the website and gRPC:
 
 ```bash
 curl --resolve my.domain.example.com:443:<ingress-ip> https://my.domain.example.com/
 curl --resolve my.domain.example.com:80:<ingress-ip>  http://my.domain.example.com/
-grpcurl -authority my.domain.example.com <ingress-ip>:27707 list
+grpcurl -authority my.domain.example.com <ingress-ip>:443 list
 ```
 
 Once that all looks right, point `my.domain.example.com`'s DNS A record at the shared ingress's IP. Only *after* traffic has actually moved over (watch it drain from the old LoadBalancer, or just wait out the old DNS TTL), switch that namespace off its own LoadBalancer to reclaim its cost:
@@ -62,13 +62,16 @@ Doing this out of order - switching off the old LoadBalancer before DNS has actu
 
 ### Fronting a domain with a CDN/proxy (e.g. Cloudflare)
 
-If something sits in front of Traefik and connects to it under a *different* hostname than `DOMAIN` - e.g. Cloudflare proxying `jonline.io` to an origin that's actually `jonline.io.getj.online` - you need to tell Traefik about that extra hostname too, or it won't recognize the connection (SNI passthrough on 443/27707 and Host-routing on 80/8000 both key off whatever hostname is presented *to Traefik*, not the one your Cert-Manager certs were issued for). Pass it via `EXTRA_DOMAINS` (space-separated if there's more than one):
+If something sits in front of Traefik and connects to it under a *different* hostname than `DOMAIN` - e.g. Cloudflare proxying `jonline.io` to an origin that's actually `jonline.io.getj.online` - you need to tell Traefik about that extra hostname too, or it won't recognize the connection (SNI passthrough on 443 and Host-routing on 80/8000 both key off whatever hostname is presented *to Traefik*, not the one your Cert-Manager certs were issued for). Pass it via `EXTRA_DOMAINS` (space-separated if there's more than one):
 
 ```bash
 NAMESPACE=mynamespace DOMAIN=my.domain.example.com EXTRA_DOMAINS=my.cdn-fronted-domain.com make add_ingress_domain
 ```
 
 This is unrelated to TLS certs - your origin keeps presenting its one Cert-Manager cert for `DOMAIN` regardless of which hostname was used to reach it, so a CDN validating that cert against its own hostname (e.g. Cloudflare's "Full (Strict)" mode) will see a mismatch and fail; using the CDN's "Full" (encrypt, don't validate) mode, or otherwise letting the CDN accept a non-matching origin cert, is the expected way to run this setup.
+
+gRPC shares port 443 with the website, and that changes nothing for a CDN: apps ask the public name for `/backend_host` and then call that un-proxied ("DNS only") backend host directly, on 443. So `EXTRA_DOMAINS` and the DNS records stay as they are, and the CDN's own gRPC setting can stay off.
+
 
 To see every namespace/domain currently wired up to the shared ingress (queried live from the cluster, not from local files):
 

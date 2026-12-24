@@ -68,7 +68,7 @@ get_ingress_external_ip:
 # EXTRA_DOMAINS (optional, space-separated) lets other hostnames that front
 # the same backend -- e.g. a Cloudflare/CDN proxy in front of DOMAIN using its
 # own name -- match to this same namespace too. This matters because SNI
-# passthrough (443/27707) and Host-based routing (80/8000) both key off the
+# passthrough (443) and Host-based routing (80/8000) both key off the
 # hostname the *client at Traefik's doorstep* presents: if something in front
 # of Traefik (a CDN, a proxy) connects to it using a different hostname than
 # DOMAIN, Traefik won't recognize it unless it's listed here as well.

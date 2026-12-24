@@ -51,9 +51,7 @@ use ::rellm::{bind_address, env_var, init_crypto, init_service_logging, report_e
 use diesel::*;
 use futures::future::join_all;
 use marshaling::ToProtoServerConfiguration;
-use servers::{
-    start_rocket_internal, start_rocket_secure, start_rocket_unsecured, start_tonic_server,
-};
+use servers::{start_public_servers, start_rocket_internal, PUBLIC_PORTS};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
@@ -76,7 +74,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
  ┃ ┃┃ ┃┃ ┃  ┃ ┃┃ ┣ 
 ┗┛ ┗┛ ┛┗ ┗┛ ┻ ┛┗ ┗┛
  (Rellm Server)
-A Rust HTTP (80/443/8000) and gRPC (27707) server for Rellm services
+A Rust server for Rellm services: HTTP and gRPC together on port 443 (with TLS)
+or 80 (without), and always, unencrypted, on 8000
 (providing a \"Twitter-like with events\" experience with no feeds and a
 privacy-conscious design), plus an internal-only HTTP mail delivery endpoint
 (27705, see deploys/email) used by a Stalwart mail server.
@@ -92,8 +91,8 @@ Prompt your favorite AI (tested with Claude) with something like:
   \"I want to test your ability to use a gRPC client for Rellm, a social networking
     protocol with highly documented gRPC APIs. Use the tool grpcurl.
 
-    You can use `grpcurl -plaintext localhost:27707 list rellm.Rellm` to list the 
-    RPCs available for the Rellm service at localhost:27707.
+    You can use `grpcurl -plaintext localhost:80 list rellm.Rellm` to list the 
+    RPCs available for the Rellm service at localhost:80 (or localhost:8000).
 
     Take a look at the grpcurl docs for more info - there should be details docs on these APIs.
 
@@ -146,11 +145,10 @@ Supported flags:
         bucket.clone(),
     ));
 
-    // Ideally, we should be able to restart servers and switch between HTTPS redirects.
     let mut conn = pool
         .get()
         .expect("Failed to get connection trying to load server configuration");
-    let mut server_configuration_model: models::ServerConfiguration =
+    let server_configuration_model: models::ServerConfiguration =
         rpcs::get_server_configuration_model(&mut conn)
             .or_else(|_| {
                 log::warn!("Failed to load server configuration, regenerating...");
@@ -166,87 +164,12 @@ Supported flags:
 
     log::info!("Loaded server configuration: {:?}", &server_configuration);
 
-    let external_cdn_config = server_configuration.external_cdn_config;
-    let cdn_grpc = match external_cdn_config {
-        None => {
-            log::info!("No external CDN configuration found.");
-            false
-        }
-        Some(ref external_cdn_config) => {
-            log::info!(
-                "Using external CDN configuration: {:?}",
-                &external_cdn_config
-            );
-            external_cdn_config.cdn_grpc
-        }
-    };
-
-    let tonic_port: u16 = if cdn_grpc {
-        log::info!("Using CDN for gRPC communication. Server will *disable this setting* and terminate if secure gRPC is not properly configured.");
-        443
-        // 27707
-    } else {
-        27707
-    };
-
-    let tls_configuration_successful =
-        start_tonic_server(pool.clone(), bucket.clone(), tonic_port)?;
-
-    if cdn_grpc {
-        if !tls_configuration_successful {
-            log::error!("Secure gRPC configuration failed. Cannot use CDN for gRPC communication. Reverting server configuration and terminating server.");
-            let mut external_cdn_config = external_cdn_config.unwrap();
-            external_cdn_config.cdn_grpc = false;
-            server_configuration_model.external_cdn_config =
-                serde_json::to_value(external_cdn_config).ok();
-            // server_configuration.external_cdn_config = Some(external_cdn_config);
-
-            diesel::update(schema::server_configurations::table)
-                .set(&server_configuration_model)
-                .execute(&mut conn)
-                .expect("Failed to update server configuration. Bootloops likely.");
-
-            return Ok(());
-        }
-        log::info!("Secure gRPC configuration successful. Starting only insecure HTTP servers...");
-    }
-
-    let mut rocket_handles: Vec<JoinHandle<()>> = vec![];
-
-    // Port 80 only redirects to HTTPS -- and never serves the app in the clear -- whenever the server is configured
-    // for TLS, even if that TLS isn't working at the moment (see `servers::tls_reload::configured`).
-    let launch_http_as_redirect =
-        // !cdn_grpc && external_cdn_config.is_none() && 
-        tls_configuration_successful || servers::tls_reload::configured();
-
-    log::info!(
-        "Insecure HTTP port 80 server is in {} mode.",
-        if launch_http_as_redirect {
-            "redirect-only"
-        } else {
-            "standard files and media"
-        }
-    );
-
-    rocket_handles.push(start_rocket_secure(
-        pool.clone(),
-        bucket.clone(),
-        tempdir.clone(),
-    ));
-    rocket_handles.push(servers::start_rocket_http_port(
-        80,
-        pool.clone(),
-        bucket.clone(),
-        tempdir.clone(),
-        launch_http_as_redirect,
-    ));
-    rocket_handles.push(start_rocket_unsecured(
-        8000,
-        pool.clone(),
-        bucket.clone(),
-        tempdir.clone(),
-        false,
-    ));
+    // Port 443 (once there is a certificate), 80 and 8000: the website and gRPC on each. See `servers::front`.
+    let mut handles: Vec<JoinHandle<()>> = vec![
+        start_public_servers(&PUBLIC_PORTS, pool.clone(), bucket.clone(), tempdir.clone())
+            .await
+            .map_err(|e| e as Box<dyn std::error::Error>)?,
+    ];
     // Internal-only: accepts mail delivery from the Stalwart mail server (deploys/email). Never
     // put this behind the public ingress -- see start_rocket_internal's docs. Skippable via
     // --no-internal-server for deploys (e.g. Homebrew/Linux end-user installs) that have no
@@ -254,10 +177,10 @@ Supported flags:
     if no_internal_server {
         log::info!("--no-internal-server set: skipping internal-only mail delivery server (27705).");
     } else {
-        rocket_handles.push(start_rocket_internal(27705, pool, bucket, tempdir));
+        handles.push(start_rocket_internal(27705, pool, bucket, tempdir));
     }
 
-    join_all::<_>(rocket_handles).await;
+    join_all::<_>(handles).await;
 
     Ok(())
 }

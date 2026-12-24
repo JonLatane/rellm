@@ -81,7 +81,7 @@ pub async fn release_cluster_lock(resources: &ClusterResources, held: &[ClusterR
     }
 }
 
-/// Connects to `resources.conductor_host` on the standard Rellm gRPC port, first resolving it
+/// Connects to `resources.conductor_host` on the port its website and gRPC share, first resolving it
 /// through the usual [`GET /backend_host`](#http-based-client-host-negotiation-for-external-cdns-get-backend_host)
 /// negotiation (see `ClusterResources.conductor_host`'s own doc) in case it sits behind an
 /// external CDN. Uses plaintext HTTP (no TLS) when `conductor_host` is literally `localhost` --
@@ -94,13 +94,13 @@ pub async fn release_cluster_lock(resources: &ClusterResources, held: &[ClusterR
 /// Cert-Manager cert (and Traefik's SNI-based routing) actually expect.
 async fn cluster_client(resources: &ClusterResources) -> Result<RellmClient<Channel>, anyhow::Error> {
     let host = discover_backend_host(&resources.conductor_host).await;
-    let scheme = if resources.conductor_host == "localhost" {
-        "http"
+    let (scheme, port) = if resources.conductor_host == "localhost" {
+        ("http", 80)
     } else {
-        "https"
+        ("https", 443)
     };
     let mut endpoint =
-        Channel::from_shared(format!("{scheme}://{host}:27707"))?.timeout(Duration::from_secs(10));
+        Channel::from_shared(format!("{scheme}://{host}:{port}"))?.timeout(Duration::from_secs(10));
     if scheme == "https" {
         endpoint = endpoint.tls_config(
             ClientTlsConfig::new()

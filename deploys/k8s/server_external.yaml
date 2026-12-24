@@ -9,10 +9,6 @@ spec:
   selector:
     app: rellm
   ports:
-    - name: grpc
-      protocol: TCP
-      port: 27707
-      targetPort: 27707
     - name: web-secure
       protocol: TCP
       port: 443
@@ -50,7 +46,7 @@ spec:
         app: rellm
     spec:
       containers:
-        - image: docker.io/jonlatane/rellm:0.5.554
+        - image: docker.io/jonlatane/rellm:0.5.555
           name: rellm
           env:
           # Semantic search (optional): these keys of the namespace's `rellm-embedding` Secret exist only after
@@ -203,9 +199,6 @@ spec:
                   key: ca.crt
                   optional: true
           ports:
-            - containerPort: 27707
-              protocol: TCP
-              name: rellm
             - containerPort: 443
               protocol: TCP
               name: rellm-web-s
@@ -260,7 +253,7 @@ spec:
         app: rellm-jobs
     spec:
       containers:
-        - image: docker.io/jonlatane/rellm:0.5.554
+        - image: docker.io/jonlatane/rellm:0.5.555
           name: rellm-jobs
           imagePullPolicy: IfNotPresent
           command:

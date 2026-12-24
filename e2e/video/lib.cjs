@@ -240,7 +240,7 @@ function grantAdmin(databaseUrl, username) {
 
 /** The persisted app state (what the Accounts panel stores) for a server a video starts out knowing about. */
 const connectedServer = (host, i = 0) => ({
-  frontendHost: host, enabled: true, sortOrder: i, lastConnection: { backendHost: host, port: 27707, tls: false },
+  frontendHost: host, enabled: true, sortOrder: i, lastConnection: { backendHost: host, port: 80, tls: false },
 });
 
 /**

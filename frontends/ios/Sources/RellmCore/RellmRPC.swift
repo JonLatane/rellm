@@ -74,6 +74,7 @@ final class RellmRPC: Sendable {
             } catch {
                 // A cancelled call stops here: it isn't a reason to probe the next port (or to start its address check).
                 try Self.stopIfCancelled(error)
+                await route.failed(authority, locator)
                 lastError = error
             }
         }
@@ -96,6 +97,12 @@ final class RellmRPC: Sendable {
 
         func learned(_ authority: String, _ locator: AuthorityCache) async {
             if let generation { await locator.remember(authority: authority, for: cacheKey, generation: generation) }
+        }
+
+        /// The address didn't answer as a gRPC server: the next call tries every port again. (A server that was upgraded while
+        /// the app was running has moved from 27707 to 443.)
+        func failed(_ authority: String, _ locator: AuthorityCache) async {
+            if let generation { await locator.forget(authority: authority, for: cacheKey, generation: generation) }
         }
     }
 
@@ -173,6 +180,7 @@ final class RellmRPC: Sendable {
                 throw RellmClientError.httpStatus(status)
             } catch {
                 try Self.stopIfCancelled(error)
+                await route.failed(authority, locator)
                 lastError = error
             }
         }
@@ -307,5 +315,9 @@ private actor AuthorityCache {
 
     func remember(authority: String, for backend: String, generation: Int) {
         if current(generation) { authorities[backend] = authority }
+    }
+
+    func forget(authority: String, for backend: String, generation: Int) {
+        if current(generation), authorities[backend] == authority { authorities[backend] = nil }
     }
 }

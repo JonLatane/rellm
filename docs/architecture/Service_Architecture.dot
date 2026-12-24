@@ -437,7 +437,7 @@ digraph G {
   grpc [shape = doublecircle;style = filled;color = ".7 .3 1.0";label = <
     <table border="0">
     <tr><td><b>gRPC(+TLS)</b></td></tr>
-    <tr><td>27707, 443</td></tr>
+    <tr><td>80, 443, 8000</td></tr>
     </table>
     >;];
   browser -> http  -> rocket[style = bold;];

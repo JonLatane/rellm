@@ -57,7 +57,9 @@ ifeq ($(shell printf '%s' "$(STORAGE_NAMESPACE)" | grep -Eq '^[a-z0-9]([-a-z0-9]
 $(error STORAGE_NAMESPACE '$(STORAGE_NAMESPACE)' is not a valid Kubernetes namespace name -- use lowercase letters, digits and '-' only, starting/ending with a letter or digit)
 endif
 
-TEST_GRPC_TARGET ?= $(shell $(MAKE) get_backend_external_ip):27707
+# gRPC shares the website's ports: 443 with TLS, 80 without (which is what deploy_test_be_unsecured uses).
+TEST_GRPC_PORT ?= 443
+TEST_GRPC_TARGET ?= $(shell $(MAKE) get_backend_external_ip):$(TEST_GRPC_PORT)
 
 # Used by the Postgres dump/restore targets below (e.g. during upgrade_backend_postgres).
 PG_UPGRADE_LOCAL_PORT ?= 15432
@@ -252,6 +254,7 @@ deploy_test_be:
 	@echo "\nGetting available Rellm RPCs..."
 	grpcurl $(TEST_GRPC_TARGET) list rellm.Rellm
 
+deploy_test_be_unsecured: TEST_GRPC_PORT = 80
 deploy_test_be_unsecured:
 	@echo 'Getting services on target server...'
 	grpcurl -plaintext $(TEST_GRPC_TARGET) list

@@ -30,4 +30,4 @@ cd backend && make rebuild_elm_and_run       # rebuilds Elm FE, then cargo run
 - `make rebuild_protos` — `cargo clean -p prost-build` then `build`, to force proto regeneration on the Rust side (see the `rebuild-protos` skill for the full multi-frontend proto rebuild).
 - `make local_db_create` / `local_db_drop` / `local_db_reset` / `local_db_connect` — manage the local `rellm_dev` Postgres database.
 - `make local_object_storage_delete` — stop and remove the object storage container entirely.
-- `make test_authentication_local` — resets the local DB, boots the server, and runs a grpcurl-based auth smoke test (create account / login, including expected-failure cases) against `localhost:27707`, then stops the server again.
+- `make test_authentication_local` — resets the local DB, boots the server, and runs a grpcurl-based auth smoke test (create account / login, including expected-failure cases) against `localhost:80`, then stops the server again.

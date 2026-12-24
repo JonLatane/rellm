@@ -4573,7 +4573,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rellm"
-version = "0.5.554"
+version = "0.5.555"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -4599,6 +4599,9 @@ dependencies = [
  "hf-hub",
  "hickory-resolver",
  "http 1.5.0",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "icalendar",
  "ico",
  "itertools 0.15.0",
@@ -4633,6 +4636,7 @@ dependencies = [
  "tempfile",
  "tokenizers",
  "tokio",
+ "tokio-rustls",
  "tokio-stream",
  "tonic",
  "tonic-prost",
@@ -4860,16 +4864,12 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "ref-cast",
- "rustls",
- "rustls-pki-types",
- "rustls-webpki",
  "serde",
  "smallvec",
  "stable-pattern",
  "state",
  "time",
  "tokio",
- "tokio-rustls",
  "uncased",
 ]
 
