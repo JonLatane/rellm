@@ -167,7 +167,7 @@ final class AccountServiceTests: XCTestCase {
         XCTAssertEqual(book.rellm[0].refreshToken, "refresh-1")
     }
 
-    func testSigningInAgainReplacesTokensButKeepsEnabledFlag() async throws {
+    func testSigningInAgainReplacesTokensAndSwitchesTheAccountOn() async throws {
         let fake = FakeRellm()
         let counter = Counter()
         fake.on("Login") { _ in
@@ -181,7 +181,7 @@ final class AccountServiceTests: XCTestCase {
         let book = await accounts.book
         XCTAssertEqual(book.rellm.count, 1)
         XCTAssertEqual(book.rellm[0].refreshToken, "refresh-2")
-        XCTAssertFalse(book.rellm[0].enabled)
+        XCTAssertTrue(book.rellm[0].enabled)
     }
 
     func testTwoPhaseLoginChallengeIsNotAnAccount() async throws {

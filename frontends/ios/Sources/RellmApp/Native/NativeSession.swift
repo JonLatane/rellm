@@ -127,6 +127,7 @@ final class NativeSession: ObservableObject {
         guard !isDemo else { return }
         onAccountsChanged?()
         Task { [weak self] in await self?.checkPolicies() }
+        Task { [weak self] in await self?.keepSessionsAlive() }
         inbox.startPolling()
         inbox.syncStreams()
         // Transactions that finished while the app was closed (or outside a purchase) are handed to their servers.
@@ -319,6 +320,13 @@ final class NativeSession: ObservableObject {
 
     /// Asks each signed-in account's server whether it has policies to accept (at launch, when the app comes back and when the
     /// accounts change). A prompt already up stays while its account is still signed in and on.
+    /// Renews sessions that have gone unused (`AccountService.keepSessionsAlive`), at launch and on returning to the app.
+    func keepSessionsAlive() async {
+        guard isLoaded, !isDemo else { return }
+        await accounts.keepSessionsAlive()
+        await reload()
+    }
+
     func checkPolicies() async {
         guard isLoaded, !isDemo else { return }
         if let shown = policyUpdate,

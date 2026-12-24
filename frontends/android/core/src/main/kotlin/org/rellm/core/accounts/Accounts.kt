@@ -46,6 +46,8 @@ data class MastodonAccount(
     val clientSecret: String? = null,
     val enabled: Boolean = true,
     val needsReauth: Boolean = false,
+    /** When the tokens were last issued ([AccountService.keepSessionsAlive]), in epoch milliseconds; null in an older book. */
+    val refreshedAt: Long? = null,
 ) {
     val id: String get() = "mastodon:$instanceHost:${username.lowercase()}"
     val handle: String get() = "@$username@$instanceHost"
@@ -62,6 +64,8 @@ data class BlueskyAccount(
     val refreshJwt: String,
     val enabled: Boolean = true,
     val needsReauth: Boolean = false,
+    /** When the session was last issued ([AccountService.keepSessionsAlive]), in epoch milliseconds; null in an older book. */
+    val refreshedAt: Long? = null,
 ) {
     val id: String get() = "bluesky:$did"
 }
@@ -224,13 +228,20 @@ data class AccountBook(
     }
 
     /**
-     * Switches an account on or off. Turning one on also shows its server; a Bluesky account is also a server -- every Bluesky source reads
+     * Switches an account on or off. Turning one on also shows its server and switches off the server's other accounts (one account per
+     * Rellm server or Mastodon instance is on at a time, as in the web app); a Bluesky account is also a server -- every Bluesky source reads
      * the same network, so one is on at a time (as in the web app): enabling one turns the others (and the bsky.app server) off.
      */
     fun withEnabled(enabled: Boolean, accountId: String): AccountBook {
+        val host = rellm.firstOrNull { it.id == accountId }?.host
+        val instance = mastodon.firstOrNull { it.id == accountId }?.instanceHost
         var book = copy(
-            rellm = rellm.map { if (it.id == accountId) it.copy(enabled = enabled) else it },
-            mastodon = mastodon.map { if (it.id == accountId) it.copy(enabled = enabled) else it },
+            rellm = rellm.map {
+                if (it.id == accountId) it.copy(enabled = enabled) else if (enabled && it.host == host) it.copy(enabled = false) else it
+            },
+            mastodon = mastodon.map {
+                if (it.id == accountId) it.copy(enabled = enabled) else if (enabled && it.instanceHost == instance) it.copy(enabled = false) else it
+            },
         )
         if (bluesky.any { it.id == accountId }) {
             book = book.copy(bluesky = bluesky.map { if (it.id == accountId) it.copy(enabled = enabled) else if (enabled) it.copy(enabled = false) else it })
@@ -238,6 +249,19 @@ data class AccountBook(
         }
         if (enabled) book.sourceOfAccount(accountId)?.let { book = book.withPaused(false, it) }
         return book
+    }
+
+    /**
+     * Brings a book saved when several accounts on one server could be on down to one each ([withEnabled]), keeping the one that was being
+     * acted as: the first that is on and signed in, else the first that is on.
+     */
+    fun withOneAccountPerServer(): AccountBook {
+        val on = rellm.filter { it.enabled }.sortedBy { it.needsPassword }.distinctBy { it.host }.map { it.id }.toSet()
+        val instances = mastodon.filter { it.enabled }.sortedBy { it.needsReauth }.distinctBy { it.instanceHost }.map { it.id }.toSet()
+        return copy(
+            rellm = rellm.map { if (it.enabled && it.id !in on) it.copy(enabled = false) else it },
+            mastodon = mastodon.map { if (it.enabled && it.id !in instances) it.copy(enabled = false) else it },
+        )
     }
 
     /** Whether the bsky.app AppView is the Bluesky source being read: shown, and no Bluesky account is on. */

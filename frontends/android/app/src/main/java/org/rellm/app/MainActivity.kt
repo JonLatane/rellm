@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         // Each time the app comes back to the foreground, re-read the server's branding if it is a while old, and the notification permission (it can be changed in the system's settings).
-        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.push.refreshPermission(); model.refreshIfStale() } }
+        lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { model.push.refreshPermission(); model.refreshIfStale(); model.keepSessionsAlive() } }
         // A video playing when the app is left carries on in the system's Picture in Picture window (set up in advance on Android 12+, which enters it by itself).
         lifecycleScope.launch { snapshotFlow { model.video.progress.isPlaying to model.video.aspect }.collect { model.video.pipParams()?.let { p -> runCatching { setPictureInPictureParams(p) } } } }
         setContent { CompositionLocalProvider(LocalInPictureInPicture provides inPip) { AppRoot(model) } }

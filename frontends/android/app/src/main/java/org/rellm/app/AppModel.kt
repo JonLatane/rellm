@@ -166,6 +166,14 @@ class AppModel(context: Context) {
         if (phase == Phase.READY) scope.launch { refresh() }
     }
 
+    /**
+     * Renews sessions that have gone unused (`AccountService.keepSessionsAlive`). In the model's own scope: leaving the app mustn't cancel a
+     * refresh whose rotated token is on its way back.
+     */
+    fun keepSessionsAlive() {
+        scope.launch { accounts.keepSessionsAlive() }
+    }
+
     fun refreshIfStale() {
         if (phase != Phase.READY || System.currentTimeMillis() - lastRefresh < STALE_MS) return
         scope.launch { refresh() }

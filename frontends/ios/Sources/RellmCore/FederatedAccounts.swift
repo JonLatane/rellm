@@ -50,15 +50,15 @@ extension AccountService {
             instanceHost: request.instance, accountId: profile["id"]?.text, username: username,
             displayName: profile["display_name"]?.text, avatarURL: MastodonAdapter.imageURL(profile["avatar"]?.text)?.absoluteString,
             accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, clientId: request.clientId, clientSecret: request.clientSecret)
+        account.refreshedAt = now()
         update { book in
             if let index = book.mastodon.firstIndex(where: { $0.id == account.id }) {
-                account.enabled = book.mastodon[index].enabled
                 book.mastodon[index] = account
             } else {
                 book.mastodon.append(account)
-                // A new account is on, so its instance is: one a recommendation added switched off would otherwise read nothing.
-                book.setPaused(false, FeedSource(kind: .mastodon, host: account.instanceHost))
             }
+            // Signing in switches the account on: its instance with it, and the instance's other accounts off.
+            book.setEnabled(true, accountId: account.id)
         }
         return account
     }
@@ -80,21 +80,14 @@ extension AccountService {
                     throw AccountError.sessionEnded
                 }
             }
-            guard let refreshToken = account.refreshToken else {
+            guard account.refreshToken != nil else {
                 markMastodonNeedsReauth(accountId, ifTokenIs: account.accessToken)
                 throw AccountError.sessionEnded
             }
             do {
-                let tokens = try await mastodonAPI.refresh(
-                    instance: account.instanceHost, clientId: account.clientId, clientSecret: account.clientSecret, refreshToken: refreshToken)
-                update { book in
-                    if let i = book.mastodon.firstIndex(where: { $0.id == accountId }) {
-                        book.mastodon[i].accessToken = tokens.accessToken
-                        book.mastodon[i].refreshToken = tokens.refreshToken
-                    }
-                }
-            } catch MastodonError.unauthorized, MastodonError.http(400) {
-                // A failed refresh only ends the account if nobody has replaced the credential meanwhile.
+                try await refreshMastodon(account)
+            } catch AccountError.sessionEnded {
+                // Only if nobody has replaced the credential meanwhile.
                 markMastodonNeedsReauth(accountId, ifTokenIs: account.accessToken)
                 throw AccountError.sessionEnded
             }
@@ -105,6 +98,37 @@ extension AccountService {
                 markMastodonNeedsReauth(accountId, ifTokenIs: refreshed.accessToken)
                 throw AccountError.sessionEnded
             }
+        }
+    }
+
+    /// Spends `account`'s refresh token for new tokens, one refresh at a time: a caller holding the same token joins it.
+    /// A refused refresh doesn't mark the account: the access token may still work (`keepSessionsAlive` refreshes ahead of
+    /// need), so only a caller whose access token was refused does that.
+    func refreshMastodon(_ account: MastodonAccount) async throws {
+        guard let refreshToken = account.refreshToken else { return }
+        let key = account.id + "\u{0}" + refreshToken
+        if let running = mastodonRefreshes[key] { return try await running.value }
+        // Already replaced by someone else's refresh or a new sign-in: that token is the one to use.
+        guard book.mastodon.contains(where: { $0.id == account.id && $0.refreshToken == refreshToken }) else { return }
+        let task = Task<Void, Error> { try await self.refreshMastodonNow(account, refreshToken: refreshToken) }
+        mastodonRefreshes[key] = task
+        defer { mastodonRefreshes[key] = nil }
+        try await task.value
+    }
+
+    private func refreshMastodonNow(_ account: MastodonAccount, refreshToken: String) async throws {
+        do {
+            let tokens = try await mastodonAPI.refresh(
+                instance: account.instanceHost, clientId: account.clientId, clientSecret: account.clientSecret, refreshToken: refreshToken)
+            update { book in
+                if let i = book.mastodon.firstIndex(where: { $0.id == account.id && $0.refreshToken == refreshToken }) {
+                    book.mastodon[i].accessToken = tokens.accessToken
+                    book.mastodon[i].refreshToken = tokens.refreshToken ?? refreshToken
+                    book.mastodon[i].refreshedAt = now()
+                }
+            }
+        } catch MastodonError.unauthorized, MastodonError.http(400) {
+            throw AccountError.sessionEnded
         }
     }
 
@@ -137,21 +161,19 @@ extension AccountService {
         let session = try await blueskyAPI.createSession(pds: pds, identifier: handle, appPassword: appPassword)
         var account = BlueskyAccount(
             did: session.did, handle: session.handle, pdsHost: pds, accessJwt: session.accessJwt, refreshJwt: session.refreshJwt)
+        account.refreshedAt = now()
         if let profile = try? await blueskyAPI.profile(actor: session.did, host: pds, accessJwt: session.accessJwt) {
             account.displayName = profile["displayName"]?.text
             account.avatarURL = MastodonAdapter.imageURL(profile["avatar"]?.text)?.absoluteString
         }
         update { book in
             if let index = book.bluesky.firstIndex(where: { $0.id == account.id }) {
-                account.enabled = book.bluesky[index].enabled
                 book.bluesky[index] = account
             } else {
                 book.bluesky.append(account)
             }
-            // A newly connected account is on, and so the other Bluesky sources (accounts, the bsky.app server) are off.
-            if let index = book.bluesky.firstIndex(where: { $0.id == account.id }), book.bluesky[index].enabled {
-                book.setEnabled(true, accountId: account.id)
-            }
+            // Signing in switches the account on, and so the other Bluesky sources (accounts, the bsky.app server) off.
+            book.setEnabled(true, accountId: account.id)
         }
         return account
     }
@@ -164,24 +186,44 @@ extension AccountService {
         do {
             return try await body(account)
         } catch BlueskyError.expiredToken {
-            let session: BlueskyAPI.Session
-            do {
-                session = try await blueskyAPI.refreshSession(pds: account.pdsHost, refreshJwt: account.refreshJwt)
-            } catch BlueskyError.sessionEnded {
-                update { book in
-                    if let i = book.bluesky.firstIndex(where: { $0.id == accountId }) { book.bluesky[i].needsReauth = true }
-                }
-                throw AccountError.sessionEnded
-            }
-            update { book in
-                if let i = book.bluesky.firstIndex(where: { $0.id == accountId }) {
-                    book.bluesky[i].accessJwt = session.accessJwt
-                    book.bluesky[i].refreshJwt = session.refreshJwt
-                    book.bluesky[i].handle = session.handle
-                }
-            }
+            try await refreshBluesky(account)
             guard let refreshed = book.bluesky.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
             return try await body(refreshed)
+        }
+    }
+
+    /// Refreshes `account`'s session (which rotates its refresh token), one refresh at a time: a caller holding the same
+    /// token joins it.
+    func refreshBluesky(_ account: BlueskyAccount) async throws {
+        let key = account.id + "\u{0}" + account.refreshJwt
+        if let running = blueskyRefreshes[key] { return try await running.value }
+        // Already replaced by someone else's refresh or a new sign-in: that session is the one to use.
+        guard book.bluesky.contains(where: { $0.id == account.id && $0.refreshJwt == account.refreshJwt }) else { return }
+        let task = Task<Void, Error> { try await self.refreshBlueskyNow(account) }
+        blueskyRefreshes[key] = task
+        defer { blueskyRefreshes[key] = nil }
+        try await task.value
+    }
+
+    private func refreshBlueskyNow(_ account: BlueskyAccount) async throws {
+        let session: BlueskyAPI.Session
+        do {
+            session = try await blueskyAPI.refreshSession(pds: account.pdsHost, refreshJwt: account.refreshJwt)
+        } catch BlueskyError.sessionEnded {
+            update { book in
+                if let i = book.bluesky.firstIndex(where: { $0.id == account.id && $0.refreshJwt == account.refreshJwt }) {
+                    book.bluesky[i].needsReauth = true
+                }
+            }
+            throw AccountError.sessionEnded
+        }
+        update { book in
+            if let i = book.bluesky.firstIndex(where: { $0.id == account.id && $0.refreshJwt == account.refreshJwt }) {
+                book.bluesky[i].accessJwt = session.accessJwt
+                book.bluesky[i].refreshJwt = session.refreshJwt
+                book.bluesky[i].handle = session.handle
+                book.bluesky[i].refreshedAt = now()
+            }
         }
     }
 }
