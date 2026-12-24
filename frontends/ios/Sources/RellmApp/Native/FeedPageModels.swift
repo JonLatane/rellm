@@ -27,6 +27,10 @@ final class PostsModel: ObservableObject {
     private var activeSearch = ""
     private var searchTask: Task<Void, Never>?
     private var generation = 0
+    /// How each source was read when it was last (re)started (`AccountBook.context(for:)`).
+    private var contexts: [FeedSource: [String]] = [:]
+    /// Bumped when one source starts over, so an answer asked for as someone else is dropped.
+    private var epochs: [FeedSource: Int] = [:]
     private var task: Task<Void, Never>?
     private var catchUpTask: Task<Void, Never>?
     private var started = false
@@ -132,6 +136,7 @@ final class PostsModel: ObservableObject {
         generation += 1
         task?.cancel()
         let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: effectiveMode, filter: filter)
+        contexts = session.book.contexts(sources)
         pager = FeedPager(sources: sources, order: mode.order(search: activeSearch, before: before))
         pager.ignored = bar.hiddenSources
         let store = session.serverBrandings
@@ -141,6 +146,43 @@ final class PostsModel: ObservableObject {
         hasLoaded = false
         recompute()
         startPump(initial: true)
+    }
+
+    /// Accounts or servers changed: only the sources now read differently start over (and those that came or went); what
+    /// the others have loaded stays on screen.
+    func accountsChanged() {
+        guard started else { return }
+        // A sort that just lost (or gained) the account it needs is another feed altogether.
+        if (mode == .following && !followingAvailable)
+            || (!modeChosen && serverMode == .following && followingAvailable && mode != .following) {
+            return reload()
+        }
+        let sources = FeedLoader.sources(book: session.book, mainHost: session.mainHost, mode: effectiveMode, filter: filter)
+        let now = session.book.contexts(sources)
+        let changed = Set(sources.filter { contexts[$0] != now[$0] })
+        let removed = Set(self.sources).subtracting(sources)
+        contexts = now
+        guard !changed.isEmpty || !removed.isEmpty else { return }
+        for source in changed.union(removed) { epochs[source, default: 0] += 1 }
+        pager.resync(sources: sources, resetting: changed)
+        let store = session.serverBrandings
+        let added = changed.filter { $0.kind == .rellm && store.branding(for: $0.host) == nil }.map(\.host)
+        brandingAwaited.formUnion(added)
+        applyHold()
+        if !added.isEmpty { Task { await store.refresh(added) } }
+        bar.register(postFilter.apply(pager.everything()), sources: sources)
+        recompute()
+        let gen = generation
+        for source in sources where changed.contains(source) && !pager.ignored.contains(source) {
+            pager.begin(source)
+            isLoading = true
+            Task { [weak self] in
+                await self?.loadPage(source, gen)
+                // (A source still short of how far the list had got asks for its next page.)
+                self?.startPump(initial: false)
+            }
+        }
+        startPump(initial: false)
     }
 
     /// The search field changed: the feed follows 311 ms after typing stops (and a field that is cleared acts at once).
@@ -222,7 +264,8 @@ final class PostsModel: ObservableObject {
 
     private func pump(generation gen: Int, initial: Bool) async {
         isLoading = true
-        defer { if generation == gen { isLoading = false } }
+        // (A source that started over on its own may still be on its way.)
+        defer { if generation == gen { isLoading = pager.isLoading } }
         if initial {
             // The featured posts a server keeps out of its feeds come from its branding (`FeedPostFilter`). Asking never delays the
             // first pages (a server the app has no copy of is held meanwhile, `applyHold`); one it has is asked again in the background.
@@ -233,7 +276,9 @@ final class PostsModel: ObservableObject {
         }
         while !Task.isCancelled, generation == gen {
             // A source checked again that was never asked is loaded even with a full window: it has nothing to show yet.
-            guard let source = pager.sourceToLoadNext(), window.wantsMoreLoaded(shown) || !pager.hasStarted(source) else { break }
+            guard let source = pager.sourceToLoadNext(),
+                window.wantsMoreLoaded(shown) || !pager.hasStarted(source) || pager.isCatchingUp(source)
+            else { break }
             await loadPage(source, gen)
         }
         if generation == gen {
@@ -250,6 +295,7 @@ final class PostsModel: ObservableObject {
         let before = self.before
         let filter = self.filter
         for source in active { pager.begin(source) }
+        let asked = epochs
         await withTaskGroup(of: (FeedSource, Result<FeedLoader.Page, Error>).self) { group in
             for source in active {
                 group.addTask {
@@ -261,14 +307,15 @@ final class PostsModel: ObservableObject {
                 }
             }
             for await (source, result) in group {
-                await self.apply(source, result, replacing: true, generation: gen)
+                await self.apply(source, result, replacing: true, generation: gen, epoch: asked[source, default: 0])
             }
         }
         await session.reload()
     }
 
     private func loadPage(_ source: FeedSource, _ gen: Int) async {
-        guard let index = pager.index(of: source) else { return }
+        guard gen == generation, let index = pager.index(of: source) else { return }
+        let epoch = epochs[source, default: 0]
         let started = pager.feeds[index].started
         let cursor = started ? pager.feeds[index].next : nil
         pager.begin(source)
@@ -281,18 +328,21 @@ final class PostsModel: ObservableObject {
         } catch {
             result = .failure(error)
         }
-        apply(source, result, replacing: cursor == nil, generation: gen)
+        apply(source, result, replacing: cursor == nil, generation: gen, epoch: epoch)
         await session.reload()
     }
 
-    private func apply(_ source: FeedSource, _ result: Result<FeedLoader.Page, Error>, replacing: Bool, generation gen: Int) {
-        guard gen == generation else { return }
+    private func apply(
+        _ source: FeedSource, _ result: Result<FeedLoader.Page, Error>, replacing: Bool, generation gen: Int, epoch: Int
+    ) {
+        guard gen == generation, epoch == epochs[source, default: 0] else { return }
         switch result {
         case .success(let page): pager.land(source, posts: page.posts, next: page.next, replacing: replacing, unfinishedAuthors: page.unfinishedAuthors)
         case .failure(let error):
             if error is CancellationError { pager.fail(source, message: "Cancelled") } else { pager.fail(source, message: FeedFailure.message(for: error)) }
         }
         bar.register(postFilter.apply(pager.everything()), sources: sources)
+        if task == nil { isLoading = pager.isLoading }
         recompute()
     }
 
@@ -423,8 +473,10 @@ final class EventsModel: ObservableObject {
     /// The stretches being asked for now, so stepping back and forth quickly doesn't ask twice.
     private var pending: [CacheKey: [Range<Date>]] = [:]
     private var generation = 0
-    /// The servers and accounts what is cached was read as (`AccountBook.feedContext`).
-    private var context: [String]?
+    /// How each server's cached events were read (`AccountBook.context(for:)`).
+    private var contexts: [FeedSource: [String]] = [:]
+    /// Bumped when one server starts over, so an answer asked for as someone else is dropped.
+    private var epochs: [FeedSource: Int] = [:]
 
     private struct CacheKey: Hashable {
         var source: FeedSource
@@ -530,8 +582,24 @@ final class EventsModel: ObservableObject {
     private var started = false
 
     /// The page is on screen (again): what is missing or has gone stale is asked for.
-    func loadIfNeeded() async {
-        if let context, context != session.book.feedContext { await reload() } else { await load() }
+    func loadIfNeeded() async { await load() }
+
+    /// Accounts or servers changed: only what is now read differently is dropped and asked for again (`load` does both).
+    func accountsChanged() async { await load() }
+
+    /// Forgets what was read from each server that is now read differently (or no longer at all), and only that.
+    private func syncContexts() {
+        let now = session.book.contexts(sources)
+        let changed = Set(contexts.keys).union(now.keys).filter { contexts[$0] != now[$0] }
+        contexts = now
+        guard !changed.isEmpty else { return }
+        for source in changed {
+            epochs[source, default: 0] += 1
+            failedHosts.removeAll { $0 == source.host }
+            failureMessages[source.host] = nil
+        }
+        caches = caches.filter { !changed.contains($0.key.source) }
+        pending = pending.filter { !changed.contains($0.key.source) }
     }
 
     func showAll() {
@@ -549,18 +617,13 @@ final class EventsModel: ObservableObject {
         if started { await reload() }
     }
 
-    /// Something changed (a pull to refresh, the accounts or servers, an RSVP): everything is asked for again. What is on
-    /// screen stays until the answers land, unless who is reading changed.
+    /// Something changed (a pull to refresh, an RSVP, something created or deleted): everything is asked for again. What is on
+    /// screen stays until the answers land, unless who is reading a server changed.
     func reload() async {
         generation += 1
         pending = [:]
-        let now = session.book.feedContext
-        if context != now {
-            caches = [:]
-        } else {
-            for key in caches.keys { caches[key]?.expire() }
-        }
-        context = now
+        syncContexts()
+        for key in caches.keys { caches[key]?.expire() }
         failedHosts = []
         failureMessages = [:]
         await load()
@@ -569,8 +632,9 @@ final class EventsModel: ObservableObject {
     /// Asks each shown server for what the page (or the calendar page at `anchor`) needs and isn't in hand.
     private func load(around anchor: Date? = nil) async {
         started = true
-        if context == nil { context = session.book.feedContext }
+        syncContexts()
         let gen = generation
+        let askedEpochs = epochs
         let search = activeSearch
         let need = anchor.map { pagesRange(around: $0) } ?? neededRange
         let asked = Date()
@@ -591,7 +655,7 @@ final class EventsModel: ObservableObject {
         while !asks.isEmpty {
             var again: [(source: FeedSource, range: Range<Date>)] = []
             await fetch(asks, search: search) { source, range, outcome in
-                guard gen == generation else { return }
+                guard gen == generation, askedEpochs[source] == epochs[source] else { return }
                 let key = CacheKey(source: source, search: search)
                 if let i = pending[key]?.firstIndex(of: range) { pending[key]?.remove(at: i) }
                 if pending[key]?.isEmpty == true { pending[key] = nil }

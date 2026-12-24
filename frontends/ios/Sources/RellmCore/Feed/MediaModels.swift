@@ -224,6 +224,14 @@ struct MediaFeedState: Sendable, Equatable {
         ranked = isRanked
     }
 
+    /// Changes the servers without starting the others over: those in `resetting` (and new ones) start at their first page,
+    /// those no longer listed are dropped.
+    mutating func resync(sources newSources: [FeedSource], resetting: Set<FeedSource>) {
+        let old = sources
+        sources = Dictionary(uniqueKeysWithValues: newSources.map { ($0, resetting.contains($0) ? SourceState() : old[$0] ?? SourceState()) })
+        loaded = loaded.filter { sources[$0.key] != nil && !resetting.contains($0.key) }
+    }
+
     /// The servers still worth asking for another page.
     var pending: [FeedSource] { sources.filter { $0.value.hasMore && !$0.value.failed }.map(\.key).sorted { $0.id < $1.id } }
 

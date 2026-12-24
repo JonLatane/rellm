@@ -49,6 +49,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.rellm.core.FeedMode
 import org.rellm.core.feed.FeedPost
+import org.rellm.core.feed.FeedSource
+import org.rellm.core.feed.SourceKind
 import org.rellm.core.feed.mergeSourceCounts
 
 /**
@@ -63,7 +65,8 @@ fun HomePage() {
     val home = branding.tabs.home ?: HomeConfig()
     val book by model.accounts.bookFlow.collectAsState()
     val pinned = remember { PinnedPostsModel(model) }
-    LaunchedEffect(home.pinnedPostIds, book) { pinned.load(home.pinnedPostIds) }
+    // The pinned posts are the app's own server's: switching accounts elsewhere doesn't ask for them again.
+    LaunchedEffect(home.pinnedPostIds, book.context(FeedSource(SourceKind.RELLM, model.endpoint.host))) { pinned.load(home.pinnedPostIds) }
     // The strip starts as the server says (a change of it makes a new strip; the reader's later choices live in the model).
     val strip = remember(home.stripAsRow, home.stripCalendarSpan, home.showsEventsStrip) {
         model.pageModel("events:home-strip:${home.stripAsRow}:${home.stripCalendarSpan}") {

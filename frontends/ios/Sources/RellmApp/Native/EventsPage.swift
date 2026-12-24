@@ -235,7 +235,7 @@ struct EventCard: View {
             }
             HStack {
                 if event.source.kind == .rellm {
-                    Button("Open event") { openRoute(.event(host: event.source.host, id: event.eventId)) }
+                    Button("Open event") { if !TabSwipeGuard.swallowsTap { openRoute(.event(host: event.source.host, id: event.eventId)) } }
                         .font(.subheadline.weight(.semibold))
                 } else if let link = event.permalink {
                     Link("Open event", destination: link).font(.subheadline.weight(.semibold))
@@ -286,7 +286,7 @@ struct EventsPage: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
-        .onChange(of: session.book.feedContext) { _, _ in Task { await model.reload() } }
+        .onChange(of: session.book.feedContext) { _, _ in Task { await model.accountsChanged() } }
         .onChange(of: session.contentRevision) { _, _ in Task { await model.reload() } }
         // The server says how wide its calendar starts (the cached copy first, then the live one).
         .onChange(of: app.branding.calendarSpan) { _, span in
