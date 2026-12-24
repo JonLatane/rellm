@@ -38,13 +38,17 @@ final class NativeSession: ObservableObject {
     @Published private(set) var accountMediaTokens: [String: String] = [:]
     private var pendingFederation: FederationDefaults?
     /// The Accounts panel (the floating sheet over the page) is open.
-    @Published var accountsOpen = false
+    @Published var accountsOpen = false { didSet { if accountsOpen && !oldValue { noteNavigation() } } }
     /// Which of the popovers that drop from the top bar (Messages, Starred) is open, if one is.
-    @Published var panel: TopPanelKind?
+    @Published var panel: TopPanelKind? { didSet { if panel != nil && panel != oldValue { noteNavigation() } } }
     /// The Events calendar's preview overlays (a tapped event and its neighbors), over the whole app; ones tapped through to a page wait, hidden.
-    @Published var eventPreviews = PageOverlays<EventPreview>()
+    @Published var eventPreviews = PageOverlays<EventPreview>() { didSet { if eventPreviews.isShowing && !oldValue.isShowing { noteNavigation() } } }
+    /// Counts the places the reader has gone (a tab, a page, a panel, a sheet): what waits to open something on its own -- a
+    /// tapped notification -- gives way once it changes. Not published: nothing is drawn from it.
+    private(set) var navigationMoves = 0
+    func noteNavigation() { navigationMoves += 1 }
     /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
-    @Published var pendingRoute: AppRoute?
+    @Published var pendingRoute: AppRoute? { didSet { if pendingRoute != nil { noteNavigation() } } }
     /// Told when accounts were signed in or out or switched on or off, and once the saved ones are loaded (push registration follows them).
     var onAccountsChanged: (() -> Void)?
     /// The policy prompt on screen: an account whose server's policies changed (`PolicyPrompt` shows it).
@@ -54,7 +58,7 @@ final class NativeSession: ObservableObject {
     @Published private(set) var isAcceptingPolicies = false
     private var policyCheck = 0
     /// What the composer sheet is open for, if it is.
-    @Published var composer: ComposerRequest?
+    @Published var composer: ComposerRequest? { didSet { if composer != nil { noteNavigation() } } }
     /// Bumped when the reader creates or deletes something, so the feeds on screen load again.
     @Published private(set) var contentRevision = 0
     /// Posts the reader has starred (kept on this device; the server only counts stars).

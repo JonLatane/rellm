@@ -206,7 +206,7 @@ fun MessagesPanel() {
             }
             null -> {}
         }
-        if (open !is OpenThread.Chat) MessagesContent(inbox, tab, { tab = it }, { nav.messagesTarget = null; open = it })
+        if (open !is OpenThread.Chat) MessagesContent(inbox, tab, { nav.messagesTarget = null; tab = it }, { nav.messagesTarget = null; open = it })
     }
 }
 

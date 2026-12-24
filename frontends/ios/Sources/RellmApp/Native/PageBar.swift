@@ -132,6 +132,7 @@ struct PushedTopBar: View {
     var scrolled = false
     var showsMessages = true
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
     @Environment(\.stripBack) private var stripBack
     @Environment(\.stripTabItem) private var tabItem
@@ -161,6 +162,8 @@ struct PushedTopBar: View {
         .background(TopBarBackdrop(scrolled: scrolled))
         .tint(theme.onBar)
         .onAppear {
+            // (A link straight to a view is pushed outside the tab's path: this is where such a move is seen.)
+            session.noteNavigation()
             let action = dismiss
             stripBack.register(tab: tabItem?.id ?? "", id: pageId, dismiss: { action() })
         }

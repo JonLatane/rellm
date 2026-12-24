@@ -50,7 +50,11 @@ enum class Panel { ACCOUNTS, MESSAGES, STARRED, CREATE }
 class Nav(val tabCount: () -> Int) {
     var selectedTab by mutableIntStateOf(0)
     private val stacks = HashMap<Int, SnapshotStateList<Route>>()
-    var panel by mutableStateOf<Panel?>(null)
+    private var shownPanel by mutableStateOf<Panel?>(null)
+    var panel: Panel?
+        get() = shownPanel
+        // Leaving Messages gives up on a tapped notification still waiting there, so it can't take over a later visit.
+        set(value) { if (value != Panel.MESSAGES) messagesTarget = null; shownPanel = value }
     /** What the create sheet opens for (read once by the sheet). */
     var composer by mutableStateOf<ComposerRequest?>(null)
     /** Set to open a link outside the app (the root turns it into a Custom Tab). */

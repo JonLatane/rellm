@@ -182,6 +182,7 @@ final class PushCenter: ObservableObject {
         taps += 1
         let tap = taps
         let session = app.session
+        let moves = session.navigationMoves
         if let route = session.route(forNotification: link) {
             session.pendingRoute = route
             return
@@ -192,8 +193,8 @@ final class PushCenter: ObservableObject {
             for _ in 0..<32 where session.route(forNotification: link) == nil {
                 try? await Task.sleep(for: .milliseconds(250))
             }
-            // (A later tap wins.)
-            guard tap == taps else { return }
+            // (A later tap wins, and so does wherever the reader has gone while this waited.)
+            guard tap == taps, moves == session.navigationMoves else { return }
             session.pendingRoute = session.route(forNotification: link, settled: true)
         }
     }
