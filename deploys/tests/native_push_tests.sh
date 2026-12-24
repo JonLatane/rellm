@@ -29,6 +29,8 @@ mk native_push_keys TEAMID=$TEAM PUSH_APNS_KEY="$apns"
 check_nonzero "applying needs a NAMESPACE" "$STATUS"
 mk native_push_keys NAMESPACE=my-site
 check_nonzero "no keys at all is refused" "$STATUS"
+check_contains "... saying where to make Apple's" "$OUT" "https://developer.apple.com/account/resources/authkeys/list"
+check_contains "... and Firebase's" "$OUT" "https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk"
 mk native_push_keys NAMESPACE=my-site PUSH_APNS_KEY="$apns"
 check_nonzero "an Apple key needs a TEAMID" "$STATUS"
 mk native_push_keys NAMESPACE=my-site TEAMID=short PUSH_APNS_KEY="$apns"

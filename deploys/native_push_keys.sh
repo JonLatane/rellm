@@ -177,6 +177,16 @@ To make the Apple key (Apple has no API for it, so this one is by hand):
   1. https://developer.apple.com/account/resources/authkeys/list -> +
   2. Check "Apple Push Notifications service (APNs)", environment "Sandbox & Production".
   3. Download AuthKey_<key ID>.p8 (offered only once) and pass it with --apns-key.
+  --team-id is your Team ID: https://developer.apple.com/account#MembershipDetailsCard
+HOWTO
+}
+fcm_howto() {
+  cat <<'HOWTO'
+To make the Firebase key, either let this command do it: --create-fcm-key <Firebase project ID> (needs gcloud).
+Or by hand:
+  1. https://console.firebase.google.com/project/_/settings/serviceaccounts/adminsdk -> pick the project
+     (no project yet? https://console.firebase.google.com/ -> create one).
+  2. "Generate new private key", and pass the downloaded .json with --fcm-key.
 HOWTO
 }
 
@@ -262,6 +272,7 @@ fi
 if (( ! have_apns && ! create_fcm )) && [[ -z "$fcm_file" ]]; then
   echo "No push keys: pass --apns-key <AuthKey_....p8> and/or --fcm-key <service-account.json> (or --create-fcm-key <project>); none are saved in $push_dir." >&2
   apns_howto >&2
+  fcm_howto >&2
   exit 2
 fi
 
@@ -278,7 +289,7 @@ else
 fi
 if [[ -n "$fcm_file" ]]; then echo "Firebase (Android): project $(json_field project_id), $(json_field client_email)"
 elif (( create_fcm )); then echo "Firebase (Android): a new key for project $fcm_project"
-else echo "Firebase (Android): no key; rellm-fcm is left as it is."; fi
+else echo "Firebase (Android): no key; rellm-fcm is left as it is."; fcm_howto; fi
 
 # save <given file> <destination directory> <name> <glob of the keys it replaces>: sets saved_as to the file to use from now on.
 save() {
