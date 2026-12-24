@@ -6,6 +6,7 @@
 
 `--notes` is the release's "What's new" (en-US; Play shows at most 500 characters, so a longer file is cut at a line). A `completed`
 release that Play refuses because the app's setup in Play Console is unfinished (it accepts only drafts then) is uploaded again as a `draft`.
+A temporary failure (HTTP 429/5xx, or a dropped or timed-out connection) is waited out and tried again, as a whole new edit.
 
 The service-account JSON key comes from the PLAY_SERVICE_ACCOUNT_JSON environment variable (never a file argument, so it never lands
 in a process listing). Standard library only (plus the `openssl` command-line tool the runner already has, which signs the OAuth
@@ -13,6 +14,7 @@ assertion), so nothing is downloaded while the key is in the environment. Prints
 """
 import argparse
 import base64
+import http.client
 import json
 import os
 import subprocess
@@ -31,6 +33,8 @@ SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 TRACKS = ("internal", "alpha", "beta")
 NOTES_LANGUAGE = "en-US"
 NOTES_LIMIT = 500  # Play's limit on one language's release notes
+TRANSIENT_STATUSES = (429, 500, 502, 503, 504)
+RETRY_DELAYS = (30, 60, 120, 240)  # seconds before each further try; well inside the job's timeout
 
 
 def fail(message: str) -> None:
@@ -73,6 +77,23 @@ class PlayError(Exception):
     def __init__(self, what: str, detail: str, code: int | None = None):
         super().__init__(f"{what} failed (HTTP {code}): {detail}" if code else f"{what} failed: {detail}")
         self.detail = detail
+        # No status means the connection failed or timed out.
+        self.transient = code is None or code in TRANSIENT_STATUSES
+        # Set when committing this version code failed: Play may have applied the commit all the same.
+        self.committing = None
+
+
+def with_retries(action):
+    """Runs `action`, waiting and running it again while it fails with a temporary error."""
+    for delay in RETRY_DELAYS:
+        try:
+            return action()
+        except PlayError as error:
+            if not error.transient:
+                raise
+            print(f"::warning::{error}. Trying again in {delay} seconds.", flush=True)
+            time.sleep(delay)
+    return action()
 
 
 def release_notes(path: str | None) -> list:
@@ -98,10 +119,10 @@ def call(method: str, url: str, what: str, headers: dict, body: bytes | None = N
         try:
             detail = json.loads(error.read()).get("error", {})
             detail = detail.get("message", "") if isinstance(detail, dict) else str(detail)
-        except ValueError:
+        except (ValueError, OSError, http.client.HTTPException):  # the connection can drop while the body is read too
             detail = ""
         raise PlayError(what, detail, error.code)
-    except (urllib.error.URLError, TimeoutError) as error:
+    except (OSError, http.client.HTTPException) as error:  # URLError and TimeoutError are OSErrors
         raise PlayError(what, str(getattr(error, "reason", error)))
     return json.loads(text) if text else {}
 
@@ -136,10 +157,10 @@ def main() -> None:
     if not isinstance(info, dict):
         fail("PLAY_SERVICE_ACCOUNT_JSON is not a key file")
     try:
-        headers = {"Authorization": f"Bearer {access_token(info)}"}
+        headers = {"Authorization": f"Bearer {with_retries(lambda: access_token(info))}"}
         notes = release_notes(args.notes)
         try:
-            code = publish(args, headers, args.status, notes)
+            code = publish_with_retries(args, headers, args.status, notes)
         except PlayError as error:
             # Play accepts only drafts for an app whose setup in Play Console is unfinished: send this one as a draft rather than lose it.
             if args.status != "completed" or "draft" not in error.detail.lower():
@@ -147,10 +168,36 @@ def main() -> None:
             print(f"::notice title=Uploaded as a draft::Play refused a completed release ({error.detail}); finish the app's setup in Play Console, "
                   "then roll the draft out from there.")
             args.status = "draft"
-            code = publish(args, headers, "draft", notes)
+            code = publish_with_retries(args, headers, "draft", notes)
     except PlayError as error:
         fail(str(error))
     print(f"Uploaded {args.package} version code {code} to the {args.track} track ({args.status}).")
+
+
+def publish_with_retries(args: argparse.Namespace, headers: dict, status: str, notes: list) -> int:
+    """`publish`, tried again after a temporary failure. After a failed commit, looks first whether it went through after all: uploading
+    that version code again would be refused."""
+    committing = None
+
+    def attempt() -> int:
+        nonlocal committing
+        if committing is not None and on_track(args, headers, committing):
+            return committing
+        try:
+            return publish(args, headers, status, notes)
+        except PlayError as error:
+            committing = error.committing or committing
+            raise
+
+    return with_retries(attempt)
+
+
+def on_track(args: argparse.Namespace, headers: dict, code: int) -> bool:
+    """Whether the version code is on the track already (read through a fresh edit, which is never committed)."""
+    base = f"{API}/{urllib.parse.quote(args.package, safe='')}"
+    edit = call("POST", f"{base}/edits", "Opening a Play edit", {**headers, "Content-Type": "application/json"}, b"{}")["id"]
+    track = call("GET", f"{base}/edits/{edit}/tracks/{args.track}", f"Reading the {args.track} track", headers, timeout=60)
+    return any(str(code) in release.get("versionCodes", []) for release in track.get("releases", []))
 
 
 def publish(args: argparse.Namespace, headers: dict, status: str, notes: list) -> int:
@@ -172,7 +219,12 @@ def publish(args: argparse.Namespace, headers: dict, status: str, notes: list) -
         release["releaseNotes"] = notes
     call("PUT", f"{base}/edits/{edit}/tracks/{args.track}", f"Assigning the bundle to the {args.track} track", json_headers,
          json.dumps({"track": args.track, "releases": [release]}).encode(), 60)
-    call("POST", f"{base}/edits/{edit}:commit", "Committing the edit", headers, b"", 120)
+    try:
+        call("POST", f"{base}/edits/{edit}:commit", "Committing the edit", headers, b"", 120)
+    except PlayError as error:
+        if error.transient:
+            error.committing = code
+        raise
     return code
 
 
