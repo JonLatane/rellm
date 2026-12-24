@@ -191,6 +191,8 @@ struct EventPreviewOverlay: View {
     @State private var swipeAxis: Axis?
     @GestureState private var isSwiping = false
     @State private var isClosing = false
+    /// Whether this touch has pulled the overlay, so that its lift must not tap what it started on (see `holdTaps`).
+    @State private var holdsTaps = false
     #if canImport(UIKit)
     /// A swipe down only pulls the overlay away from a card that is scrolled to its top.
     @State private var cardScrolls = CardScrolls()
@@ -327,6 +329,7 @@ struct EventPreviewOverlay: View {
         }
         .onChange(of: isSwiping) { _, swiping in
             guard !swiping else { return }
+            releaseTaps()
             // The end of a drag can report this before `onEnded`, which needs the pull and its axis to decide on closing: give it a beat
             // (it settles or closes, and either way invalidates this). A touch that was cancelled has no `onEnded`, so this does it.
             let token = pullToken
@@ -336,11 +339,29 @@ struct EventPreviewOverlay: View {
             }
         }
         // (Once it is gone, no delayed check may close a later preview.)
-        .onDisappear { pullToken += 1 }
+        .onDisappear {
+            pullToken += 1
+            releaseTaps()
+        }
         // A touch the system takes away (a Control Center / Notification Center swipe, the app going inactive) may never end the drag.
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { settlePull(force: true) }
         }
+    }
+
+    /// The cards move with the finger, so to a picture or button under it the touch never moved and the lift would be a tap (a photo
+    /// opened the gallery as the overlay closed): the same guard as a tab swipe's, `TabSwipeGuard`. Bounded, not forever, so a drag
+    /// whose end is never reported can't leave taps dead.
+    private func holdTaps() {
+        holdsTaps = true
+        TabSwipeGuard.swallowUntil = Date().addingTimeInterval(5)
+    }
+
+    /// The finger is up (or the overlay gone): taps count again a moment later, past the lift that ended the pull.
+    private func releaseTaps() {
+        guard holdsTaps else { return }
+        holdsTaps = false
+        TabSwipeGuard.swallowUntil = Date().addingTimeInterval(TabSwipeGuard.afterDelay)
     }
 
     /// Back to rest after a pull that wasn't a close: the finger is up (or the touch was cancelled), so spring the overlay home and let
@@ -404,6 +425,7 @@ struct EventPreviewOverlay: View {
                     swipeAxis = down && startsAtTop(drag.startLocation) ? .vertical : .horizontal
                 }
                 guard swipeAxis == .vertical, !isClosing else { return }
+                holdTaps()
                 pull.value = max(0, drag.translation.height)
                 pullToken += 1
                 watchForLostEnd(pullToken)

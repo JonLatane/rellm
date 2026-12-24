@@ -235,7 +235,7 @@ struct EventCard: View {
             }
             HStack {
                 if event.source.kind == .rellm {
-                    Button("Open event") { openRoute(.event(host: event.source.host, id: event.eventId)) }
+                    Button("Open event") { if !TabSwipeGuard.swallowsTap { openRoute(.event(host: event.source.host, id: event.eventId)) } }
                         .font(.subheadline.weight(.semibold))
                 } else if let link = event.permalink {
                     Link("Open event", destination: link).font(.subheadline.weight(.semibold))
