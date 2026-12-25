@@ -60,6 +60,29 @@ final class ColorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(dark.tint.contrast(with: .darkBackground), BrandPalette.minimumContrast)
     }
 
+    func testTheSelectedTabWearsTheNavigationColor() {
+        var branding = ServerBranding()
+        branding.primaryColor = 0x001F3F
+        branding.navigationColor = 0xD2691E
+        for dark in [false, true] {
+            let palette = BrandPalette(branding: branding, dark: dark)
+            XCTAssertEqual(palette.nav.hex, "#d2691e")
+            XCTAssertGreaterThanOrEqual(palette.nav.contrast(with: palette.onNav), BrandPalette.minimumContrast)
+            XCTAssertEqual(palette.navTint.hex, branding.serverTheme(dark: dark).navAnchorColor)
+        }
+    }
+
+    func testANavigationColorLikeThePageStillMarksTheSelectedTab() {
+        for (color, dark) in [(UInt32(0xFFFFFF), false), (UInt32(0), true)] {
+            var branding = ServerBranding()
+            branding.navigationColor = color
+            let palette = BrandPalette(branding: branding, dark: dark)
+            XCTAssertEqual(palette.nav, palette.navTint)
+            XCTAssertGreaterThanOrEqual(palette.nav.contrast(with: dark ? .darkBackground : .white), BrandPalette.minimumContrast)
+            XCTAssertGreaterThanOrEqual(palette.nav.contrast(with: palette.onNav), BrandPalette.minimumContrast)
+        }
+    }
+
     func testTintIsThePrimaryAnchorColorNotTheRawPrimary() {
         // A pale yellow: dark enough to read on white only in its darkened variant, but fine as it is on the dark page.
         var branding = ServerBranding()

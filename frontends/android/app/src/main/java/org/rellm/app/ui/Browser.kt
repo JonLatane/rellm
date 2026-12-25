@@ -539,15 +539,14 @@ private fun BrowserHistory(browser: BrowserModel, close: () -> Unit) {
     }
 }
 
-/** The browser's button beside the Accounts button: plain (no pill), highlighted while the browser is shown or under a scrubbing finger. */
+/** The browser's button beside the Accounts button: plain (no pill), its glyph in the server's navigation color while the browser is shown or under a scrubbing finger. */
 @Composable
 internal fun BrowserNavButton(selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val theme = LocalAppTheme.current
     val tint = androidx.compose.material3.MaterialTheme.colorScheme.onBackground
     Box(
-        modifier.size(width = 40.dp, height = 52.dp).clip(RoundedCornerShape(20.dp))
-            .background(if (selected) theme.tint.copy(alpha = 0.18f) else Color.Transparent)
+        modifier.size(width = 34.dp, height = 52.dp).clip(RoundedCornerShape(17.dp))
             .clickable(onClickLabel = "Browser", onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Filled.Language, "Browser", tint = if (selected) theme.tint else tint) }
+    ) { Icon(Icons.Filled.Language, "Browser", tint = if (selected) theme.navAnchor else tint) }
 }
