@@ -76,7 +76,8 @@ struct PageSafeAreaPin: UIViewRepresentable {
         }
 
         func apply() {
-            guard !applying, window != nil, let navigation = stack() else { return }
+            guard Repro.keeps("pin"), !applying, window != nil, let navigation = stack() else { return }
+            Repro.count("pinApply", "\(navigation.view.safeAreaInsets)")
             applying = true
             defer { applying = false }
             var extra = navigation.additionalSafeAreaInsets
@@ -103,6 +104,7 @@ struct PageSafeAreaPin: UIViewRepresentable {
                 }
             }
             navigation.additionalSafeAreaInsets = extra
+            Repro.count("pinSet", "\(extra)")
         }
     }
 }

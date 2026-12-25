@@ -67,7 +67,7 @@ private struct ClearingBarAndKeyboard: ViewModifier {
             .background {
                 GeometryReader { proxy in
                     Color.clear.onChange(of: proxy.frame(in: .global).maxY, initial: true) { _, maxY in
-                        roomBelow = Self.room(below: maxY)
+                        roomBelow = Self.room(below: maxY); Repro.count("room", "\(maxY)")
                     }
                 }
             }

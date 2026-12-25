@@ -120,7 +120,7 @@ private struct PageBarModifier: ViewModifier {
                 .toolbar(.hidden, for: .navigationBar)
                 .swipeBackEnabled()
                 .environment(\.reportScrolled, { scrolled = $0 })
-                .safeAreaInset(edge: .top, spacing: 0) { PushedTopBar(title: title ?? "", actions: actions, scrolled: scrolled, showsMessages: !hidesMessages, route: route) }
+                .safeAreaInset(edge: .top, spacing: 0) { let _ = Repro.count("pageBar"); PushedTopBar(title: title ?? "", actions: actions, scrolled: scrolled, showsMessages: !hidesMessages, route: route) }
         }
     }
 }
