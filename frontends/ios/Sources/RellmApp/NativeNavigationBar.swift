@@ -9,7 +9,7 @@ enum NavBarMetrics {
     static let accountsWidth: CGFloat = 76
     /// The bottom bar's Accounts and browser buttons: narrow and textless, beside the tab strip rather than part of its glass.
     /// They touch: the room between their glyphs is what each has around its own.
-    static let barAccountsWidth: CGFloat = 48
+    static let barAccountsWidth: CGFloat = 42
     static let barExtraWidth: CGFloat = 34
     /// The Accounts button in the control strip is just the avatars (no label), so it is shorter than a row; as wide as ever, to
     /// stay an easy target.
@@ -233,7 +233,7 @@ struct NativeNavigationBar: View {
                 }
                 AccountsButton(
                     open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette,
-                    width: NavBarMetrics.barAccountsWidth, height: NavBarMetrics.rowHeight, maxShown: 2)
+                    width: NavBarMetrics.barAccountsWidth, height: NavBarMetrics.rowHeight, maxShown: 2, growsToFit: true)
             }
             // (The tabs make room as Messages' button comes, and take it back as it goes.)
             .animation(Motion.smooth, value: extras.map(\.id))
@@ -364,7 +364,7 @@ struct NativeSideNavigationBar: View {
                     ForEach(extras) { item in
                         ExtraPageButton(
                             item: item, selection: $selection, scrub: scrub, palette: palette, width: width,
-                            height: NavBarMetrics.stripExtraHeight)
+                            height: NavBarMetrics.stripExtraHeight, onPrimary: true)
                         .disabled(!tabsEnabled)
                         .accessibilityHidden(!tabsEnabled)
                         .transition(.reorderItem)
@@ -377,7 +377,7 @@ struct NativeSideNavigationBar: View {
             .animation(Motion.smooth, value: extras.map(\.id))
         }
         // (The tabs slide down as the button comes in, and back up as it goes.)
-        .animation(Repro.strip, value: showsBack)
+        .animation(Motion.smooth, value: showsBack)
         .frame(width: width, height: maxHeight, alignment: .top)
     }
 
@@ -547,6 +547,8 @@ private struct AccountsButton: View {
     var height: CGFloat = NavBarMetrics.stripAccountsHeight
     /// How many avatars fit side by side.
     var maxShown = 4
+    /// `width` is only the least it takes: several avatars and a "+2" get the room they need.
+    var growsToFit = false
     @State private var hovering = false
 
     var body: some View {
@@ -558,7 +560,8 @@ private struct AccountsButton: View {
                 .frame(height: 30)
                 // (It sits over the pages in the bottom bar, with nothing behind it: a halo keeps it legible.)
                 .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)
-                .frame(width: width, height: height)
+                .padding(.horizontal, growsToFit ? 5 : 0)
+                .frame(minWidth: width, maxWidth: growsToFit ? nil : width, minHeight: height, maxHeight: height)
                 .background {
                     if open { Capsule().fill(palette.tint.color.opacity(0.18)).padding(3) }
                 }
@@ -582,6 +585,8 @@ private struct ExtraPageButton: View {
     let palette: BrandPalette
     var width: CGFloat
     var height: CGFloat
+    /// Over the server's primary color (the Duo's strip) rather than a page.
+    var onPrimary = false
     @State private var hovering = false
 
     var body: some View {
@@ -591,9 +596,10 @@ private struct ExtraPageButton: View {
         } label: {
             Image(systemName: item.systemImage)
                 .font(.system(size: 22))
-                .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)
+                // (The halo is the page's color: around a glyph chosen to read on the primary color it would only blur it.)
+                .shadow(color: Color(uiColor: .systemBackground).opacity(highlighted && onPrimary ? 0 : 0.9), radius: 3)
                 .frame(width: width, height: height)
-                .foregroundStyle(highlighted ? palette.navTint.color : Color.primary)
+                .foregroundStyle(highlighted ? (onPrimary ? palette.navOnPrimary : palette.navTint).color : Color.primary)
                 .contentShape(Capsule())
         }
         .buttonStyle(BubbleOnPressStyle(shown: hovering))

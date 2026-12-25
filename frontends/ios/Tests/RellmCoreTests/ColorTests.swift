@@ -69,6 +69,7 @@ final class ColorTests: XCTestCase {
             XCTAssertEqual(palette.nav.hex, "#d2691e")
             XCTAssertGreaterThanOrEqual(palette.nav.contrast(with: palette.onNav), BrandPalette.minimumContrast)
             XCTAssertEqual(palette.navTint.hex, branding.serverTheme(dark: dark).navAnchorColor)
+            XCTAssertGreaterThanOrEqual(palette.navOnPrimary.contrast(with: palette.primary), BrandPalette.minimumContrast)
         }
     }
 

@@ -90,6 +90,9 @@ struct BrandPalette: Equatable, Sendable {
     /// The selected glyph of a navigation button with nothing behind it (the in-app browser, Messages): the Elm app's
     /// `navAnchorColor`, the variant of the navigation color that reads on the page.
     var navTint: RGBColor
+    /// The same glyph over `primary` (the Duo's side strip): the Elm app's `linkOnPrimaryColor`, the navigation color's variant
+    /// that reads there.
+    var navOnPrimary: RGBColor
 
     /// Minimum contrast for text/icons (WCAG's 3:1 for large text/graphics).
     static let minimumContrast = 3.0
@@ -104,6 +107,7 @@ struct BrandPalette: Equatable, Sendable {
         let theme = branding.serverTheme(dark: dark)
         self.tint = RGBColor(hex: theme.primaryAnchorColor)
         self.navTint = RGBColor(hex: theme.navAnchorColor)
+        self.navOnPrimary = RGBColor(hex: theme.linkOnPrimaryColor)
         // A navigation color that is all but the page's own (white, which is what a server that set none has) would mark nothing.
         let nav = RGBColor(hex: theme.navColor)
         let page: RGBColor = dark ? .darkBackground : .white
