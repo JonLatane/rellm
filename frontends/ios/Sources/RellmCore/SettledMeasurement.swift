@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(CoreGraphics)
+// `CGRect`'s members on Apple platforms, as in KeyboardGeometry.swift.
+import CoreGraphics
+#endif
 
 /// What to keep of a layout measurement that is stored in state: the new reading, or the one already held when the two differ by less
 /// than half a point.
