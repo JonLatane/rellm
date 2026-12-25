@@ -8,7 +8,7 @@ import SwiftUI
 /// page opens, and after anything the reader does here.
 @MainActor
 final class InboxModel: ObservableObject {
-    @Published private(set) var snapshots: [String: InboxSnapshot] = [:]
+    @Published var snapshots: [String: InboxSnapshot] = [:]
     @Published private(set) var failed: Set<String> = []
     @Published private(set) var loading = false
     @Published private(set) var hasLoaded = false

@@ -325,8 +325,8 @@ struct NativeSideNavigationBar: View {
                     // The back button coming in may leave the tabs less room than they need (on the Messages screen, whose own button
                     // is in the strip too). The scroll view isn't resized for it, which stuttered: it keeps the height it has
                     // without the button, only the glass around it closes up, and what that covers is scrollable room at its end.
-                    .contentMargins(.bottom, hiddenByBack, for: .scrollContent)
-                    .frame(width: width, height: columnHeight(withBack: false))
+                    .contentMargins(.bottom, Repro.oldStrip ? 0 : hiddenByBack, for: .scrollContent)
+                    .frame(width: width, height: Repro.oldStrip ? columnHeight : columnHeight(withBack: false))
                     .frame(height: columnHeight, alignment: .top)
                     .clipShape(Capsule())
                     .contentShape(Capsule())
@@ -367,7 +367,7 @@ struct NativeSideNavigationBar: View {
                 AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
             }
             // (The tabs slide down as the button comes in, and back up as it goes.)
-            .animation(Motion.smooth, value: showsBack)
+            .animation(Repro.strip, value: showsBack)
             .animation(Motion.smooth, value: extras.map(\.id))
         }
         .frame(width: width, height: maxHeight, alignment: .top)

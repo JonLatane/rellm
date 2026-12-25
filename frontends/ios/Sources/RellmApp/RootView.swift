@@ -266,6 +266,25 @@ private struct MainTabs: View {
         }
         // ... and, if it asks, with the Accounts panel open (after the tab it chose has settled: choosing a tab closes the panels).
         .task {
+            guard Repro.isOn else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard let account = session.rellmAccounts.first else { print("REPRO no account"); return }
+            session.inbox.snapshots[account.id] = Repro.snapshot(host: account.host, userId: account.userId)
+            if Repro.page == "messages" { session.pendingRoute = .messages }
+            try? await Task.sleep(for: .seconds(4))
+            print("REPRO soon tabs=\(model.tabItems.count)"); fflush(stdout)
+            try? await Task.sleep(for: .seconds(3))
+            for _ in 0..<(Repro.slow > 0 ? 1 : 3) {
+                print("REPRO go"); fflush(stdout)
+                session.pendingRoute = Repro.page == "messages"
+                    ? .messageThread(accountId: account.id, threadId: "g1") : .event(host: "nowhere.invalid", id: "x")
+                if Repro.slow > 0 { return }
+                try? await Task.sleep(for: .seconds(2.5))
+                stripBack.goBack(tab: selection)
+                try? await Task.sleep(for: .seconds(2.5))
+            }
+        }
+        .task {
             guard ScreenshotMode.opensAccountsPanel else { return }
             try? await Task.sleep(for: .seconds(3))
             withAnimation(Motion.panel) { session.accountsOpen = true }
