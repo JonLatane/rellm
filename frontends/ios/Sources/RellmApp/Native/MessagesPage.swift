@@ -711,11 +711,8 @@ struct MessageThreadPage: View {
     @State private var reply = ""
     @State private var sending = false
     @State private var error: String?
-    /// The messages' height and the room they have (measured with layout preferences, so it is the same on every iOS version):
-    /// only when the first is taller is there anything to scroll.
-    @State private var contentHeight: CGFloat = 0
-    @State private var viewportHeight: CGFloat = 0
-    private var canScroll: Bool { viewportHeight > 0 && contentHeight > viewportHeight + 1 }
+    /// What the messages measure (see `ThreadExtent`).
+    @State private var extent = ThreadExtent()
 
     var body: some View {
         let model = holder.model(session: session, account: account, thread: thread)
@@ -754,8 +751,8 @@ struct MessageThreadPage: View {
                 }
                 .reportsScroll()
                 .background(GeometryReader { Color.clear.preference(key: ThreadViewportHeightKey.self, value: $0.size.height) })
-                .onPreferenceChange(ThreadContentHeightKey.self) { contentHeight = $0 }
-                .onPreferenceChange(ThreadViewportHeightKey.self) { viewportHeight = $0 }
+                .onPreferenceChange(ThreadContentHeightKey.self) { [extent] in extent.content = $0 }
+                .onPreferenceChange(ThreadViewportHeightKey.self) { [extent] in extent.viewport = $0 }
                 // A conversation sits at the bottom, as in any chat: a short one hugs the reply box instead of hanging from the top, and
                 // a long one opens at its newest message -- also when the history lands above the preview the inbox already showed (the
                 // newest id doesn't change then) or older messages are loaded. The anchor holds the bottom edge through size changes.
@@ -764,7 +761,7 @@ struct MessageThreadPage: View {
                 // there is something to scroll: on a conversation that fits, scrolling its last message "to the bottom" moved the
                 // content away from its anchor until the first touch put it back (the glitch on first scroll).
                 .onChange(of: model.messages.last?.id) { _, lastId in
-                    if canScroll, let lastId { withAnimation { proxy.scrollTo(lastId, anchor: .bottom) } }
+                    if extent.canScroll, let lastId { withAnimation { proxy.scrollTo(lastId, anchor: .bottom) } }
                 }
             }
             // The reply box sits above the bottom bar and the mini player (the page runs under them), and above the keyboard.
@@ -1231,6 +1228,19 @@ private struct MessageBubble: View {
 }
 
 /// The height of a conversation's messages, and of the scroll view they are in (whether there is anything to scroll).
+/// The messages' height and the room they have (measured with layout preferences, so it is the same on every iOS version): only when
+/// the first is taller is there anything to scroll.
+///
+/// A plain object in `@State`, on purpose not state itself: a lazy stack re-estimates its height as it is laid out, so a height that
+/// redrew the page fed back into its own measurement. The app was killed for a main thread stuck laying out on leaving it with a
+/// conversation open (three watchdog reports, build 684, during the system's rotated snapshot). That this was the loop is the likely
+/// cause, not a proven one: it wasn't reproduced. (Only touched on the main thread, by layout and the page.)
+private final class ThreadExtent: @unchecked Sendable {
+    var content: CGFloat = 0
+    var viewport: CGFloat = 0
+    var canScroll: Bool { viewport > 0 && content > viewport + 1 }
+}
+
 private struct ThreadContentHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
