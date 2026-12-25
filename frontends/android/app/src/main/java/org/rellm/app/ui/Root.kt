@@ -528,9 +528,9 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
     val plain = MaterialTheme.colorScheme.onBackground
     Row(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.weight(1f).height(64.dp)) {
+        Surface(color = theme.nav, contentColor = theme.onNav, shape = RoundedCornerShape(28.dp), shadowElevation = 10.dp, modifier = Modifier.padding(end = 4.dp).weight(1f).height(64.dp)) {
             androidx.compose.foundation.layout.BoxWithConstraints(
                 Modifier.fillMaxSize().onGloballyPositioned { stripWidth = it.size.width; scrub.stripLeft = it.positionInRoot().x }
                     // (Not under a panel: the bar is still on screen then, but the pages under it aren't the reader's to move.)
@@ -584,7 +584,7 @@ private fun AppBottomBar(branding: ServerBranding, tabs: List<AppTab>, model: Ap
         ) { nav.select(tabs.size) }
         // Accounts: narrow and textless, and no part of the tabs' pill.
         Box(
-            Modifier.size(width = 52.dp, height = 52.dp).clip(RoundedCornerShape(20.dp))
+            Modifier.size(width = 48.dp, height = 52.dp).clip(RoundedCornerShape(20.dp))
                 .background(if (nav.panel == Panel.ACCOUNTS) theme.tint.copy(alpha = 0.18f) else Color.Transparent)
                 .testTag(ACCOUNTS_BUTTON_TAG)
                 .clickable(onClickLabel = "Accounts") { nav.open(Panel.ACCOUNTS) },

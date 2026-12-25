@@ -90,8 +90,9 @@ final class StatusAreaProbe: ObservableObject {
 
     /// The reserved regions as `ReservedRegionReader` last read them (active occlusions only).
     func noteReserved(_ regions: [CGRect]) {
-        guard regions != windowOcclusions else { return }
-        windowOcclusions = regions
+        let settled = SettledMeasurement.settled(windowOcclusions, measured: regions)
+        guard settled != windowOcclusions else { return }
+        windowOcclusions = settled
         sample()
     }
 
@@ -186,6 +187,7 @@ struct ReservedRegionReader: View {
         GeometryReader { proxy in
             Color.clear
                 // (Read in `body`, observed here: a read in `onAppear` can come back empty.)
+                // measurement-ok: `noteReserved` settles it.
                 .onChange(of: Self.occlusions(in: proxy), initial: true) { _, regions in probe.noteReserved(regions) }
         }
         .ignoresSafeArea()

@@ -3,14 +3,6 @@ import XCTest
 @testable import RellmCore
 
 final class KeyboardGeometryTests: XCTestCase {
-    func testARoundingErrorIsNotAChange() {
-        XCTAssertEqual(KeyboardGeometry.settled(34, measured: 34.0000000000001), 34)
-        XCTAssertEqual(KeyboardGeometry.settled(34, measured: 33.9999999999999), 34)
-        XCTAssertEqual(KeyboardGeometry.settled(34, measured: 34.4), 34)
-        XCTAssertEqual(KeyboardGeometry.settled(0, measured: 34), 34)
-        XCTAssertEqual(KeyboardGeometry.settled(339, measured: 34), 34)
-    }
-
     private let screen = CGRect(x: 0, y: 0, width: 834, height: 1194)
 
     func testADockedKeyboardCoversItsOwnHeightOfAFullScreenWindow() {

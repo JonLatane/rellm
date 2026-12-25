@@ -615,11 +615,13 @@ private struct TabChipRow: View {
                     })
             }
             .coordinateSpace(name: Self.space)
+            // measurement-ok: only fades the row's edges; sizes nothing.
             .onPreferenceChange(ChipRowMetrics.self) { metrics = $0 }
             .onChange(of: selected) { _, new in withAnimation(.smooth) { reader.scrollTo(new, anchor: .center) } }
         }
         .background(
             GeometryReader { proxy in
+                // measurement-ok: only fades the row's edges; sizes nothing.
                 Color.clear.onChange(of: proxy.size.width, initial: true) { _, width in viewport = width }
             })
         .mask(
@@ -751,7 +753,9 @@ struct MessageThreadPage: View {
                 }
                 .reportsScroll()
                 .background(GeometryReader { Color.clear.preference(key: ThreadViewportHeightKey.self, value: $0.size.height) })
+                // measurement-ok: kept in a plain object, not state.
                 .onPreferenceChange(ThreadContentHeightKey.self) { [extent] in extent.content = $0 }
+                // measurement-ok: kept in a plain object, not state.
                 .onPreferenceChange(ThreadViewportHeightKey.self) { [extent] in extent.viewport = $0 }
                 // A conversation sits at the bottom, as in any chat: a short one hugs the reply box instead of hanging from the top, and
                 // a long one opens at its newest message -- also when the history lands above the preview the inbox already showed (the

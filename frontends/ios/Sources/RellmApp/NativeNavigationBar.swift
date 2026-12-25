@@ -8,12 +8,14 @@ enum NavBarMetrics {
     static let horizontalPadding: CGFloat = 12
     static let accountsWidth: CGFloat = 76
     /// The bottom bar's Accounts and browser buttons: narrow and textless, beside the tab strip rather than part of its glass.
-    static let barAccountsWidth: CGFloat = 52
-    static let barExtraWidth: CGFloat = 40
-    static let barButtonGap: CGFloat = 4
+    /// They touch: the room between their glyphs is what each has around its own.
+    static let barAccountsWidth: CGFloat = 42
+    static let barExtraWidth: CGFloat = 34
     /// The Accounts button in the control strip is just the avatars (no label), so it is shorter than a row; as wide as ever, to
     /// stay an easy target.
     static let stripAccountsHeight: CGFloat = 44
+    /// The browser's and Messages' buttons in the control strip, stacked right on it.
+    static let stripExtraHeight: CGFloat = 36
     /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
     static let sidebarWidth: CGFloat = 248
@@ -220,9 +222,9 @@ struct NativeNavigationBar: View {
 
     var body: some View {
         GlassGroup(spacing: NavBarMetrics.gap) {
-            HStack(spacing: NavBarMetrics.barButtonGap) {
+            HStack(spacing: 0) {
                 TabStrip(items: items, selection: $selection, palette: palette, dark: dark, scrub: scrub)
-                    .padding(.trailing, NavBarMetrics.barButtonGap)
+                    .padding(.trailing, 4)
                 ForEach(extras) { item in
                     ExtraPageButton(
                         item: item, selection: $selection, scrub: scrub, palette: palette, width: NavBarMetrics.barExtraWidth,
@@ -231,7 +233,7 @@ struct NativeNavigationBar: View {
                 }
                 AccountsButton(
                     open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette,
-                    width: NavBarMetrics.barAccountsWidth, height: NavBarMetrics.rowHeight, maxShown: 2)
+                    width: NavBarMetrics.barAccountsWidth, height: NavBarMetrics.rowHeight, maxShown: 2, growsToFit: true)
             }
             // (The tabs make room as Messages' button comes, and take it back as it goes.)
             .animation(Motion.smooth, value: extras.map(\.id))
@@ -289,19 +291,25 @@ struct NativeSideNavigationBar: View {
     private var backDiameter: CGFloat { width }
     /// The column's own height: its content, or what is left of `maxHeight` below it for the back button (while it shows) and the
     /// Accounts button.
-    private var columnHeight: CGFloat {
-        let backRoom = showsBack ? backDiameter + NavBarMetrics.gap : 0
-        let extrasRoom = CGFloat(extras.count) * (NavBarMetrics.stripAccountsHeight + NavBarMetrics.gap)
+    private var columnHeight: CGFloat { columnHeight(withBack: showsBack) }
+    /// How much of its height without the back button the column gives up while it shows: nothing while the tabs still fit.
+    private var hiddenByBack: CGFloat { showsBack ? columnHeight(withBack: false) - columnHeight : 0 }
+    private func columnHeight(withBack: Bool) -> CGFloat {
+        let backRoom = withBack ? backDiameter + NavBarMetrics.gap : 0
+        let extrasRoom = CGFloat(extras.count) * NavBarMetrics.stripExtraHeight
         return min(contentHeight, max(0, maxHeight - NavBarMetrics.stripAccountsHeight - NavBarMetrics.gap - backRoom - extrasRoom))
     }
 
     var body: some View {
-        GlassGroup(spacing: NavBarMetrics.gap) {
+        // The back button is always there, behind the column's top, and only fades and grows as the column slides off it. Inserted
+        // and removed instead, in one glass container with the column, its glass drifted in from the screen's edge and out again
+        // (filmed in the simulator).
+        ZStack(alignment: .top) {
+            backButton
+                .scaleEffect(showsBack ? 1 : 0.6)
+                .opacity(showsBack ? 1 : 0)
+                .allowsHitTesting(showsBack)
             VStack(spacing: NavBarMetrics.gap) {
-                if showsBack {
-                    backButton
-                        .transition(.scale(scale: 0.5, anchor: .top).combined(with: .opacity))
-                }
                 ScrollViewReader { reader in
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: Self.tabSpacing) {
@@ -319,8 +327,14 @@ struct NativeSideNavigationBar: View {
                     .tabScrub(
                         scrub, axis: .vertical,
                         pitch: min(Self.tabHeight + Self.tabSpacing, columnHeight / CGFloat(max(items.count, 1))))
-                    .frame(width: width, height: columnHeight)
+                    // The back button coming in may leave the tabs less room than they need (on the Messages screen, whose own button
+                    // is in the strip too). The scroll view isn't resized for it, which stuttered: it keeps the height it has
+                    // without the button, only the glass around it closes up, and what that covers is scrollable room at its end.
+                    .contentMargins(.bottom, hiddenByBack, for: .scrollContent)
+                    .frame(width: width, height: columnHeight(withBack: false))
+                    .frame(height: columnHeight, alignment: .top)
                     .clipShape(Capsule())
+                    .contentShape(Capsule())
                     .glassSurface(in: Capsule())
                     .disabled(!tabsEnabled)
                     .accessibilityHidden(!tabsEnabled)
@@ -346,21 +360,24 @@ struct NativeSideNavigationBar: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
-                ForEach(extras) { item in
-                    ExtraPageButton(
-                        item: item, selection: $selection, scrub: scrub, palette: palette, width: width,
-                        height: NavBarMetrics.stripAccountsHeight)
-                    .disabled(!tabsEnabled)
-                    .accessibilityHidden(!tabsEnabled)
-                    .transition(.reorderItem)
+                VStack(spacing: 0) {
+                    ForEach(extras) { item in
+                        ExtraPageButton(
+                            item: item, selection: $selection, scrub: scrub, palette: palette, width: width,
+                            height: NavBarMetrics.stripExtraHeight, onPrimary: true)
+                        .disabled(!tabsEnabled)
+                        .accessibilityHidden(!tabsEnabled)
+                        .transition(.reorderItem)
+                    }
+                    AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
                 }
-                AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
+                .frame(maxHeight: .infinity, alignment: .bottom)
             }
-            // (The tabs slide down as the button comes in, and back up as it goes.)
-            .animation(Motion.smooth, value: showsBack)
+            .padding(.top, showsBack ? backDiameter + NavBarMetrics.gap : 0)
             .animation(Motion.smooth, value: extras.map(\.id))
         }
+        // (The tabs slide down as the button comes in, and back up as it goes.)
+        .animation(Motion.smooth, value: showsBack)
         .frame(width: width, height: maxHeight, alignment: .top)
     }
 
@@ -377,8 +394,8 @@ struct NativeSideNavigationBar: View {
         }
         .buttonStyle(.plain)
         .glassSurface(in: Circle(), interactive: true)
-        .disabled(!tabsEnabled)
-        .accessibilityHidden(!tabsEnabled)
+        .disabled(!tabsEnabled || !showsBack)
+        .accessibilityHidden(!tabsEnabled || !showsBack)
         .accessibilityLabel("Back")
     }
 
@@ -400,11 +417,11 @@ struct NativeSideNavigationBar: View {
             .frame(width: width - 8, height: Self.tabHeight)
             .background {
                 if highlighted {
-                    Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity))
+                    Capsule().fill(palette.nav.color.opacity(NavBarMetrics.selectedOpacity))
                         .matchedGeometryEffect(id: "tab-highlight", in: highlightSpace)
                 }
             }
-            .foregroundStyle(highlighted ? palette.onPrimary.color : Color.primary)
+            .foregroundStyle(highlighted ? palette.onNav.color : Color.primary)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -487,11 +504,11 @@ private struct TabStrip: View {
             .frame(minWidth: 64, minHeight: NavBarMetrics.rowHeight - 10)
             .background {
                 if highlighted {
-                    Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity))
+                    Capsule().fill(palette.nav.color.opacity(NavBarMetrics.selectedOpacity))
                         .matchedGeometryEffect(id: "tab-highlight", in: highlightSpace)
                 }
             }
-            .foregroundStyle(highlighted ? palette.onPrimary.color : Color.primary)
+            .foregroundStyle(highlighted ? palette.onNav.color : Color.primary)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -530,6 +547,8 @@ private struct AccountsButton: View {
     var height: CGFloat = NavBarMetrics.stripAccountsHeight
     /// How many avatars fit side by side.
     var maxShown = 4
+    /// `width` is only the least it takes: several avatars and a "+2" get the room they need.
+    var growsToFit = false
     @State private var hovering = false
 
     var body: some View {
@@ -541,7 +560,8 @@ private struct AccountsButton: View {
                 .frame(height: 30)
                 // (It sits over the pages in the bottom bar, with nothing behind it: a halo keeps it legible.)
                 .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)
-                .frame(width: width, height: height)
+                .padding(.horizontal, growsToFit ? 5 : 0)
+                .frame(minWidth: width, maxWidth: growsToFit ? nil : width, minHeight: height, maxHeight: height)
                 .background {
                     if open { Capsule().fill(palette.tint.color.opacity(0.18)).padding(3) }
                 }
@@ -556,7 +576,8 @@ private struct AccountsButton: View {
 }
 
 /// The button of a page that isn't a server tab (the in-app browser, Messages), styled as the Accounts button beside it.
-/// Highlighted as a tab is while its page is shown (or under a scrubbing finger).
+/// While its page is shown (or it is under a scrubbing finger) its glyph takes the
+/// server's navigation color, with nothing behind it.
 private struct ExtraPageButton: View {
     let item: AppTabItem
     @Binding var selection: String
@@ -564,6 +585,8 @@ private struct ExtraPageButton: View {
     let palette: BrandPalette
     var width: CGFloat
     var height: CGFloat
+    /// Over the server's primary color (the Duo's strip) rather than a page.
+    var onPrimary = false
     @State private var hovering = false
 
     var body: some View {
@@ -573,14 +596,10 @@ private struct ExtraPageButton: View {
         } label: {
             Image(systemName: item.systemImage)
                 .font(.system(size: 22))
-                .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)
+                // (The halo is the page's color: around a glyph chosen to read on the primary color it would only blur it.)
+                .shadow(color: Color(uiColor: .systemBackground).opacity(highlighted && onPrimary ? 0 : 0.9), radius: 3)
                 .frame(width: width, height: height)
-                .background {
-                    if highlighted {
-                        Capsule().fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)).padding(.vertical, height > 50 ? 6 : 3)
-                    }
-                }
-                .foregroundStyle(highlighted ? palette.onPrimary.color : Color.primary)
+                .foregroundStyle(highlighted ? (onPrimary ? palette.navOnPrimary : palette.navTint).color : Color.primary)
                 .contentShape(Capsule())
         }
         .buttonStyle(BubbleOnPressStyle(shown: hovering))
@@ -740,13 +759,14 @@ struct NativeSidebar: View {
             }
             Divider().padding(.horizontal, 12)
             ForEach(Array(extras.enumerated()), id: \.element.id) { index, item in
-                row(item, index: items.count + index)
+                row(item, index: items.count + index, isExtra: true)
                     .padding(.horizontal, 8)
-                    .padding(.top, index == 0 ? 8 : 2)
+                    .padding(.top, index == 0 ? 6 : 0)
                     .transition(.opacity)
             }
             accountsRow
-                .padding(8)
+                .padding([.horizontal, .bottom], 8)
+                .padding(.top, extras.isEmpty ? 8 : 0)
         }
         .animation(Motion.smooth, value: extras.map(\.id))
         .modifier(SidebarWidth(drag: state.drag, expanded: expanded))
@@ -779,20 +799,21 @@ struct NativeSidebar: View {
             }
     }
 
-    private func row(_ item: AppTabItem, index: Int) -> some View {
+    /// `isExtra`: the browser or Messages, closer together than the tabs and selected by the color of its glyph and name alone.
+    private func row(_ item: AppTabItem, index: Int, isExtra: Bool = false) -> some View {
         let selected = item.id == selection
         let button = Button {
             guard !state.ignoresTaps else { return }
             selection = item.id
         } label: {
-            label(item.title, height: 40) {
+            label(item.title, height: isExtra ? 34 : 40) {
                 TabIconImage(item: item, dark: dark, size: 18)
                     .frame(width: 24, height: 24)
             }
             .background {
-                if selected { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.primary.color.opacity(NavBarMetrics.selectedOpacity)) }
+                if selected && !isExtra { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.nav.color.opacity(NavBarMetrics.selectedOpacity)) }
             }
-            .foregroundStyle(selected ? palette.onPrimary.color : Color.primary)
+            .foregroundStyle(selected ? (isExtra ? palette.navTint : palette.onNav).color : Color.primary)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }

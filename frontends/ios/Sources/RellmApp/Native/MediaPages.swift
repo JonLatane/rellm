@@ -700,6 +700,7 @@ private struct ZoomableImage: View {
                 }
             }
         }
+        // measurement-ok: only limits how far a zoomed photo is dragged.
         .onPreferenceChange(FittedPhotoSizeKey.self) { fitted = $0 }
         .onChange(of: scale > 1) { _, zoomed in isZoomed = zoomed }
         .accessibilityLabel(item.title)

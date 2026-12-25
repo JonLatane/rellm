@@ -199,11 +199,14 @@ private struct MainTabs: View {
                 // The strip draws the back button of pages pushed over a tab; without it they draw their own.
                 .onChange(of: stripSide != nil, initial: true) { _, inStrip in stripBack.inStrip = inStrip }
                 // The window changed size or place (a split screen's divider moved, the apps swapped sides): read where it is now.
+                // measurement-ok: stored nowhere; asks for a reading that doesn't size the container.
                 .onChange(of: container.size) { _, _ in statusArea.refresh() }
                 // Seeing the strip's inset is how the app learns it is on a Duo (and how wide the strip is).
+                // measurement-ok: `rememberDuoStrip` has a tolerance of its own.
                 .onChange(of: max(container.safeAreaInsets.leading, container.safeAreaInsets.trailing), initial: true) { _, inset in
                     session.preferences.rememberDuoStrip(width: inset)
                 }
+                // measurement-ok: the container's own inset, which nothing laid out in it changes.
                 .onChange(of: container.safeAreaInsets.bottom, initial: true) { _, inset in
                     if keyboard.height == 0 && inset <= Self.restingInsetLimit { restingSafeBottom = inset }
                 }
@@ -387,7 +390,7 @@ private struct MainTabs: View {
         GeometryReader { probe in
             Color.clear
                 .onChange(of: probe.safeAreaInsets.bottom, initial: true) { _, inset in
-                    probedKeyboard = inset > Self.restingInsetLimit ? inset : 0
+                    probedKeyboard = SettledMeasurement.settled(probedKeyboard, measured: inset > Self.restingInsetLimit ? inset : 0)
                 }
         }
     }

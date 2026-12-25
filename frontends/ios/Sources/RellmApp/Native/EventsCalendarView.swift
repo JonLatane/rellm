@@ -926,7 +926,9 @@ extension View {
                     GeometryReader { proxy in
                         Color.clear
                             .onAppear { width.wrappedValue = proxy.size.width }
-                            .onChange(of: proxy.size.width) { _, new in width.wrappedValue = new }
+                            .onChange(of: proxy.size.width) { _, new in
+                                width.wrappedValue = SettledMeasurement.settled(width.wrappedValue, measured: new)
+                            }
                     })
                 .accessibilityHidden(true)
             self
