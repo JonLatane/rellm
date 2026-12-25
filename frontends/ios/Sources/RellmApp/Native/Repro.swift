@@ -97,7 +97,7 @@ final class FrameGaps: NSObject {
         link?.invalidate(); link = nil
         // The first gap is the page being built, before anything moves; the later ones are the stutter.
         let long = gaps.filter { $0.ms > 34 }
-        let cpu600 = zip(gaps, cpuAt).last { $0.0.at <= 900 }?.1 ?? 0
+        let cpu600 = Array(zip(gaps, cpuAt)).last(where: { $0.0.at <= 900 })?.1 ?? 0
         print("REPRO push \(name) frames=\(gaps.count) lost=\(Int(long.map { $0.ms - 17 }.reduce(0, +))) cpu900=\(Int(cpu600)) cpu=\(Int(cpuAt.last ?? 0)) gaps=\(long.map { "\(Int($0.at)):\(Int($0.ms))" })"); fflush(stdout)
     }
 }

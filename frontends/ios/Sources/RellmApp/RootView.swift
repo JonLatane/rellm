@@ -270,7 +270,7 @@ private struct MainTabs: View {
             Repro.startWatch()
             try? await Task.sleep(for: .seconds(4))
             guard let account = session.rellmAccounts.first else { print("REPRO no account"); return }
-            func fill() { session.inbox.snapshots[account.id] = Repro.snapshot(host: account.host, userId: account.userId) }
+            @MainActor func fill() { session.inbox.snapshots[account.id] = Repro.snapshot(host: account.host, userId: account.userId) }
             fill()
             session.pendingRoute = .messages
             try? await Task.sleep(for: .seconds(4))
