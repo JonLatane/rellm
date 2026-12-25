@@ -12,31 +12,25 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(route("https://bullcity.social/event/e-1"), .event(host: "bullcity.social", id: "e-1"))
     }
 
-    func testANotificationsConversationGoesStraightOverThePageTheReaderWasOn() {
-        let thread = AppRoute.messageThread(accountId: "a", threadId: "t")
-        var path: [AppRoute] = []
-        path.show(thread, insideMessages: false)
-        XCTAssertEqual(path, [thread])
-        // Tapped again while it is on top: nothing is added, so one back still leaves it.
-        path.show(thread, insideMessages: false)
-        XCTAssertEqual(path, [thread])
-        XCTAssertTrue(path.leave(thread))
-        XCTAssertEqual(path, [])
-    }
-
-    func testAMaximizedConversationOpensInsideMessages() {
+    func testConversationsOpenOverTheListOnTheMessagesScreen() {
         let thread = AppRoute.messageThread(accountId: "a", threadId: "t")
         let chat = AppRoute.fulfillmentThread(accountId: "a", threadId: "s", admin: true)
+        // The list is the screen's first page: nothing to go back to.
+        XCTAssertEqual(AppRoute.messages.messagesStack, [])
+        XCTAssertEqual(thread.messagesStack, [thread])
+        XCTAssertEqual(chat.messagesStack, [chat])
+        XCTAssertNil(AppRoute.starred.messagesStack)
+        XCTAssertNil(AppRoute.post(host: "rellm.org", id: "p").messagesStack)
+    }
+
+    func testOnlyThePageOnTopCanBeLeft() {
+        let thread = AppRoute.messageThread(accountId: "a", threadId: "t")
         let post = AppRoute.post(host: "rellm.org", id: "p")
-        var path = [post]
-        path.show(thread, insideMessages: true)
-        XCTAssertEqual(path, [post, .messages, thread])
-        XCTAssertTrue(path.leave(thread))
-        path.show(chat, insideMessages: true)
-        XCTAssertEqual(path, [post, .messages, chat])
-        // Only the page on top can be left.
-        XCTAssertFalse(path.leave(post))
-        XCTAssertEqual(path, [post, .messages, chat])
+        var path = [thread, post]
+        XCTAssertFalse(path.leave(thread))
+        XCTAssertEqual(path, [thread, post])
+        XCTAssertTrue(path.leave(post))
+        XCTAssertEqual(path, [thread])
     }
 
     func testOtherHostsAndOtherPathsAreLeftToTheBrowser() {

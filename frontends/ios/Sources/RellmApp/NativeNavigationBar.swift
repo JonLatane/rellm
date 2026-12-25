@@ -9,7 +9,7 @@ enum NavBarMetrics {
     static let accountsWidth: CGFloat = 76
     /// The bottom bar's Accounts and browser buttons: narrow and textless, beside the tab strip rather than part of its glass.
     static let barAccountsWidth: CGFloat = 52
-    static let barBrowserWidth: CGFloat = 40
+    static let barExtraWidth: CGFloat = 40
     static let barButtonGap: CGFloat = 4
     /// The Accounts button in the control strip is just the avatars (no label), so it is shorter than a row; as wide as ever, to
     /// stay an easy target.
@@ -212,8 +212,9 @@ struct NativeNavigationBar: View {
     let accountsOpen: Bool
     let signedIn: Bool
     let toggleAccounts: () -> Void
-    /// "In-App Browser" is on: its button sits between the tabs and Accounts.
-    var showsBrowser = false
+    /// The pages that aren't server tabs -- the in-app browser while it is on, Messages while it is shown: an icon each, between the
+    /// tabs and Accounts.
+    var extras: [AppTabItem] = []
     /// Dragging along the bar scrubs between tabs (`TabScrub`).
     @ObservedObject var scrub: TabScrub
 
@@ -222,15 +223,18 @@ struct NativeNavigationBar: View {
             HStack(spacing: NavBarMetrics.barButtonGap) {
                 TabStrip(items: items, selection: $selection, palette: palette, dark: dark, scrub: scrub)
                     .padding(.trailing, NavBarMetrics.barButtonGap)
-                if showsBrowser {
-                    BrowserButton(
-                        selection: $selection, scrub: scrub, palette: palette, width: NavBarMetrics.barBrowserWidth,
+                ForEach(extras) { item in
+                    ExtraPageButton(
+                        item: item, selection: $selection, scrub: scrub, palette: palette, width: NavBarMetrics.barExtraWidth,
                         height: NavBarMetrics.rowHeight)
+                    .transition(.reorderItem)
                 }
                 AccountsButton(
                     open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette,
                     width: NavBarMetrics.barAccountsWidth, height: NavBarMetrics.rowHeight, maxShown: 2)
             }
+            // (The tabs make room as Messages' button comes, and take it back as it goes.)
+            .animation(Motion.smooth, value: extras.map(\.id))
         }
         .padding(.horizontal, NavBarMetrics.horizontalPadding)
     }
@@ -258,8 +262,8 @@ struct NativeSideNavigationBar: View {
     /// False while something modal is over the app (the Accounts card): the tabs then neither take touches nor show to VoiceOver,
     /// and only the Accounts button, which closes the card, stays live.
     var tabsEnabled = true
-    /// "In-App Browser" is on: its button sits just above Accounts.
-    var showsBrowser = false
+    /// The in-app browser while it is on, Messages while it is shown: an icon each, just above Accounts.
+    var extras: [AppTabItem] = []
     /// Pages pushed over the selected tab (`StripBack`): while there are any, a round back button sits above the tabs, which
     /// shift down to make room for it.
     @ObservedObject var back: StripBack
@@ -287,8 +291,8 @@ struct NativeSideNavigationBar: View {
     /// Accounts button.
     private var columnHeight: CGFloat {
         let backRoom = showsBack ? backDiameter + NavBarMetrics.gap : 0
-        let browserRoom = showsBrowser ? NavBarMetrics.stripAccountsHeight + NavBarMetrics.gap : 0
-        return min(contentHeight, max(0, maxHeight - NavBarMetrics.stripAccountsHeight - NavBarMetrics.gap - backRoom - browserRoom))
+        let extrasRoom = CGFloat(extras.count) * (NavBarMetrics.stripAccountsHeight + NavBarMetrics.gap)
+        return min(contentHeight, max(0, maxHeight - NavBarMetrics.stripAccountsHeight - NavBarMetrics.gap - backRoom - extrasRoom))
     }
 
     var body: some View {
@@ -343,17 +347,19 @@ struct NativeSideNavigationBar: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if showsBrowser {
-                    BrowserButton(
-                        selection: $selection, scrub: scrub, palette: palette, width: width,
+                ForEach(extras) { item in
+                    ExtraPageButton(
+                        item: item, selection: $selection, scrub: scrub, palette: palette, width: width,
                         height: NavBarMetrics.stripAccountsHeight)
                     .disabled(!tabsEnabled)
                     .accessibilityHidden(!tabsEnabled)
+                    .transition(.reorderItem)
                 }
                 AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
             }
             // (The tabs slide down as the button comes in, and back up as it goes.)
             .animation(Motion.smooth, value: showsBack)
+            .animation(Motion.smooth, value: extras.map(\.id))
         }
         .frame(width: width, height: maxHeight, alignment: .top)
     }
@@ -549,9 +555,10 @@ private struct AccountsButton: View {
     }
 }
 
-/// The in-app browser's button, styled as the Accounts button beside it. Highlighted as a tab is while its page is shown (or
-/// under a scrubbing finger).
-private struct BrowserButton: View {
+/// The button of a page that isn't a server tab (the in-app browser, Messages), styled as the Accounts button beside it.
+/// Highlighted as a tab is while its page is shown (or under a scrubbing finger).
+private struct ExtraPageButton: View {
+    let item: AppTabItem
     @Binding var selection: String
     @ObservedObject var scrub: TabScrub
     let palette: BrandPalette
@@ -560,11 +567,11 @@ private struct BrowserButton: View {
     @State private var hovering = false
 
     var body: some View {
-        let highlighted = (scrub.preview ?? selection) == AppTabItem.browserID
+        let highlighted = (scrub.preview ?? selection) == item.id
         Button {
-            selection = AppTabItem.browserID
+            selection = item.id
         } label: {
-            Image(systemName: "globe")
+            Image(systemName: item.systemImage)
                 .font(.system(size: 22))
                 .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)
                 .frame(width: width, height: height)
@@ -578,12 +585,12 @@ private struct BrowserButton: View {
         }
         .buttonStyle(BubbleOnPressStyle(shown: hovering))
         .onHover { hovering = $0 }
-        .accessibilityLabel("Browser")
-        .accessibilityAddTraits(selection == AppTabItem.browserID ? .isSelected : [])
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(selection == item.id ? .isSelected : [])
     }
 }
 
-/// The Accounts and browser buttons' bubble: a flat, faint highlight (no Liquid Glass) behind them only while pressed or hovered
+/// The Accounts, browser and Messages buttons' bubble: a flat, faint highlight (no Liquid Glass) behind them only while pressed or hovered
 /// over, fading in and out.
 private struct BubbleOnPressStyle: ButtonStyle {
     let shown: Bool
@@ -703,8 +710,8 @@ struct NativeSidebar: View {
     let accountsOpen: Bool
     let signedIn: Bool
     let toggleAccounts: () -> Void
-    /// "In-App Browser" is on: its row sits between the tabs and Accounts.
-    var showsBrowser = false
+    /// The in-app browser while it is on, Messages while it is shown: a row each, between the tabs and Accounts.
+    var extras: [AppTabItem] = []
     /// Names beside the icons, or the icons alone.
     let expanded: Bool
     /// What a swipe on the sidebar moves (not observed here: the modifiers that follow it do).
@@ -732,14 +739,16 @@ struct NativeSidebar: View {
                 .padding(.vertical, 4)
             }
             Divider().padding(.horizontal, 12)
-            if showsBrowser {
-                row(AppTabItem.browser, index: items.count)
+            ForEach(Array(extras.enumerated()), id: \.element.id) { index, item in
+                row(item, index: items.count + index)
                     .padding(.horizontal, 8)
-                    .padding(.top, 8)
+                    .padding(.top, index == 0 ? 8 : 2)
+                    .transition(.opacity)
             }
             accountsRow
                 .padding(8)
         }
+        .animation(Motion.smooth, value: extras.map(\.id))
         .modifier(SidebarWidth(drag: state.drag, expanded: expanded))
         .glassSurface(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         // A sideways swipe opens and folds it, following the finger.

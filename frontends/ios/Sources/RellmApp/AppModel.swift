@@ -24,6 +24,12 @@ struct AppTabItem: Identifiable {
     static var browser: AppTabItem {
         AppTabItem(id: browserID, title: "Browser", target: nil, path: "", systemImage: "globe", image: nil, darkImage: nil)
     }
+
+    /// The Messages screen's place, after the browser: a page like the browser's, there only while it is being shown.
+    static let messagesID = "rellm.messages"
+    static var messages: AppTabItem {
+        AppTabItem(id: messagesID, title: "Messages", target: nil, path: "/messages", systemImage: "envelope", image: nil, darkImage: nil)
+    }
 }
 
 /// App-wide state: which server this is, and what that server says it looks like.

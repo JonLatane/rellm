@@ -184,7 +184,7 @@ final class PushCenter: ObservableObject {
         let session = app.session
         let moves = session.navigationMoves
         if let route = session.route(forNotification: link) {
-            session.showTappedNotification(route)
+            session.pendingRoute = route
             return
         }
         // A cold launch: whose conversation it is takes the inboxes, which are still on their way.
@@ -197,7 +197,7 @@ final class PushCenter: ObservableObject {
             }
             // (A later tap wins, and so does wherever the reader has gone while this waited.)
             guard tap == taps, moves == session.navigationMoves else { return }
-            session.showTappedNotification(session.route(forNotification: link, settled: true))
+            session.pendingRoute = session.route(forNotification: link, settled: true)
         }
     }
 
@@ -225,13 +225,27 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // (No token: the app just doesn't get pushes -- the simulator, or an App ID without the capability. Nothing for the reader to do.)
     }
 
+    // (These two take the system's completion handlers rather than being the `async` forms: Swift calls an `async` delegate method's
+    // handler from whatever thread its task ended on, and UIKit's answer to a tapped notification's -- a new app-switcher snapshot and
+    // saved state -- must run on the main thread, or it aborts the app. The likely cause of the crash reported on leaving the app after
+    // opening a message from a notification: a mitigation, not a proven fix; no crash log had been read when it was made.)
+
     /// A push arriving while the app is open shows nothing: the inbox stream already put the message on screen.
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        []
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        DispatchQueue.main.async { completionHandler([]) }
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
         let link = response.notification.request.content.userInfo["url"] as? String
-        await MainActor.run { PushCenter.shared.openTapped(link: link) }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { PushCenter.shared.openTapped(link: link) }
+            completionHandler()
+        }
     }
 }
