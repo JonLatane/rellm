@@ -826,7 +826,9 @@ private struct TabPage: View {
 
     /// Pushes a page over this tab's -- or, for Messages and its conversations, has their own screen show it.
     private func push(_ route: AppRoute) {
-        if route.messagesStack != nil && !isMessages { session.pendingRoute = route } else { router.path.append(route) }
+        guard let stack = route.messagesStack else { return router.path.append(route) }
+        // (On that screen a link to Messages goes back to its list: never a second list over a conversation.)
+        if isMessages { router.path = stack } else { session.pendingRoute = route }
     }
 
     var body: some View {
