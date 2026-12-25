@@ -83,3 +83,26 @@ enum AppRoute: Hashable, Sendable {
         }
     }
 }
+
+extension AppRoute {
+    /// The stack that shows this route on the Messages screen (a page of its own beside the server's tabs), for the routes that
+    /// belong there: the list is the screen's first page, so it has nothing under it, and a conversation is one page over it --
+    /// back always leads to the list. Nil for a page any tab can show.
+    var messagesStack: [AppRoute]? {
+        switch self {
+        case .messages: return []
+        case .messageThread, .fulfillmentThread: return [self]
+        default: return nil
+        }
+    }
+}
+
+/// A tab's navigation stack (the pages pushed over its first one), as the routes that make it up.
+extension [AppRoute] {
+    /// Takes `route` off, if it is the page on top (`false` when it isn't, and nothing is changed).
+    mutating func leave(_ route: AppRoute) -> Bool {
+        guard last == route else { return false }
+        removeLast()
+        return true
+    }
+}

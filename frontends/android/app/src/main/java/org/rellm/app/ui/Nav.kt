@@ -206,9 +206,14 @@ class Nav(val tabCount: () -> Int) {
     /** The conversation a tapped notification asked for, until the Messages panel has taken it. */
     var messagesTarget by mutableStateOf<NotificationTarget?>(null)
 
+    /** Whether that conversation opens the panel over the page the reader was on (back then returns there), rather than in a panel already open. */
+    var messagesTargetOpensPanel = false
+        private set
+
     /** A tapped notification's link: the Messages panel on the conversation it names, else the link as any other. */
     fun openNotification(url: String) {
         val target = NotificationTarget.parse(url) ?: return openLink(url)
+        messagesTargetOpensPanel = panel != Panel.MESSAGES || (messagesTarget != null && messagesTargetOpensPanel)
         messagesTarget = target
         open(Panel.MESSAGES)
     }

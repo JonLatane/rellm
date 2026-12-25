@@ -305,6 +305,9 @@ struct NativeTopBar: View {
     var accessory: TopBarAccessory?
     /// A page is pushed over the tab's first one, which has its own bar: this one is out of sight.
     var covered = false
+    /// The page's own buttons, before the bar's, and whether the Messages button is among those (not on the Messages screen).
+    var actions: AnyView?
+    var showsMessages = true
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
@@ -344,7 +347,8 @@ struct NativeTopBar: View {
                 .padding(.leading, item == nil ? 10 : 8)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
-            TopBarActionButtons()
+            if let actions { actions.foregroundStyle(theme.onBar) }
+            TopBarActionButtons(showsMessages: showsMessages)
         }
         .padding(.horizontal, TopBarMetrics.rowPadding)
         .frame(height: TopBarMetrics.height)

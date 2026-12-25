@@ -61,8 +61,17 @@ private struct MainTabs: View {
     /// The last server tab shown, to go to when something is opened from the browser that belongs on a tab.
     @State private var lastTab = "home"
 
-    /// The pages side by side: the server's tabs, then the in-app browser while it is on.
-    private var pageItems: [AppTabItem] { model.tabItems + (preferences.inAppBrowser ? [AppTabItem.browser] : []) }
+    /// The Messages screen exists: from when something opens it until just after the reader has gone elsewhere (so it is still there to
+    /// slide out).
+    @State private var messagesOpen = false
+
+    /// The pages side by side: the server's tabs, then the in-app browser while it is on, then Messages while it is open.
+    private var pageItems: [AppTabItem] { model.tabItems + extraItems(messages: messagesOpen) }
+    /// The bars' icons for the pages that aren't server tabs. Messages has one only while it is the page shown.
+    private var barExtras: [AppTabItem] { extraItems(messages: selection == AppTabItem.messagesID) }
+    private func extraItems(messages: Bool) -> [AppTabItem] {
+        (preferences.inAppBrowser ? [AppTabItem.browser] : []) + (messages ? [AppTabItem.messages] : [])
+    }
 
     /// The audio queue and player, shared by every tab.
     @StateObject private var playback = PlaybackCenter()
@@ -163,7 +172,7 @@ private struct MainTabs: View {
                             // Over the Accounts card only its button stays live (it closes the card); under the Messages/Starred
                             // popover and an event preview nothing in the strip is touched, or read by VoiceOver.
                             tabsEnabled: !session.accountsOpen,
-                            showsBrowser: preferences.inAppBrowser,
+                            extras: barExtras,
                             back: stripBack,
                             scrub: scrub
                         )
@@ -238,9 +247,9 @@ private struct MainTabs: View {
         }
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
-            if !ids.contains(selection) && selection != AppTabItem.browserID { selection = "home" }
+            if !ids.contains(selection) && selection != AppTabItem.browserID && selection != AppTabItem.messagesID { selection = "home" }
             // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
-            pushedTabs.formIntersection(ids)
+            pushedTabs.formIntersection(ids + [AppTabItem.messagesID])
         }
         // The App Store screenshot job opens the app on the tab it wants (`ScreenshotMode`); nothing else sets this.
         .onChange(of: model.tabItems.map(\.id), initial: true) { _, _ in
@@ -262,13 +271,18 @@ private struct MainTabs: View {
         .onChange(of: preferences.inAppBrowser) { _, on in
             if !on && selection == AppTabItem.browserID { selection = "home" }
         }
-        // Something to push on a tab (a popover's maximize, a notification) while the browser is shown: go back to a tab, which takes it.
-        .onChange(of: session.pendingRoute) { _, route in
-            if route != nil && selection == AppTabItem.browserID { withAnimation(.smooth) { choose(lastTab) } }
+        // Messages and its conversations have a screen of their own. Anything else to push on a tab (a popover's maximize, say) while the
+        // browser is shown: go back to a tab, which takes it. (`initial`: a notification that launched the app may be waiting already.)
+        .onChange(of: session.pendingRoute, initial: true) { _, route in
+            guard let route else { return }
+            if route.messagesStack != nil {
+                openMessages()
+            } else if selection == AppTabItem.browserID { withAnimation(.smooth) { choose(lastTab) } }
         }
         .onChange(of: selection) { _, new in
             session.noteNavigation()
-            if new != AppTabItem.browserID { lastTab = new }
+            if new != AppTabItem.browserID && new != AppTabItem.messagesID { lastTab = new }
+            if new != AppTabItem.messagesID && messagesOpen { closeMessagesSoon() }
             visited.insert(new)
             pendingChoice = nil
             session.accountsOpen = false
@@ -333,6 +347,28 @@ private struct MainTabs: View {
             guard pendingChoice == id, pageItems.contains(where: { $0.id == id }) else { return }
             pendingChoice = nil
             selection = id
+        }
+    }
+
+    /// Shows the Messages screen (its page takes the route that asked for it, `TabPage.consumePendingRoute`).
+    private func openMessages() {
+        // (A calendar preview tapped through on the way isn't covered by a page of its tab: it goes with the tab, like any other.)
+        session.eventPreviews.stayed()
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { messagesOpen = true }
+        choose(AppTabItem.messagesID)
+    }
+
+    /// Takes the Messages screen away once it has slid out, unless the reader is back on it by then.
+    private func closeMessagesSoon() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard selection != AppTabItem.messagesID, pendingChoice != AppTabItem.messagesID else { return }
+            messagesOpen = false
+            visited.remove(AppTabItem.messagesID)
+            pushedTabs.remove(AppTabItem.messagesID)
+            session.eventPreviews.reset(tab: AppTabItem.messagesID)
         }
     }
 
@@ -504,7 +540,7 @@ private struct MainTabs: View {
                             items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
                             accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                             toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
-                            showsBrowser: preferences.inAppBrowser,
+                            extras: barExtras,
                             scrub: scrub
                         )
                         .padding(.bottom, NavBarMetrics.bottomPadding(safeBottom: safeBottom))
@@ -516,7 +552,7 @@ private struct MainTabs: View {
                         items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,
                         accountsOpen: session.accountsOpen, signedIn: session.isLoggedIn,
                         toggleAccounts: { withAnimation(Motion.panel) { session.accountsOpen.toggle() } },
-                        showsBrowser: preferences.inAppBrowser,
+                        extras: barExtras,
                         expanded: sidebar.isExpanded,
                         state: sidebar,
                         swipes: { session.panel == nil && !session.eventPreviews.isShowing }
@@ -749,6 +785,9 @@ private struct TabPage: View {
     @StateObject private var router = TabRouter()
     /// The tab's first page has been scrolled under its top bar.
     @State private var scrolled = false
+    /// The Messages screen rather than a server tab: its first page is the Messages list, whose own button (New message) is in the bar.
+    private var isMessages: Bool { item.id == AppTabItem.messagesID }
+    @State private var actions: AnyView?
     /// What the tab's first page has put in its top bar under the title row (its Countabilibar).
     @State private var accessory: TopBarAccessory?
     let item: AppTabItem
@@ -761,9 +800,20 @@ private struct TabPage: View {
 
     /// What a popover's "maximize" (or a tap inside one, or a link that opened the app) asked for: the selected tab shows it.
     private func consumePendingRoute() {
-        guard let route = session.pendingRoute, tabIsSelected else { return }
+        guard let route = session.pendingRoute else { return }
+        // Messages and its conversations are the Messages screen's alone, whichever page is selected (it may still be on its way in,
+        // when it opens already on the conversation instead of pushing it).
+        if let stack = route.messagesStack {
+            guard isMessages else { return }
+            session.pendingRoute = nil
+            guard router.path != stack else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = !tabIsSelected
+            withTransaction(transaction) { router.path = stack }
+            return
+        }
+        guard tabIsSelected else { return }
         session.pendingRoute = nil
-        // A conversation opens inside the Messages page it was maximized from, so back leads there.
         // (Maximizing what is already open adds nothing.)
         guard router.path.last != route else {
             session.eventPreviews.stayed()
@@ -771,12 +821,14 @@ private struct TabPage: View {
         }
         // (A calendar preview this was tapped in waits for the stack to be this deep again.)
         session.eventPreviews.pushing(tab: item.id, depth: router.path.count)
-        switch route {
-        case .messageThread, .fulfillmentThread:
-            if router.path.last != .messages { router.path.append(.messages) }
-        default: break
-        }
         router.path.append(route)
+    }
+
+    /// Pushes a page over this tab's -- or, for Messages and its conversations, has their own screen show it.
+    private func push(_ route: AppRoute) {
+        guard let stack = route.messagesStack else { return router.path.append(route) }
+        // (On that screen a link to Messages goes back to its list: never a second list over a conversation.)
+        if isMessages { router.path = stack } else { session.pendingRoute = route }
     }
 
     var body: some View {
@@ -795,15 +847,18 @@ private struct TabPage: View {
                 .toolbar(.hidden, for: .navigationBar)
                 .environment(\.reportScrolled, { scrolled = $0 })
                 .onPreferenceChange(TopBarAccessoryKey.self) { accessory = $0 }
+                .onPreferenceChange(PageBarActionsKey.self) { actions = $0?.view }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty)
+                    NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty,
+                        actions: isMessages ? actions : nil, showsMessages: !isMessages)
                 }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(theme.theme.primary.isDark ? .dark : .light, for: .navigationBar)
         .environment(\.barInset, barInset + (playerShown ? 64 : 0))
-        .environment(\.openRoute, { router.path.append($0) })
+        .environment(\.openRoute, { push($0) })
+        .environment(\.leaveRoute, { router.path.leave($0) })
         .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
         .onChange(of: router.path) { _, _ in session.noteNavigation() }
         // A link to this tab's page (`/events`) shows the page itself, not what was pushed over it earlier (a tab switch keeps those).
@@ -828,7 +883,7 @@ private struct TabPage: View {
                 // A mention opens the person's profile inside the app, a link to a post or event of one of the reader's servers
                 // opens it here too; everything else goes to the browser.
                 if let route = session.route(for: url) {
-                    router.path.append(route)
+                    push(route)
                     return .handled
                 }
                 // A link to one of the server's top-level pages (`/audio`, `/events`) shows its tab, a new one if the server has none.
@@ -842,6 +897,7 @@ private struct TabPage: View {
     @ViewBuilder
     private var page: some View {
         switch item.target {
+        case nil where isMessages: MessagesPage()
         case nil: HomePage()
         case .page(.home)?: HomePage()
         case .page(.events)?: EventsPage()

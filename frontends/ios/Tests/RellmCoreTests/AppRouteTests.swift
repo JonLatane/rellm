@@ -12,6 +12,27 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(route("https://bullcity.social/event/e-1"), .event(host: "bullcity.social", id: "e-1"))
     }
 
+    func testConversationsOpenOverTheListOnTheMessagesScreen() {
+        let thread = AppRoute.messageThread(accountId: "a", threadId: "t")
+        let chat = AppRoute.fulfillmentThread(accountId: "a", threadId: "s", admin: true)
+        // The list is the screen's first page: nothing to go back to.
+        XCTAssertEqual(AppRoute.messages.messagesStack, [])
+        XCTAssertEqual(thread.messagesStack, [thread])
+        XCTAssertEqual(chat.messagesStack, [chat])
+        XCTAssertNil(AppRoute.starred.messagesStack)
+        XCTAssertNil(AppRoute.post(host: "rellm.org", id: "p").messagesStack)
+    }
+
+    func testOnlyThePageOnTopCanBeLeft() {
+        let thread = AppRoute.messageThread(accountId: "a", threadId: "t")
+        let post = AppRoute.post(host: "rellm.org", id: "p")
+        var path = [thread, post]
+        XCTAssertFalse(path.leave(thread))
+        XCTAssertEqual(path, [thread, post])
+        XCTAssertTrue(path.leave(post))
+        XCTAssertEqual(path, [thread])
+    }
+
     func testOtherHostsAndOtherPathsAreLeftToTheBrowser() {
         XCTAssertNil(route("https://evil.example/post/abc"))
         XCTAssertNil(route("https://rellm.org/about"))

@@ -16,6 +16,11 @@ import UIKit
 /// navigation controller's `additionalSafeAreaInsets`, which keeps the horizontal insets at zero, so the content keeps the page's own
 /// width at every position. Only the horizontal edges are touched; `isOn` false hands them back.
 ///
+/// It changes the safe area from inside a layout pass, which lays the page out again, so it may do that only a few times per turn of the
+/// run loop (`LayoutChangeBudget`). A backstop: three watchdog kills of build 684 (0x8badf00d) had the main thread laying out a
+/// navigation controller for 10 s during the system's rotated snapshot of the app, and this can feed such a loop if some of the insets it
+/// reads are out of date. Whether it did isn't known (`ThreadExtent` is the likelier cause).
+///
 /// Place it as a full-bleed background of the stack's root page (`.background { PageSafeAreaPin(isOn:).ignoresSafeArea() }`): it needs
 /// to span the page to be told when the insets change, and to sit inside the stack to find it.
 struct PageSafeAreaPin: UIViewRepresentable {
@@ -35,6 +40,7 @@ struct PageSafeAreaPin: UIViewRepresentable {
     final class PinView: UIView {
         var isOn = true
         private var applying = false
+        private var budget = LayoutChangeBudget()
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -77,16 +83,24 @@ struct PageSafeAreaPin: UIViewRepresentable {
             if isOn {
                 // `safeAreaInsets` already includes what is added here, so taking the whole of it off again lands on zero (and stays).
                 let inset = navigation.view.safeAreaInsets
-                let width = max(navigation.view.bounds.width, 1)
-                let left = max(-width, min(0, extra.left - inset.left))
-                let right = max(-width, min(0, extra.right - inset.right))
-                guard abs(left - extra.left) > 0.5 || abs(right - extra.right) > 0.5 else { return }
-                extra.left = left
-                extra.right = right
+                let width = Double(navigation.view.bounds.width)
+                let left = SafeAreaPinRule.correction(added: Double(extra.left), inset: Double(inset.left), width: width)
+                let right = SafeAreaPinRule.correction(added: Double(extra.right), inset: Double(inset.right), width: width)
+                guard left != nil || right != nil else { return }
+                if let left { extra.left = CGFloat(left) }
+                if let right { extra.right = CGFloat(right) }
             } else {
                 guard extra.left != 0 || extra.right != 0 else { return }
                 extra.left = 0
                 extra.right = 0
+            }
+            let first = budget.isFresh
+            guard budget.spend() else { return }
+            if first {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if self.budget.turnEnded() { self.apply() }
+                }
             }
             navigation.additionalSafeAreaInsets = extra
         }

@@ -1,12 +1,19 @@
 import SwiftUI
 
 private struct OpenRouteKey: EnvironmentKey { static let defaultValue: (AppRoute) -> Void = { _ in } }
+private struct LeaveRouteKey: EnvironmentKey { static let defaultValue: (AppRoute) -> Bool = { _ in false } }
 
 extension EnvironmentValues {
     /// Pushes a page onto the tab's navigation stack (a post's thread, an event, a profile, Messages...).
     var openRoute: (AppRoute) -> Void {
         get { self[OpenRouteKey.self] }
         set { self[OpenRouteKey.self] = newValue }
+    }
+
+    /// Goes back from a page of the tab's stack by taking it off the stack's path; `false` when it isn't the one on top.
+    var leaveRoute: (AppRoute) -> Bool {
+        get { self[LeaveRouteKey.self] }
+        set { self[LeaveRouteKey.self] = newValue }
     }
 }
 
@@ -18,7 +25,7 @@ struct RouteDestination: View {
         page
             // A page pushed over another is its own place: a post playing in the feed below is not the one on this page.
             .mediaScope("route:\(String(describing: route))")
-            .pageBar()
+            .pageBar(route: route)
     }
 
     @ViewBuilder
