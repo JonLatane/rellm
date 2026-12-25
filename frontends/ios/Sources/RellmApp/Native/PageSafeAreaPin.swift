@@ -17,9 +17,7 @@ import UIKit
 /// width at every position. Only the horizontal edges are touched; `isOn` false hands them back.
 ///
 /// It changes the safe area from inside a layout pass, which lays the page out again, so it may do that only a few times per turn of the
-/// run loop (`LayoutChangeBudget`). A backstop: three watchdog kills of build 684 (0x8badf00d) had the main thread laying out a
-/// navigation controller for 10 s during the system's rotated snapshot of the app, and this can feed such a loop if some of the insets it
-/// reads are out of date. Whether it did isn't known (`ThreadExtent` is the likelier cause).
+/// run loop (`LayoutChangeBudget`): a backstop, in case some of the insets it reads are out of date and never settle.
 ///
 /// Place it as a full-bleed background of the stack's root page (`.background { PageSafeAreaPin(isOn:).ignoresSafeArea() }`): it needs
 /// to span the page to be told when the insets change, and to sit inside the stack to find it.

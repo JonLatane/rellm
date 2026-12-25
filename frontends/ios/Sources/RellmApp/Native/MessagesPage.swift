@@ -1231,10 +1231,8 @@ private struct MessageBubble: View {
 /// The messages' height and the room they have (measured with layout preferences, so it is the same on every iOS version): only when
 /// the first is taller is there anything to scroll.
 ///
-/// A plain object in `@State`, on purpose not state itself: a lazy stack re-estimates its height as it is laid out, so a height that
-/// redrew the page fed back into its own measurement. The app was killed for a main thread stuck laying out on leaving it with a
-/// conversation open (three watchdog reports, build 684, during the system's rotated snapshot). That this was the loop is the likely
-/// cause, not a proven one: it wasn't reproduced. (Only touched on the main thread, by layout and the page.)
+/// A plain object in `@State`, on purpose not state itself: a lazy stack re-estimates its height as it is laid out, and a height that
+/// redrew the page would feed back into its own measurement. (Only touched on the main thread, by layout and the page.)
 private final class ThreadExtent: @unchecked Sendable {
     var content: CGFloat = 0
     var viewport: CGFloat = 0
