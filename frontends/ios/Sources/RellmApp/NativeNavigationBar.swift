@@ -289,8 +289,11 @@ struct NativeSideNavigationBar: View {
     private var backDiameter: CGFloat { width }
     /// The column's own height: its content, or what is left of `maxHeight` below it for the back button (while it shows) and the
     /// Accounts button.
-    private var columnHeight: CGFloat {
-        let backRoom = showsBack ? backDiameter + NavBarMetrics.gap : 0
+    private var columnHeight: CGFloat { columnHeight(withBack: showsBack) }
+    /// How much of its height without the back button the column gives up while it shows: nothing while the tabs still fit.
+    private var hiddenByBack: CGFloat { showsBack ? columnHeight(withBack: false) - columnHeight : 0 }
+    private func columnHeight(withBack: Bool) -> CGFloat {
+        let backRoom = withBack ? backDiameter + NavBarMetrics.gap : 0
         let extrasRoom = CGFloat(extras.count) * (NavBarMetrics.stripAccountsHeight + NavBarMetrics.gap)
         return min(contentHeight, max(0, maxHeight - NavBarMetrics.stripAccountsHeight - NavBarMetrics.gap - backRoom - extrasRoom))
     }
@@ -319,8 +322,14 @@ struct NativeSideNavigationBar: View {
                     .tabScrub(
                         scrub, axis: .vertical,
                         pitch: min(Self.tabHeight + Self.tabSpacing, columnHeight / CGFloat(max(items.count, 1))))
-                    .frame(width: width, height: columnHeight)
+                    // The back button coming in may leave the tabs less room than they need (on the Messages screen, whose own button
+                    // is in the strip too). The scroll view isn't resized for it, which stuttered: it keeps the height it has
+                    // without the button, only the glass around it closes up, and what that covers is scrollable room at its end.
+                    .contentMargins(.bottom, hiddenByBack, for: .scrollContent)
+                    .frame(width: width, height: columnHeight(withBack: false))
+                    .frame(height: columnHeight, alignment: .top)
                     .clipShape(Capsule())
+                    .contentShape(Capsule())
                     .glassSurface(in: Capsule())
                     .disabled(!tabsEnabled)
                     .accessibilityHidden(!tabsEnabled)
