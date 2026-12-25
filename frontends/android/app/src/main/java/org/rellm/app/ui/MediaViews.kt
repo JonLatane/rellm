@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Forward10
@@ -152,7 +153,7 @@ fun VideoSurface(player: ExoPlayer?, modifier: Modifier = Modifier, zoom: Boolea
 }
 
 @Composable
-private fun Poster(item: RellmMedia, modifier: Modifier = Modifier, play: Boolean = true) {
+internal fun Poster(item: RellmMedia, modifier: Modifier = Modifier, play: Boolean = true) {
     val model = LocalModel.current
     Box(modifier.background(Color(0xFF222428)), contentAlignment = Alignment.Center) {
         item.thumbnailUrl?.let { AsyncImage(model.authorize(it), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -183,8 +184,8 @@ fun InlineVideo(
     DisposableEffect(hostKey) { onDispose { center.inlineVisibility(hostKey, false) } }
     Box(modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp)).background(Color.Black).reportsVisibleFraction { fraction = it }) {
         when {
-            !current -> Box(Modifier.fillMaxSize().clickable { center.open(item, inline = true, host = hostKey) }.semantics { contentDescription = "Play video ${item.title}" }) { Poster(item, Modifier.fillMaxSize()) }
-            center.inSystemPip || center.presented -> Box(Modifier.fillMaxSize().background(Color.Black))
+            !current -> QueueMenuBox(item, Modifier.fillMaxSize().semantics { contentDescription = "Play video ${item.title}" }, onClick = { center.open(item, inline = true, host = hostKey) }) { Poster(item, Modifier.fillMaxSize()) }
+            center.inSystemPip || center.presented || center.inPlayerSheet -> Box(Modifier.fillMaxSize().background(Color.Black))
             else -> {
                 VideoSurface(center.player, Modifier.fillMaxSize(), rebindKey = if (visible) "in view" else null)
                 InlineControls(center, if (inGallery) null else (onExpand ?: { center.expand() }))
@@ -199,7 +200,7 @@ fun InlineVideo(
  * "0:09 / 0:11" and the buttons -- one row would squeeze the scrubber to a blob and wrap the times.
  */
 @Composable
-private fun InlineControls(center: VideoCenter, onExpand: (() -> Unit)?) {
+internal fun InlineControls(center: VideoCenter, onExpand: (() -> Unit)?) {
     val progress = center.progress
     val activity = LocalContext.current.findActivity()
     var scrubbing by remember { mutableStateOf<Float?>(null) }
@@ -250,7 +251,9 @@ private fun InlineControls(center: VideoCenter, onExpand: (() -> Unit)?) {
 @Composable
 fun VideoViewer() {
     val center = LocalModel.current.video
-    if (!center.presented || center.item == null) return
+    val playback = LocalModel.current.playback
+    var showsQueue by remember { mutableStateOf(false) }
+    if (!center.presented || center.item == null) { if (showsQueue) showsQueue = false; return }
     val item = center.item!!
     val progress = center.progress
     val activity = LocalContext.current.findActivity()
@@ -268,15 +271,18 @@ fun VideoViewer() {
                 Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ center.dismissViewer() }) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
                     Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    IconButton({ showsQueue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = Color.White) }
                     if (center.canPictureInPicture && activity != null) IconButton({ center.enterSystemPip(activity) }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
                 }
             }
             AnimatedVisibility(controls, Modifier.align(Alignment.BottomStart), enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
                 Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        if (playback.queue.items.size > 1) IconButton({ playback.previous() }) { Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White) }
                         IconButton({ center.skip(-10_000) }) { Icon(Icons.Filled.Replay10, "Back 10 seconds", tint = Color.White) }
                         IconButton({ center.togglePlay() }, Modifier.size(64.dp)) { Icon(if (progress.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (progress.isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(44.dp)) }
                         IconButton({ center.skip(10_000) }) { Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = Color.White) }
+                        if (playback.queue.items.size > 1) IconButton({ playback.next() }, enabled = playback.hasNext) { Icon(Icons.Filled.SkipNext, "Next", tint = Color.White.copy(alpha = if (playback.hasNext) 1f else 0.4f)) }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(clock(scrubbing?.toLong() ?: progress.positionMs), color = Color.White, fontSize = 12.sp)
@@ -290,11 +296,12 @@ fun VideoViewer() {
                 }
             }
         }
+        if (showsQueue) QueueSheet { showsQueue = false }
     }
 }
 
 /**
- * The video when its post has scrolled away (or its page was left): a small window over the app that carries on playing -- the web miniplayer's
+ * The video when its post has scrolled away (or its page was left), or when the queue started it: a small window over the app that carries on playing -- the web miniplayer's
  * counterpart, and what stands in for iOS's scroll-away Picture in Picture. Tap it for the full-screen viewer.
  */
 @Composable
@@ -318,7 +325,11 @@ fun VideoMiniPlayer(modifier: Modifier = Modifier) {
 @Composable
 fun PictureInPictureSurface() {
     val center = LocalModel.current.video
-    Box(Modifier.fillMaxSize().background(Color.Black)) { VideoSurface(center.player, Modifier.fillMaxSize()) }
+    val model = LocalModel.current
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // (The queue may have gone on to a track while the window is up: its cover stands in.)
+        if (center.isOpen) VideoSurface(center.player, Modifier.fillMaxSize()) else model.playback.current?.let { MediaCover(it, Modifier.fillMaxSize()) }
+    }
 }
 
 private fun reduceMotion(context: Context): Boolean =

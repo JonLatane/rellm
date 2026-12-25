@@ -144,7 +144,6 @@ struct MyMediaView: View {
     @State private var accountId: String?
     @State private var picks: [PhotosPickerItem] = []
     @State private var importing = false
-    @State private var editing: MediaItem?
     @State private var deleting: MediaItem?
     @State private var deleteFailed = false
     /// How many of the photos/videos just picked couldn't be copied out of the picker (and so aren't in the batch).
@@ -193,8 +192,8 @@ struct MyMediaView: View {
                 .blocksTabSwipe()
                 .padding(.horizontal, 12)
                 // Keyed by account: switching accounts swaps the model, and the new list has to load on its own.
-                MediaListContent(model: model) { item in
-                    MediaManagement(rename: { editing = item }, delete: { deleting = item })
+                MediaListContent(model: model, onEdited: { Task { await details.load(account) } }) { item in
+                    MediaManagement(delete: { deleting = item })
                 }
                 .id(account.id)
             }
@@ -267,9 +266,6 @@ struct MyMediaView: View {
             Button("Cancel", role: .cancel) { cancelPending() }
         } message: { batch in
             Text("Uploads are public: anyone with the link can see them, and they count against the storage of \(uploadTargetName(accounts, batch, fallback: account)).")
-        }
-        .sheet(item: $editing) { item in
-            EditMediaSheet(item: item) { name, description in await model.rename(item, name: name, description: description) }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio, .movie, .image, .item], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result, !urls.isEmpty else { return }
@@ -436,50 +432,5 @@ struct StorageMeter: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Edit a media item's name and description.
-struct EditMediaSheet: View {
-    let item: MediaItem
-    let save: (String, String) async -> Bool
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @State private var description: String
-    @State private var saving = false
-    @State private var failed = false
-
-    init(item: MediaItem, save: @escaping (String, String) async -> Bool) {
-        self.item = item
-        self.save = save
-        _name = State(initialValue: item.name ?? "")
-        _description = State(initialValue: item.description ?? "")
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Name") { TextField("Name", text: $name) }
-                Section("Description") { TextField("Description", text: $description, axis: .vertical).lineLimit(3...8) }
-                if failed { Section { Label("Couldn't save. Try again.", systemImage: "exclamationmark.triangle").foregroundStyle(.red) } }
-            }
-            .navigationTitle("Edit Details")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        saving = true
-                        failed = false
-                        Task {
-                            if await save(name.trimmingCharacters(in: .whitespacesAndNewlines), description) { dismiss() } else { failed = true }
-                            saving = false
-                        }
-                    }
-                    .disabled(saving)
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
     }
 }

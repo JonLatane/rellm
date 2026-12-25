@@ -42,6 +42,8 @@ struct FeedMedia: Equatable, Hashable, Sendable {
     /// `previewURL` is an audio track's waveform (the server's `AUDIO_PREVIEW_THUMBNAIL_*`, a square image meant to be squashed into a
     /// strip, as the web app draws it) rather than a picture to crop.
     var previewIsWaveform = false
+    /// The user who uploaded it, on its Rellm server (nil elsewhere, or when the server doesn't say): they can edit it.
+    var ownerId: String?
 }
 
 /// A link card (Mastodon `card`, Bluesky `external` embed).

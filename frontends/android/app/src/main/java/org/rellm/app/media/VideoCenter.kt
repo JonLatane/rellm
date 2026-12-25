@@ -42,7 +42,8 @@ class VideoProgress {
  * The one video that is open: owns the player *outside* any composable, so the video survives the post that started it scrolling away (it carries
  * on in the in-app mini player, the web miniplayer's counterpart), moves between a post, the full-screen viewer and the mini player without
  * reloading, goes on in the system Picture in Picture window when the app is left, and remembers where it was. The same design as the iOS
- * app's `VideoCenter`. Only one thing plays at a time: starting a video ends the audio queue, and a track starting ends the video.
+ * app's `VideoCenter`. Only one thing plays at a time, from the one queue [PlaybackCenter] keeps: a video opened anywhere becomes the queue's current
+ * entry, and what follows it starts when it ends.
  */
 class VideoCenter(private val context: Context, private val prefs: Prefs, private val scope: CoroutineScope) {
     /** The video that is open (null: none). */
@@ -70,8 +71,13 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         private set
     val progress = VideoProgress()
 
-    /** Called as a video is about to start (the audio player ends itself). */
-    var willStart: (() -> Unit)? = null
+    /** The full player sheet is up: it draws the video, wherever that was playing. (Set through [PlaybackCenter.showsFullPlayer].) */
+    var inPlayerSheet by mutableStateOf(false)
+
+    /** Told when a video is opened (not by the queue itself), when the reader closes it, and when it has played to its end. */
+    var onOpened: ((RellmMedia) -> Unit)? = null
+    var onClosed: ((RellmMedia) -> Unit)? = null
+    var onEnded: ((RellmMedia) -> Unit)? = null
     /** The current token for a media address (they last 15 minutes and ride in the URL), kept current by the app. */
     var authorizer: (String) -> String = { it }
 
@@ -79,11 +85,13 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     private var lastRemembered = 0L
     private var reauthorizations = 0
     private var presentedBeforePip = false
+    /** The app is behind others (and not in Picture in Picture): nothing it opens starts by itself. */
+    private var appStopped = false
 
     val isOpen: Boolean get() = item != null && player != null
 
     /** Whether the in-app mini player shows: the video's own player scrolled out of view (or its page left) while it carries on. */
-    val showsMini: Boolean get() = isOpen && inlineHost != null && !hostVisible && !presented && !inSystemPip
+    val showsMini: Boolean get() = isOpen && inlineHost != null && !hostVisible && !presented && !inSystemPip && !inPlayerSheet
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) { progress.isPlaying = playing; if (!playing) remember() }
@@ -92,7 +100,11 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
             progress.ended = state == Player.STATE_ENDED
             player?.duration?.takeIf { it > 0 }?.let { progress.durationMs = it }
             if (state == Player.STATE_READY) { failed = false; reauthorizations = 0 }
-            if (state == Player.STATE_ENDED) item?.let { prefs.setVideoPosition(it.id, 0) }
+            if (state == Player.STATE_ENDED) item?.let { ended ->
+                prefs.setVideoPosition(ended.id, 0)
+                // (A video in a post's gallery stays put: what follows would play unseen behind it.)
+                if (inlineHost?.startsWith(GALLERY_HOST_PREFIX) != true) onEnded?.invoke(ended)
+            }
         }
         override fun onVideoSizeChanged(size: VideoSize) { if (size.width > 0 && size.height > 0) aspect = size.width * size.pixelWidthHeightRatio / size.height }
         override fun onPlayerError(error: PlaybackException) {
@@ -119,19 +131,36 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
             if (inline) { inlineHost = host; hostVisible = true; current.play() } else presented = true
             return
         }
+        if (media.fileUrl == null) return
+        end()
+        onOpened?.invoke(media)
+        start(media, inlineHost = if (inline) host else null, visible = true, presented = !inline, autoplay = true)
+    }
+
+    /**
+     * The queue reached this video: it plays in the full-screen viewer if that is up, else in the small window over the page (or the player sheet), which
+     * stand in for a post's own player.
+     */
+    fun openFromQueue(media: RellmMedia, autoplay: Boolean) {
+        val viewer = presented
+        val pip = inSystemPip
+        end()
+        start(media, inlineHost = PLAYER_HOST, visible = false, presented = viewer && !pip, autoplay = autoplay && !appStopped)
+        presentedBeforePip = pip
+    }
+
+    private fun start(media: RellmMedia, inlineHost: String?, visible: Boolean, presented: Boolean, autoplay: Boolean) {
         val url = media.fileUrl ?: return
-        close()
-        willStart?.invoke()
         val made = build()
         made.addListener(listener)
         made.setMediaItem(mediaItemOf(media, url), prefs.videoPosition(media.id))
         made.prepare()
         item = media; player = made; failed = false; reauthorizations = 0; aspect = null
-        inlineHost = if (inline) host else null
-        hostVisible = true
-        presented = !inline
+        this.inlineHost = inlineHost
+        hostVisible = visible
+        this.presented = presented
         progress.reset()
-        made.play()
+        made.playWhenReady = autoplay
         startClock(made)
     }
 
@@ -220,8 +249,15 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         }
     }
 
-    /** Ends the video: the viewer closes, the place is remembered. */
+    /** The reader closes the video. */
     fun close() {
+        val closed = item
+        end()
+        closed?.let { onClosed?.invoke(it) }
+    }
+
+    /** Ends the video: the viewer closes, the place is remembered. */
+    fun end() {
         remember()
         ticker?.cancel(); ticker = null
         player?.run { removeListener(listener); release() }
@@ -230,7 +266,8 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     }
 
     /** The app went to the background without Picture in Picture: a video stops (its place is kept). */
-    fun onAppStopped() { if (!inSystemPip) player?.pause() }
+    fun onAppStopped() { appStopped = !inSystemPip; if (!inSystemPip) player?.pause() }
+    fun onAppStarted() { appStopped = false }
 
     private fun remember() {
         val p = player ?: return
@@ -272,3 +309,6 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
 
 /** The host-key prefix of the player a post's gallery draws a video in (the tile's own key follows it). */
 const val GALLERY_HOST_PREFIX = "gallery:"
+
+/** The host key of a video the queue started: no post's player draws it. */
+const val PLAYER_HOST = "player"

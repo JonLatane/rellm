@@ -15,66 +15,86 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import org.rellm.core.feed.MediaKind
+import org.rellm.core.feed.PlaybackQueue
 import org.rellm.core.feed.MediaItem as RellmMedia
 
 /**
- * The app's one audio player -- one queue, one player -- as a [MediaController] on the [PlaybackService], so audio goes on with the screen off and
- * shows in the media notification and on the lock screen. The mini player over the navigation bar and the full player sheet draw from it. Only one
- * thing plays at a time: starting a track ends a video ([willStart]) and starting a video ends the track ([VideoCenter] calls [close]).
+ * The app's one player and its one queue ([PlaybackQueue]), audio and video together. A track is played by a [MediaController] on the
+ * [PlaybackService], so audio goes on with the screen off and shows in the media notification and on the lock screen; a video is played by the
+ * [VideoCenter]. This starts whichever the queue's current entry needs, stops the other, and goes on to the next entry when one ends. The mini player
+ * over the navigation bar and the full player sheet draw from it.
  */
-class PlaybackCenter(private val context: Context, private val prefs: org.rellm.app.Prefs) {
-    var queue by mutableStateOf<List<RellmMedia>>(emptyList())
+class PlaybackCenter(private val context: Context, private val prefs: org.rellm.app.Prefs, private val video: VideoCenter) {
+    var queue by mutableStateOf(PlaybackQueue())
         private set
-    var index by mutableStateOf<Int?>(null)
-        private set
-    var isPlaying by mutableStateOf(false)
-        private set
-    var isBuffering by mutableStateOf(false)
-        private set
-    var failed by mutableStateOf(false)
-        private set
-    var positionMs by mutableLongStateOf(0L)
-        private set
-    var durationMs by mutableLongStateOf(0L)
-        private set
+    private var audioPlaying by mutableStateOf(false)
+    private var audioBuffering by mutableStateOf(false)
+    private var audioFailed by mutableStateOf(false)
+    private var audioPositionMs by mutableLongStateOf(0L)
+    private var audioDurationMs by mutableLongStateOf(0L)
     var speed by mutableStateOf(1f)
         private set
-    var showsFullPlayer by mutableStateOf(false)
+    /** The full player sheet (which draws the video while it is up, wherever that was). */
+    var showsFullPlayer: Boolean
+        get() = video.inPlayerSheet
+        set(value) { video.inPlayerSheet = value }
 
-    /** Called as a track is about to start (the video player ends itself). */
-    var willStart: (() -> Unit)? = null
+    /** Called as a track is about to start (the media notification needs a permission). */
+    var willStartAudio: (() -> Unit)? = null
     /** The current token for a media address (they last 15 minutes and ride in the URL), kept current by the app. */
     var authorizer: (String) -> String = { it }
 
-    val current: RellmMedia? get() = index?.let { queue.getOrNull(it) }
-    val hasNext: Boolean get() = index?.let { it + 1 < queue.size } ?: false
-    val hasPrevious: Boolean get() = (index ?: 0) > 0
+    val current: RellmMedia? get() = queue.current
+    private val currentIsVideo: Boolean get() = current?.kind == MediaKind.VIDEO
+    /** Whether the current entry is a video the [VideoCenter] has open (one whose player was closed stays in the queue, stopped). */
+    private val videoIsOpen: Boolean get() = video.isOpen && video.item?.id == queue.currentId
+
+    val isPlaying: Boolean get() = if (currentIsVideo) videoIsOpen && video.progress.isPlaying else audioPlaying
+    val isBuffering: Boolean get() = if (currentIsVideo) videoIsOpen && video.progress.isBuffering else audioBuffering
+    val failed: Boolean get() = if (currentIsVideo) videoIsOpen && video.failed else audioFailed
+    val positionMs: Long get() = if (currentIsVideo) (if (videoIsOpen) video.progress.positionMs else 0L) else audioPositionMs
+    val durationMs: Long get() = if (currentIsVideo) (if (videoIsOpen) video.progress.durationMs else 0L) else audioDurationMs
+    val hasNext: Boolean get() = queue.next != null
+    val hasPrevious: Boolean get() = queue.previous != null
+
+    /** A video by itself has its own player (its post's, the small window, the viewer); the bar is for tracks, and for a queue. */
+    val showsMiniPlayer: Boolean get() = current?.let { it.kind == MediaKind.AUDIO || queue.items.size > 1 } ?: false
 
     private var controller: MediaController? = null
     private var pending: (() -> Unit)? = null
     private var connecting = false
     private var reauthorizations = 0
 
+    init {
+        video.onOpened = ::videoOpened
+        video.onClosed = ::videoClosed
+        video.onEnded = ::videoEnded
+    }
+
     private val listener = object : Player.Listener {
-        override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing; if (!playing) savePosition() }
+        override fun onIsPlayingChanged(playing: Boolean) { audioPlaying = playing; if (!playing) savePosition() }
         override fun onPlaybackStateChanged(state: Int) {
-            isBuffering = state == Player.STATE_BUFFERING
-            durationMs = controller?.duration?.takeIf { it > 0 } ?: durationMs
-            if (state == Player.STATE_READY) { failed = false; reauthorizations = 0 }
-            if (state == Player.STATE_ENDED) {
+            audioBuffering = state == Player.STATE_BUFFERING
+            audioDurationMs = controller?.duration?.takeIf { it > 0 } ?: audioDurationMs
+            if (state == Player.STATE_READY) { audioFailed = false; reauthorizations = 0 }
+            if (state == Player.STATE_ENDED && holdsCurrent) {
                 current?.let { prefs.setVideoPosition(it.id, 0) }
-                isPlaying = false
+                audioPlaying = false
+                // (The system's player goes through a run of tracks by itself; it ends where the queue does, or where a video follows.)
+                queue.next?.let { select(it.id) }
             }
         }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            val c = controller ?: return
-            index = c.currentMediaItemIndex.takeIf { it in queue.indices }
-            positionMs = 0; durationMs = 0
+            // The system's player went on to another track of the run it was given (or was told to, from the notification).
+            val id = mediaItem?.mediaId ?: return
+            if (id == queue.currentId || currentIsVideo || queue.items.none { it.id == id && it.kind == MediaKind.AUDIO }) return
+            queue = queue.select(id)
+            audioPositionMs = 0; audioDurationMs = 0
         }
         override fun onPlayerError(error: PlaybackException) {
             // A token lasts 15 minutes: a track (or a seek, or a retry) after that is refused. Reopen it with the new one, at the same place, a couple of times.
             val http = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS || error.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE
-            if (http && reauthorizations < 2) { reauthorizations++; reauthorizeCurrent() } else failed = true
+            if (http && reauthorizations < 2) { reauthorizations++; reauthorizeCurrent() } else audioFailed = true
         }
     }
 
@@ -101,87 +121,191 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
         return MediaItem.Builder().setUri(authorizer(item.fileUrl ?: "")).setMediaId(item.id).setMediaMetadata(metadata).build()
     }
 
-    // Controls
+    /** Whether the system's player is on the current track. */
+    private val holdsCurrent: Boolean get() = controller?.currentMediaItem?.mediaId.let { it != null && it == queue.currentId }
 
-    /** Plays the audio items of `items` from `start` (the others are skipped over). */
-    fun play(items: List<RellmMedia>, start: Int) {
-        val audio = items.withIndex().filter { it.value.kind == MediaKind.AUDIO && it.value.fileUrl != null }
-        val first = audio.firstOrNull { it.index >= start } ?: audio.firstOrNull() ?: return
-        // One thing plays at a time: a video ends when a track starts.
-        willStart?.invoke()
-        val list = audio.map { it.value }
-        val at = audio.indexOfFirst { it.index == first.index }.coerceAtLeast(0)
+    // Loading
+
+    /** Hands the current entry to the player for its kind, and stops the other one. */
+    private fun startCurrent(autoplay: Boolean = true) {
+        val item = queue.current ?: return
+        if (item.kind == MediaKind.VIDEO) {
+            stopAudio()
+            video.openFromQueue(item, autoplay)
+            return
+        }
+        video.end()
+        willStartAudio?.invoke()
         connect {
+            // (Something else was chosen while the service was starting.)
+            if (queue.currentId != item.id) return@connect
             val c = controller ?: return@connect
-            savePosition()
-            // The track already playing from the same queue just continues.
-            if (queue.map { it.id } == list.map { it.id } && index == at && c.mediaItemCount > 0) { c.play(); return@connect }
-            queue = list; index = at; failed = false; reauthorizations = 0
-            c.setMediaItems(list.map(::mediaItemOf), at, prefs.videoPosition(list[at].id))
-            c.prepare(); c.play()
-            durationMs = 0; positionMs = prefs.videoPosition(list[at].id)
-            showsFullPlayer = false
+            val run = queue.audioRun
+            val at = run.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+            val position = prefs.videoPosition(item.id)
+            audioFailed = false; reauthorizations = 0
+            audioDurationMs = 0; audioPositionMs = position
+            c.setMediaItems(run.map(::mediaItemOf), at, position)
+            c.prepare()
+            c.playWhenReady = autoplay
         }
     }
 
-    fun playOne(item: RellmMedia) = play(listOf(item), 0)
+    private fun stopAudio() {
+        savePosition()
+        controller?.run { stop(); clearMediaItems() }
+        audioPlaying = false; audioBuffering = false; audioFailed = false; audioPositionMs = 0; audioDurationMs = 0
+    }
 
-    fun isCurrent(id: String) = current?.id == id
+    /** The queue changed around the current track: the system's player gets the new run without the track missing a beat. */
+    private fun syncRun() {
+        val c = controller ?: return
+        if (!holdsCurrent) return
+        val run = queue.audioRun
+        if (run.map { it.id } == (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }) return
+        val at = c.currentMediaItemIndex
+        if (at + 1 < c.mediaItemCount) c.removeMediaItems(at + 1, c.mediaItemCount)
+        if (at > 0) c.removeMediaItems(0, at)
+        val index = run.indexOfFirst { it.id == queue.currentId }
+        c.addMediaItems(run.drop(index + 1).map(::mediaItemOf))
+        c.addMediaItems(0, run.take(index).map(::mediaItemOf))
+    }
+
+    private fun select(id: String, autoplay: Boolean = true) {
+        savePosition()
+        queue = queue.select(id)
+        startCurrent(autoplay)
+    }
+
+    // Controls
+
+    /** Plays the track `items[start]`, then the audio after it in the list, then what was already queued. */
+    fun play(items: List<RellmMedia>, start: Int) {
+        val item = items.drop(start.coerceAtLeast(0)).firstOrNull { it.kind == MediaKind.AUDIO && PlaybackQueue.accepts(it) } ?: return
+        savePosition()
+        queue = queue.playNow(item, items.drop(items.indexOf(item) + 1).filter { it.kind == MediaKind.AUDIO })
+        startCurrent()
+    }
+
+    /** Queues an item to play next, or last. An empty queue starts with it. */
+    fun enqueue(item: RellmMedia, placement: PlaybackQueue.Placement) {
+        val starts = current == null
+        queue = queue.enqueue(item, placement)
+        if (starts) startCurrent() else syncRun()
+    }
+
+    /** Plays an entry of the queue. */
+    fun choose(id: String) { if (id == queue.currentId && (holdsCurrent || videoIsOpen)) { if (!isPlaying) toggle() } else select(id) }
+
+    fun move(id: String, offset: Int) { queue = queue.move(id, offset); syncRun() }
+    fun moveOnto(id: String, target: String) { queue = queue.moveOnto(id, target); syncRun() }
+
+    /** Takes an entry out. Taking out what is playing goes on with what followed it (playing only if that was). */
+    fun remove(id: String) {
+        val replaces = id == queue.currentId
+        val wasPlaying = isPlaying
+        if (replaces) savePosition()
+        val left = queue.remove(id)
+        when {
+            left.current == null -> close()
+            replaces -> { queue = left; startCurrent(autoplay = wasPlaying) }
+            else -> { queue = left; syncRun() }
+        }
+    }
+
+    /** Takes out everything but what is playing. */
+    fun clearQueue() { queue = queue.clearOthers(); syncRun() }
+
+    /** An item was edited: the player and the queue show it as it is now. */
+    fun itemUpdated(item: RellmMedia) { queue = queue.update(item) }
+
+    fun isCurrent(id: String) = queue.currentId == id
 
     fun toggle() {
-        val c = controller ?: return
-        if (c.isPlaying) c.pause() else if (failed) reauthorizeCurrent() else c.play()
+        if (currentIsVideo) { if (videoIsOpen) video.togglePlay() else startCurrent(); return }
+        val c = controller
+        when {
+            c == null || !holdsCurrent -> startCurrent()
+            c.isPlaying -> c.pause()
+            audioFailed -> { reauthorizeCurrent(); c.play() }
+            else -> { if (c.playbackState == Player.STATE_ENDED) c.seekTo(0); c.play() }
+        }
     }
 
-    fun pause() { controller?.pause() }
+    fun pause() { controller?.pause(); video.player?.pause() }
 
-    fun next() { controller?.let { if (it.hasNextMediaItem()) { savePosition(); it.seekToNextMediaItem() } } }
+    fun next() {
+        val next = queue.next ?: return
+        // (Within a run the system's player steps along itself; the transition moves the queue.)
+        if (next.kind == MediaKind.AUDIO && holdsCurrent && controller?.hasNextMediaItem() == true) { savePosition(); controller?.seekToNextMediaItem(); controller?.play() } else select(next.id)
+    }
 
     fun previous() {
-        val c = controller ?: return
-        // Past the first few seconds, "previous" restarts the track, as everywhere.
-        if (c.currentPosition > 3000 || !c.hasPreviousMediaItem()) seekTo(0) else { savePosition(); c.seekToPreviousMediaItem() }
+        val previous = queue.previous
+        // Past the first few seconds, "previous" restarts what is playing, as everywhere.
+        if (positionMs > 3000 || previous == null) seekTo(0)
+        else if (previous.kind == MediaKind.AUDIO && holdsCurrent && controller?.hasPreviousMediaItem() == true) { savePosition(); controller?.seekToPreviousMediaItem(); controller?.play() }
+        else select(previous.id)
     }
 
-    fun jumpTo(position: Int) { controller?.let { if (position in queue.indices) { savePosition(); it.seekTo(position, prefs.videoPosition(queue[position].id)); it.play() } } }
-
-    fun seekTo(ms: Long) { controller?.seekTo(ms); positionMs = ms }
-    fun skip(ms: Long) { controller?.let { seekTo((it.currentPosition + ms).coerceIn(0, it.duration.takeIf { d -> d > 0 } ?: Long.MAX_VALUE)) } }
+    fun seekTo(ms: Long) { if (currentIsVideo) { if (videoIsOpen) video.seekTo(ms) } else { controller?.seekTo(ms); audioPositionMs = ms } }
+    fun skip(ms: Long) {
+        if (currentIsVideo) { if (videoIsOpen) video.skip(ms); return }
+        controller?.let { seekTo((it.currentPosition + ms).coerceIn(0, it.duration.takeIf { d -> d > 0 } ?: Long.MAX_VALUE)) }
+    }
 
     fun chooseSpeed(value: Float) { speed = value; controller?.setPlaybackSpeed(value) }
 
+    /** Stops everything and empties the queue. */
     fun close() {
-        savePosition()
-        controller?.run { stop(); clearMediaItems() }
-        queue = emptyList(); index = null
-        isPlaying = false; failed = false; positionMs = 0; durationMs = 0
+        stopAudio()
+        video.end()
+        queue = PlaybackQueue()
         showsFullPlayer = false
     }
 
-    /** Called about twice a second while something is on screen that shows progress. */
-    fun tick() {
-        val c = controller ?: return
-        positionMs = c.currentPosition.coerceAtLeast(0)
-        if (c.duration > 0) durationMs = c.duration
+    // What the video player reports
+
+    /** A video was opened from somewhere else (a post, a list): it goes in front of what was queued. */
+    private fun videoOpened(item: RellmMedia) {
+        stopAudio()
+        queue = queue.playNow(item)
     }
 
-    /** The tokens were renewed (or one was refused): reopen the current item with the current one, at the same place. */
+    private fun videoEnded(item: RellmMedia) {
+        if (queue.currentId == item.id) queue.next?.let { select(it.id) }
+    }
+
+    /** The reader closed the video. With more in the queue the mini player keeps it (stopped); alone, it goes with its player. */
+    private fun videoClosed(item: RellmMedia) {
+        if (queue.currentId == item.id && queue.items.size <= 1) { queue = PlaybackQueue(); showsFullPlayer = false }
+    }
+
+    /** Called about twice a second while something is on screen that shows progress. (A video keeps its own clock.) */
+    fun tick() {
+        val c = controller ?: return
+        if (!holdsCurrent) return
+        audioPositionMs = c.currentPosition.coerceAtLeast(0)
+        if (c.duration > 0) audioDurationMs = c.duration
+    }
+
+    /** The tokens were renewed (or one was refused): reopen the current track with the current one, at the same place. */
     fun reauthorizeCurrent() {
         val c = controller ?: return
-        val at = index ?: return
-        val item = queue.getOrNull(at) ?: return
+        val item = current?.takeIf { holdsCurrent } ?: return
+        val at = c.currentMediaItemIndex
         val position = c.currentPosition
         val wasPlaying = c.playWhenReady
         c.replaceMediaItem(at, mediaItemOf(item))
         c.seekTo(at, position)
         c.prepare()
         c.playWhenReady = wasPlaying
-        failed = false
+        audioFailed = false
     }
 
     private fun savePosition() {
         val c = controller ?: return
-        val item = current ?: return
+        val item = current?.takeIf { holdsCurrent } ?: return
         prefs.setVideoPosition(item.id, c.currentPosition, c.duration.takeIf { it > 0 })
     }
 }

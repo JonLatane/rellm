@@ -274,14 +274,27 @@ extension RellmDataSource {
         let _: Google_Protobuf_Empty = try await call("DeleteMedia", request)
     }
 
-    /// Renames and re-describes a media item; everything else about it is left as is (the server ignores what isn't sent).
-    func updateMedia(id: String, name: String, description: String) async throws -> MediaItem {
+    /// One media item as the server describes it now, for the editor (whoever may see it: its owner, an admin).
+    func mediaToEdit(id: String) async throws -> Rellm_Media? {
+        var request = Rellm_GetMediaRequest()
+        request.mediaID = id
+        let response: Rellm_GetMediaResponse = try await call("GetMedia", request)
+        return response.media.first { $0.id == id }
+    }
+
+    /// Saves the editor's changes (`MediaDraft.request`): name, description, visibility and *all* of the metadata are replaced.
+    func updateMedia(_ request: Rellm_Media) async throws -> Rellm_Media {
+        try await call("UpdateMedia", request)
+    }
+
+    /// Deletes one stored copy of a file. The server refuses to delete the last one.
+    func deleteMediaVersion(id: String, _ conversion: Rellm_MediaConversion) async throws -> Rellm_Media {
+        var size = Rellm_MediaSize()
+        size.conversion = conversion
         var request = Rellm_Media()
         request.id = id
-        request.name = name
-        request.description_p = description
-        let response: Rellm_Media = try await call("UpdateMedia", request)
-        return MediaAdapter(endpoint: endpoint).item(response)
+        request.sizes = [size]
+        return try await call("DeleteMediaSizes", request)
     }
 
     // MARK: Market

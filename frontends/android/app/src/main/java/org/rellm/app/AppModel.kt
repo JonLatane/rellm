@@ -46,7 +46,6 @@ class AppModel(context: Context) {
     val browser by lazy { org.rellm.app.ui.BrowserModel(prefs) }
     val stars = Stars(appContext)
     val starredModel: org.rellm.app.ui.StarredModel by lazy { org.rellm.app.ui.StarredModel(this) }
-    val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs)
 
     private val transport = OkHttpTransport()
     val rpc = RellmRpc(transport)
@@ -64,6 +63,8 @@ class AppModel(context: Context) {
     val push = org.rellm.app.push.PushCenter(appContext, accounts, prefs, scope)
     /** The one open video: in a post, the viewer, the mini player or the system's Picture in Picture window. */
     val video = org.rellm.app.media.VideoCenter(appContext, prefs, scope)
+    /** The one queue, audio and video, and what plays it. */
+    val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs, video)
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val cacheDir = File(appContext.filesDir, "branding").also { it.mkdirs() }
@@ -119,8 +120,7 @@ class AppModel(context: Context) {
 
     init {
         // One thing plays at a time; both players ask for the tokens as they open (and again when a token has run out).
-        video.willStart = { playback.close() }
-        playback.willStart = { video.close(); wantsNotificationPermission.value = true }
+        playback.willStartAudio = { wantsNotificationPermission.value = true }
         video.authorizer = ::authorize
         playback.authorizer = ::authorize
     }

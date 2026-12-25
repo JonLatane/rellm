@@ -1,7 +1,7 @@
 import Foundation
 
 /// What one place that picks a *single* item from My Media accepts -- the iOS counterpart of the Elm app's
-/// `MyMediaPanel.SelectionType` `SingleSelect { imagesOnly }`: a profile picture, a server logo, a navigation tab's icon.
+/// `MyMediaPanel.SelectionType` `SingleSelect { imagesOnly }`: a profile picture, a server logo, a navigation tab's icon, a track's cover art.
 /// Every one of them goes through the same chooser (`MediaAttachSheet` in its choose mode), so what differs between them
 /// is only this rule: which kind of media can be picked, and whether it has to be visible to everyone.
 struct MediaChoice: Equatable, Sendable {
@@ -44,4 +44,9 @@ struct MediaChoice: Equatable, Sendable {
     static let tabIcon = MediaChoice(
         title: "Tab icon", kind: .image, requiresPublic: true,
         footer: "Tab icons are shown to everyone, so only images visible to everyone can be used.")
+
+    /// A track's cover art: any image of the reader's own. It is drawn with the viewer's own access, so it doesn't have to be public.
+    static let coverArt = MediaChoice(
+        title: "Cover art", kind: .image, requiresPublic: false,
+        footer: "People who can play the track but can't see this image won't see its cover, so pick one that is at least as visible as the track.")
 }

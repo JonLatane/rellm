@@ -9,7 +9,7 @@ name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-s
 * **Pages are SwiftUI**: Home (pinned posts that collapse, an Events strip in Row or a shortened Calendar, "maximize" buttons
   to the Events/Posts tabs), Posts, Events (Row, List, Grid and Calendar views), Media, Video, Audio (a mini player and a
   full player with lock-screen controls, playing in the background), Market (products and your subscriptions, bought with the
-  App Store), People, About, profiles, **My Media** (upload, rename, delete) and the Accounts panel, with the
+  App Store), People, About, profiles, **My Media** (upload, edit details, delete) and the Accounts panel, with the
   server's colors run through the web app's contrast rules ([Theme](#theme)).
 * **The server's federation is imported at launch.** The other Rellm servers, Mastodon instances and Bluesky feed in the
   server configuration are added once (one you remove stays removed; each can be switched off in the panel).
@@ -87,7 +87,7 @@ What each of the server's tabs shows:
 | About | the server's description (Markdown) |
 | a pinned post | that post |
 | a profile | that user's profile |
-| Media, Video, Audio, Images | the server's media (every enabled server, searchable); audio plays in a mini and a full player, video in a full-screen player, images in a gallery; signed in, a My Media section uploads (with a progress bar by bytes across the batch), renames and deletes |
+| Media, Video, Audio, Images | the server's media (every enabled server, searchable); audio and video share one queue (reorder, remove, Play Next, Add to Queue) in a mini and a full player, video also full screen, images in a gallery; signed in, a My Media section uploads (with a progress bar by bytes across the batch), renames and deletes |
 | Market | products and the reader's subscriptions; buying goes through the App Store (StoreKit 2; see [Market purchases](#market-purchases)); hosting is set up on the web |
 | anything else (Elm has no group pages either) | says so and offers "Open in browser" (Safari, never an in-app web view) |
 
