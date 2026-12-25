@@ -1,33 +1,181 @@
-# DIAGNOSTIC, NOT FOR main: reproduces the freeze on leaving the app from a conversation, in the simulators.
+# App Store listing images for the native iOS/macOS app (frontends/ios), made on demand: run it by hand when the app or
+# the listing text has changed enough to want new screenshots (Actions -> "iOS App Store screenshots" -> Run workflow,
+# optionally for one brand). It is never triggered by a push or a pull request, because it takes ~10 minutes a brand on
+# a macOS runner and reads each brand's live server.
+#
+# Per brand it captures the Release app on an iPhone, an iPad and an iPhone Duo simulator and as a Mac Catalyst window, on each screen in
+# frontends/ios/Store/store.default.json (a brand's Brands/<brand>/store.json is laid over it), then renders the
+# captures into App Store listing images (a splash image, then one per screen) at every size App Store Connect asks
+# for. Artifacts of the run: `app-store-screenshots-<brand>` (the listing images, one folder per size) and
+# `store-raw-<brand>` (the unframed captures). Nothing here uploads to App Store Connect: download the images and add
+# them to the listing by hand. Needs no secrets. See frontends/ios/README.md and frontends/ios/Store/README.md.
 name: iOS App Store screenshots
+
 on:
   workflow_dispatch:
     inputs:
-      brand: { required: false, default: "" }
-      duo_only: { type: boolean, required: false, default: false }
+      brand:
+        description: "Only this brand (a directory under frontends/ios/Brands). Empty: every brand."
+        required: false
+        default: ""
+      duo_only:
+        description: "Only the iPhone Duo simulator (skips the iPhone, iPad and Mac captures): a quick way to try a change to the Duo capture."
+        type: boolean
+        required: false
+        default: false
+
 permissions:
   contents: read
+
+concurrency:
+  group: ios-store-screenshots-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  repro:
-    name: Reproduce ${{ matrix.part }}
-    runs-on: xcode-27
-    timeout-minutes: 90
-    strategy: { fail-fast: false, matrix: { part: [freeze, push1, push2] } }
-    env: { PART: "${{ matrix.part }}" }
+  brands:
+    name: List brands
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.list.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
-      - run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -n 1)"
+      - id: list
+        working-directory: frontends/ios/Brands
+        env:
+          INPUT_BRAND: ${{ inputs.brand }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_BRAND" ]; then
+            if ! [[ "$INPUT_BRAND" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ ! -d "$INPUT_BRAND" ]; then
+              echo "::error::No such brand: Brands/$INPUT_BRAND"
+              exit 1
+            fi
+            names="$INPUT_BRAND"
+          else
+            names="$(ls -d */ | tr -d /)"
+          fi
+          matrix="$(for name in $names; do
+            jq -nc --arg brand "$name" '{brand: $brand}'
+          done | jq -sc .)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  # App Store screenshots, from each brand's own (live) server: the Release app is opened in an iPhone, an iPad and an iPhone Duo
+  # simulator and as a Mac window, on each screen in Store/store.default.json (or the brand's Store override), and the raw
+  # captures are rendered into listing images by the next job. Unsigned; needs no secrets.
+  screenshots:
+    name: Capture ${{ matrix.brand }}
+    needs: brands
+    runs-on: xcode-27
+    timeout-minutes: 90 # each simulator takes 6-10 minutes to boot on the runner; a brand needs three of them plus the Mac build
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.brands.outputs.matrix) }}
+    env:
+      BRAND: ${{ matrix.brand }}
+      STORE_DUO_ONLY: ${{ inputs.duo_only }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select Xcode 27
+        run: |
+          xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1)"
+          [ -n "$xcode" ] || { echo "::error::No Xcode 27 on this runner image"; exit 1; }
+          sudo xcode-select -s "$xcode"
           xcodebuild -version
-          brew install xcodegen jq
-      - working-directory: frontends/ios
+      - name: Install XcodeGen and jq
+        run: brew install xcodegen jq
+      - name: Generate project
+        working-directory: frontends/ios
+        run: scripts/generate.sh "$BRAND"
+      - name: Build for iOS Simulator
+        working-directory: frontends/ios
         run: |
           set -o pipefail
-          scripts/generate.sh bullcity
-          xcodebuild build -project Rellm.xcodeproj -scheme Rellm -configuration Release \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/derived" \
-            CODE_SIGNING_ALLOWED=NO DEBUG_INFORMATION_FORMAT=dwarf STRIP_INSTALLED_PRODUCT=NO COPY_PHASE_STRIP=NO -quiet
-      - run: bash frontends/ios/Store/repro.sh "$RUNNER_TEMP/derived/Build/Products/Release-iphonesimulator/Rellm.app" "$RUNNER_TEMP/repro"
+          xcodebuild build \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/derived-ios" \
+            CODE_SIGNING_ALLOWED=NO \
+            -quiet
+      - name: Screenshots (iPhone, iPad and iPhone Duo simulators)
+        working-directory: frontends/ios
+        run: |
+          Store/capture-ios.sh "$BRAND" "$RUNNER_TEMP/derived-ios/Build/Products/Release-iphonesimulator/Rellm.app" "$RUNNER_TEMP/raw"
+      # An unsigned Mac build won't start on Apple silicon, and an ad-hoc one is killed if it claims entitlements that need
+      # a provisioning profile (associated domains, push): so this copy is ad-hoc signed with none. (It isn't sandboxed,
+      # which only matters to the App Store, not to a screenshot.)
+      - name: Build for macOS (Mac Catalyst), ad-hoc signed
+        id: mac_build
+        if: inputs.duo_only != true
+        continue-on-error: true
+        working-directory: frontends/ios
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Rellm.xcodeproj \
+            -scheme Rellm \
+            -configuration Release \
+            -destination 'platform=macOS,variant=Mac Catalyst' \
+            -derivedDataPath "$RUNNER_TEMP/derived-mac" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_ENTITLEMENTS= \
+            ENABLE_HARDENED_RUNTIME=NO \
+            -quiet
+      # Best effort, and after the iPhone and iPad capture: a Mac build that fails, or a runner that won't let
+      # `screencapture` see windows, must not lose the iPhone and iPad images.
+      - name: Screenshots (Mac window)
+        if: steps.mac_build.outcome == 'success'
+        continue-on-error: true
+        working-directory: frontends/ios
+        run: |
+          Store/capture-mac.sh "$BRAND" "$RUNNER_TEMP/derived-mac/Build/Products/Release-maccatalyst/Rellm.app" "$RUNNER_TEMP/raw"
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: "repro-${{ matrix.part }}", path: "${{ runner.temp }}/repro" }
+        with:
+          name: store-raw-${{ matrix.brand }}
+          path: ${{ runner.temp }}/raw
+          if-no-files-found: error
+
+  # Renders the raw captures into App Store listing images -- the splash image, then one per screen, each in a device
+  # frame under its headline and description -- at every size App Store Connect asks for. Cheap, so on Linux.
+  store_images:
+    name: Listing images ${{ matrix.brand }}
+    needs: [brands, screenshots]
+    # One brand's failed capture must not stop another brand's images: run unless the run was cancelled; a brand whose
+    # raw artifact is missing fails its own download step.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.brands.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: store-raw-${{ matrix.brand }}
+          path: raw
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install Playwright and fonts
+        working-directory: frontends/ios/Store
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y --no-install-recommends fonts-inter imagemagick || true
+      - name: Render the listing images
+        working-directory: frontends/ios/Store
+        env:
+          BRAND: ${{ matrix.brand }}
+        run: node compose.mjs --brand "$BRAND" --raw "$GITHUB_WORKSPACE/raw" --out "$GITHUB_WORKSPACE/listing"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-store-screenshots-${{ matrix.brand }}
+          path: listing
+          if-no-files-found: error

@@ -159,7 +159,6 @@ private struct WindowTopProbe: UIViewRepresentable {
         func report() {
             guard window != nil else { return }
             let top = convert(bounds, to: nil).minY
-            Repro.count("barReport", "\(top)")
             DispatchQueue.main.async { [weak self] in self?.onChange?(top) }
         }
     }
@@ -201,7 +200,7 @@ private struct StatusBarRoom: ViewModifier {
             #if canImport(UIKit)
             .background(
                 WindowTopProbe { top in
-                    if containerTop.map({ abs($0 - top) >= 1 }) ?? true { containerTop = top; Repro.count("barTop", "\(top)") }
+                    if containerTop.map({ abs($0 - top) >= 1 }) ?? true { containerTop = top }
                 })
             #endif
             .background(Color.black.opacity(0.001).ignoresSafeArea(edges: .top))

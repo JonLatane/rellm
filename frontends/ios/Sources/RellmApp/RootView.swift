@@ -129,7 +129,6 @@ private struct MainTabs: View {
             // (And the keyboard's safe-area inset, read by a probe that doesn't ignore it -- `keyboardProbe` -- is a second reading, for a
             // device where the notification's frame wasn't taken for a docked keyboard: the larger of the two is used.)
             let keyboardHeight = max(keyboard.height, probedKeyboard)
-            let _ = Repro.count("container", "\(container.size) \(container.safeAreaInsets)")
             let safeBottom = keyboardHeight > 0 ? restingSafeBottom : container.safeAreaInsets.bottom
             // The iPhone Duo keeps a strip at one side edge for the system's status -- the right in portrait, the right or the
             // left in landscape, by which way it is turned: the tabs go there (`NativeSideNavigationBar`), clear of the pages, on
@@ -263,33 +262,6 @@ private struct MainTabs: View {
             withAnimation(.smooth) { choose(id) }
         }
         // ... and, if it asks, with the Accounts panel open (after the tab it chose has settled: choosing a tab closes the panels).
-        .task {
-            guard Repro.isOn else { return }
-            Repro.startWatch()
-            try? await Task.sleep(for: .seconds(4))
-            guard let account = session.rellmAccounts.first else { print("REPRO no account"); return }
-            session.inbox.snapshots[account.id] = Repro.snapshot(host: account.host, userId: account.userId)
-            try? await Task.sleep(for: .milliseconds(500))
-            switch Repro.page {
-            case "thread": session.pendingRoute = .messageThread(accountId: account.id, threadId: "g1")
-            case "list": session.pendingRoute = .messages
-            case "sessions": session.pendingRoute = .sessions
-            default: break
-            }
-            print("REPRO opened \(Repro.page)")
-            guard Repro.hitches > 0 else { return }
-            let route = session.pendingRoute ?? (Repro.page == "sessions" ? AppRoute.sessions : .messageThread(accountId: account.id, threadId: "g1"))
-            try? await Task.sleep(for: .seconds(5))
-            for _ in 0..<Repro.hitches {
-                stripBack.goBack(tab: selection)
-                try? await Task.sleep(for: .seconds(2))
-                Repro.frames.start()
-                session.pendingRoute = route
-                try? await Task.sleep(for: .seconds(2))
-                Repro.frames.stop()
-            }
-            print("REPRO hitches-done")
-        }
         .task {
             guard ScreenshotMode.opensAccountsPanel else { return }
             try? await Task.sleep(for: .seconds(3))

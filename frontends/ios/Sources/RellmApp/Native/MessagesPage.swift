@@ -8,7 +8,7 @@ import SwiftUI
 /// page opens, and after anything the reader does here.
 @MainActor
 final class InboxModel: ObservableObject {
-    @Published var snapshots: [String: InboxSnapshot] = [:]
+    @Published private(set) var snapshots: [String: InboxSnapshot] = [:]
     @Published private(set) var failed: Set<String> = []
     @Published private(set) var loading = false
     @Published private(set) var hasLoaded = false
@@ -715,12 +715,11 @@ struct MessageThreadPage: View {
     @State private var extent = ThreadExtent()
 
     var body: some View {
-        let _ = Repro.count("threadBody")
         let model = holder.model(session: session, account: account, thread: thread)
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    ReproStack {
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         if model.loading && model.messages.isEmpty { ProgressView().frame(maxWidth: .infinity) }
                         // The history is read in pages and may be longer than the first ones: say so and offer the rest.
                         if model.hasOlder {
@@ -743,21 +742,21 @@ struct MessageThreadPage: View {
                             .id(message.id)
                             // A message counts as read once it has been on screen for a few seconds (as in the web app), not
                             // the moment the conversation opens.
-                            .onAppear { Repro.count("rowAppear"); model.appeared(message.id) }
+                            .onAppear { model.appeared(message.id) }
                             .onDisappear { model.disappeared(message.id) }
                         }
                     }
                     .padding(12)
                     .background(GeometryReader { Color.clear.preference(key: ThreadContentHeightKey.self, value: $0.size.height) })
                 }
-                .reproIf("scroll") { $0.reportsScroll() }
+                .reportsScroll()
                 .background(GeometryReader { Color.clear.preference(key: ThreadViewportHeightKey.self, value: $0.size.height) })
-                .onPreferenceChange(ThreadContentHeightKey.self) { [extent] in extent.content = $0; Repro.count("contentH", "\($0)") }
-                .onPreferenceChange(ThreadViewportHeightKey.self) { [extent] in extent.viewport = $0; Repro.count("viewportH", "\($0)") }
+                .onPreferenceChange(ThreadContentHeightKey.self) { [extent] in extent.content = $0 }
+                .onPreferenceChange(ThreadViewportHeightKey.self) { [extent] in extent.viewport = $0 }
                 // A conversation sits at the bottom, as in any chat: a short one hugs the reply box instead of hanging from the top, and
                 // a long one opens at its newest message -- also when the history lands above the preview the inbox already showed (the
                 // newest id doesn't change then) or older messages are loaded. The anchor holds the bottom edge through size changes.
-                .reproIf("anchor") { $0.defaultScrollAnchor(.bottom) }
+                .defaultScrollAnchor(.bottom)
                 // Follows a new newest message (not the count, which older messages loaded above would change too) -- but only when
                 // there is something to scroll: on a conversation that fits, scrolling its last message "to the bottom" moved the
                 // content away from its anchor until the first touch put it back (the glitch on first scroll).
@@ -769,7 +768,7 @@ struct MessageThreadPage: View {
             VStack(spacing: 0) {
                 Divider()
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Message", text: $reply, axis: Repro.keeps("field") ? .vertical : .horizontal)
+                    TextField("Message", text: $reply, axis: .vertical)
                         .lineLimit(1...5)
                         .textFieldStyle(.roundedBorder)
                     Button {
@@ -785,7 +784,7 @@ struct MessageThreadPage: View {
                 if let error { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
                 if let markError = model.markError { ErrorLine(message: markError).padding(.horizontal, 12).padding(.bottom, 8) }
             }
-            .reproIf("room") { $0.clearingBarAndKeyboard() }
+            .clearingBarAndKeyboard()
             // (On the popover's glass the reply box is a blur of it instead of a solid page color.)
             .background(inGlassPanel ? AnyShapeStyle(Material.ultraThinMaterial) : AnyShapeStyle(theme.background))
         }
@@ -1232,10 +1231,8 @@ private struct MessageBubble: View {
 /// The messages' height and the room they have (measured with layout preferences, so it is the same on every iOS version): only when
 /// the first is taller is there anything to scroll.
 ///
-/// A plain object in `@State`, on purpose not state itself: a lazy stack re-estimates its height as it is laid out, so a height that
-/// redrew the page fed back into its own measurement. The app was killed for a main thread stuck laying out on leaving it with a
-/// conversation open (three watchdog reports, build 684, during the system's rotated snapshot). That this was the loop is the likely
-/// cause, not a proven one: it wasn't reproduced. (Only touched on the main thread, by layout and the page.)
+/// A plain object in `@State`, on purpose not state itself: a lazy stack re-estimates its height as it is laid out, and a height that
+/// redrew the page would feed back into its own measurement. (Only touched on the main thread, by layout and the page.)
 private final class ThreadExtent: @unchecked Sendable {
     var content: CGFloat = 0
     var viewport: CGFloat = 0
@@ -1357,12 +1354,5 @@ private struct FriendTagSetting: View {
             self.error = WriteFailure.message(for: error)
             allowsFriends = !allows
         }
-    }
-}
-
-private struct ReproStack<C: View>: View {
-    @ViewBuilder var content: C
-    var body: some View {
-        if Repro.keeps("lazy") { LazyVStack(alignment: .leading, spacing: 10) { content } } else { VStack(alignment: .leading, spacing: 10) { content } }
     }
 }

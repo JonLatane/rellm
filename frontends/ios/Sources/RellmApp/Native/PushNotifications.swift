@@ -228,7 +228,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // (These two take the system's completion handlers rather than being the `async` forms: Swift calls an `async` delegate method's
     // handler from whatever thread its task ended on, and UIKit's answer to a tapped notification's -- a new app-switcher snapshot and
     // saved state -- must run on the main thread, or it can abort the app. A precaution: the crash seen on leaving the app after opening
-    // a message from a notification was something else, a layout loop; see `ThreadExtent`.)
+    // a message from a notification was something else, a layout loop; see `ClearingBarAndKeyboard`.)
 
     /// A push arriving while the app is open shows nothing: the inbox stream already put the message on screen.
     func userNotificationCenter(
