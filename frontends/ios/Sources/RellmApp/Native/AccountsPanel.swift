@@ -1284,8 +1284,10 @@ struct TermsSheet: View {
             .background(GeometryReader { proxy in
                 Color.clear
                     .onAppear { viewportHeight = proxy.size.height; checkEnd() }
+                    // measurement-ok: only compared, to see whether the end has been shown.
                     .onChange(of: proxy.size.height) { _, height in viewportHeight = height; checkEnd() }
             })
+            // measurement-ok: only compared, to see whether the end has been shown.
             .onPreferenceChange(SignUpTermsBottom.self) { bottom in
                 contentBottom = bottom
                 checkEnd()

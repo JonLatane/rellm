@@ -22,11 +22,4 @@ public enum KeyboardGeometry {
         guard docked else { return 0 }
         return min(window.height, max(0, window.maxY - keyboard.minY))
     }
-
-    /// What to keep of a measurement that is itself laid out from the last one: `measured`, or `current` when the two differ by less
-    /// than half a point. The same edge can come out as 635.0 and then 635.0000000000001; taking each as a change lays the page out
-    /// again, which measures the other one, without end.
-    public static func settled(_ current: CGFloat, measured: CGFloat) -> CGFloat {
-        abs(measured - current) < 0.5 ? current : measured
-    }
 }

@@ -302,6 +302,7 @@ struct EventPreviewOverlay: View {
                     .frame(height: cardHeight)
                     .animation(Motion.smooth, value: viewed)
                     .coordinateSpace(name: "cardRow")
+                    // measurement-ok: kept in a plain object, not state.
                     .onPreferenceChange(CardFrameKey.self) { cardFrames.frames = $0 }
                     // The space beside and between the cards (the scroll view is as wide as the screen) closes it, as the dimming does.
                     // A tap is checked against where the cards are, so one on a card (its own links and buttons aside) never closes it.

@@ -101,7 +101,7 @@ struct SlidingPager<Page: Hashable, Content: View>: View {
                     GeometryReader { proxy in
                         Color.clear
                             .onAppear { width = proxy.size.width }
-                            .onChange(of: proxy.size.width) { _, new in width = new }
+                            .onChange(of: proxy.size.width) { _, new in width = SettledMeasurement.settled(width, measured: new) }
                     })
             ZStack(alignment: .topLeading) {
                 ForEach(Array(pages.enumerated()), id: \.element) { index, page in
@@ -124,7 +124,7 @@ struct SlidingPager<Page: Hashable, Content: View>: View {
             .frame(height: collapsed ? 0 : shownHeight, alignment: .top)
             .clipped()
         }
-        .onPreferenceChange(PageHeights.self) { heights = $0 }
+        .onPreferenceChange(PageHeights.self) { heights = SettledMeasurement.settled(heights, measured: $0) }
         // The page that slid away must not keep the keyboard: whatever was being typed in it stops receiving keystrokes.
         .onChange(of: selection) { _, _ in Self.resignTextFocus() }
         .onChange(of: collapsed) { _, _ in Self.resignTextFocus() }

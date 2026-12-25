@@ -114,4 +114,46 @@ final class AppSourcesLayoutTests: XCTestCase {
             "app files must not `import RellmCore` -- the Xcode project compiles Sources/RellmCore into the app target, so "
                 + "there is no such module there (drop the import; its types are already visible): \(offenders.joined(separator: ", "))")
     }
+
+    /// The lines of `source` that take in a layout measurement -- `.onChange(of:)` of a geometry's size, frame or insets, or
+    /// `.onPreferenceChange` of a key named for one -- without either `SettledMeasurement.settled` in the next few lines or a
+    /// `// measurement-ok: <why>` just above.
+    static func unsettledMeasurements(_ source: String) -> [Int] {
+        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        let changes = #"\.onChange\(of:.*(\.size\b|\.frame\(|safeAreaInsets|\(in: (proxy|geometry|geo)\))"#
+        let preferences = #"\.onPreferenceChange\(\w*(Height|Width|Size|Frame|Metrics|Bottom|Offset)\w*\.self\)"#
+        return lines.indices.filter { index in
+            let line = lines[index]
+            guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("//"),
+                line.range(of: changes, options: .regularExpression) != nil
+                    || line.range(of: preferences, options: .regularExpression) != nil
+            else { return false }
+            if index > 0, lines[index - 1].contains("// measurement-ok: ") { return false }
+            return !lines[index...min(index + 6, lines.count - 1)].contains { $0.contains("SettledMeasurement.settled(") }
+        }.map { $0 + 1 }
+    }
+
+    func testTheMeasurementMatcher() {
+        XCTAssertEqual(Self.unsettledMeasurements("Color.clear.onChange(of: proxy.frame(in: .global).maxY) { _, y in room = y }"), [1])
+        XCTAssertEqual(Self.unsettledMeasurements(".onPreferenceChange(PageHeights.self) { heights = $0 }"), [1])
+        XCTAssertEqual(Self.unsettledMeasurements(".onChange(of: proxy.size.width) { _, w in\n width = SettledMeasurement.settled(width, measured: w) }"), [])
+        XCTAssertEqual(Self.unsettledMeasurements("// measurement-ok: only compared.\n.onChange(of: proxy.size.width) { _, w in shown = w > 5 }"), [])
+        XCTAssertEqual(Self.unsettledMeasurements(".onPreferenceChange(PageBarTitleKey.self) { title = $0 }\n.onChange(of: selection) { }"), [])
+    }
+
+    /// A measurement written into state that lays out what was measured can loop for ever on a rounding error (see
+    /// `SettledMeasurement`: it froze the app on the iPhone Duo).
+    func testMeasurementsStoredInStateAreSettled() throws {
+        var offenders: [String] = []
+        let enumerator = FileManager.default.enumerator(atPath: appSources.path)
+        while let path = enumerator?.nextObject() as? String {
+            guard path.hasSuffix(".swift") else { continue }
+            let source = try String(contentsOf: appSources.appendingPathComponent(path), encoding: .utf8)
+            offenders += Self.unsettledMeasurements(source).map { "\(path):\($0)" }
+        }
+        XCTAssertTrue(
+            offenders.isEmpty,
+            "store a layout measurement through `SettledMeasurement.settled`, or say above it why it can't feed back into the layout "
+                + "(`// measurement-ok: <why>`): \(offenders.sorted().joined(separator: ", "))")
+    }
 }
