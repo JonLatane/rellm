@@ -266,6 +266,31 @@ private struct MainTabs: View {
         }
         // ... and, if it asks, with the Accounts panel open (after the tab it chose has settled: choosing a tab closes the panels).
         .task {
+            guard Repro.isOn else { return }
+            Repro.startWatch()
+            try? await Task.sleep(for: .seconds(4))
+            guard let account = session.rellmAccounts.first else { print("REPRO no account"); return }
+            func fill() { session.inbox.snapshots[account.id] = Repro.snapshot(host: account.host, userId: account.userId) }
+            fill()
+            session.pendingRoute = .messages
+            try? await Task.sleep(for: .seconds(4))
+            for round in 0..<(Repro.hitches + 1) {
+                for (name, off) in Repro.variants.shuffled() {
+                    Repro.off = off
+                    fill()
+                    try? await Task.sleep(for: .milliseconds(300))
+                    Repro.frames.start()
+                    if name == "event" { session.pendingRoute = .event(host: "nowhere.invalid", id: "x") }
+                    else { session.pendingRoute = .messageThread(accountId: account.id, threadId: "g1") }
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    Repro.frames.stop("\(round == 0 ? "warmup-" : "")\(name)")
+                    stripBack.goBack(tab: selection)
+                    try? await Task.sleep(for: .milliseconds(1100))
+                }
+            }
+            print("REPRO hitches-done"); fflush(stdout)
+        }
+        .task {
             guard ScreenshotMode.opensAccountsPanel else { return }
             try? await Task.sleep(for: .seconds(3))
             withAnimation(Motion.panel) { session.accountsOpen = true }
