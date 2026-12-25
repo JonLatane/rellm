@@ -301,12 +301,15 @@ struct NativeSideNavigationBar: View {
     }
 
     var body: some View {
-        GlassGroup(spacing: NavBarMetrics.gap) {
+        // The back button is always there, behind the column's top, and only fades and grows as the column slides off it. Inserted
+        // and removed instead, in one glass container with the column, its glass drifted in from the screen's edge and out again
+        // (filmed in the simulator).
+        ZStack(alignment: .top) {
+            backButton
+                .scaleEffect(showsBack ? 1 : 0.6)
+                .opacity(showsBack ? 1 : 0)
+                .allowsHitTesting(showsBack)
             VStack(spacing: NavBarMetrics.gap) {
-                if showsBack {
-                    backButton
-                        .transition(.scale(scale: 0.5, anchor: .top).combined(with: .opacity))
-                }
                 ScrollViewReader { reader in
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: Self.tabSpacing) {
@@ -327,8 +330,8 @@ struct NativeSideNavigationBar: View {
                     // The back button coming in may leave the tabs less room than they need (on the Messages screen, whose own button
                     // is in the strip too). The scroll view isn't resized for it, which stuttered: it keeps the height it has
                     // without the button, only the glass around it closes up, and what that covers is scrollable room at its end.
-                    .contentMargins(.bottom, Repro.oldStrip ? 0 : hiddenByBack, for: .scrollContent)
-                    .frame(width: width, height: Repro.oldStrip ? columnHeight : columnHeight(withBack: false))
+                    .contentMargins(.bottom, hiddenByBack, for: .scrollContent)
+                    .frame(width: width, height: columnHeight(withBack: false))
                     .frame(height: columnHeight, alignment: .top)
                     .clipShape(Capsule())
                     .contentShape(Capsule())
@@ -370,10 +373,11 @@ struct NativeSideNavigationBar: View {
                 }
                 .frame(maxHeight: .infinity, alignment: .bottom)
             }
-            // (The tabs slide down as the button comes in, and back up as it goes.)
-            .animation(Repro.strip, value: showsBack)
+            .padding(.top, showsBack ? backDiameter + NavBarMetrics.gap : 0)
             .animation(Motion.smooth, value: extras.map(\.id))
         }
+        // (The tabs slide down as the button comes in, and back up as it goes.)
+        .animation(Repro.strip, value: showsBack)
         .frame(width: width, height: maxHeight, alignment: .top)
     }
 
@@ -390,8 +394,8 @@ struct NativeSideNavigationBar: View {
         }
         .buttonStyle(.plain)
         .glassSurface(in: Circle(), interactive: true)
-        .disabled(!tabsEnabled)
-        .accessibilityHidden(!tabsEnabled)
+        .disabled(!tabsEnabled || !showsBack)
+        .accessibilityHidden(!tabsEnabled || !showsBack)
         .accessibilityLabel("Back")
     }
 

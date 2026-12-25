@@ -12,7 +12,7 @@ jobs:
     name: Reproduce ${{ matrix.part }}
     runs-on: xcode-27
     timeout-minutes: 90
-    strategy: { fail-fast: false, matrix: { part: [old, new] } }
+    strategy: { fail-fast: false, matrix: { part: [new, phone] } }
     env: { PART: "${{ matrix.part }}" }
     steps:
       - uses: actions/checkout@v7

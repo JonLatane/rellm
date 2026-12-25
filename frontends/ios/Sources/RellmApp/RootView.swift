@@ -273,16 +273,17 @@ private struct MainTabs: View {
             if Repro.page == "messages" { session.pendingRoute = .messages }
             try? await Task.sleep(for: .seconds(4))
             print("REPRO soon tabs=\(model.tabItems.count)"); fflush(stdout)
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(20))
+            let hold = Repro.slow > 0 ? Repro.slow + 3 : 3
             for _ in 0..<(Repro.slow > 0 ? 1 : 3) {
                 print("REPRO go"); fflush(stdout)
                 session.pendingRoute = Repro.page == "messages"
                     ? .messageThread(accountId: account.id, threadId: "g1") : .event(host: "nowhere.invalid", id: "x")
-                if Repro.slow > 0 { return }
-                try? await Task.sleep(for: .seconds(2.5))
+                try? await Task.sleep(for: .seconds(hold))
                 stripBack.goBack(tab: selection)
-                try? await Task.sleep(for: .seconds(2.5))
+                try? await Task.sleep(for: .seconds(hold))
             }
+            print("REPRO end"); fflush(stdout)
         }
         .task {
             guard ScreenshotMode.opensAccountsPanel else { return }
