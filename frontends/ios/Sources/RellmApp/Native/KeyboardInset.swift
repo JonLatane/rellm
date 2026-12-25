@@ -67,7 +67,12 @@ private struct ClearingBarAndKeyboard: ViewModifier {
             .background {
                 GeometryReader { proxy in
                     Color.clear.onChange(of: proxy.frame(in: .global).maxY, initial: true) { _, maxY in
-                        roomBelow = Self.room(below: maxY); Repro.count("room", "\(maxY)")
+                        // (Never written for a rounding error: that froze the app when it was left with a conversation open on an iPhone
+                        // Duo -- the system's sideways snapshot measured 635.0 and 635.0000000000001 by turns, laying the page
+                        // out about a thousand times a second until the watchdog killed it. Reproduced in the simulator.)
+                        Repro.count("room", "\(maxY)")
+                        let room = Repro.keeps("fix") ? KeyboardGeometry.settled(roomBelow, measured: Self.room(below: maxY)) : Self.room(below: maxY)
+                        if room != roomBelow { roomBelow = room }
                     }
                 }
             }

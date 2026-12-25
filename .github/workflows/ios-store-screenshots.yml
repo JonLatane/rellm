@@ -9,9 +9,11 @@ permissions:
   contents: read
 jobs:
   repro:
-    name: Reproduce freeze
+    name: Reproduce ${{ matrix.part }}
     runs-on: xcode-27
     timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { part: [freeze, push1, push2] } }
+    env: { PART: "${{ matrix.part }}" }
     steps:
       - uses: actions/checkout@v7
       - run: |
@@ -28,4 +30,4 @@ jobs:
       - run: bash frontends/ios/Store/repro.sh "$RUNNER_TEMP/derived/Build/Products/Release-iphonesimulator/Rellm.app" "$RUNNER_TEMP/repro"
       - uses: actions/upload-artifact@v7
         if: always()
-        with: { name: repro, path: "${{ runner.temp }}/repro" }
+        with: { name: "repro-${{ matrix.part }}", path: "${{ runner.temp }}/repro" }

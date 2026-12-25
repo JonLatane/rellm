@@ -277,6 +277,18 @@ private struct MainTabs: View {
             default: break
             }
             print("REPRO opened \(Repro.page)")
+            guard Repro.hitches > 0 else { return }
+            let route = session.pendingRoute ?? (Repro.page == "sessions" ? AppRoute.sessions : .messageThread(accountId: account.id, threadId: "g1"))
+            try? await Task.sleep(for: .seconds(5))
+            for _ in 0..<Repro.hitches {
+                stripBack.goBack(tab: selection)
+                try? await Task.sleep(for: .seconds(2))
+                Repro.frames.start()
+                session.pendingRoute = route
+                try? await Task.sleep(for: .seconds(2))
+                Repro.frames.stop()
+            }
+            print("REPRO hitches-done")
         }
         .task {
             guard ScreenshotMode.opensAccountsPanel else { return }

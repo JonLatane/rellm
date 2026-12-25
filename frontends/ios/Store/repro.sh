@@ -12,7 +12,7 @@ scenario() { # device name messages page off
   pid="$(xcrun simctl launch --terminate-running-process --stdout="$log" --stderr="$log.err" "$udid" "$bundle" \
     -RellmScreenshotDemo 1 -ReproMessages "$n" -ReproPage "$page" -ReproOff "$off" | awk '{print $NF}')"
   sleep 20
-  xcrun simctl io "$udid" screenshot "$out/$dev-$name.png" >/dev/null 2>&1
+  xcrun simctl io "$udid" screenshot --display=1 "$out/$dev-$name.png" >/dev/null 2>&1
   a="$(cpu "$pid")"
   xcrun simctl launch "$udid" com.apple.Preferences >/dev/null
   sleep 5; b="$(cpu "$pid")"
@@ -20,7 +20,7 @@ scenario() { # device name messages page off
   sleep 7
   echo "RESULT $dev $name: cpu before=$a +5s=$b +12s=$(cpu "$pid") alive=$(kill -0 "$pid" 2>/dev/null && echo yes || echo NO) silent=$(grep -o 'main-silent=[0-9.]*' "$log" | sort -t= -k2 -n | tail -1)" | tee -a "$out/results.txt"
   xcrun simctl launch "$udid" "$bundle" >/dev/null; sleep 3
-  xcrun simctl io "$udid" screenshot "$out/$dev-$name-back.png" >/dev/null 2>&1
+  xcrun simctl io "$udid" screenshot --display=1 "$out/$dev-$name-back.png" >/dev/null 2>&1
 }
 
 device() { # label jq-name-regex
@@ -31,16 +31,20 @@ device() { # label jq-name-regex
   xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b >/dev/null
   xcrun simctl install "$udid" "$app"
   xcrun simctl launch "$udid" com.apple.Preferences >/dev/null; sleep 15
-  scenario "$1" thread60 60 thread ""
-  scenario "$1" thread60-again 60 thread ""
-  scenario "$1" thread3 3 thread ""
-  scenario "$1" list 60 list ""
-  scenario "$1" sessions 60 sessions ""
-  scenario "$1" home 60 home ""
-  for off in anchor lazy room scroll pin field; do scenario "$1" "no-$off" 60 thread "$off"; done
-  scenario "$1" no-all 60 thread anchor,lazy,room,scroll,pin,field
+  if [ "$PART" = freeze ]; then
+  for r in 1 2 3; do scenario "$1" "fixed-$r" 60 thread ""; scenario "$1" "old-$r" 60 thread fix; done
+  scenario "$1" fixed-3msgs 3 thread ""
+  else
+  # The same page left and come back to several times.
+  for r in "${PART#push}"; do for v in base:thread: sessions:sessions: base3:thread: no-room:thread:room no-field:thread:field no-anchor:thread:anchor no-lazy:thread:lazy no-pin:thread:pin no-scroll:thread:scroll; do
+    IFS=: read -r name page off <<<"$v"; n=60; [ "$name" = base3 ] && n=3
+    log="$out/$1-push-$name-$r.log"
+    xcrun simctl launch --terminate-running-process --stdout="$log" --stderr="$log.err" "$udid" "$bundle" -RellmScreenshotDemo 1 -ReproMessages "$n" -ReproPage "$page" -ReproOff "$off" -ReproHitches 8 >/dev/null
+    for _ in $(seq 40); do sleep 2; grep -q hitches-done "$log" && break; done
+    echo "PUSH $1 $name $r: $(grep 'REPRO push' "$log" | sed 's/REPRO push //; s/ top.*//' | tr '\n' ';')" | tee -a "$out/results.txt"
+  done; done
+  fi
   xcrun simctl shutdown "$udid"; xcrun simctl delete "$udid"
 }
 device duo '^iPhone Duo$'
-device phone '^iPhone [0-9]+ Pro$'
 cat "$out/results.txt"
