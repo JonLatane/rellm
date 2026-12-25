@@ -358,7 +358,7 @@ struct NativeSideNavigationBar: View {
                 AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
             }
             // (The tabs slide down as the button comes in, and back up as it goes.)
-            .animation(Repro.keeps("strip") ? Motion.smooth : nil, value: showsBack)
+            .animation(Motion.smooth, value: showsBack)
             .animation(Motion.smooth, value: extras.map(\.id))
         }
         .frame(width: width, height: maxHeight, alignment: .top)

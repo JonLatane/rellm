@@ -8,7 +8,7 @@ import SwiftUI
 /// page opens, and after anything the reader does here.
 @MainActor
 final class InboxModel: ObservableObject {
-    @Published var snapshots: [String: InboxSnapshot] = [:]
+    @Published private(set) var snapshots: [String: InboxSnapshot] = [:]
     @Published private(set) var failed: Set<String> = []
     @Published private(set) var loading = false
     @Published private(set) var hasLoaded = false
@@ -715,9 +715,6 @@ struct MessageThreadPage: View {
     @State private var error: String?
     /// What the messages measure (see `ThreadExtent`).
     @State private var extent = ThreadExtent()
-    @State private var pushed = false
-    @State private var few = !Repro.keeps("all")
-    @State private var off = Repro.off
 
     var body: some View {
         let model = holder.model(session: session, account: account, thread: thread)
@@ -737,7 +734,7 @@ struct MessageThreadPage: View {
                             .disabled(model.loadingOlder)
                             .frame(maxWidth: .infinity)
                         }
-                        ForEach(few && !pushed ? Array(model.messages.suffix(8)) : model.messages) { message in
+                        ForEach(model.messages) { message in
                             let mine = message.sender?.id == account.userId
                             MessageBubble(message: message, mine: mine, unread: !message.read) {
                                 Task {
@@ -754,7 +751,7 @@ struct MessageThreadPage: View {
                     .padding(12)
                     .background(GeometryReader { Color.clear.preference(key: ThreadContentHeightKey.self, value: $0.size.height) })
                 }
-                .reproIf("scroll", off) { $0.reportsScroll() }
+                .reportsScroll()
                 .background(GeometryReader { Color.clear.preference(key: ThreadViewportHeightKey.self, value: $0.size.height) })
                 // measurement-ok: kept in a plain object, not state.
                 .onPreferenceChange(ThreadContentHeightKey.self) { [extent] in extent.content = $0 }
@@ -763,7 +760,7 @@ struct MessageThreadPage: View {
                 // A conversation sits at the bottom, as in any chat: a short one hugs the reply box instead of hanging from the top, and
                 // a long one opens at its newest message -- also when the history lands above the preview the inbox already showed (the
                 // newest id doesn't change then) or older messages are loaded. The anchor holds the bottom edge through size changes.
-                .reproIf("anchor", off) { $0.defaultScrollAnchor(.bottom) }
+                .defaultScrollAnchor(.bottom)
                 // Follows a new newest message (not the count, which older messages loaded above would change too) -- but only when
                 // there is something to scroll: on a conversation that fits, scrolling its last message "to the bottom" moved the
                 // content away from its anchor until the first touch put it back (the glitch on first scroll).
@@ -775,7 +772,7 @@ struct MessageThreadPage: View {
             VStack(spacing: 0) {
                 Divider()
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Message", text: $reply, axis: off.contains("field") ? .horizontal : .vertical)
+                    TextField("Message", text: $reply, axis: .vertical)
                         .lineLimit(1...5)
                         .textFieldStyle(.roundedBorder)
                     Button {
@@ -800,7 +797,6 @@ struct MessageThreadPage: View {
         .hidesMessagesButton()
         .panelMaximize(.messageThread(accountId: account.id, threadId: thread.id))
         .task { await model.load() }
-        .task { try? await Task.sleep(for: .milliseconds(2500)); pushed = true }
         // The inbox has a message this page doesn't (one arrived while it was open, or behind a tapped notification).
         .onChange(of: thread.latest?.id) { _, latest in
             if let latest, !model.messages.contains(where: { $0.id == latest }) { Task { await model.load(force: true) } }
@@ -850,7 +846,6 @@ struct MessageThreadPage: View {
         private var loadGeneration = 0
         private var appliedGeneration = 0
         private var inFlight = 0
-        private let opened = ContinuousClock.now
 
         init(session: NativeSession, account: RellmAccount, thread: MessageThread) {
             self.session = session
@@ -894,14 +889,7 @@ struct MessageThreadPage: View {
                 loading = inFlight > 0
             }
             let revisionAtStart = session.inbox.ledgerRevision
-            var result = try? await data.messageHistory(groupId: groupId)
-            if Repro.off.contains("nohistory") {
-                let holds = Repro.off.contains("nohold")
-                let made = Repro.history(host: account.host, userId: account.userId)
-                try? await Task.sleep(until: opened + .milliseconds(2500), clock: .continuous)
-                if holds { try? await Task.sleep(until: opened + .milliseconds(600), clock: .continuous) }
-                result = .init(messages: made, older: nil)
-            }
+            let result = try? await data.messageHistory(groupId: groupId)
             guard generation > appliedGeneration else { return }
             if var loaded = result, !loaded.messages.isEmpty {
                 // What the reader did to a message's read state since this was asked for is newer than what it says.
