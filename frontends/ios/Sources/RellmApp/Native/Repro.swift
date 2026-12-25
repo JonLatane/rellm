@@ -8,8 +8,7 @@ enum Repro {
     nonisolated(unsafe) static var off: Set<String> = []
     /// The variant being timed: which suspects are off, and what is on.
     static let variants: [(String, Set<String>)] = [
-        ("event", []), ("thread", []), ("history", ["nohistory"]), ("held", ["nohistory", "nohold"]), ("few", ["all"]),
-        ("nofield", ["field"]), ("noanchor", ["anchor"]), ("noscroll", ["scroll"]), ("nopin", ["pin"]), ("nostrip", ["strip"]),
+        ("event", []), ("thread", []), ("history", ["nohistory"]), ("few", ["all"]), ("nofield", ["field"]), ("nostrip", ["strip"]),
     ]
     static let hitches = UserDefaults.standard.integer(forKey: "ReproHitches")
     static let frames = FrameGaps()
@@ -97,7 +96,7 @@ final class FrameGaps: NSObject {
         link?.invalidate(); link = nil
         // The first gap is the page being built, before anything moves; the later ones are the stutter.
         let long = gaps.filter { $0.ms > 34 }
-        let cpu600 = Array(zip(gaps, cpuAt)).last(where: { $0.0.at <= 900 })?.1 ?? 0
-        print("REPRO push \(name) frames=\(gaps.count) lost=\(Int(long.map { $0.ms - 17 }.reduce(0, +))) cpu900=\(Int(cpu600)) cpu=\(Int(cpuAt.last ?? 0)) gaps=\(long.map { "\(Int($0.at)):\(Int($0.ms))" })"); fflush(stdout)
+        let cpu600 = Array(zip(gaps, cpuAt)).last(where: { $0.0.at <= 2400 })?.1 ?? 0
+        print("REPRO push \(name) frames=\(gaps.count) lost=\(Int(long.map { $0.ms - 17 }.reduce(0, +))) cpu2400=\(Int(cpu600)) cpu=\(Int(cpuAt.last ?? 0)) gaps=\(long.map { "\(Int($0.at)):\(Int($0.ms))" })"); fflush(stdout)
     }
 }

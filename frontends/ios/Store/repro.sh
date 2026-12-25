@@ -10,5 +10,5 @@ xcrun simctl boot "$udid"; xcrun simctl bootstatus "$udid" -b >/dev/null
 xcrun simctl install "$udid" "$app"; sleep 45
 log="$out/push.log"
 xcrun simctl launch --terminate-running-process --stdout="$log" --stderr="$log.err" "$udid" "$bundle" -RellmScreenshotDemo 1 -ReproMessages 60 -ReproHitches 6 >/dev/null
-for i in $(seq 150); do sleep 2; [ "$i" = 20 ] && xcrun simctl io "$udid" screenshot --display=1 "$out/mid.png"; grep -q hitches-done "$log" && break; done
+for i in $(seq 300); do sleep 2; [ "$i" = 20 ] && xcrun simctl io "$udid" screenshot --display=1 "$out/mid.png"; grep -q hitches-done "$log" && break; done
 grep "REPRO push" "$log"

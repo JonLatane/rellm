@@ -282,10 +282,10 @@ private struct MainTabs: View {
                     Repro.frames.start()
                     if name == "event" { session.pendingRoute = .event(host: "nowhere.invalid", id: "x") }
                     else { session.pendingRoute = .messageThread(accountId: account.id, threadId: "g1") }
-                    try? await Task.sleep(for: .milliseconds(1500))
+                    try? await Task.sleep(for: .milliseconds(5000))
                     Repro.frames.stop("\(round == 0 ? "warmup-" : "")\(name)")
                     stripBack.goBack(tab: selection)
-                    try? await Task.sleep(for: .milliseconds(1100))
+                    try? await Task.sleep(for: .milliseconds(3500))
                 }
             }
             print("REPRO hitches-done"); fflush(stdout)

@@ -800,7 +800,7 @@ struct MessageThreadPage: View {
         .hidesMessagesButton()
         .panelMaximize(.messageThread(accountId: account.id, threadId: thread.id))
         .task { await model.load() }
-        .task { try? await Task.sleep(for: .milliseconds(600)); pushed = true }
+        .task { try? await Task.sleep(for: .milliseconds(2500)); pushed = true }
         // The inbox has a message this page doesn't (one arrived while it was open, or behind a tapped notification).
         .onChange(of: thread.latest?.id) { _, latest in
             if let latest, !model.messages.contains(where: { $0.id == latest }) { Task { await model.load(force: true) } }
@@ -898,7 +898,7 @@ struct MessageThreadPage: View {
             if Repro.off.contains("nohistory") {
                 let holds = Repro.off.contains("nohold")
                 let made = Repro.history(host: account.host, userId: account.userId)
-                try? await Task.sleep(until: opened + .milliseconds(200), clock: .continuous)
+                try? await Task.sleep(until: opened + .milliseconds(2500), clock: .continuous)
                 if holds { try? await Task.sleep(until: opened + .milliseconds(600), clock: .continuous) }
                 result = .init(messages: made, older: nil)
             }
