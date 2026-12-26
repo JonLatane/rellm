@@ -137,20 +137,29 @@ class AppModel(context: Context) {
 
     private var mediaGeneration = 0
 
-    private fun refreshMediaTokens() {
+    /** What [mediaTokens] was made of. */
+    private var publishedTokens = emptyList<MediaTokens.Token>()
+
+    private fun refreshMediaTokens(): kotlinx.coroutines.Job {
         // Each call supersedes the ones before it: a slow older refresh that finishes after a sign-out or an account switch must not
         // put the old credentials back (media URLs carry the token), so only the newest result is published, and only for accounts
         // that are still signed in, and as on or off as they were, when it lands.
         val generation = ++mediaGeneration
-        scope.launch {
+        return scope.launch {
             val tokens = ArrayList<MediaTokens.Token>()
             for (account in mediaAccounts()) {
                 if (generation != mediaGeneration) return@launch
-                runCatching { accounts.accessToken(account.id) }.getOrNull()?.let { tokens += MediaTokens.Token(account.id, account.host, it, account.enabled) }
+                // A refresh that fails for a reason that may pass keeps the token there is: it may have a moment left, and what is queued was given it.
+                // (A session that is over has none in the book, and is left out below.)
+                val token = runCatching { accounts.accessToken(account.id) }.getOrNull() ?: accounts.book.rellm.firstOrNull { it.id == account.id }?.accessToken
+                token?.let { tokens += MediaTokens.Token(account.id, account.host, it, account.enabled) }
             }
             if (generation != mediaGeneration) return@launch
             val live = mediaAccounts().associate { it.id to it.enabled }
-            mediaTokens = MediaTokens.of(tokens.filter { live[it.accountId] == it.active })
+            val current = tokens.filter { live[it.accountId] == it.active }
+            if (current == publishedTokens) return@launch
+            publishedTokens = current
+            mediaTokens = MediaTokens.of(current)
             playback.tokensChanged()
         }
     }
@@ -436,7 +445,7 @@ class AppModel(context: Context) {
             // (Demo accounts have no sessions: nothing is asked of any server for them.)
             if (demo) return@launch
             launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState(); starredModel.loadServer() } }
-            while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens() }
+            while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens().join() }
         }
     }
 
@@ -444,7 +453,8 @@ class AppModel(context: Context) {
         private const val TAG = "Rellm"
         private const val MINIMUM_SPLASH_MS = 900L
         private const val FIRST_LAUNCH_PATIENCE_MS = 4000L
-        private const val MEDIA_TOKEN_REFRESH_MS = 8 * 60 * 1000L
+        // Often, as on iOS: a token is only renewed in its last minute (a look that renews nothing asks nothing), and a renewal that failed is tried again.
+        private const val MEDIA_TOKEN_REFRESH_MS = 30 * 1000L
         private const val STALE_MS = 15 * 60 * 1000L
     }
 }
