@@ -29,6 +29,9 @@ private final class MediaEditorModel: ObservableObject {
     @Published private(set) var deleteError: String?
     @Published private(set) var isSaving = false
     @Published private(set) var deleting: Rellm_MediaConversion?
+    /// One write at a time: the server reads an item's stored versions and writes the list back for a save and for a version's deletion
+    /// alike, so the two at once could bring a deleted file's entry back.
+    var isBusy: Bool { isSaving || deleting != nil }
 
     func load(_ target: MediaEditTarget, session: NativeSession) async {
         guard draft == nil else { return }
@@ -44,7 +47,7 @@ private final class MediaEditorModel: ObservableObject {
 
     /// The saved item, or nil (`saveError` says why).
     func save(_ target: MediaEditTarget, session: NativeSession) async -> MediaItem? {
-        guard let draft, !isSaving, let data = session.dataSource(host: target.account.host, account: target.account.id) else { return nil }
+        guard let draft, !isBusy, let data = session.dataSource(host: target.account.host, account: target.account.id) else { return nil }
         isSaving = true
         saveError = nil
         defer { isSaving = false }
@@ -57,7 +60,7 @@ private final class MediaEditorModel: ObservableObject {
     }
 
     func delete(_ version: StoredVersion, _ target: MediaEditTarget, session: NativeSession) async -> MediaItem? {
-        guard deleting == nil, let data = session.dataSource(host: target.account.host, account: target.account.id) else { return nil }
+        guard !isBusy, let data = session.dataSource(host: target.account.host, account: target.account.id) else { return nil }
         deleting = version.conversion
         deleteError = nil
         defer { deleting = nil }
@@ -153,7 +156,7 @@ struct MediaEditorSheet: View {
     @State private var showsVersions = false
     @State private var deletingVersion: StoredVersion?
 
-    private var canSave: Bool { model.draft.map { $0.fieldErrors.isEmpty && !model.isSaving } ?? false }
+    private var canSave: Bool { model.draft.map { $0.fieldErrors.isEmpty && !model.isBusy } ?? false }
     private var hasChanges: Bool { model.draft?.hasChanges ?? false }
     private var authorizer: MediaAuthorizer { session.mediaAuthorizer(for: target.account) }
 
@@ -179,6 +182,7 @@ struct MediaEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { if hasChanges { confirmsDiscard = true } else { dismiss() } }
+                        .disabled(model.isBusy)
                         .confirmationDialog("Discard your changes?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
                             Button("Discard Changes", role: .destructive) { dismiss() }
                         }
@@ -188,7 +192,7 @@ struct MediaEditorSheet: View {
                 }
             }
         }
-        .interactiveDismissDisabled(hasChanges || model.isSaving)
+        .interactiveDismissDisabled(hasChanges || model.isBusy)
         .environment(\.mediaAuthorizer, authorizer)
         .task { await model.load(target, session: session) }
         // The file is read with this account's own token, which may only arrive after the pin below asks for it.
@@ -393,7 +397,7 @@ struct MediaEditorSheet: View {
                                 Button("Delete \(version.label)", systemImage: "trash", role: .destructive) { deletingVersion = version }
                                     .labelStyle(.iconOnly).buttonStyle(.borderless).frame(width: 30)
                                     // (The server keeps the last copy: deleting that is deleting the item.)
-                                    .disabled(versions.count < 2 || model.deleting != nil)
+                                    .disabled(versions.count < 2 || model.isBusy)
                             }
                         }
                         .accessibilityElement(children: .contain)

@@ -560,10 +560,11 @@ private fun MediaLibraryDialog(
     )
 }
 
-/** A picture of a server's media drawn from its bare ID (a stored logo, a tab's icon): the thumbnail, or a placeholder while it loads or when the media is gone. */
+/** A picture of a server's media drawn from its bare ID (a stored logo, a tab's icon): the thumbnail, or a placeholder while it loads or when the media is gone.
+ * [authorizer]: whose private image it may be (logos and icons are public). */
 @Composable
-fun MediaIdImage(host: String, mediaId: String, modifier: Modifier = Modifier, size: String = "small", contentScale: ContentScale = ContentScale.Crop, description: String? = null) {
-    val url = org.rellm.core.ServerEndpoint(host)?.mediaUrl(mediaId, size)
+fun MediaIdImage(host: String, mediaId: String, modifier: Modifier = Modifier, size: String = "small", contentScale: ContentScale = ContentScale.Crop, description: String? = null, authorizer: org.rellm.core.feed.MediaAuthorizer? = null) {
+    val url = org.rellm.core.ServerEndpoint(host)?.mediaUrl(mediaId, size)?.let { authorizer?.authorize(it) ?: it }
     val placeholder = @Composable { Box(modifier.background(LocalAppTheme.current.surfaceVariant), Alignment.Center) { Icon(Icons.Filled.Photo, null, tint = LocalAppTheme.current.muted) } }
     if (url == null) placeholder()
     else coil3.compose.SubcomposeAsyncImage(url, description, modifier, contentScale = contentScale, loading = { placeholder() }, error = { placeholder() })

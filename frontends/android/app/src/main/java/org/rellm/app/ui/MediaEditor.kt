@@ -52,6 +52,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -88,6 +89,7 @@ import org.rellm.core.accounts.AccountBook
 import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.feed.ByteFormat
 import org.rellm.core.feed.MediaAdapter
+import org.rellm.core.feed.MediaAuthorizer
 import org.rellm.core.feed.MediaChoice
 import org.rellm.core.feed.MediaCreditField
 import org.rellm.core.feed.MediaDraft
@@ -119,7 +121,7 @@ fun mediaEditTarget(item: RellmMedia): MediaEditTarget? {
 private fun editFailure(e: Throwable): String = (e as? RpcException)?.let { MediaDraft.message(it.serverMessage) } ?: writeFailure(e)
 
 /** Plays bits of the file being edited: how long it is, the frame at a time, and what a preview range sounds like. */
-private class ClipPlayer(context: android.content.Context, url: String) {
+private class ClipPlayer(context: android.content.Context) {
     var durationMs by mutableLongStateOf(0L)
         private set
     /** The range that is playing (null: none). */
@@ -139,6 +141,11 @@ private class ClipPlayer(context: android.content.Context, url: String) {
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) { stop() }
         })
+    }
+
+    /** Opens the file, once. */
+    fun load(url: String) {
+        if (player.mediaItemCount > 0) return
         player.setMediaItem(androidx.media3.common.MediaItem.fromUri(url))
         player.prepare()
     }
@@ -146,6 +153,22 @@ private class ClipPlayer(context: android.content.Context, url: String) {
     fun show(ms: Long) { stop(); player.seekTo(ms) }
     fun play(from: Long, to: Long) { if (to > from) { player.seekTo(from); player.play(); range = from..to } }
     fun stop() { player.pause(); range = null }
+}
+
+/** Adds [account]'s own token to its server's media addresses, so its private files open whichever account the app shows media as. Null until
+ * the token is here; asked for again (it lasts 15 minutes) when [key] changes. Without one, public files still open. */
+@Composable
+private fun accountAuthorizer(account: RellmAccount, key: Any? = null): MediaAuthorizer? {
+    val model = LocalModel.current
+    return produceState<MediaAuthorizer?>(null, account.id, key) {
+        value = try {
+            MediaAuthorizer(mapOf(account.host to model.accounts.accessToken(account.id)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            MediaAuthorizer()
+        }
+    }.value
 }
 
 /**
@@ -166,10 +189,14 @@ fun MediaEditorDialog(target: MediaEditTarget, onChanged: (RellmMedia) -> Unit =
     var attempt by remember { mutableStateOf(0) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    // One write at a time: the server reads an item's stored versions and writes the list back for a save and for a version's deletion alike, so
+    // the two at once could bring a deleted file's entry back.
+    var deleting by remember { mutableStateOf<StoredVersion?>(null) }
     var discarding by remember { mutableStateOf(false) }
-    val clip = remember {
-        target.item.fileUrl?.takeIf { target.item.kind == MediaKind.AUDIO || target.item.kind == MediaKind.VIDEO }?.let { ClipPlayer(context, model.authorize(it)) }
-    }
+    val clipUrl = target.item.fileUrl?.takeIf { target.item.kind == MediaKind.AUDIO || target.item.kind == MediaKind.VIDEO }
+    val clip = remember { clipUrl?.let { ClipPlayer(context) } }
+    val authorizer = accountAuthorizer(target.account)
+    LaunchedEffect(authorizer) { if (authorizer != null && clipUrl != null) clip?.load(authorizer.authorize(clipUrl)) }
     DisposableEffect(Unit) { onDispose { clip?.player?.release() } }
     LaunchedEffect(clip?.range) {
         val range = clip?.range ?: return@LaunchedEffect
@@ -193,9 +220,10 @@ fun MediaEditorDialog(target: MediaEditTarget, onChanged: (RellmMedia) -> Unit =
         model.playback.itemUpdated(item)
         onChanged(item)
     }
-    fun leave() { if (saving) return; if (draft?.hasChanges == true) discarding = true else onClose() }
+    fun leave() { if (saving || deleting != null) return; if (draft?.hasChanges == true) discarding = true else onClose() }
     fun save() {
         val request = draft?.request ?: return
+        if (saving || deleting != null) return
         clip?.stop()
         saving = true; saveError = null
         scope.launch {
@@ -218,10 +246,10 @@ fun MediaEditorDialog(target: MediaEditTarget, onChanged: (RellmMedia) -> Unit =
             topBar = {
                 TopAppBar(
                     title = { Text("Edit Details") },
-                    navigationIcon = { IconButton(::leave, enabled = !saving) { Icon(Icons.Filled.Close, "Close") } },
+                    navigationIcon = { IconButton(::leave, enabled = !saving && deleting == null) { Icon(Icons.Filled.Close, "Close") } },
                     actions = {
                         if (saving) CircularProgressIndicator(Modifier.padding(end = 16.dp).size(24.dp), strokeWidth = 2.dp)
-                        else TextButton(::save, enabled = draft?.fieldErrors?.isEmpty() == true) { Text("Save") }
+                        else TextButton(::save, enabled = deleting == null && draft?.fieldErrors?.isEmpty() == true) { Text("Save") }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = theme.background, titleContentColor = theme.text, navigationIconContentColor = theme.text),
                 )
@@ -233,7 +261,7 @@ fun MediaEditorDialog(target: MediaEditTarget, onChanged: (RellmMedia) -> Unit =
                     shown != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                         EditorFields(shown, target, clip, enabled = !saving, update = { change -> draft = draft?.let(change) })
-                        StoredVersions(shown.versions, enabled = !saving) { version ->
+                        StoredVersions(shown.versions, deleting, { deleting = it }, enabled = !saving) { version ->
                             val media = data.deleteMediaVersion(target.item.mediaId, version.conversion)
                             draft = draft?.rebase(media)
                             changed(media)
@@ -340,10 +368,12 @@ private fun VisibilityField(draft: MediaDraft, enabled: Boolean, update: ((Media
 private fun CoverArt(draft: MediaDraft, target: MediaEditTarget, enabled: Boolean, update: ((MediaDraft) -> MediaDraft) -> Unit) {
     var choosing by remember { mutableStateOf(false) }
     val id = draft.coverArtMediaId
+    // (A cover may be a private image of the owner's.)
+    val authorizer = accountAuthorizer(target.account, id)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SectionTitle("Cover Art")
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (id != null) MediaIdImage(target.account.host, id, Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)), size = "medium", description = "Cover art")
+            if (id != null) MediaIdImage(target.account.host, id, Modifier.size(96.dp).clip(RoundedCornerShape(12.dp)), size = "medium", description = "Cover art", authorizer = authorizer)
             Column {
                 OutlinedButton({ choosing = true }, enabled = enabled) { Text(if (id == null) "Choose Image…" else "Choose Another Image…") }
                 if (id != null) TextButton({ update { it.copy(coverArtMediaId = null) } }, enabled = enabled) { Text("Remove Cover Art") }
@@ -364,13 +394,12 @@ private fun TimeSlider(label: String, value: Long, duration: Long, enabled: Bool
 
 /** The copies the server keeps: one bar cut in proportion to their bytes, and a list to delete them from. */
 @Composable
-private fun StoredVersions(versions: List<StoredVersion>, enabled: Boolean, delete: suspend (StoredVersion) -> Unit) {
+private fun StoredVersions(versions: List<StoredVersion>, deleting: StoredVersion?, setDeleting: (StoredVersion?) -> Unit, enabled: Boolean, delete: suspend (StoredVersion) -> Unit) {
     if (versions.isEmpty()) return
     val theme = LocalAppTheme.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
     var asking by remember { mutableStateOf<StoredVersion?>(null) }
-    var deleting by remember { mutableStateOf<StoredVersion?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     // The web app's two alternating colors.
     fun color(index: Int) = if (index % 2 == 0) theme.anchor else theme.navAnchor
@@ -417,10 +446,10 @@ private fun StoredVersions(versions: List<StoredVersion>, enabled: Boolean, dele
             },
             confirmButton = {
                 TextButton({
-                    asking = null; deleting = version; error = null
+                    asking = null; setDeleting(version); error = null
                     scope.launch {
                         try { delete(version) } catch (e: CancellationException) { throw e } catch (e: Exception) { error = editFailure(e) }
-                        deleting = null
+                        setDeleting(null)
                     }
                 }) { Text("Delete") }
             },

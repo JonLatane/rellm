@@ -603,7 +603,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// Plays one of the queue's videos: in the viewer if that is up (the last video was in it), else in the player.
     func openFromQueue(_ item: MediaItem, authorizer: MediaAuthorizer, queue: PlaybackCenter) {
         let inViewer = presented != nil
-        open(item, authorizer: authorizer, stopping: queue, inline: !inViewer, host: inViewer ? nil : Self.playerHost)
+        open(item, authorizer: authorizer, stopping: queue, inline: !inViewer, host: inViewer ? nil : Self.playerHost, keepsWindow: true)
     }
 
     /// The player's sheet opened: a video playing in a post moves into it.
@@ -619,9 +619,10 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// Opens `item` in the viewer. The same video that is already open (in PiP, say) just comes back.
     /// `inline`: the video plays in the post that started it (`InlineVideoPlayer`) instead of the full-screen viewer.
     /// It becomes the current entry of `audio`'s queue, which follows it. `accountId`: whose media it is, when it isn't being watched as
-    /// the server's active account.
+    /// the server's active account. `keepsWindow`: a video floating in Picture in Picture gives its window to this one.
     func open(
-        _ item: MediaItem, authorizer: MediaAuthorizer, accountId: String? = nil, stopping audio: PlaybackCenter, inline: Bool = false, host: String? = nil
+        _ item: MediaItem, authorizer: MediaAuthorizer, accountId: String? = nil, stopping audio: PlaybackCenter, inline: Bool = false, host: String? = nil,
+        keepsWindow: Bool = false
     ) {
         if self.item?.id == item.id, player != nil {
             if inline {
@@ -635,7 +636,10 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             return
         }
         guard let url = item.fileURL else { return }
-        end()
+        // (Not a window that is already on its way back into the page.)
+        let floating = keepsWindow && isPictureInPicture && !returningInline && !restoringFromPiP ? player : nil
+        let viewerFloats = floating != nil && viewerPiPSession == playbackSession
+        end(keepingWindow: floating != nil)
         queue = audio
         audio.videoOpened(item, authorizer: authorizer, accountId: accountId)
         self.item = item
@@ -651,12 +655,15 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         title.value = item.title as NSString
         title.extendedLanguageTag = "und"
         avItem.externalMetadata = [title]
-        let made = AVPlayer(playerItem: avItem)
+        // A Picture in Picture window belongs to its player: the next video goes into the same one, or the window would close (and the
+        // system lets an app open another only from the foreground, with the player on screen).
+        let made = floating ?? AVPlayer()
+        made.replaceCurrentItem(with: avItem)
         // Keep going when the screen is off or the app is behind another (PiP, AirPlay).
         made.allowsExternalPlayback = true
         made.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player = made
-        controller.player = made
+        if controller.player !== made { controller.player = made }
         if let start = positions.position(for: item.id) {
             made.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
@@ -670,17 +677,18 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             }
         }
         // The inline player's picture and clock, and whether it is playing.
-        inlineLayer.player = made
+        if inlineLayer.player !== made { inlineLayer.player = made }
         inlineItemId = inline ? item.id : nil
         inlineHost = inline ? host : nil
         hostHidden = false
         playbackSession += 1
+        if viewerFloats { viewerPiPSession = playbackSession }
         progress.reset()
         statusObservation = made.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
             let playing = player.timeControlStatus != .paused
             Task { @MainActor in
                 // (A callback from a player that has since been replaced says nothing about the current one.)
-                guard let self, self.player === player else { return }
+                guard let self, self.player === player, self.item?.id == openedId else { return }
                 self.progress.isPlaying = playing
                 self.queue?.videoPlaying(playing)
             }
@@ -688,14 +696,14 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         displayObserverPlayer = made
         displayObserver = made.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor in
-                guard let self, self.player === made else { return }
+                guard let self, self.player === made, self.item?.id == openedId else { return }
                 self.progress.update(seconds: time.seconds, duration: made.currentItem?.duration.seconds)
                 self.queue?.videoTicked(seconds: time.seconds, duration: self.progress.duration)
             }
         }
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: avItem, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.player === made else { return }
+                guard let self, self.player === made, self.item?.id == openedId else { return }
                 // (A video in a post's gallery stays put: what follows would play unseen behind it.)
                 if self.inlineHost?.hasPrefix("gallery|") != true { self.queue?.videoEnded(openedId) }
             }
@@ -944,7 +952,10 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     }
 
     /// Ends the video: the viewer closes, PiP (if on) goes away and the place is remembered.
-    func end() {
+    func end() { end(keepingWindow: false) }
+
+    /// `keepingWindow`: the next video takes over the player, and with it the Picture in Picture window (`open`).
+    private func end(keepingWindow: Bool) {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
         if let player, let item, let progressObserver {
@@ -956,7 +967,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         displayObserver = nil
         displayObserverPlayer = nil
         statusObservation = nil
-        if pip?.isPictureInPictureActive == true {
+        if !keepingWindow, pip?.isPictureInPictureActive == true {
             ignoredPiPStops += 1
             pip?.stopPictureInPicture()
         }
@@ -971,17 +982,17 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         settlingReturn = false
         hostHidden = false
         playbackSession += 1
-        inlineLayer.player = nil
+        if !keepingWindow { inlineLayer.player = nil }
         inlineItemId = nil
         inlineHost = nil
         progress.reset()
         returningInline = false
         player?.pause()
-        controller.player = nil
+        if !keepingWindow { controller.player = nil }
         player = nil
         item = nil
         presented = nil
-        isPictureInPicture = false
+        if !keepingWindow { isPictureInPicture = false }
         restoringFromPiP = false
     }
 
