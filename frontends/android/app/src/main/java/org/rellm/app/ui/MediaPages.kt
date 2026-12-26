@@ -212,7 +212,7 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
                     }
                 }.awaitAll().forEach { (source, result, _) ->
                     if (mine != generation || asked[source] != epochs[source]) return@forEach
-                    if (result != null) state.record(result.items, result.hasMore, source) else state.fail(source)
+                    if (result != null) state.record(result.items.map(::listed), result.hasMore, source) else state.fail(source)
                 }
             }
         } catch (e: CancellationException) {
@@ -241,7 +241,10 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
     }
 
     /** The editor changed an item: show it as it is now, in its place. */
-    fun updated(item: RellmMedia) { state.update(item); publish() }
+    fun updated(item: RellmMedia) { state.update(listed(item)); publish() }
+
+    /** My Media's files open (and stay queued) as the account whose they are. */
+    private fun listed(item: RellmMedia) = if (accountId == null) item else item.copy(accountId = accountId)
 }
 
 /** What an item's menu offers besides queueing it: editing it (its owner or an admin), deleting it (My Media). */
@@ -447,7 +450,7 @@ fun GalleryEditButton(item: RellmMedia, onChanged: (RellmMedia) -> Unit = {}) {
 private fun Thumbnail(item: RellmMedia, modifier: Modifier = Modifier) {
     val model = LocalModel.current
     Box(modifier.background(LocalAppTheme.current.surfaceVariant), Alignment.Center) {
-        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item.thumbnailUrl!!), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item, item.thumbnailUrl!!), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Text(when (item.kind) { MediaKind.VIDEO -> "🎬"; MediaKind.AUDIO -> "🎵"; MediaKind.IMAGE -> "🖼️"; else -> "📄" }, fontSize = 30.sp)
     }
 }

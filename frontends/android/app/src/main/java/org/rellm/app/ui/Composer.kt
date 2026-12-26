@@ -383,7 +383,7 @@ internal fun TimeZoneField(zone: androidx.compose.runtime.MutableState<ZoneId>) 
 fun MediaThumb(item: MediaItem, modifier: Modifier = Modifier) {
     val model = LocalModel.current
     Box(modifier.background(LocalAppTheme.current.surfaceVariant), Alignment.Center) {
-        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item.thumbnailUrl!!), item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item, item.thumbnailUrl!!), item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Text(when (item.kind) { org.rellm.core.feed.MediaKind.VIDEO -> "🎬"; org.rellm.core.feed.MediaKind.AUDIO -> "🎵"; org.rellm.core.feed.MediaKind.IMAGE -> "🖼️"; else -> "📄" }, fontSize = 20.sp)
     }
 }

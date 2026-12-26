@@ -30,7 +30,8 @@ import org.rellm.core.OkHttpTransport
 import org.rellm.core.accounts.AccountService
 import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.feed.FeedLoader
-import org.rellm.core.feed.MediaAuthorizer
+import org.rellm.core.feed.MediaItem
+import org.rellm.core.feed.MediaTokens
 import org.rellm.core.feed.RellmDataSource
 import java.io.File
 
@@ -111,12 +112,15 @@ class AppModel(context: Context) {
     fun brandingOf(host: String): ServerBranding? = if (host == endpoint.host) _branding.value else _others.value[host]
 
     // Media tokens: a Rellm server's private media is fetched with the reader's access token in the URL.
-    private var mediaTokens by mutableStateOf(MediaAuthorizer())
+    private var mediaTokens by mutableStateOf(MediaTokens())
 
     /** Set when audio starts: the media notification (and its lock-screen controls) needs the notification permission on Android 13+, which the activity asks for. */
     val wantsNotificationPermission = MutableStateFlow(false)
 
-    fun authorize(url: String): String = mediaTokens.authorize(url)
+    fun authorize(url: String): String = mediaTokens.shared.authorize(url)
+
+    /** One of [item]'s own addresses, as the account it was listed with. */
+    fun authorize(item: MediaItem, url: String): String = mediaTokens.authorize(url, item.accountId)
 
     init {
         // One thing plays at a time; both players ask for the tokens as they open (and again when a token has run out).
@@ -125,23 +129,28 @@ class AppModel(context: Context) {
         playback.authorizer = ::authorize
     }
 
+    /** The accounts media is opened as: those that are on, and any whose files are queued (switched off since, but still signed in). */
+    private fun mediaAccounts(): List<org.rellm.core.accounts.RellmAccount> {
+        val queued = playback.queue.accountIds
+        return accounts.book.rellm.filter { !it.needsPassword && (it.enabled || it.id in queued) }
+    }
+
     private var mediaGeneration = 0
 
     private fun refreshMediaTokens() {
         // Each call supersedes the ones before it: a slow older refresh that finishes after a sign-out or an account switch must not
         // put the old credentials back (media URLs carry the token), so only the newest result is published, and only for accounts
-        // that are still signed in and on when it lands.
+        // that are still signed in, and as on or off as they were, when it lands.
         val generation = ++mediaGeneration
         scope.launch {
-            val tokens = HashMap<String, Pair<String, String>>()
-            for (account in accounts.book.rellm) {
-                if (!account.enabled || account.needsPassword || account.host in tokens) continue
+            val tokens = ArrayList<MediaTokens.Token>()
+            for (account in mediaAccounts()) {
                 if (generation != mediaGeneration) return@launch
-                runCatching { accounts.accessToken(account.id) }.getOrNull()?.let { tokens[account.host] = account.id to it }
+                runCatching { accounts.accessToken(account.id) }.getOrNull()?.let { tokens += MediaTokens.Token(account.id, account.host, it, account.enabled) }
             }
             if (generation != mediaGeneration) return@launch
-            val live = accounts.book.rellm.filter { it.enabled && !it.needsPassword }.map { it.id }.toSet()
-            mediaTokens = MediaAuthorizer(tokens.filterValues { it.first in live }.mapValues { it.value.second })
+            val live = mediaAccounts().associate { it.id to it.enabled }
+            mediaTokens = MediaTokens.of(tokens.filter { live[it.accountId] == it.active })
         }
     }
 

@@ -59,4 +59,11 @@ class PlaybackQueueTests {
     }
 
     @Test fun anEditShowsInTheQueue() = assertEquals("New", queue("a", "b").update(item("b").copy(name = "New")).items[1].title)
+
+    @Test fun anEntryKeepsTheAccountItWasQueuedWith() {
+        val queue = queue("a").enqueue(item("b").copy(accountId = "me"), PlaybackQueue.Placement.LAST)
+        assertEquals(setOf("me"), queue.accountIds)
+        assertEquals("me", queue.update(item("b").copy(name = "New")).items[1].accountId)
+        assertEquals(emptySet(), queue.remove("b").accountIds)
+    }
 }

@@ -46,6 +46,8 @@ data class MediaItem(
     val visibility: VisibilityModeration.Visibility = VisibilityModeration.Visibility.GLOBAL_PUBLIC,
     val isExternal: Boolean = false,
     val isLoopingClip: Boolean = false,
+    /** The account the item was listed with (one account's My Media): its files open with that account's token. Null: the server's active account. */
+    val accountId: String? = null,
 ) {
     data class Credit(val label: String, val value: String)
 

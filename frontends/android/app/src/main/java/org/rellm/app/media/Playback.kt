@@ -42,7 +42,7 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
     /** Called as a track is about to start (the media notification needs a permission). */
     var willStartAudio: (() -> Unit)? = null
     /** The current token for a media address (they last 15 minutes and ride in the URL), kept current by the app. */
-    var authorizer: (String) -> String = { it }
+    var authorizer: (RellmMedia, String) -> String = { _, url -> url }
 
     val current: RellmMedia? get() = queue.current
     private val currentIsVideo: Boolean get() = current?.kind == MediaKind.VIDEO
@@ -117,8 +117,8 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
     }
 
     private fun mediaItemOf(item: RellmMedia): MediaItem {
-        val metadata = MediaMetadata.Builder().setTitle(item.title).setArtist(item.byline).setArtworkUri(item.thumbnailUrl?.let { Uri.parse(authorizer(it)) }).build()
-        return MediaItem.Builder().setUri(authorizer(item.fileUrl ?: "")).setMediaId(item.id).setMediaMetadata(metadata).build()
+        val metadata = MediaMetadata.Builder().setTitle(item.title).setArtist(item.byline).setArtworkUri(item.thumbnailUrl?.let { Uri.parse(authorizer(item, it)) }).build()
+        return MediaItem.Builder().setUri(authorizer(item, item.fileUrl ?: "")).setMediaId(item.id).setMediaMetadata(metadata).build()
     }
 
     /** Whether the system's player is on the current track. */

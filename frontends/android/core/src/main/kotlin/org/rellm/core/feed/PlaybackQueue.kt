@@ -65,8 +65,11 @@ data class PlaybackQueue(val items: List<MediaItem> = emptyList(), val currentId
     /** Takes out everything but what is playing. */
     fun clearOthers(): PlaybackQueue = copy(items = items.filter { it.id == currentId })
 
-    /** An item was edited: the queue shows it as it is now. */
-    fun update(item: MediaItem): PlaybackQueue = copy(items = items.map { if (it.id == item.id) item else it })
+    /** An item was edited: the queue shows it as it is now, still played as the account it was queued with. */
+    fun update(item: MediaItem): PlaybackQueue = copy(items = items.map { if (it.id == item.id) item.copy(accountId = it.accountId) else it })
+
+    /** The accounts whose own tokens the queue's files need, for as long as they are queued. */
+    val accountIds: Set<String> get() = items.mapNotNullTo(HashSet()) { it.accountId }
 
     companion object {
         /** Audio, or a video that isn't a silent loop, with a file to play. */

@@ -84,7 +84,7 @@ fun MediaCover(item: RellmMedia, modifier: Modifier = Modifier) {
     val model = LocalModel.current
     val theme = LocalAppTheme.current
     Box(modifier.background(theme.surfaceVariant), contentAlignment = Alignment.Center) {
-        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item.thumbnailUrl!!), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item, item.thumbnailUrl!!), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         else Icon(if (item.kind == MediaKind.VIDEO) Icons.Filled.Movie else Icons.Filled.MusicNote, null, tint = theme.muted, modifier = Modifier.fillMaxWidth(0.5f).aspectRatio(1f))
     }
 }

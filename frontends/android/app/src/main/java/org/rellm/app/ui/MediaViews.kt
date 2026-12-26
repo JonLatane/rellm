@@ -156,7 +156,7 @@ fun VideoSurface(player: ExoPlayer?, modifier: Modifier = Modifier, zoom: Boolea
 internal fun Poster(item: RellmMedia, modifier: Modifier = Modifier, play: Boolean = true) {
     val model = LocalModel.current
     Box(modifier.background(Color(0xFF222428)), contentAlignment = Alignment.Center) {
-        item.thumbnailUrl?.let { AsyncImage(model.authorize(it), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        item.thumbnailUrl?.let { AsyncImage(model.authorize(item, it), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         if (play) Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(8.dp))
     }
 }
@@ -373,7 +373,7 @@ fun GifvPlayer(item: RellmMedia, modifier: Modifier = Modifier, aspect: Float = 
                 }
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = true }
             })
-            setMediaItem(MediaItem.fromUri(model.authorize(url)))
+            setMediaItem(MediaItem.fromUri(model.authorize(item, url)))
             prepare()
             playWhenReady = !paused
         }
@@ -389,7 +389,7 @@ fun GifvPlayer(item: RellmMedia, modifier: Modifier = Modifier, aspect: Float = 
             }
             .semantics { contentDescription = "Animated image. Tap to pause or play." },
     ) {
-        item.thumbnailUrl?.let { AsyncImage(model.authorize(it), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        item.thumbnailUrl?.let { AsyncImage(model.authorize(item, it), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         if (playing) VideoSurface(player, Modifier.fillMaxSize())
         when {
             failed -> Icon(Icons.Filled.Refresh, "Try again", tint = Color.White, modifier = Modifier.align(Alignment.Center).size(44.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).padding(6.dp))

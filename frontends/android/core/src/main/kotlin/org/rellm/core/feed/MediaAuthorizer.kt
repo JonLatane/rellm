@@ -26,3 +26,21 @@ class MediaAuthorizer(tokens: Map<String, String> = emptyMap()) {
         return withoutFragment + (if (query == null) "?" else "&") + "authorization=" + encoded + fragment
     }
 }
+
+/**
+ * Every token the app opens media with: [shared] (each server's active account) and, by account ID, the accounts' own. An item listed with one
+ * account (its My Media) is only ever opened with that account's token -- without one, with none, never with another account's.
+ */
+class MediaTokens(val shared: MediaAuthorizer = MediaAuthorizer(), private val byAccount: Map<String, MediaAuthorizer> = emptyMap()) {
+    fun authorize(url: String, accountId: String?): String = if (accountId == null) shared.authorize(url) else byAccount[accountId]?.authorize(url) ?: url
+
+    /** One signed-in account's token; [active]: it is on, so it may be its server's active account. */
+    data class Token(val accountId: String, val host: String, val token: String, val active: Boolean)
+
+    companion object {
+        fun of(tokens: List<Token>): MediaTokens = MediaTokens(
+            MediaAuthorizer(tokens.filter { it.active }.asReversed().associate { it.host to it.token }), // (The first account on a server wins.)
+            tokens.associate { it.accountId to MediaAuthorizer(mapOf(it.host to it.token)) },
+        )
+    }
+}

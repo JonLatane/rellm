@@ -79,7 +79,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     var onClosed: ((RellmMedia) -> Unit)? = null
     var onEnded: ((RellmMedia) -> Unit)? = null
     /** The current token for a media address (they last 15 minutes and ride in the URL), kept current by the app. */
-    var authorizer: (String) -> String = { it }
+    var authorizer: (RellmMedia, String) -> String = { _, url -> url }
 
     private var ticker: Job? = null
     private var lastRemembered = 0L
@@ -165,7 +165,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     }
 
     private fun mediaItemOf(media: RellmMedia, url: String): MediaItem =
-        MediaItem.Builder().setUri(authorizer(url)).setMediaId(media.id).setMediaMetadata(MediaMetadata.Builder().setTitle(media.title).build()).build()
+        MediaItem.Builder().setUri(authorizer(media, url)).setMediaId(media.id).setMediaMetadata(MediaMetadata.Builder().setTitle(media.title).build()).build()
 
     private fun reauthorize() {
         val p = player ?: return
