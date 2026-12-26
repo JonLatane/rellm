@@ -173,15 +173,10 @@ final class MediaModel: ObservableObject {
         }
     }
 
-    func rename(_ item: MediaItem, name: String, description: String) async -> Bool {
-        guard let data = session.dataSource(host: item.source.host, account: owner?.accountId) else { return false }
-        do {
-            _ = try await data.updateMedia(id: item.mediaId, name: name, description: description)
-            await reload()
-            return true
-        } catch {
-            return false
-        }
+    /// The editor changed an item: show it as it is now, in its place.
+    func updated(_ item: MediaItem) {
+        state.update(item)
+        publish()
     }
 }
 

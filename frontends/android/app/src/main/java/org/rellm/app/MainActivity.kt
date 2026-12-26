@@ -96,6 +96,11 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) model.video.enterSystemPip(this)
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.video.onAppStarted()
+    }
+
     override fun onStop() {
         super.onStop()
         // A video is paused when the app goes behind others (its place is kept) unless it is in the Picture in Picture window.

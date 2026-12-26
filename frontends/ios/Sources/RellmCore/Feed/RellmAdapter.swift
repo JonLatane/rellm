@@ -23,6 +23,12 @@ struct RellmAdapter: Sendable {
     }
 
     func feedMedia(_ media: Rellm_MediaReference) -> FeedMedia? {
+        var made = attachment(media)
+        if media.hasAuthor, !media.author.userID.isEmpty { made?.ownerId = media.author.userID }
+        return made
+    }
+
+    private func attachment(_ media: Rellm_MediaReference) -> FeedMedia? {
         let contentType = media.sizes.first { $0.conversion == .original }?.contentType ?? media.sizes.first?.contentType ?? ""
         let aspect = media.sizes.first { $0.conversion == .original }.flatMap { $0.hasAspectRatio ? Double($0.aspectRatio) : nil }
         let kind: FeedMediaKind

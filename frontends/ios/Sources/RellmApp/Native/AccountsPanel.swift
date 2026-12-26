@@ -1386,7 +1386,7 @@ private struct MyMediaSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }
         }
-        .fullScreenCover(item: video.presentation(inSheet: true)) { _ in
+        .fullScreenCover(isPresented: video.presentation(in: .myMedia)) {
             VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer)
         }
     }

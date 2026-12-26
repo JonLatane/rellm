@@ -30,7 +30,8 @@ import org.rellm.core.OkHttpTransport
 import org.rellm.core.accounts.AccountService
 import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.feed.FeedLoader
-import org.rellm.core.feed.MediaAuthorizer
+import org.rellm.core.feed.MediaItem
+import org.rellm.core.feed.MediaTokens
 import org.rellm.core.feed.RellmDataSource
 import java.io.File
 
@@ -46,7 +47,6 @@ class AppModel(context: Context) {
     val browser by lazy { org.rellm.app.ui.BrowserModel(prefs) }
     val stars = Stars(appContext)
     val starredModel: org.rellm.app.ui.StarredModel by lazy { org.rellm.app.ui.StarredModel(this) }
-    val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs)
 
     private val transport = OkHttpTransport()
     val rpc = RellmRpc(transport)
@@ -64,6 +64,8 @@ class AppModel(context: Context) {
     val push = org.rellm.app.push.PushCenter(appContext, accounts, prefs, scope)
     /** The one open video: in a post, the viewer, the mini player or the system's Picture in Picture window. */
     val video = org.rellm.app.media.VideoCenter(appContext, prefs, scope)
+    /** The one queue, audio and video, and what plays it. */
+    val playback = org.rellm.app.media.PlaybackCenter(appContext, prefs, video)
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val cacheDir = File(appContext.filesDir, "branding").also { it.mkdirs() }
@@ -110,38 +112,55 @@ class AppModel(context: Context) {
     fun brandingOf(host: String): ServerBranding? = if (host == endpoint.host) _branding.value else _others.value[host]
 
     // Media tokens: a Rellm server's private media is fetched with the reader's access token in the URL.
-    private var mediaTokens by mutableStateOf(MediaAuthorizer())
+    private var mediaTokens by mutableStateOf(MediaTokens())
 
     /** Set when audio starts: the media notification (and its lock-screen controls) needs the notification permission on Android 13+, which the activity asks for. */
     val wantsNotificationPermission = MutableStateFlow(false)
 
-    fun authorize(url: String): String = mediaTokens.authorize(url)
+    fun authorize(url: String): String = mediaTokens.shared.authorize(url)
+
+    /** One of [item]'s own addresses, as the account it was listed with. */
+    fun authorize(item: MediaItem, url: String): String = mediaTokens.authorize(url, item.accountId)
 
     init {
         // One thing plays at a time; both players ask for the tokens as they open (and again when a token has run out).
-        video.willStart = { playback.close() }
-        playback.willStart = { video.close(); wantsNotificationPermission.value = true }
+        playback.willStartAudio = { wantsNotificationPermission.value = true }
         video.authorizer = ::authorize
         playback.authorizer = ::authorize
     }
 
+    /** The accounts media is opened as: those that are on, and any whose files are queued (switched off since, but still signed in). */
+    private fun mediaAccounts(): List<org.rellm.core.accounts.RellmAccount> {
+        val queued = playback.queue.accountIds
+        return accounts.book.rellm.filter { !it.needsPassword && (it.enabled || it.id in queued) }
+    }
+
     private var mediaGeneration = 0
 
-    private fun refreshMediaTokens() {
+    /** What [mediaTokens] was made of. */
+    private var publishedTokens = emptyList<MediaTokens.Token>()
+
+    private fun refreshMediaTokens(): kotlinx.coroutines.Job {
         // Each call supersedes the ones before it: a slow older refresh that finishes after a sign-out or an account switch must not
         // put the old credentials back (media URLs carry the token), so only the newest result is published, and only for accounts
-        // that are still signed in and on when it lands.
+        // that are still signed in, and as on or off as they were, when it lands.
         val generation = ++mediaGeneration
-        scope.launch {
-            val tokens = HashMap<String, Pair<String, String>>()
-            for (account in accounts.book.rellm) {
-                if (!account.enabled || account.needsPassword || account.host in tokens) continue
+        return scope.launch {
+            val tokens = ArrayList<MediaTokens.Token>()
+            for (account in mediaAccounts()) {
                 if (generation != mediaGeneration) return@launch
-                runCatching { accounts.accessToken(account.id) }.getOrNull()?.let { tokens[account.host] = account.id to it }
+                // A refresh that fails for a reason that may pass keeps the token there is: it may have a moment left, and what is queued was given it.
+                // (A session that is over has none in the book, and is left out below.)
+                val token = runCatching { accounts.accessToken(account.id) }.getOrNull() ?: accounts.book.rellm.firstOrNull { it.id == account.id }?.accessToken
+                token?.let { tokens += MediaTokens.Token(account.id, account.host, it, account.enabled) }
             }
             if (generation != mediaGeneration) return@launch
-            val live = accounts.book.rellm.filter { it.enabled && !it.needsPassword }.map { it.id }.toSet()
-            mediaTokens = MediaAuthorizer(tokens.filterValues { it.first in live }.mapValues { it.value.second })
+            val live = mediaAccounts().associate { it.id to it.enabled }
+            val current = tokens.filter { live[it.accountId] == it.active }
+            if (current == publishedTokens) return@launch
+            publishedTokens = current
+            mediaTokens = MediaTokens.of(current)
+            playback.tokensChanged()
         }
     }
 
@@ -426,7 +445,7 @@ class AppModel(context: Context) {
             // (Demo accounts have no sessions: nothing is asked of any server for them.)
             if (demo) return@launch
             launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState(); starredModel.loadServer() } }
-            while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens() }
+            while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens().join() }
         }
     }
 
@@ -434,7 +453,8 @@ class AppModel(context: Context) {
         private const val TAG = "Rellm"
         private const val MINIMUM_SPLASH_MS = 900L
         private const val FIRST_LAUNCH_PATIENCE_MS = 4000L
-        private const val MEDIA_TOKEN_REFRESH_MS = 8 * 60 * 1000L
+        // Often, as on iOS: a token is only renewed in its last minute (a look that renews nothing asks nothing), and a renewal that failed is tried again.
+        private const val MEDIA_TOKEN_REFRESH_MS = 30 * 1000L
         private const val STALE_MS = 15 * 60 * 1000L
     }
 }

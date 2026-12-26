@@ -11,7 +11,7 @@ Picture included), Coil for images.
 
 * **Pages**: Home (the server's configuration: Events strip over the Posts feed, just one of them, or a single post), Posts,
   Events (Row, List, Grid and Calendar -- month, week, day), Media / Video / Audio / Images, Market (browse), People, About,
-  profiles (Rellm, Mastodon, Bluesky), post / event / federated-post pages, My Media (rename, delete), Sessions, Edit Profile, Settings.
+  profiles (Rellm, Mastodon, Bluesky), post / event / federated-post pages, My Media (edit details, delete), Sessions, Edit Profile, Settings.
 * **One feed from several networks**: every Rellm server you've added plus your Mastodon and Bluesky accounts, merged
   (Recent / Popular / Following) with the **Countabilibar**; paging uses the web app's frontier rule (`FeedPager`).
 * **The brand is read from the server at launch** (`GetServerConfiguration`, cached on disk): name, logo, primary/navigation
@@ -320,7 +320,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   dialog (`MediaChooserDialog`, rules in `MediaChoice`: logos and tab icons must be public); several photos can be picked to upload at once, all go to My Media and the reader taps the one to use (one photo picked is chosen by itself). A tab holds an emoji *or* an image.
 * **Tab scrub**: press and hold the bottom bar for ~0.16 s, slide to preview a tab (the page follows) and lift to open it.
 * **Playback**: one `VideoCenter` / `PlaybackCenter` for the whole app -- inline players that move to a mini player when scrolled away and
-  to system Picture in Picture when the app is left, a queue audio player with notification and lock-screen controls, and silent looping
+  to system Picture in Picture when the app is left, one queue for audio and video (reorder, remove, Play Next, Add to Queue) with notification and lock-screen controls for the audio, and silent looping
   `gifv` clips.
 * **Home** is one page: a single search, one merged Countabilibar (mixed event / post / person counts), pinned posts, the events strip
   and the posts feed. **Events** have Row / List / Grid / Calendar (month, week, day) with the started-or-long filter.

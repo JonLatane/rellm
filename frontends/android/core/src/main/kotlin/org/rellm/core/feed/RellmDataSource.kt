@@ -851,9 +851,17 @@ class RellmDataSource(
         call("DeleteMedia", MediaOuterClass.Media.newBuilder().setId(id).build()) { }
     }
 
-    suspend fun updateMedia(id: String, name: String, description: String): MediaItem {
-        val response = call("UpdateMedia", MediaOuterClass.Media.newBuilder().setId(id).setName(name).setDescription(description).build()) { MediaOuterClass.Media.parseFrom(it) }
-        return MediaAdapter(endpoint).item(response)
+    /** One media item as the server describes it now, for the editor (whoever may see it: its owner, an admin). */
+    suspend fun mediaToEdit(id: String): MediaOuterClass.Media? =
+        call("GetMedia", MediaOuterClass.GetMediaRequest.newBuilder().setMediaId(id).build()) { MediaOuterClass.GetMediaResponse.parseFrom(it) }.mediaList.firstOrNull { it.id == id }
+
+    /** Saves the editor's changes ([MediaDraft.request]): name, description, visibility and *all* of the metadata are replaced. */
+    suspend fun updateMedia(request: MediaOuterClass.Media): MediaOuterClass.Media = call("UpdateMedia", request) { MediaOuterClass.Media.parseFrom(it) }
+
+    /** Deletes one stored copy of a file. The server refuses to delete the last one. */
+    suspend fun deleteMediaVersion(id: String, conversion: MediaOuterClass.MediaConversion): MediaOuterClass.Media {
+        val size = MediaOuterClass.MediaSize.newBuilder().setConversion(conversion)
+        return call("DeleteMediaSizes", MediaOuterClass.Media.newBuilder().setId(id).addSizes(size).build()) { MediaOuterClass.Media.parseFrom(it) }
     }
 
     // Market
