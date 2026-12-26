@@ -66,4 +66,15 @@ class PlaybackQueueTests {
         assertEquals("me", queue.update(item("b").copy(name = "New")).items[1].accountId)
         assertEquals(emptySet(), queue.remove("b").accountIds)
     }
+
+    @Test fun meetingAQueuedItemInAPublicListKeepsItsAccount() {
+        val queue = queue("a").enqueue(item("b").copy(accountId = "me"), PlaybackQueue.Placement.LAST)
+        val started = queue.playNow(item("c"), listOf(item("b"), item("d")))
+        assertEquals(listOf("c", "b", "d", "a"), started.ids)
+        assertEquals(listOf(null, "me", null, null), started.items.map { it.accountId })
+        assertEquals("me", queue.playNow(item("b")).current?.accountId)
+        assertEquals("me", queue.enqueue(item("b"), PlaybackQueue.Placement.NEXT).next?.accountId)
+        // Queued as someone in particular, it is theirs.
+        assertEquals("other", queue.enqueue(item("b").copy(accountId = "other"), PlaybackQueue.Placement.LAST).next?.accountId)
+    }
 }

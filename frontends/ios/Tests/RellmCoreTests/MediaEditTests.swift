@@ -196,6 +196,23 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertEqual(empty.entries.count, 1)
     }
 
+    func testMeetingAQueuedItemInAPublicListKeepsItsAccount() {
+        var queue = queue("a")
+        queue.enqueue(.init(item: entry("b").item, accountId: "me"), .last)
+        var started = queue
+        started.playNow(entry("c"), following: [entry("b"), entry("d")])
+        XCTAssertEqual(started.entries.map(\.accountId), [nil, "me", nil, nil])
+        started = queue
+        started.playNow(entry("b"))
+        XCTAssertEqual(started.current?.accountId, "me")
+        started = queue
+        started.enqueue(entry("b"), .next)
+        XCTAssertEqual(started.entries.last?.accountId, "me")
+        // Queued as someone in particular, it is theirs.
+        started.enqueue(.init(item: entry("b").item, accountId: "other"), .last)
+        XCTAssertEqual(started.entries.last?.accountId, "other")
+    }
+
     func testReordering() {
         var queue = queue("a", "b", "c", "d")
         queue.move(fromOffsets: [0], toOffset: 3)

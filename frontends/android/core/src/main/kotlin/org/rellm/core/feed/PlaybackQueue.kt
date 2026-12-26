@@ -23,7 +23,11 @@ data class PlaybackQueue(val items: List<MediaItem> = emptyList(), val currentId
 
     /** [item] becomes current; [following] (the rest of the list it was chosen from) and then the existing queue come after it, each item once. */
     fun playNow(item: MediaItem, following: List<MediaItem> = emptyList()): PlaybackQueue =
-        if (!accepts(item)) this else PlaybackQueue((listOf(item) + following.filter(::accepts) + items).distinctBy { it.id }, item.id)
+        if (!accepts(item)) this else PlaybackQueue((listOf(item) + following.filter(::accepts)).map(::bound).plus(items).distinctBy { it.id }, item.id)
+
+    /** A copy from a list of everyone's media takes the account it is already queued with, so meeting it again there never undoes that. */
+    private fun bound(item: MediaItem): MediaItem =
+        if (item.accountId != null) item else items.firstOrNull { it.id == item.id }?.accountId?.let { item.copy(accountId = it) } ?: item
 
     /** Queues [item] right after the current one, or at the end (moving it if it was already queued). With nothing current it becomes current instead, and should start. */
     fun enqueue(item: MediaItem, placement: Placement): PlaybackQueue {
@@ -31,7 +35,7 @@ data class PlaybackQueue(val items: List<MediaItem> = emptyList(), val currentId
         if (current == null) return playNow(item)
         val others = items.filter { it.id != item.id }
         val at = if (placement == Placement.NEXT) others.indexOfFirst { it.id == currentId } + 1 else others.size
-        return copy(items = others.take(at) + item + others.drop(at))
+        return copy(items = others.take(at) + bound(item) + others.drop(at))
     }
 
     /** Makes an entry already in the queue current. */

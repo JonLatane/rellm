@@ -33,8 +33,14 @@ struct PlaybackQueue: Equatable, Sendable {
     mutating func playNow(_ entry: Entry, following: [Entry] = []) {
         guard Self.accepts(entry.item) else { return }
         var seen = Set<String>()
-        entries = ([entry] + following.filter { Self.accepts($0.item) } + entries).filter { seen.insert($0.id).inserted }
+        entries = (([entry] + following.filter { Self.accepts($0.item) }).map(bound) + entries).filter { seen.insert($0.id).inserted }
         currentId = entry.id
+    }
+
+    /// A copy from a list of everyone's media takes the account it is already queued with, so meeting it again there never undoes that.
+    private func bound(_ entry: Entry) -> Entry {
+        guard entry.accountId == nil, let queued = entries.first(where: { $0.id == entry.id }) else { return entry }
+        return Entry(item: entry.item, accountId: queued.accountId)
     }
 
     /// Queues `entry` right after the current one, or at the end (moving it if it was already queued). True when nothing was current,
@@ -43,6 +49,7 @@ struct PlaybackQueue: Equatable, Sendable {
     mutating func enqueue(_ entry: Entry, _ placement: Placement) -> Bool {
         guard Self.accepts(entry.item), entry.id != currentId else { return false }
         guard current != nil else { playNow(entry); return true }
+        let entry = bound(entry)
         entries.removeAll { $0.id == entry.id }
         switch placement {
         case .last: entries.append(entry)

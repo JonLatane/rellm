@@ -643,12 +643,15 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         queue = audio
         audio.videoOpened(item, authorizer: authorizer, accountId: accountId)
         self.item = item
-        self.authorizer = authorizer
+        // (A video already queued as its owner is opened as them, wherever it was tapped.)
+        let queued = audio.queue.current.flatMap { $0.id == item.id && $0.accountId != nil ? $0 : nil }
+        let opening = queued.map { audio.authorizer(for: $0) } ?? authorizer
+        self.authorizer = opening
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .moviePlayback)
         try? session.setActive(true)
 
-        let avItem = AVPlayerItem(url: authorizer.authorize(url))
+        let avItem = AVPlayerItem(url: opening.authorize(url))
         // The system's controls, lock screen and PiP window show the title.
         let title = AVMutableMetadataItem()
         title.identifier = .commonIdentifierTitle

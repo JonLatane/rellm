@@ -151,6 +151,7 @@ class AppModel(context: Context) {
             if (generation != mediaGeneration) return@launch
             val live = mediaAccounts().associate { it.id to it.enabled }
             mediaTokens = MediaTokens.of(tokens.filter { live[it.accountId] == it.active })
+            playback.tokensChanged()
         }
     }
 

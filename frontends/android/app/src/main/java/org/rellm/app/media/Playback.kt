@@ -116,9 +116,14 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
         }, ContextCompat.getMainExecutor(context))
     }
 
+    /** The addresses, tokens included, the system's player was last given, by item. */
+    private val handed = HashMap<String, String>()
+
     private fun mediaItemOf(item: RellmMedia): MediaItem {
         val metadata = MediaMetadata.Builder().setTitle(item.title).setArtist(item.byline).setArtworkUri(item.thumbnailUrl?.let { Uri.parse(authorizer(item, it)) }).build()
-        return MediaItem.Builder().setUri(authorizer(item, item.fileUrl ?: "")).setMediaId(item.id).setMediaMetadata(metadata).build()
+        val url = authorizer(item, item.fileUrl ?: "")
+        handed[item.id] = url
+        return MediaItem.Builder().setUri(url).setMediaId(item.id).setMediaMetadata(metadata).build()
     }
 
     /** Whether the system's player is on the current track. */
@@ -145,6 +150,7 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
             val position = prefs.videoPosition(item.id)
             audioFailed = false; reauthorizations = 0
             audioDurationMs = 0; audioPositionMs = position
+            handed.clear()
             c.setMediaItems(run.map(::mediaItemOf), at, position)
             c.prepare()
             c.playWhenReady = autoplay
@@ -162,7 +168,10 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
         val c = controller ?: return
         if (!holdsCurrent) return
         val run = queue.audioRun
-        if (run.map { it.id } == (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }) return
+        // (The same tracks may need other addresses: one queued again as its owner, or the reader now someone else. The server answers an old token too,
+        // with a preview, so no error would tell.)
+        if (run.map { it.id } == (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId } &&
+            run.all { it.id == queue.currentId || handed[it.id] == authorizer(it, it.fileUrl ?: "") }) return
         val at = c.currentMediaItemIndex
         if (at + 1 < c.mediaItemCount) c.removeMediaItems(at + 1, c.mediaItemCount)
         if (at > 0) c.removeMediaItems(0, at)
@@ -216,6 +225,9 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
     /** Takes out everything but what is playing. */
     fun clearQueue() { queue = queue.clearOthers(); syncRun() }
 
+    /** The media tokens changed: the tracks around the current one are opened with the new ones. (The current one goes on; see [reauthorizeCurrent].) */
+    fun tokensChanged() = syncRun()
+
     /** An item was edited: the player and the queue show it as it is now. */
     fun itemUpdated(item: RellmMedia) { queue = queue.update(item) }
 
@@ -267,9 +279,10 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
     // What the video player reports
 
     /** A video was opened from somewhere else (a post, a list): it goes in front of what was queued. */
-    private fun videoOpened(item: RellmMedia) {
+    private fun videoOpened(item: RellmMedia): RellmMedia {
         stopAudio()
         queue = queue.playNow(item)
+        return current?.takeIf { it.id == item.id } ?: item
     }
 
     private fun videoEnded(item: RellmMedia) {

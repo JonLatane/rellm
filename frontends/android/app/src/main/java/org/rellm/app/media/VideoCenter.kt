@@ -75,7 +75,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     var inPlayerSheet by mutableStateOf(false)
 
     /** Told when a video is opened (not by the queue itself), when the reader closes it, and when it has played to its end. */
-    var onOpened: ((RellmMedia) -> Unit)? = null
+    var onOpened: ((RellmMedia) -> RellmMedia)? = null
     var onClosed: ((RellmMedia) -> Unit)? = null
     var onEnded: ((RellmMedia) -> Unit)? = null
     /** The current token for a media address (they last 15 minutes and ride in the URL), kept current by the app. */
@@ -133,8 +133,8 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         }
         if (media.fileUrl == null) return
         end()
-        onOpened?.invoke(media)
-        start(media, inlineHost = if (inline) host else null, visible = true, presented = !inline, autoplay = true)
+        // (The queue answers with its own entry: a video queued as its owner is opened as them.)
+        start(onOpened?.invoke(media) ?: media, inlineHost = if (inline) host else null, visible = true, presented = !inline, autoplay = true)
     }
 
     /**
