@@ -149,9 +149,10 @@ class AppModel(context: Context) {
             val tokens = ArrayList<MediaTokens.Token>()
             for (account in mediaAccounts()) {
                 if (generation != mediaGeneration) return@launch
-                // A refresh that fails for a reason that may pass keeps the token there is: it may have a moment left, and what is queued was given it.
+                // A refresh that fails for a reason that may pass keeps the token there is until it runs out: what is queued was given it.
                 // (A session that is over has none in the book, and is left out below.)
-                val token = runCatching { accounts.accessToken(account.id) }.getOrNull() ?: accounts.book.rellm.firstOrNull { it.id == account.id }?.accessToken
+                val token = runCatching { accounts.accessToken(account.id) }.getOrNull() ?: accounts.book.rellm.firstOrNull { it.id == account.id }
+                    ?.takeIf { (it.accessTokenExpiresAt ?: 0L) > System.currentTimeMillis() }?.accessToken
                 token?.let { tokens += MediaTokens.Token(account.id, account.host, it, account.enabled) }
             }
             if (generation != mediaGeneration) return@launch
