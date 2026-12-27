@@ -29,12 +29,17 @@ media contentType url =
 
 
 render : MediaReference -> Query.Single ()
-render mediaReference =
+render =
+    renderFrom (RellmServerFactory.connected "rellm.org")
+
+
+renderFrom : RellmServer -> MediaReference -> Query.Single ()
+renderFrom server mediaReference =
     Html.div
         []
         [ MediaRenderer.view MediaRenderer.Natural
             MediaRenderer.ToWidthAndHeight
-            (RellmServerFactory.connected "rellm.org")
+            server
             Nothing
             True
             MediaRenderer.init
@@ -45,6 +50,16 @@ render mediaReference =
         |> Query.fromHtml
         |> Query.children []
         |> Query.first
+
+
+ownVideo : String -> MediaReference
+ownVideo contentType =
+    { defaultMediaReference | id = "m1", sizes = [ { defaultMediaSize | conversion = MEDIACONVERSIONORIGINAL, contentType = contentType } ] }
+
+
+streamAttribute : Selector.Selector
+streamAttribute =
+    Selector.attribute (Html.Attributes.attribute "data-stream-src" "https://rellm.org/media/hls/m1/master.m3u8")
 
 
 suite : Test
@@ -253,6 +268,14 @@ suite =
                         , \_ -> viewOf (media "video/mp4" "https://mastodon.social/v.mp4") |> Query.hasNot [ Selector.attribute (Html.Attributes.attribute "data-host" "rellm.org") ]
                         ]
                         ()
+            , test "of a server that streams says where its stream is" <|
+                \_ -> renderFrom (RellmServerFactory.streaming "rellm.org") (ownVideo "video/mp4") |> Query.has [ streamAttribute ]
+            , test "of a server that doesn't stream has no stream" <|
+                \_ -> render (ownVideo "video/mp4") |> Query.hasNot [ streamAttribute ]
+            , test "that is WebM, which can't be streamed, has no stream" <|
+                \_ -> renderFrom (RellmServerFactory.streaming "rellm.org") (ownVideo "video/webm") |> Query.hasNot [ streamAttribute ]
+            , test "from elsewhere has no stream" <|
+                \_ -> renderFrom (RellmServerFactory.streaming "rellm.org") (media "video/mp4" "https://mastodon.social/v.mp4") |> Query.hasNot [ streamAttribute ]
             , test "always plays inline (iOS Safari otherwise goes fullscreen when it is played), preloaded or not" <|
                 \_ ->
                     render (media "video/mp4" "https://rellm.org/media/m1")

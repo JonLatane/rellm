@@ -41,6 +41,11 @@ showing =
     VideoPlayerPanel.update (VideoPlayerPanel.Show video) VideoPlayerPanel.init
 
 
+noStream : MiniVideo -> Maybe String
+noStream _ =
+    Nothing
+
+
 suite : Test
 suite =
     describe "Shared.VideoPlayerPanel"
@@ -142,12 +147,12 @@ suite =
         , describe "view"
             [ test "renders nothing without a video" <|
                 \_ ->
-                    VideoPlayerPanel.view VideoPlayerPanel.init
+                    VideoPlayerPanel.view noStream VideoPlayerPanel.init
                         |> Query.fromHtml
                         |> Query.hasNot [ Selector.tag "rellm-video" ]
             , test "plays the video in a <rellm-video> that knows it's the miniplayer, where the page's left off" <|
                 \_ ->
-                    VideoPlayerPanel.view showing
+                    VideoPlayerPanel.view noStream showing
                         |> Query.fromHtml
                         |> Query.find [ Selector.tag "rellm-video" ]
                         |> Expect.all
@@ -158,19 +163,25 @@ suite =
                             ]
             , test "a video that was paused isn't told to resume" <|
                 \_ ->
-                    VideoPlayerPanel.view (VideoPlayerPanel.update (VideoPlayerPanel.Show { video | resume = False }) VideoPlayerPanel.init)
+                    VideoPlayerPanel.view noStream (VideoPlayerPanel.update (VideoPlayerPanel.Show { video | resume = False }) VideoPlayerPanel.init)
                         |> Query.fromHtml
                         |> Query.find [ Selector.tag "rellm-video" ]
                         |> Query.hasNot [ Selector.attribute (Html.Attributes.attribute "data-resume" "") ]
             , test "a video that is Rellm media says which, so a thumbnail's position can carry over to it" <|
                 \_ ->
-                    VideoPlayerPanel.view (VideoPlayerPanel.update (VideoPlayerPanel.Show { video | mediaId = Just "m1" }) VideoPlayerPanel.init)
+                    VideoPlayerPanel.view noStream (VideoPlayerPanel.update (VideoPlayerPanel.Show { video | mediaId = Just "m1" }) VideoPlayerPanel.init)
                         |> Query.fromHtml
                         |> Query.find [ Selector.tag "rellm-video" ]
                         |> Query.has [ Selector.attribute (Html.Attributes.attribute "data-media-id" "m1") ]
+            , test "a video that can be streamed says where its stream is" <|
+                \_ ->
+                    VideoPlayerPanel.view (\_ -> Just "https://rellm.org/media/hls/m1/master.m3u8") showing
+                        |> Query.fromHtml
+                        |> Query.find [ Selector.tag "rellm-video" ]
+                        |> Query.has [ Selector.attribute (Html.Attributes.attribute "data-stream-src" "https://rellm.org/media/hls/m1/master.m3u8") ]
             , test "the corner queue button is the audio bar's own, and there are no previous/next buttons (the bar has them)" <|
                 \_ ->
-                    VideoPlayerPanel.view showing
+                    VideoPlayerPanel.view noStream showing
                         |> Query.fromHtml
                         |> Query.find [ Selector.class "video-player-panel-queue-controls" ]
                         |> Expect.all
@@ -182,7 +193,7 @@ suite =
                             ]
             , test "has a close button, top-right, that closes the player (and no back button)" <|
                 \_ ->
-                    VideoPlayerPanel.view showing
+                    VideoPlayerPanel.view noStream showing
                         |> Query.fromHtml
                         |> Expect.all
                             [ Query.hasNot [ Selector.class "video-player-panel-expand" ]
@@ -190,7 +201,7 @@ suite =
                             ]
             , test "the player's viewer button opens the viewer, and its shrink button asks to close it" <|
                 \_ ->
-                    VideoPlayerPanel.view showing
+                    VideoPlayerPanel.view noStream showing
                         |> Query.fromHtml
                         |> Expect.all
                             [ Query.find [ Selector.tag "rellm-video" ]

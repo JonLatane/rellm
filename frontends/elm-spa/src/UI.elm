@@ -4,6 +4,7 @@ import Components.ContactSignIn as ContactSignIn
 import Components.Events as Events
 import Components.FulfillmentThreads as Fulfillment
 import Components.Markdown as Markdown
+import Components.MediaRenderer as MediaRenderer
 import Components.Posts as Posts
 import Components.ServerDependentView as ServerDependentView
 import Components.SyncSources as SyncSources
@@ -5454,7 +5455,16 @@ fullscreen viewer.
 -}
 videoPlayerPanel : Shared.Model -> Html Shared.Msg
 videoPlayerPanel shared =
-    Html.map Shared.VideoPlayerPanelMsg (VideoPlayerPanel.view shared.panels.videoPlayerPanel)
+    let
+        streamOf : VideoPlayerPanel.MiniVideo -> Maybe String
+        streamOf video =
+            Maybe.map2
+                (\server mediaId -> MediaRenderer.streamUrl server (RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts video.host) mediaId)
+                (findServer shared video.host)
+                video.mediaId
+                |> Maybe.andThen identity
+    in
+    Html.map Shared.VideoPlayerPanelMsg (VideoPlayerPanel.view streamOf shared.panels.videoPlayerPanel)
 
 
 {-| A shared `#track-<id>@<host>` / `#video-<id>@<host>` link is waiting for a server the user hasn't added (or has disabled):

@@ -127,7 +127,7 @@
     // stylesheet is needed here.
     document.write('<script src="/vendor/fullcalendar.min.js"><\/script>');
 
-    // HLS playback (hls.js, vendored like the above) for Bluesky videos, which are `.m3u8` playlists.
+    // HLS playback (hls.js, vendored like the above) for Bluesky videos, which are `.m3u8` playlists, and for long Rellm ones.
     // See the `<video>` observer script below.
     document.write('<script src="/vendor/hls.min.js"><\/script>');
 
@@ -248,38 +248,77 @@
     // when `canPlayType` claims native HLS: recent Chromium reports "maybe" yet fails with
     // MEDIA_ERR_SRC_NOT_SUPPORTED. Elm owns the element and its `src`; hls.js then rewrites `src` to a `blob:` URL, which this ignores (Elm doesn't
     // patch an attribute whose vnode value didn't change). A changed playlist `src` re-attaches, and a
-    // removed `<video>` has its instance destroyed.
+    // removed `<video>` has its instance destroyed. A Rellm video's `src` is its MP4; `<rellm-video>` moves a long one to its
+    // stream with `rellmHlsAttach` (see `streamIfLong` in `public/rellm-video.js`).
     (function () {
       var instances = new WeakMap();
       // `<rellm-video>`'s quality menu asks for a video's hls.js instance (or `null` if it isn't one).
       window.rellmHlsFor = function (video) { var entry = instances.get(video); return entry ? entry.hls : null; };
-      // The playlist URL a video was given (its `src` attribute is a `blob:` once hls.js has taken it over), for the miniplayer.
-      window.rellmOriginalSrc = function (video) { var entry = instances.get(video); return entry ? entry.src : video.getAttribute('src'); };
+      // The URL a video was given (its `src` attribute is a `blob:` once hls.js has taken it over), for the miniplayer.
+      window.rellmOriginalSrc = function (video) { var entry = instances.get(video); return entry ? entry.original : video.getAttribute('src'); };
       if (!window.Hls || !Hls.isSupported()) { return; }
       var HLS_RE = /\.m3u8(\?|#|$)/;
 
       function detach(video) {
         var entry = instances.get(video);
-        if (entry) { entry.hls.destroy(); instances.delete(video); }
+        if (entry) { delete video.src; entry.hls.destroy(); instances.delete(video); }
       }
 
-      function attach(video) {
+      var SRC = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+
+      // Elm sets `video.src` again whenever the access token in it is renewed, and any new `src` ends what is playing at once (an
+      // observer hears of it too late). While a video plays its stream, the same file under a new token is only remembered.
+      function keepStreamThroughNewTokens(video, entry) {
+        Object.defineProperty(video, 'src', {
+          configurable: true,
+          get: function () { return SRC.get.call(video); },
+          set: function (url) {
+            if (String(url).split(/[?#]/)[0] === entry.original.split(/[?#]/)[0]) { entry.original = String(url); }
+            else { SRC.set.call(video, url); }
+          }
+        });
+      }
+
+      function attachIfPlaylist(video) {
         var src = video.getAttribute('src');
-        if (!src || !HLS_RE.test(src)) { return; }
+        if (!src) { return; }
         var entry = instances.get(video);
+        if (!HLS_RE.test(src)) {
+          // Elm gave the video another file: that is what it plays now.
+          if (entry && !/^blob:/.test(src)) { detach(video); }
+          return;
+        }
         if (entry && entry.src === src) { return; }
+        attach(video, src, null);
+      }
+
+      // `file` is for a video that has a file to go back to: `{ src, at, onFail, freshen }`, the file's URL, the second to begin the
+      // stream at, what to do when the stream can't go on, and what gives a URL of the stream the reader's current access token.
+      function attach(video, src, file) {
         detach(video);
         // Only the manifest is fetched up front; media segments wait until the user presses play (or
         // seeks), or right away for an `autoplay` video, so unwatched videos in a feed cost no bandwidth.
-        var hls = new Hls({ autoStartLoad: false });
+        var config = { autoStartLoad: false };
+        if (file) { config.xhrSetup = function (xhr, url) { xhr.open('GET', file.freshen(url), true); }; }
+        var hls = new Hls(config);
         var start = function () {
           video.removeEventListener('play', start);
           video.removeEventListener('seeking', start);
-          hls.startLoad(-1);
+          hls.startLoad(file && file.at > 0 ? file.at : -1);
         };
-        instances.set(video, { hls: hls, src: src });
+        var entry = { hls: hls, src: src, original: file ? file.src : src };
+        instances.set(video, entry);
+        if (file) { keepStreamThroughNewTokens(video, entry); }
+        var broken = false;
+        hls.on(Hls.Events.FRAG_LOADED, function () { broken = false; });
         // hls.js's own recovery steps; whatever it can't recover from is the player's error message.
         hls.on(Hls.Events.ERROR, function (_event, data) {
+          if (file) {
+            // Not only a fatal error: hls.js tries a segment it can't get for a long time, with the picture standing still.
+            broken = broken || data.type === Hls.ErrorTypes.NETWORK_ERROR;
+            if (data.fatal || (broken && video.readyState < 3)) { file.onFail(); }
+            return;
+          }
           if (!data.fatal) { return; }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { hls.startLoad(); }
           else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); }
@@ -290,13 +329,16 @@
         hls.on(Hls.Events.MEDIA_ATTACHED, function () { video.dispatchEvent(new Event('rellm-hls-attached')); });
         hls.loadSource(src);
         hls.attachMedia(video);
-        if (video.autoplay) {
+        if (file || video.autoplay) {
           start();
         } else {
           video.addEventListener('play', start);
           video.addEventListener('seeking', start);
         }
       }
+
+      window.rellmHlsAttach = attach;
+      window.rellmHlsDetach = detach;
 
       function eachVideo(node, fn) {
         if (node.nodeType !== 1) { return; }
@@ -307,8 +349,8 @@
 
       new MutationObserver(function (records) {
         records.forEach(function (record) {
-          if (record.type === 'attributes') { attach(record.target); return; }
-          record.addedNodes.forEach(function (node) { eachVideo(node, attach); });
+          if (record.type === 'attributes') { attachIfPlaylist(record.target); return; }
+          record.addedNodes.forEach(function (node) { eachVideo(node, attachIfPlaylist); });
           record.removedNodes.forEach(function (node) {
             eachVideo(node, function (video) { if (!video.isConnected) { detach(video); } });
           });

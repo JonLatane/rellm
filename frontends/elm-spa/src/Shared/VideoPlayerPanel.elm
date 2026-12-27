@@ -37,7 +37,8 @@ The player doesn't reload when a video moves between places: the `<video>` of th
 this panel's player takes over (`public/rellm-media.js`'s `stashVideo`/`takeVideo`), and the queue (`Shared.AudioPlayerPanel`)
 keeps the panel's player when it is asked for the video it already has (the viewer opening on it), rather than building a new one.
 
-Streams (HLS, `.m3u8`) work the same way: `public/index.html` attaches hls.js to any `<video>` with such a `src`.
+Streams (HLS, `.m3u8`) work the same way: `public/index.html` attaches hls.js to any `<video>` with such a `src`. A long
+Rellm video's `src` is its MP4, and `public/rellm-video.js` moves it to its stream (`data-stream-src`).
 
 -}
 
@@ -196,8 +197,11 @@ reportDecoder =
         (Decode.field "ended" Decode.bool)
 
 
-view : Model -> Html Msg
-view model =
+{-| `streamOf` is the HLS playlist of a video, if its server streams (`Components.MediaRenderer.streamUrl`): asked for at every
+render rather than kept in `MiniVideo`, so that it carries an access token that is still good.
+-}
+view : (MiniVideo -> Maybe String) -> Model -> Html Msg
+view streamOf model =
     case model.video of
         Nothing ->
             text ""
@@ -209,11 +213,11 @@ view model =
                 [ class "video-player-panel"
                 , style "--video-ratio" (String.fromFloat video.aspectRatio)
                 ]
-                [ ( video.src ++ "@" ++ String.fromFloat video.startAt, playerView video ) ]
+                [ ( video.src ++ "@" ++ String.fromFloat video.startAt, playerView (streamOf video) video ) ]
 
 
-playerView : MiniVideo -> Html Msg
-playerView video =
+playerView : Maybe String -> MiniVideo -> Html Msg
+playerView maybeStream video =
     div [ class "video-player-panel-body" ]
         [ Html.node "rellm-video"
             (List.filterMap identity
@@ -222,6 +226,7 @@ playerView video =
                 , Just (attribute "data-miniplayer-panel" "")
                 , Just (attribute "data-start-at" (String.fromFloat video.startAt))
                 , Maybe.map (attribute "data-media-id") video.mediaId
+                , Maybe.map (attribute "data-stream-src") maybeStream
                 , Just (on "rellm-video-enlarge" (Decode.succeed EnlargeClicked))
                 , Just (on "rellm-video-shrink" (Decode.succeed ShrinkClicked))
                 , if video.resume then
