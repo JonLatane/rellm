@@ -1,4 +1,4 @@
-module Components.MediaRenderer exposing (MediaSize(..), Model, Msg(..), ResolutionTier(..), SizeConstraint(..), contentTypeOf, init, naturalVideo, posterFrame, videoDownloadSizes, videoPosterUrl, update, view, viewAutoplay, viewInPost, viewWithResolution, authorizedUrl, coverArtUrl, thumbnailUrl, url)
+module Components.MediaRenderer exposing (MediaSize(..), Model, Msg(..), ResolutionTier(..), SizeConstraint(..), contentTypeOf, init, naturalVideo, streamUrl, posterFrame, videoDownloadSizes, videoPosterUrl, update, view, viewAutoplay, viewInPost, viewWithResolution, authorizedUrl, coverArtUrl, thumbnailUrl, url)
 
 {-| Renders a single `Proto.Rellm.MediaReference` -- an image, a video, or
 (for anything else, e.g. a PDF) a browser-native `<object>` embed with a
@@ -330,6 +330,13 @@ viewHelper forceAutoplay tierOverride mediaSize sizeConstraint server maybeAccou
                             Nothing
                         , if media.url == Nothing && server.frontendHost /= "" then
                             Just (attribute "data-downloads" (String.join "," (videoDownloadSizes media)))
+
+                          else
+                            Nothing
+
+                        -- A long video changes from its MP4 to this as it is started (`public/rellm-video.js`).
+                        , if media.url == Nothing && contentTypeOf media /= "video/webm" then
+                            Maybe.map (attribute "data-stream-src") (streamUrl server maybeAccount media.id)
 
                           else
                             Nothing
@@ -705,6 +712,18 @@ naturalVideo server maybeAccount media =
     , poster = VideoPoster.posterUrl src
     , aspectRatio = Maybe.withDefault (16 / 9) (aspectRatioOf media)
     }
+
+
+{-| The HLS playlist of a video on `server`, if that server streams (`MediaSettings.hls_streaming_enabled`). A video it can't
+stream (not converted yet, WebM) is a 404 there, and `public/rellm-video.js` then stays with the MP4.
+-}
+streamUrl : RellmServer -> Maybe RellmAccount -> String -> Maybe String
+streamUrl server maybeAccount mediaId =
+    if server.connected /= Nothing && (RellmServers.configurationOf server |> .mediaSettings |> Maybe.map .hlsStreamingEnabled |> Maybe.withDefault False) then
+        Just (authorizedUrl [] server maybeAccount { defaultMediaReference | id = "hls/" ++ mediaId ++ "/master.m3u8" })
+
+    else
+        Nothing
 
 
 {-| Authorized URL for `media`, mirroring `Components.Users.mediaReferenceUrl`

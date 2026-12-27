@@ -30,6 +30,8 @@
 //   * the very same `<video>` carries on from a post to the miniplayer or the viewer, and between those two, so there's no reload
 //     or gap: the player giving the video up parks the live element (`rellmMedia.stashVideo`, leaving a stand-in with the poster),
 //     and the panel's player swaps it in for the one Elm made (`_takeOver`)
+//   * a long video on a Rellm server that streams (`data-stream-src`, its HLS playlist) moves from its MP4 to the stream as it is
+//     started, and back to the MP4 if the stream fails (see `streamIfLong`)
 //   * only one thing plays at a time (see `rellm-media.js`, which also owns the navigation tracking used here)
 //
 // Narrow or short frames (thumbnails) get a trimmed layout: `compact` keeps play and seek along the
@@ -255,6 +257,90 @@
     "play", "pause", "ended", "timeupdate", "durationchange", "loadedmetadata", "volumechange", "ratechange",
     "seeking", "seeked", "emptied", "progress", "waiting", "stalled", "playing", "canplay", "error", "rellm-hls-error"
   ];
+
+  // ---- streaming long videos ----------------------------------------------------------------------------
+  //
+  // A Rellm video is opened from its MP4, whose header is the only thing that says how long it is. One of at least LONG_SECONDS
+  // changes to its HLS stream when it is started, before it has begun (the rule of the native apps' `VideoStream`; nothing is asked
+  // of the stream until someone plays the video, since the server's first answer for it is expensive). A stream that fails, or that
+  // hasn't begun after STREAM_PATIENCE_MS, gives way to the MP4 at the same place, for as long as the page is open.
+  var LONG_SECONDS = 60;
+  var STREAM_PATIENCE_MS = 5000;
+  // The sources of the videos whose stream failed.
+  var streamless = new Set();
+  // Videos that have begun from their MP4, and so stay with it. (Not `played`, in which Chrome counts everything before a start
+  // position as played.)
+  var begun = new WeakSet();
+  // What to do about a video's stream that broke.
+  var failures = new WeakMap();
+  // Videos between their MP4 and their stream: `{ time, playing, duration, timer }`. The `<video>` is emptied on the way, so what it
+  // says of itself means nothing until there is a picture again; `stateOf` answers with this meanwhile.
+  var switching = new WeakMap();
+
+  function stateOf(video) {
+    return switching.get(video) || { time: video.currentTime || 0, playing: !video.paused && !video.ended, duration: video.duration };
+  }
+
+  function beginSwitch(video, state, timer) {
+    endSwitch(video);
+    switching.set(video, { time: state.time, playing: state.playing, duration: state.duration, timer: timer });
+  }
+
+  function endSwitch(video) {
+    var state = switching.get(video);
+    if (state) { clearTimeout(state.timer); switching.delete(video); }
+  }
+
+  function goOn(video, state) {
+    if (Math.abs(video.currentTime - state.time) > 0.5) { video.currentTime = state.time; }
+    // (`pause` also keeps an `autoplay` video from starting by itself once it has loaded.)
+    if (!state.playing) { video.pause(); return; }
+    var played = video.play();
+    if (played && played.catch) { played.catch(function () { /* autoplay blocked, or the source was replaced again */ }); }
+  }
+
+  // `url` with the access token `data-stream-src` has now: Elm keeps that one current, while one in a URL a video or a playlist was
+  // given earlier runs out after 15 minutes.
+  function freshen(video, url) {
+    var player = video.closest("rellm-video");
+    var token = /[?&]authorization=([^&#]*)/.exec((player && player.getAttribute("data-stream-src")) || "");
+    return token ? url.replace(/([?&]authorization=)[^&#]*/, function (_all, name) { return name + token[1]; }) : url;
+  }
+
+  function streamIfLong(video, stream) {
+    if (!stream || streamless.has(stream.split("?")[0]) || switching.has(video)) { return; }
+    // (No hls.js here: an old iPhone's Safari stays with the MP4.)
+    if (typeof window.rellmHlsAttach !== "function" || window.rellmHlsFor(video)) { return; }
+    if (video.paused && !video.autoplay) { return; }
+    if (begun.has(video) || !(isFinite(video.duration) && video.duration >= LONG_SECONDS)) { return; }
+    var file = video.getAttribute("src");
+    if (!file) { return; }
+    var fail = function () { playFile(video, stream, file); };
+    failures.set(video, fail);
+    beginSwitch(video, { time: video.currentTime || 0, playing: true, duration: video.duration }, setTimeout(function () {
+      // (Its `canplay` may have come while it was being moved from one player to another.)
+      if (video.readyState >= 3) { endSwitch(video); } else { fail(); }
+    }, STREAM_PATIENCE_MS));
+    video.addEventListener("rellm-hls-attached", function () { goOn(video, stateOf(video)); }, { once: true });
+    window.rellmHlsAttach(video, stream, {
+      src: file,
+      at: video.currentTime || 0,
+      onFail: fail,
+      freshen: function (url) { return freshen(video, url); }
+    });
+  }
+
+  function playFile(video, stream, file) {
+    var state = stateOf(video);
+    endSwitch(video);
+    // (Closed, or given another source, while it waited.)
+    if (!video.isConnected || !window.rellmHlsFor(video)) { return; }
+    streamless.add(stream.split("?")[0]);
+    beginSwitch(video, state, null);
+    window.rellmHlsDetach(video);
+    video.setAttribute("src", freshen(video, file).split("#")[0]);
+    goOn(video, state);
+  }
 
   class RellmVideo extends HTMLElement {
     connectedCallback() {
@@ -562,8 +648,8 @@
       var detail = {
         src: src,
         poster: v.getAttribute("poster") || null,
-        time: v.currentTime || 0,
-        playing: !v.paused && !v.ended,
+        time: stateOf(v).time,
+        playing: stateOf(v).playing,
         aspectRatio: v.videoWidth > 0 && v.videoHeight > 0 ? v.videoWidth / v.videoHeight : 16 / 9,
         title: pageTitle(),
         mediaId: this.getAttribute("data-media-id") || null,
@@ -622,6 +708,23 @@
       var v = this._video;
       var e = this._els;
       if (!v) { return; }
+      // A stream that broke gives way to the MP4 (see `streamIfLong`), with nothing to say about it.
+      if (event.type === "error" && v.error && failures.has(v) && this._hls()) { failures.get(v)(); return; }
+      var change = switching.get(v);
+      if (change) {
+        if (event.type === "play" || event.type === "pause") { change.playing = event.type === "play"; }
+        if (event.type === "seeking") { change.time = v.currentTime; }
+        // Between sources the player shows where it was, loading, until the new one can play (or, paused, is there at all).
+        var ready = event.type === "canplay" || event.type === "playing" || (event.type === "loadedmetadata" && !change.playing);
+        if (!ready && !(event.type === "error" && v.error)) {
+          e.spinner.hidden = !change.playing;
+          e.message.hidden = true;
+          this._sync();
+          return;
+        }
+        endSwitch(v);
+      }
+      if (event.type === "playing") { begun.add(v); } else if (event.type === "emptied") { begun.delete(v); }
       this._reportToQueue(event.type);
       switch (event.type) {
         case "play":
@@ -666,6 +769,7 @@
           break;
       }
       this._sync();
+      if (event.type === "play" || event.type === "loadedmetadata") { streamIfLong(v, this.getAttribute("data-stream-src")); }
     }
 
     // ---- OS media controls ---------------------------------------------------------------------------
@@ -808,8 +912,8 @@
       }
       media.setEnlarge({
         mediaId: this._mediaKey(),
-        time: v.currentTime || 0,
-        playing: !v.paused && !v.ended
+        time: stateOf(v).time,
+        playing: stateOf(v).playing
       });
       // A thumbnail hands over to the viewer's player and stops; the miniplayer's player *is* the viewer's (it just glides there).
       // (Or the viewer's player takes this very `<video>` over, see `_takeOver`: it is only paused if that can't happen.)
@@ -1032,14 +1136,15 @@
       var v = this._video;
       var e = this._els;
       if (!v || !e) { return; }
-      var playing = !v.paused && !v.ended;
-      var duration = v.duration;
+      var state = stateOf(v);
+      var playing = state.playing;
+      var duration = state.duration;
       var hasDuration = isFinite(duration) && duration > 0;
 
       e.play.innerHTML = playing ? ICONS.pause : (v.ended ? ICONS.replay : ICONS.play);
       e.play.setAttribute("aria-label", playing ? "Pause" : (v.ended ? "Replay" : "Play"));
       // The big center button: before the first play and after the end (never while autoplaying).
-      var showBig = !playing && !v.autoplay && (v.currentTime === 0 || v.ended);
+      var showBig = !playing && !v.autoplay && (state.time === 0 || v.ended);
       e.big.classList.toggle("hidden", !showBig);
       e.big.innerHTML = v.ended ? ICONS.replay : ICONS.play;
       e.big.setAttribute("aria-label", v.ended ? "Replay" : "Play");
@@ -1067,10 +1172,10 @@
       e.speed.textContent = formatRate(v.playbackRate || 1);
 
       this.classList.toggle("no-duration", !hasDuration);
-      e.cur.textContent = formatTime(v.currentTime);
+      e.cur.textContent = formatTime(state.time);
       e.dur.textContent = hasDuration ? formatTime(duration) : "0:00";
       if (!this._dragging) {
-        var fraction = hasDuration ? Math.min(1, v.currentTime / duration) : 0;
+        var fraction = hasDuration ? Math.min(1, state.time / duration) : 0;
         e.seek.value = Math.round(fraction * 1000);
       }
       e.seek.style.setProperty("--progress", e.seek.value / 10 + "%");
@@ -1081,7 +1186,7 @@
         }
       }
       e.seek.style.setProperty("--buffered", (hasDuration ? Math.min(100, (buffered / duration) * 100) : 0) + "%");
-      e.seek.setAttribute("aria-valuetext", formatTime(v.currentTime) + " of " + (hasDuration ? formatTime(duration) : "unknown length"));
+      e.seek.setAttribute("aria-valuetext", formatTime(state.time) + " of " + (hasDuration ? formatTime(duration) : "unknown length"));
 
       // Start the fade-out countdown once, when playback starts (`timeupdate` syncs must not keep restarting it).
       if (playing) {
