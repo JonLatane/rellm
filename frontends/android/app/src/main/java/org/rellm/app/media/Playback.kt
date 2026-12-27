@@ -57,8 +57,8 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
     val hasNext: Boolean get() = queue.next != null
     val hasPrevious: Boolean get() = queue.previous != null
 
-    /** A video by itself has its own player (its post's, the small window, the viewer); the bar is for tracks, and for a queue. */
-    val showsMiniPlayer: Boolean get() = current?.let { it.kind == MediaKind.AUDIO || queue.items.size > 1 } ?: false
+    /** The bar shows whenever something is loaded, a single video included (whatever player that has): it is the way to the queue. */
+    val showsMiniPlayer: Boolean get() = current != null
 
     private var controller: MediaController? = null
     private var pending: (() -> Unit)? = null

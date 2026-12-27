@@ -19,9 +19,13 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -76,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -98,8 +103,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import org.rellm.app.R
+import org.rellm.app.media.PLAYER_HOST
 import org.rellm.app.media.VideoCenter
+import org.rellm.core.feed.VideoPull
 import org.rellm.core.feed.MediaKind
 import org.rellm.core.feed.MediaItem as RellmMedia
 
@@ -131,9 +139,17 @@ fun Modifier.reportsVisibleFraction(report: (Float) -> Unit): Modifier = onGloba
 
 /** The picture of a player: a texture view (so it scrolls, clips and moves between a post, the viewer and the mini player like any other view). */
 @Composable
-fun VideoSurface(player: ExoPlayer?, modifier: Modifier = Modifier, zoom: Boolean = false, rebindKey: Any? = null) {
+fun VideoSurface(
+    player: ExoPlayer?, modifier: Modifier = Modifier, zoom: Boolean = false, rebindKey: Any? = null,
+    /** No black beside the picture: what is behind it shows. */
+    clear: Boolean = false,
+) {
     AndroidView(
-        factory = { LayoutInflater.from(it).inflate(R.layout.video_surface, null, false) as PlayerView },
+        factory = {
+            (LayoutInflater.from(it).inflate(R.layout.video_surface, null, false) as PlayerView).apply {
+                if (clear) { setBackgroundColor(android.graphics.Color.TRANSPARENT); setShutterBackgroundColor(android.graphics.Color.TRANSPARENT) }
+            }
+        },
         update = { view ->
             view.resizeMode = if (zoom) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
             // The player draws into one surface at a time: another view (the mini player) may have taken it while this one stayed composed
@@ -247,7 +263,85 @@ internal fun InlineControls(center: VideoCenter, onExpand: (() -> Unit)?) {
     }
 }
 
-/** The video, full screen: the same player, carrying on from the same moment. The system's Picture in Picture keeps it playing over other apps. */
+/**
+ * Follows a pull down on what it wraps ([VideoPull]): [onPull] is how far the finger is from where it took hold ([from]), [onEnd] where and how fast
+ * (px a second) it was let go; [onCancel] when another finger joins or the touch is taken away. Taps and sideways drags are left alone. It must be on
+ * something that doesn't move with the finger, or its own positions would.
+ */
+private fun Modifier.pullsDown(enabled: () -> Boolean, onPull: (from: Offset, moved: Offset) -> Unit, onEnd: (dragged: Float, velocity: Float) -> Unit, onCancel: () -> Unit): Modifier =
+    pointerInput(Unit) {
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (!enabled()) return@awaitEachGesture
+            val tracker = VelocityTracker()
+            tracker.addPosition(down.uptimeMillis, down.position)
+            var pulling = false
+            var ended = false
+            try {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                    if (change == null || event.changes.count { it.pressed } > 1) break
+                    // (A control under the finger -- the scrubber -- has the drag.)
+                    if (!pulling && change.isConsumed) break
+                    val moved = change.position - down.position
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    if (!change.pressed) {
+                        if (pulling) { change.consume(); ended = true; onEnd(moved.y, tracker.calculateVelocity().y) }
+                        break
+                    }
+                    if (!pulling && moved.getDistance() > slop) { if (VideoPull.begins(moved.x, moved.y)) pulling = true else break }
+                    if (pulling) { change.consume(); onPull(down.position, moved) }
+                }
+            } finally {
+                if (pulling && !ended) onCancel()
+            }
+        }
+    }
+
+/** Where a full-screen video is under a pulling finger, and on its way from there to the small window (or back to where it was). */
+private class VideoPullState {
+    var moved by mutableStateOf(Offset.Zero)
+    private var from by mutableStateOf(Offset.Zero)
+    /** 0 under the finger, 1 in the small window. */
+    var arrival by mutableFloatStateOf(0f)
+    var leaving by mutableStateOf(false)
+    /** Settles a released pull: a new one cancels it, or it would overwrite the finger. */
+    var settling: Job? = null
+
+    fun follow(from: Offset, moved: Offset) {
+        settling?.cancel(); settling = null
+        this.from = from
+        this.moved = Offset(moved.x, moved.y.coerceAtLeast(0f))
+    }
+
+    suspend fun putBack() = animate(Offset.VectorConverter, moved, Offset.Zero, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> moved = v }
+
+    /** Moves and shrinks the picture (this layer is as big as the screen); [window]: the small window's place, in the same coordinates. */
+    fun place(layer: GraphicsLayerScope, aspect: Float, window: Rect?) = with(layer) {
+        val held = VideoPull.scale(moved.y, size.height)
+        val middle = Offset(size.width / 2, size.height / 2)
+        // (It shrinks about the finger, so what is under the finger stays there.)
+        val shift = moved + (from - middle) * (1f - held)
+        // The picture itself is fitted into the screen: that, not the screen, is what comes down to the window's size.
+        val shown = minOf(size.width, size.height * aspect)
+        val scale = if (window == null) held else held + (window.width / shown - held) * arrival
+        val target = window?.let { shift + (it.center - middle - shift) * arrival } ?: shift
+        scaleX = scale; scaleY = scale
+        translationX = target.x; translationY = target.y
+    }
+}
+
+/** The small window's width; its height follows the video's shape ([miniAspect]). */
+private val MINI_WIDTH = 200.dp
+private val MINI_MARGIN = 12.dp
+private fun miniAspect(center: VideoCenter): Float = (center.aspect ?: (16f / 9f)).coerceIn(0.6f, 2.2f)
+
+/**
+ * The video, full screen: the same player, carrying on from the same moment. Pull it down and it follows the finger, shrinking over the page behind it:
+ * let go and it goes on in the small window (a paused one closes), or push it back up. The system's Picture in Picture keeps it playing over other apps.
+ */
 @Composable
 fun VideoViewer() {
     val center = LocalModel.current.video
@@ -259,14 +353,44 @@ fun VideoViewer() {
     val activity = LocalContext.current.findActivity()
     var controls by remember { mutableStateOf(true) }
     var scrubbing by remember { mutableStateOf<Float?>(null) }
+    val pull = remember { VideoPullState() }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     LaunchedEffect(controls, progress.isPlaying, scrubbing) { if (controls && progress.isPlaying && scrubbing == null) { delay(3500); controls = false } }
     Dialog(onDismissRequest = { center.dismissViewer() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            VideoSurface(center.player, Modifier.fillMaxSize())
+        fun putBack() { pull.settling = scope.launch { pull.putBack() } }
+        fun released(dragged: Float, velocity: Float) {
+            if (!VideoPull.floats(dragged / density.density, velocity / density.density)) return putBack()
+            // (Nothing playing to carry on: the same as the close button.)
+            if (!center.isUnderWay) return center.dismissViewer()
+            pull.leaving = true
+            scope.launch {
+                animate(0f, 1f, animationSpec = tween(220)) { v, _ -> pull.arrival = v }
+                center.floatOut()
+            }
+        }
+        Box(
+            Modifier.fillMaxSize()
+                .drawBehind { drawRect(Color.Black, alpha = VideoPull.backdrop(pull.moved.y / density.density) * (1f - pull.arrival)) }
+                .pullsDown({ !pull.leaving }, pull::follow, ::released, ::putBack),
+        ) {
+            VideoSurface(
+                center.player,
+                Modifier.fillMaxSize().graphicsLayer {
+                    val corner = center.miniCorner?.takeIf { !center.inPlayerSheet }
+                    val margin = MINI_MARGIN.toPx()
+                    val width = MINI_WIDTH.toPx()
+                    val window = corner?.let { Rect(it.x - margin - width, it.y - margin - width / miniAspect(center), it.x - margin, it.y - margin) }
+                    pull.place(this, center.aspect ?: (16f / 9f), window)
+                },
+                clear = true,
+            )
+            // (The controls go as soon as the video is pulled.)
+            val pulled by remember { derivedStateOf { pull.moved.y > 0f || pull.leaving } }
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onTap = { controls = !controls }) })
             if (center.failed) Text("Couldn't play this", color = Color.White, modifier = Modifier.align(Alignment.Center))
             else if (progress.isBuffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
-            AnimatedVisibility(controls, Modifier.align(Alignment.TopStart), enter = fadeIn() + slideInVertically { -it }, exit = fadeOut() + slideOutVertically { -it }) {
+            AnimatedVisibility(controls && !pulled, Modifier.align(Alignment.TopStart), enter = fadeIn() + slideInVertically { -it }, exit = fadeOut() + slideOutVertically { -it }) {
                 // (The title and close sit above the player's own controls, so the close button can't land on one of them.)
                 Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ center.dismissViewer() }) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
@@ -275,7 +399,7 @@ fun VideoViewer() {
                     if (center.canPictureInPicture && activity != null) IconButton({ center.enterSystemPip(activity) }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
                 }
             }
-            AnimatedVisibility(controls, Modifier.align(Alignment.BottomStart), enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
+            AnimatedVisibility(controls && !pulled, Modifier.align(Alignment.BottomStart), enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
                 Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         if (playback.queue.items.size > 1) IconButton({ playback.previous() }) { Icon(Icons.Filled.SkipPrevious, "Previous", tint = Color.White) }
@@ -309,8 +433,7 @@ fun VideoMiniPlayer(modifier: Modifier = Modifier) {
     val center = LocalModel.current.video
     val item = center.item
     AnimatedVisibility(center.showsMini && item != null, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
-        val ratio = (center.aspect ?: (16f / 9f)).coerceIn(0.6f, 2.2f)
-        Box(Modifier.padding(12.dp).width(200.dp).aspectRatio(ratio).shadow(8.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(Color.Black).clickable { center.expand() }) {
+        Box(Modifier.padding(MINI_MARGIN).width(MINI_WIDTH).aspectRatio(miniAspect(center)).shadow(8.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(Color.Black).clickable { center.expand() }) {
             VideoSurface(center.player, Modifier.fillMaxSize())
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ center.togglePlay() }, Modifier.size(32.dp)) { Icon(if (center.progress.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (center.progress.isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(20.dp)) }
@@ -420,6 +543,7 @@ fun ImageGallery(
     onClose: () -> Unit,
 ) {
     val model = LocalModel.current
+    val center = model.video
     // The list it was opened on can empty under it (a search committed meanwhile): nothing left to show, so it closes.
     if (urls.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
@@ -442,8 +566,30 @@ fun ImageGallery(
         ) {
             val pager = rememberPagerState(initialPage = start.coerceIn(0, urls.lastIndex)) { urls.size }
             var showDetails by remember { mutableStateOf(false) }
+            var showsQueue by remember { mutableStateOf(false) }
             LaunchedEffect(pager.currentPage) { onPage(pager.currentPage) }
-            HorizontalPager(
+            // Something else was chosen from the queue: a video plays in the small window over the page, not behind this.
+            val closeNow by rememberUpdatedState(onClose)
+            LaunchedEffect(Unit) { snapshotFlow { center.inlineHost }.drop(1).collect { if (it == PLAYER_HOST && !closing) { closing = true; closeNow() } } }
+            val shownVideo = videoAt?.invoke(pager.currentPage)
+            val videoShown by rememberUpdatedState(shownVideo)
+            fun putBack() { if (!closing) springBack = scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } } }
+            // A video page is pulled down as the full-screen viewer is: one that is playing goes on in the small window, a paused one goes back to its post.
+            Box(
+                Modifier.fillMaxSize().pullsDown(
+                    { videoShown != null && !closing },
+                    onPull = { _, moved -> if (!closing) { springBack?.cancel(); springBack = null; closeDrag = moved.y.coerceAtLeast(0f) } },
+                    onEnd = { dragged, velocity ->
+                        if (closing || !VideoPull.floats(dragged / density.density, velocity / density.density)) putBack()
+                        else {
+                            closing = true
+                            if (center.inlineHost == videoShown?.second && center.isUnderWay) center.floatOut()
+                            closeNow()
+                        }
+                    },
+                    onCancel = ::putBack,
+                ),
+            ) { HorizontalPager(
                 pager,
                 Modifier.fillMaxSize().graphicsLayer {
                     val shrink = 1f - (abs(closeDrag) / (1500f * density.density)).coerceAtMost(0.15f)
@@ -455,15 +601,15 @@ fun ImageGallery(
                 else ZoomablePhoto(
                     model.authorize(urls[page]), alts.getOrNull(page)?.ifEmpty { null },
                     onCloseDrag = { dy -> if (!closing) { springBack?.cancel(); springBack = null; closeDrag += dy } },
-                    onCloseDragCancel = { if (!closing) springBack = scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } } },
+                    onCloseDragCancel = ::putBack,
                     onCloseDragEnd = { velocity ->
                         // Past a distance, or a flick the same way: close; otherwise it springs back.
                         val away = abs(closeDrag) > closeDistance || (abs(velocity) > 1500f && velocity * closeDrag > 0f)
                         if (away && !closing) { closing = true; onClose() }
-                        else if (!closing) springBack = scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } }
+                        else putBack()
                     },
                 )
-            }
+            } }
             Row(
                 Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).alpha(fadeChrome),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -475,9 +621,11 @@ fun ImageGallery(
                     modifier = Modifier.height(36.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).padding(horizontal = 12.dp).wrapContentHeight(Alignment.CenterVertically),
                 )
                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                if (shownVideo != null && model.playback.current != null) GalleryDisc({ showsQueue = true }, "Queue") { Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = Color.White) }
                 actions?.invoke(pager.currentPage)
                 if (details != null) GalleryDisc({ showDetails = !showDetails }, "Details") { Icon(Icons.Filled.Info, null, tint = if (showDetails) Color(0xFFFFD54F) else Color.White) }
             }
+            if (showsQueue) QueueSheet { showsQueue = false }
             if (showDetails && details != null) Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { details(pager.currentPage) }
             if (!showDetails) alts.getOrNull(pager.currentPage)?.takeIf { it.isNotEmpty() }?.let {
                 Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.BottomStart).alpha(fadeChrome).padding(16.dp).padding(bottom = 28.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp)).padding(8.dp))
