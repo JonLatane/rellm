@@ -781,7 +781,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     }
 
     /// Starts the video as soon as there is a second of it, where the system would wait until it expects never to stall (it still
-    /// waits like that if the video does stall later). A stream that doesn't open in time gives way to the file.
+    /// waits like that if the video does stall later). A stream that can't begin in time -- not open, or open with too little of it
+    /// loaded -- gives way to the file.
     private func watchStart(_ player: AVPlayer, _ avItem: AVPlayerItem, start: Double?) {
         let began = Date()
         startTask = Task { @MainActor [weak self] in
@@ -799,7 +800,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
                         player.playImmediately(atRate: player.defaultRate)
                         return
                     }
-                } else if self.isStream, Date().timeIntervalSince(began) > VideoStream.patience {
+                }
+                if self.isStream, Date().timeIntervalSince(began) > VideoStream.patience {
                     self.playFile(at: start, playing: !self.isHeld)
                     return
                 }
