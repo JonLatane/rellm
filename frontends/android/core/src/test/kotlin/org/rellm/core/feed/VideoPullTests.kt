@@ -21,6 +21,9 @@ class VideoPullTests {
 
     @Test fun aPullOnItsWayBackUpIsTakenBack() {
         assertFalse(VideoPull.floats(200f, -900f))
+        assertFalse(VideoPull.floats(180f, -200f))
+        assertFalse(VideoPull.floats(700f, -60f))
+        assertTrue(VideoPull.floats(180f, -20f))
         assertFalse(VideoPull.floats(0f, 5000f))
         assertFalse(VideoPull.floats(-50f, 5000f))
         assertFalse(VideoPull.floats(200f, Float.NaN))

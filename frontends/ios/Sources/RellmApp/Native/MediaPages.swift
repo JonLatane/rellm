@@ -488,6 +488,8 @@ struct MediaGallery: View {
     @EnvironmentObject private var playback: PlaybackCenter
     @EnvironmentObject private var session: NativeSession
     @State private var showsQueue = false
+    /// The gallery goes once its queue sheet has (a sheet over it would take the dismissal for itself).
+    @State private var leavesAfterQueue = false
     @State private var editing: MediaEditTarget?
     /// Items edited from here, as they are now (the list the gallery was opened with isn't its own to change).
     @State private var edited: [String: MediaItem] = [:]
@@ -551,9 +553,9 @@ struct MediaGallery: View {
                 // A video that is playing stops when the reader swipes to another page (its own page is the only place it plays).
                 if video.item?.id != now, video.inlineHost != nil, !video.isPictureInPicture { video.pause() }
             }
-            // Something else was chosen from the queue: a video plays in the player over the pages, not behind this.
+            // The queue went on to another video (what was playing was taken out): it plays in the player over the pages, not behind this.
             .onChange(of: video.inlineHost) { _, host in
-                if host == VideoCenter.playerHost, !isClosing { dismiss() }
+                if host == VideoCenter.playerHost, !isClosing { leave() }
             }
             // (Also when it opens on one of the last photos, and after each page lands: the reader may be at the end already.)
             .onChange(of: items.count) { _, _ in loadMoreIfNeeded() }
@@ -577,7 +579,8 @@ struct MediaGallery: View {
         .interactiveDismissDisabled()
         .imageZoomTransition(sourceID: selection, in: zoomSpace)
         .accessibilityAction(.escape) { dismiss() }
-        .sheet(isPresented: $showsQueue) { QueueSheet(playback: playback) }
+        // (Something else to play, a track or a video, isn't in the gallery: choosing it leaves.)
+        .sheet(isPresented: $showsQueue, onDismiss: { if leavesAfterQueue { dismiss() } }) { QueueSheet(playback: playback, onChoose: leave) }
         .sheet(item: $editing) { target in
             MediaEditorSheet(target: target) { item in
                 edited[item.id] = item
@@ -602,7 +605,7 @@ struct MediaGallery: View {
                 Spacer()
             }
             if let current {
-                if current.kind == .video, playback.current != nil {
+                if current.kind == .video {
                     Button { showsQueue = true } label: { disc("list.bullet") }
                         .accessibilityLabel("Queue")
                 }
@@ -653,6 +656,10 @@ struct MediaGallery: View {
                     dismiss()
                 }
             }
+    }
+
+    private func leave() {
+        if showsQueue { leavesAfterQueue = true; showsQueue = false } else { dismiss() }
     }
 
     private func floatOut() {

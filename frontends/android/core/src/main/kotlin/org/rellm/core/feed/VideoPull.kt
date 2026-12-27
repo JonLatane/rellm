@@ -13,6 +13,9 @@ object VideoPull {
     /** How much further than the lift a moving finger carries, in seconds of its velocity. */
     const val FLICK_SECONDS = 0.15f
 
+    /** Moving up faster than this is taking the pull back (a finger held still wavers by less). */
+    const val BACK_VELOCITY = 50f
+
     /** The smallest the video gets under the finger. */
     const val SMALLEST = 0.45f
 
@@ -27,7 +30,7 @@ object VideoPull {
      * is how a pull is taken back.
      */
     fun floats(dragged: Float, velocity: Float): Boolean =
-        dragged > 0f && velocity.isFinite() && dragged + velocity * FLICK_SECONDS >= DISTANCE
+        dragged > 0f && velocity.isFinite() && velocity >= -BACK_VELOCITY && dragged + velocity * FLICK_SECONDS >= DISTANCE
 
     /** The video's size under the finger: full where the pull began, shrinking evenly over the [height] of the screen. */
     fun scale(dragged: Float, height: Float): Float =

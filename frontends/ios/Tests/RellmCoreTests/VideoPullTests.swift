@@ -17,6 +17,9 @@ final class VideoPullTests: XCTestCase {
 
     func testAPullOnItsWayBackUpIsTakenBack() {
         XCTAssertFalse(VideoPull.floats(dragged: 200, velocity: -900))
+        XCTAssertFalse(VideoPull.floats(dragged: 180, velocity: -200))
+        XCTAssertFalse(VideoPull.floats(dragged: 700, velocity: -60))
+        XCTAssertTrue(VideoPull.floats(dragged: 180, velocity: -20))
         XCTAssertFalse(VideoPull.floats(dragged: 0, velocity: 5000))
         XCTAssertFalse(VideoPull.floats(dragged: -50, velocity: 5000))
         XCTAssertFalse(VideoPull.floats(dragged: 200, velocity: .nan))

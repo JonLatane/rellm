@@ -221,15 +221,17 @@ struct PlayerSheet: View {
     }
 }
 
-/// The queue by itself, over a full-screen video.
+/// The queue by itself, over a full-screen video or a gallery.
 struct QueueSheet: View {
     @ObservedObject var playback: PlaybackCenter
+    /// Another entry than the one playing was tapped, and starts.
+    var onChoose: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var editMode = EditMode.inactive
 
     var body: some View {
         NavigationStack {
-            List { QueueSection(playback: playback, editMode: $editMode) }
+            List { QueueSection(playback: playback, editMode: $editMode, onChoose: onChoose) }
                 .listStyle(.plain)
                 .environment(\.editMode, $editMode)
                 .navigationTitle("Queue")
@@ -244,10 +246,12 @@ struct QueueSheet: View {
 private struct QueueSection: View {
     @ObservedObject var playback: PlaybackCenter
     @Binding var editMode: EditMode
+    var onChoose: () -> Void = {}
 
     var body: some View {
         let entries = playback.queue.entries
         Section {
+            if entries.isEmpty { Text("Nothing is queued.").foregroundStyle(.secondary) }
             ForEach(entries) { entry in
                 row(entry, first: entry.id == entries.first?.id, last: entry.id == entries.last?.id)
             }
@@ -276,7 +280,11 @@ private struct QueueSection: View {
     }
 
     private func row(_ entry: PlaybackQueue.Entry, first: Bool, last: Bool) -> some View {
-        Button { playback.choose(entry.id) } label: {
+        Button {
+            let isAnother = entry.id != playback.queue.currentId
+            playback.choose(entry.id)
+            if isAnother { onChoose() }
+        } label: {
             QueueRow(entry: entry, isCurrent: entry.id == playback.queue.currentId, isPlaying: playback.isPlaying)
         }
         .buttonStyle(.plain)

@@ -568,7 +568,7 @@ fun ImageGallery(
             var showDetails by remember { mutableStateOf(false) }
             var showsQueue by remember { mutableStateOf(false) }
             LaunchedEffect(pager.currentPage) { onPage(pager.currentPage) }
-            // Something else was chosen from the queue: a video plays in the small window over the page, not behind this.
+            // The queue went on to another video (what was playing was taken out): it plays in the small window over the page, not behind this.
             val closeNow by rememberUpdatedState(onClose)
             LaunchedEffect(Unit) { snapshotFlow { center.inlineHost }.drop(1).collect { if (it == PLAYER_HOST && !closing) { closing = true; closeNow() } } }
             val shownVideo = videoAt?.invoke(pager.currentPage)
@@ -621,11 +621,12 @@ fun ImageGallery(
                     modifier = Modifier.height(36.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape).padding(horizontal = 12.dp).wrapContentHeight(Alignment.CenterVertically),
                 )
                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                if (shownVideo != null && model.playback.current != null) GalleryDisc({ showsQueue = true }, "Queue") { Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = Color.White) }
+                if (shownVideo != null) GalleryDisc({ showsQueue = true }, "Queue") { Icon(Icons.AutoMirrored.Filled.QueueMusic, null, tint = Color.White) }
                 actions?.invoke(pager.currentPage)
                 if (details != null) GalleryDisc({ showDetails = !showDetails }, "Details") { Icon(Icons.Filled.Info, null, tint = if (showDetails) Color(0xFFFFD54F) else Color.White) }
             }
-            if (showsQueue) QueueSheet { showsQueue = false }
+            // (Something else to play, a track or a video, isn't in the gallery: choosing it leaves.)
+            if (showsQueue) QueueSheet(onChoose = { if (!closing) { closing = true; closeNow() } }) { showsQueue = false }
             if (showDetails && details != null) Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { details(pager.currentPage) }
             if (!showDetails) alts.getOrNull(pager.currentPage)?.takeIf { it.isNotEmpty() }?.let {
                 Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.BottomStart).alpha(fadeChrome).padding(16.dp).padding(bottom = 28.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp)).padding(8.dp))
