@@ -565,6 +565,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     private var itemObservation: NSKeyValueObservation?
     private var failureObserver: NSObjectProtocol?
     private var startTask: Task<Void, Never>?
+    private var lengthTask: Task<Void, Never>?
     /// The video has been stopped by the reader (or the system), as opposed to by its file failing.
     private var isHeld = false
     /// Videos on screen that haven't been started, with their headers already read (`warm`): the newest few, by address.
@@ -769,12 +770,15 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         failureObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: avItem, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.itemFailed(avItem, wasPlaying: true) }
         }
+        if !isStream { learnLength(player, avItem, start: start) }
         watchStart(player, avItem, start: start)
     }
 
     private func stopWatchingItem() {
         startTask?.cancel()
         startTask = nil
+        lengthTask?.cancel()
+        lengthTask = nil
         itemObservation = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         endObserver = nil
@@ -791,16 +795,6 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             while Date().timeIntervalSince(began) < 30 {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard !Task.isCancelled, let self, self.player === player, player.currentItem === avItem, avItem.status != .failed else { return }
-                if !self.isStream, player.timeControlStatus != .playing, let item = self.item, let length = Self.length(of: avItem) {
-                    // The file's header says how long it is: a long one goes to its stream instead, before it has begun.
-                    self.lengths[item.id] = length
-                    if self.address(of: item)?.isStream == true {
-                        let playing = !self.isHeld
-                        self.load(into: player, item: item, from: start)
-                        if playing { player.play() }
-                        return
-                    }
-                }
                 if avItem.status == .readyToPlay {
                     // (Playing already, or the reader paused it.)
                     guard player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
@@ -821,11 +815,21 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         }
     }
 
-    /// Seconds, once the header has been read (which is before the item is ready to play).
-    private static func length(of avItem: AVPlayerItem) -> Double? {
-        if case .loaded(let duration) = avItem.asset.status(of: .duration), duration.seconds.isFinite, duration.seconds > 0 { return duration.seconds }
-        let seconds = avItem.duration.seconds
-        return seconds.isFinite && seconds > 0 ? seconds : nil
+    /// The file's header says how long the video is: a long one goes to its stream instead. The header is read before there is a picture
+    /// to show, so this comes before the video begins, or in its first moments if the rest was there at once.
+    private func learnLength(_ player: AVPlayer, _ avItem: AVPlayerItem, start: Double?) {
+        let asset = avItem.asset
+        lengthTask = Task { @MainActor [weak self] in
+            guard let length = try? await asset.load(.duration).seconds, length.isFinite, length > 0 else { return }
+            guard !Task.isCancelled, let self, self.player === player, player.currentItem === avItem, let item = self.item else { return }
+            self.lengths[item.id] = length
+            // (One that is under way, or that the reader has moved, stays with its file this time.)
+            guard self.address(of: item)?.isStream == true, !(player.currentTime().seconds > (start ?? 0) + 0.5) else { return }
+            // (The rate asked for: not 0 while it waits to begin.)
+            let playing = player.rate != 0
+            self.load(into: player, item: item, from: start)
+            if playing { player.play() }
+        }
     }
 
     /// The open video can't go on: from a stream it goes on from its file; from a file only if there is a newer token to ask with (they
