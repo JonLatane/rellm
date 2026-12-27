@@ -9,25 +9,34 @@ final class VideoStreamTests: XCTestCase {
     }
 
     func testAServersOwnVideoHasAStream() {
-        XCTAssertEqual(VideoStream.playlist(of: item("https://a.example/media/x1"))?.absoluteString, "https://a.example/media/hls/x1/master.m3u8")
-        XCTAssertEqual(VideoStream.playlist(of: item("https://a.example:8443/media/x1?size=large", host: "a.example:8443"))?.absoluteString, "https://a.example:8443/media/hls/x1/master.m3u8")
+        XCTAssertEqual(VideoStream.playlist(of: item("https://a.example/media/x1"), length: 90)?.absoluteString, "https://a.example/media/hls/x1/master.m3u8")
+        XCTAssertEqual(VideoStream.playlist(of: item("https://a.example:8443/media/x1?size=large", host: "a.example:8443"), length: 90)?.absoluteString, "https://a.example:8443/media/hls/x1/master.m3u8")
     }
 
     func testNothingElseDoes() {
-        XCTAssertNil(VideoStream.playlist(of: item("https://b.example/media/x1")), "another host's file")
-        XCTAssertNil(VideoStream.playlist(of: item("https://a.example:8443/media/x1")), "another port's")
-        XCTAssertNil(VideoStream.playlist(of: item("https://a.example/files/x1")))
-        XCTAssertNil(VideoStream.playlist(of: item("https://a.example/media/x1", kind: .audio)))
-        XCTAssertNil(VideoStream.playlist(of: item("https://a.example/media/x1", network: .mastodon)))
-        XCTAssertNil(VideoStream.playlist(of: item("https://a.example/media/x1", loops: true)))
+        XCTAssertNil(VideoStream.playlist(of: item("https://b.example/media/x1"), length: 90), "another host's file")
+        XCTAssertNil(VideoStream.playlist(of: item("https://a.example:8443/media/x1"), length: 90), "another port's")
+        XCTAssertNil(VideoStream.playlist(of: item("https://a.example/files/x1"), length: 90))
+        XCTAssertNil(VideoStream.playlist(of: item("https://a.example/media/x1", kind: .audio), length: 90))
+        XCTAssertNil(VideoStream.playlist(of: item("https://a.example/media/x1", network: .mastodon), length: 90))
+        XCTAssertNil(VideoStream.playlist(of: item("https://a.example/media/x1", loops: true), length: 90))
         var webm = item("https://a.example/media/x1")
         webm.contentType = "video/webm"
-        XCTAssertNil(VideoStream.playlist(of: webm), "never converted, so never streamed")
+        XCTAssertNil(VideoStream.playlist(of: webm, length: 90), "never converted, so never streamed")
         XCTAssertEqual(VideoStream.mediaId(of: webm), "x1")
     }
 
+    func testOnlyALongVideoIsStreamed() {
+        let video = item("https://a.example/media/x1")
+        XCTAssertNil(VideoStream.playlist(of: video, length: nil), "not known yet")
+        XCTAssertNil(VideoStream.playlist(of: video, length: 59.9))
+        XCTAssertNotNil(VideoStream.playlist(of: video, length: 60))
+        XCTAssertNil(VideoStream.playlist(of: video, length: .nan))
+        XCTAssertNil(VideoStream.playlist(of: video, length: .infinity))
+    }
+
     func testTheStreamGetsTheServersToken() {
-        let url = VideoStream.playlist(of: item("https://a.example/media/x1"))!
+        let url = VideoStream.playlist(of: item("https://a.example/media/x1"), length: 90)!
         XCTAssertEqual(MediaAuthorizer(tokens: ["a.example": "t"]).authorize(url).absoluteString, "https://a.example/media/hls/x1/master.m3u8?authorization=t")
     }
 

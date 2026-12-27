@@ -16,6 +16,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -95,6 +96,10 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     /** The open video is being played from its stream. */
     private var isStream = false
     private var patience: Job? = null
+    /** How long the videos opened here are, in milliseconds: only a long one is streamed ([VideoStream]). */
+    private val lengths = HashMap<String, Long>()
+    /** The open video has been ready to play: it stays with the address it began from. */
+    private var began = false
     private val warmed = HashSet<String>()
 
     private var ticker: Job? = null
@@ -115,12 +120,21 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
             progress.isBuffering = state == Player.STATE_BUFFERING
             progress.ended = state == Player.STATE_ENDED
             player?.duration?.takeIf { it > 0 }?.let { progress.durationMs = it }
-            if (state == Player.STATE_READY) { failed = false; reauthorizations = 0; patience?.cancel() }
+            if (state == Player.STATE_READY) { began = true; failed = false; reauthorizations = 0; patience?.cancel() }
             if (state == Player.STATE_ENDED) item?.let { ended ->
                 prefs.setVideoPosition(ended.id, 0)
                 // (A video in a post's gallery stays put: what follows would play unseen behind it.)
                 if (inlineHost?.startsWith(GALLERY_HOST_PREFIX) != true) onEnded?.invoke(ended)
             }
+        }
+        /** The file's header says how long it is: a long one goes to its stream instead, before it has begun. */
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            val p = player ?: return
+            val media = item ?: return
+            if (isStream || began || p.duration <= 0) return
+            lengths[media.id] = p.duration
+            val url = addressOf(media) ?: return
+            if (isStream) { replace(p, media, url); watchStream(p) }
         }
         override fun onVideoSizeChanged(size: VideoSize) { if (size.width > 0 && size.height > 0) aspect = size.width * size.pixelWidthHeightRatio / size.height }
         override fun onPlayerError(error: PlaybackException) {
@@ -176,22 +190,31 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         made.addListener(listener)
         made.setMediaItem(mediaItemOf(media, url), prefs.videoPosition(media.id))
         made.prepare()
-        item = media; player = made; failed = false; reauthorizations = 0; aspect = null
+        item = media; player = made; began = false; failed = false; reauthorizations = 0; aspect = null
         this.inlineHost = inlineHost
         hostVisible = visible
         this.presented = presented
         progress.reset()
         made.playWhenReady = autoplay
         startClock(made)
-        if (isStream) patience = scope.launch { delay(VideoStream.PATIENCE_MS); if (player === made && isStream) playFile() }
+        if (isStream) watchStream(made)
     }
 
-    /** Where [media] is opened from: its stream where its server has one, else its file ([isStream] says which). */
+    /** A stream that doesn't open in time gives way to the file. */
+    private fun watchStream(p: ExoPlayer) {
+        patience?.cancel()
+        patience = scope.launch { delay(VideoStream.PATIENCE_MS); if (player === p && isStream) playFile() }
+    }
+
+    /** Where [media] is opened from: its stream if it is known to be long and its server has one, else its file ([isStream] says which). */
     private fun addressOf(media: RellmMedia): String? {
-        val playlist = if (media.id !in streamless && streamsVideo(media.source.host)) VideoStream.playlist(media) else null
+        val playlist = playlistOf(media)
         isStream = playlist != null
         return playlist ?: media.fileUrl
     }
+
+    private fun playlistOf(media: RellmMedia): String? =
+        if (media.id !in streamless && streamsVideo(media.source.host)) VideoStream.playlist(media, lengths[media.id]) else null
 
     private fun playFile() {
         patience?.cancel()
@@ -206,7 +229,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
      */
     fun warm(media: RellmMedia) {
         if (item?.id == media.id || VideoStream.mediaId(media) == null || !warmed.add(media.id)) return
-        val playlist = if (media.id !in streamless && streamsVideo(media.source.host)) VideoStream.playlist(media) else null
+        val playlist = playlistOf(media)
         val url = authorizer(media, playlist ?: media.fileUrl ?: return)
         scope.launch(Dispatchers.IO) {
             runCatching {
@@ -222,7 +245,11 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     private fun reauthorize() {
         val p = player ?: return
         val media = item ?: return
-        val url = media.fileUrl ?: return
+        replace(p, media, media.fileUrl ?: return)
+    }
+
+    /** The open video goes on from another address, where it is. */
+    private fun replace(p: ExoPlayer, media: RellmMedia, url: String) {
         val at = p.currentPosition
         val playing = p.playWhenReady
         p.setMediaItem(mediaItemOf(media, url), at)

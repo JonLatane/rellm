@@ -1,12 +1,15 @@
 import Foundation
 
 /// How a Rellm server's video is asked for: as HLS (`/media/hls/<id>/master.m3u8`: short pieces in several sizes, of which the player
-/// takes what the connection keeps up with) where the server has that on (`ServerBranding.streamsVideo`), else as the one MP4 at
-/// `/media/<id>`. A server answers 404 for a video it can't stream (not converted yet, WebM), so whoever plays the stream falls back
+/// takes what the connection keeps up with) where the server has that on (`ServerBranding.streamsVideo`) and the video is a long one,
+/// else as the one MP4 at `/media/<id>`, which starts sooner. No server says how long a video is, so one is opened from its file, whose
+/// header does, and changes to the stream before it begins if it turns out to be long. A server answers 404 for a video it can't stream (not converted yet, WebM), so whoever plays the stream falls back
 /// to the file. The Android app's `VideoStream` is the twin.
 enum VideoStream {
     /// A stream that hasn't opened after this many seconds gives way to the file.
     static let patience = 5.0
+    /// A video at least this many seconds long is worth the slower start of its stream.
+    static let long = 60.0
     /// Seconds of video enough to begin with (the system's own player waits until it expects never to stall).
     static let enoughToBegin = 1.0
 
@@ -19,9 +22,9 @@ enum VideoStream {
         return parts.count == 3 && parts[1] == "media" && !parts[2].isEmpty ? parts[2] : nil
     }
 
-    /// The stream of `item`, if it could have one (token-less, like `fileURL`).
-    static func playlist(of item: MediaItem) -> URL? {
-        guard let id = mediaId(of: item), item.contentType != "video/webm", let url = item.fileURL,
+    /// The stream of `item`, if it could have one (token-less, like `fileURL`) and is long enough; `length` in seconds, nil: not known yet.
+    static func playlist(of item: MediaItem, length: Double?) -> URL? {
+        guard let length, length.isFinite, length >= long, let id = mediaId(of: item), item.contentType != "video/webm", let url = item.fileURL,
             var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         else { return nil }
         parts.path = "/media/hls/\(id)/master.m3u8"

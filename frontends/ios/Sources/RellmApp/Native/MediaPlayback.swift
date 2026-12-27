@@ -557,6 +557,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     var streamsVideo: (String) -> Bool = { _ in false }
     /// Videos whose stream failed here: they play from their file until the app is next started.
     private var streamless: Set<String> = []
+    /// How long the videos opened or read ahead here are, in seconds: only a long one is streamed (`VideoStream`).
+    private var lengths: [String: Double] = [:]
     /// What the open item was opened from (token included), and whether that is its stream.
     private var openedURL: URL?
     private var isStream = false
@@ -722,9 +724,9 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
 
     // MARK: Loading
 
-    /// Where `item` is opened from: its stream where its server has one, else its file.
+    /// Where `item` is opened from: its stream if it is known to be long and its server has one, else its file.
     private func address(of item: MediaItem) -> (url: URL, isStream: Bool)? {
-        if !streamless.contains(item.id), let playlist = VideoStream.playlist(of: item), streamsVideo(item.source.host) { return (playlist, true) }
+        if !streamless.contains(item.id), let playlist = VideoStream.playlist(of: item, length: lengths[item.id]), streamsVideo(item.source.host) { return (playlist, true) }
         return item.fileURL.map { ($0, false) }
     }
 
@@ -789,6 +791,16 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             while Date().timeIntervalSince(began) < 30 {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard !Task.isCancelled, let self, self.player === player, player.currentItem === avItem, avItem.status != .failed else { return }
+                if !self.isStream, player.timeControlStatus != .playing, let item = self.item, let length = Self.length(of: avItem) {
+                    // The file's header says how long it is: a long one goes to its stream instead, before it has begun.
+                    self.lengths[item.id] = length
+                    if self.address(of: item)?.isStream == true {
+                        let playing = !self.isHeld
+                        self.load(into: player, item: item, from: start)
+                        if playing { player.play() }
+                        return
+                    }
+                }
                 if avItem.status == .readyToPlay {
                     // (Playing already, or the reader paused it.)
                     guard player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
@@ -807,6 +819,13 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
                 }
             }
         }
+    }
+
+    /// Seconds, once the header has been read (which is before the item is ready to play).
+    private static func length(of avItem: AVPlayerItem) -> Double? {
+        if case .loaded(let duration) = avItem.asset.status(of: .duration), duration.seconds.isFinite, duration.seconds > 0 { return duration.seconds }
+        let seconds = avItem.duration.seconds
+        return seconds.isFinite && seconds > 0 ? seconds : nil
     }
 
     /// The open video can't go on: from a stream it goes on from its file; from a file only if there is a newer token to ask with (they
@@ -836,7 +855,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     }
 
     /// Reads the header of a Rellm video that is on screen, not yet started, so that starting it is quicker: the server fetches a file
-    /// from its storage the first time it is asked for it, which is most of the wait.
+    /// from its storage the first time it is asked for it, which is most of the wait. A file that turns out to be long has its stream
+    /// read ahead instead.
     func warm(_ item: MediaItem, authorizer: MediaAuthorizer) {
         guard self.item?.id != item.id, VideoStream.mediaId(of: item) != nil, let address = address(of: item) else { return }
         let url = authorizer.authorize(address.url)
@@ -844,7 +864,14 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         let asset = AVURLAsset(url: url)
         warmed.append((url, asset))
         if warmed.count > Self.warmLimit { warmed.removeFirst().asset.cancelLoading() }
-        Task { _ = try? await asset.load(.isPlayable, .duration) }
+        Task { [weak self] in
+            guard let (_, duration) = try? await asset.load(.isPlayable, .duration), !address.isStream, duration.seconds.isFinite else { return }
+            guard let self else { return }
+            self.lengths[item.id] = duration.seconds
+            guard self.address(of: item)?.isStream == true, let index = self.warmed.firstIndex(where: { $0.url == url }) else { return }
+            self.warmed.remove(at: index)
+            self.warm(item, authorizer: authorizer)
+        }
     }
 
     // MARK: Inline playback
