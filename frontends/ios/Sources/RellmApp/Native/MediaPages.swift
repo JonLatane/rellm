@@ -659,6 +659,8 @@ struct MediaGallery: View {
     }
 
     private func leave() {
+        // (Choosing a video asks twice, here and through its new host: the sheet already on its way out closes the gallery.)
+        guard !leavesAfterQueue else { return }
         if showsQueue { leavesAfterQueue = true; showsQueue = false } else { dismiss() }
     }
 
