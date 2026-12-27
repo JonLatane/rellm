@@ -261,7 +261,22 @@
 
       function detach(video) {
         var entry = instances.get(video);
-        if (entry) { entry.hls.destroy(); instances.delete(video); }
+        if (entry) { delete video.src; entry.hls.destroy(); instances.delete(video); }
+      }
+
+      var SRC = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+
+      // Elm sets `video.src` again whenever the access token in it is renewed, and any new `src` ends what is playing at once (an
+      // observer hears of it too late). While a video plays its stream, the same file under a new token is only remembered.
+      function keepStreamThroughNewTokens(video, entry) {
+        Object.defineProperty(video, 'src', {
+          configurable: true,
+          get: function () { return SRC.get.call(video); },
+          set: function (url) {
+            if (String(url).split(/[?#]/)[0] === entry.original.split(/[?#]/)[0]) { entry.original = String(url); }
+            else { SRC.set.call(video, url); }
+          }
+        });
       }
 
       function attachIfPlaylist(video) {
@@ -269,7 +284,7 @@
         if (!src) { return; }
         var entry = instances.get(video);
         if (!HLS_RE.test(src)) {
-          // Elm gave the video another file (a new access token, say): that is what it plays now.
+          // Elm gave the video another file: that is what it plays now.
           if (entry && !/^blob:/.test(src)) { detach(video); }
           return;
         }
@@ -291,7 +306,9 @@
           video.removeEventListener('seeking', start);
           hls.startLoad(file && file.at > 0 ? file.at : -1);
         };
-        instances.set(video, { hls: hls, src: src, original: file ? file.src : src });
+        var entry = { hls: hls, src: src, original: file ? file.src : src };
+        instances.set(video, entry);
+        if (file) { keepStreamThroughNewTokens(video, entry); }
         var broken = false;
         hls.on(Hls.Events.FRAG_LOADED, function () { broken = false; });
         // hls.js's own recovery steps; whatever it can't recover from is the player's error message.

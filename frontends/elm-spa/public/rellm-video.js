@@ -315,7 +315,7 @@
     if (begun.has(video) || !(isFinite(video.duration) && video.duration >= LONG_SECONDS)) { return; }
     var file = video.getAttribute("src");
     if (!file) { return; }
-    var fail = function () { playFile(video, stream, file); };
+    var fail = function () { playFile(video, stream); };
     failures.set(video, fail);
     beginSwitch(video, { time: video.currentTime || 0, playing: true, duration: video.duration }, setTimeout(function () {
       // (Its `canplay` may have come while it was being moved from one player to another.)
@@ -330,13 +330,14 @@
     });
   }
 
-  function playFile(video, stream, file) {
+  function playFile(video, stream) {
     var state = stateOf(video);
     endSwitch(video);
     // (Closed, or given another source, while it waited.)
     if (!video.isConnected || !window.rellmHlsFor(video)) { return; }
     streamless.add(stream.split("?")[0]);
     beginSwitch(video, state, null);
+    var file = window.rellmOriginalSrc(video);
     window.rellmHlsDetach(video);
     video.setAttribute("src", freshen(video, file).split("#")[0]);
     goOn(video, state);
