@@ -444,6 +444,7 @@ private struct MediaTile: View {
                 playback.play([MediaItem(attachment: item, source: source)], startAt: 0, authorizer: authorizer)
             } label: { audioTile }
                 .buttonStyle(.plain)
+                .contextMenu { QueueActions(item: MediaItem(attachment: item, source: source)) }
                 .accessibilityLabel(item.alt.isEmpty ? "Play audio" : "Play audio: " + item.alt)
                 .accessibilityHint("Opens it in the audio player")
         case .other:

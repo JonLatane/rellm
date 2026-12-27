@@ -103,7 +103,7 @@ extension MediaItem {
         self.init(
             id: id, mediaId: mediaId, source: source,
             name: media.alt.isEmpty ? nil : media.alt, description: nil, contentType: contentType, kind: kind,
-            authorId: nil, authorName: nil, createdAt: nil, totalBytes: 0, originalBytes: 0, credits: [],
+            authorId: media.ownerId, authorName: nil, createdAt: nil, totalBytes: 0, originalBytes: 0, credits: [],
             thumbnailURL: media.previewURL, viewURL: kind == .image ? media.url : nil, fileURL: media.url, generated: false,
             visibility: .globalPublic, isExternal: source.kind != .rellm)
         isLoopingClip = media.isLooping && kind == .video
@@ -255,6 +255,11 @@ struct MediaFeedState: Sendable, Equatable {
     /// Forgets a deleted item.
     mutating func remove(id: String) {
         for source in loaded.keys { loaded[source]?.removeAll { $0.id == id } }
+    }
+
+    /// Shows an edited item as it is now, where it was.
+    mutating func update(_ item: MediaItem) {
+        for source in loaded.keys { loaded[source] = loaded[source]?.map { $0.id == item.id ? item : $0 } }
     }
 
     var failedSources: [FeedSource] { sources.filter { $0.value.failed }.map(\.key).sorted { $0.id < $1.id } }

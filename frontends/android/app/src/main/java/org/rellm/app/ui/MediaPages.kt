@@ -2,6 +2,7 @@ package org.rellm.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -36,7 +39,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -73,10 +75,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.rellm.app.AppModel
 import org.rellm.core.feed.ByteFormat
-import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.MediaFeedState
 import org.rellm.core.feed.MediaKind
+import org.rellm.core.feed.PlaybackQueue
 import org.rellm.core.feed.RellmDataSource
 import org.rellm.core.feed.SourceKind
 import org.rellm.core.feed.MediaItem as RellmMedia
@@ -210,7 +212,7 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
                     }
                 }.awaitAll().forEach { (source, result, _) ->
                     if (mine != generation || asked[source] != epochs[source]) return@forEach
-                    if (result != null) state.record(result.items, result.hasMore, source) else state.fail(source)
+                    if (result != null) state.record(result.items.map(::listed), result.hasMore, source) else state.fail(source)
                 }
             }
         } catch (e: CancellationException) {
@@ -238,14 +240,15 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         reload()
     }
 
-    suspend fun rename(item: RellmMedia, name: String, description: String) {
-        app.dataSource(item.source.host, accountId).updateMedia(item.mediaId, name, description)
-        reload()
-    }
+    /** The editor changed an item: show it as it is now, in its place. */
+    fun updated(item: RellmMedia) { state.update(listed(item)); publish() }
+
+    /** My Media's files open (and stay queued) as the account whose they are. */
+    private fun listed(item: RellmMedia) = if (accountId == null) item else item.copy(accountId = accountId)
 }
 
-/** What My Media can do with an item. */
-private class Management(val edit: () -> Unit, val delete: () -> Unit)
+/** What an item's menu offers besides queueing it: editing it (its owner or an admin), deleting it (My Media). */
+private class Management(val edit: (() -> Unit)?, val delete: (() -> Unit)?)
 
 /** The Video, Audio and Images tabs (a fixed kind), or the Media tab with its sections when [kind] is null. */
 @Composable
@@ -320,7 +323,7 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
     val book by model.accounts.bookFlow.collectAsState()
     val scope = rememberCoroutineScope()
     var viewing by remember { mutableStateOf<RellmMedia?>(null) }
-    var editing by remember { mutableStateOf<RellmMedia?>(null) }
+    var editing by remember { mutableStateOf<MediaEditTarget?>(null) }
     var deleting by remember { mutableStateOf<RellmMedia?>(null) }
     // Arriving on the page reads the list; a change of accounts or servers while on it reads only what that changes.
     LaunchedEffect(media) { media.reload() }
@@ -334,7 +337,9 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
     LaunchedEffect(state, media.items.size) {
         androidx.compose.runtime.snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (it >= media.items.size - 6) media.loadMore() }
     }
-    fun management(item: RellmMedia) = if (manage) Management({ editing = item }, { deleting = item }) else null
+    val admins by model.adminAccountIds.collectAsState()
+    fun management(item: RellmMedia) =
+        Management(mediaEditTarget(book, admins, item)?.let { target -> { editing = target } }, if (manage) ({ deleting = item }) else null)
     PullToRefreshBox(media.loading && !media.loaded, media::reload, Modifier.fillMaxSize()) {
         LazyVerticalGrid(columns, Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp)) {
             title?.let { item(span = { GridItemSpan(maxLineSpan) }) { Text(it, style = androidx.compose.material3.MaterialTheme.typography.titleMedium) } }
@@ -374,23 +379,9 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
         // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
         val images = media.items.filter { it.kind == MediaKind.IMAGE }
         val start = images.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
-        MediaGallery(images, media.listing, start, media.more, media::loadMoreImages) { viewing = null }
+        MediaGallery(images, media.listing, start, media.more, media::loadMoreImages, media::updated) { viewing = null }
     }
-    editing?.let { item ->
-        var name by remember(item) { mutableStateOf(item.name ?: "") }
-        var description by remember(item) { mutableStateOf(item.description ?: "") }
-        var error by remember(item) { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { editing = null }, title = { Text("Edit Details") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(description, { description = it }, label = { Text("Description") })
-                error?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
-            } },
-            confirmButton = { TextButton({ scope.launch { try { media.rename(item, name, description); editing = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) } } }) { Text("Save") } },
-            dismissButton = { TextButton({ editing = null }) { Text("Cancel") } },
-        )
-    }
+    editing?.let { target -> MediaEditorDialog(target, onChanged = media::updated, onClose = { editing = null }) }
     deleting?.let { item ->
         AlertDialog(
             onDismissRequest = { deleting = null }, title = { Text("Delete ${item.title}?") }, text = { Text("This can't be undone.") },
@@ -401,28 +392,71 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
 }
 
 @Composable
-private fun ManageMenu(management: Management, modifier: Modifier = Modifier) {
+private fun ManageMenu(item: RellmMedia, management: Management, modifier: Modifier = Modifier, tint: Color = androidx.compose.material3.LocalContentColor.current) {
+    if (!PlaybackQueue.accepts(item) && management.edit == null && management.delete == null) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
-        IconButton({ open = true }, Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, "More") }
+        IconButton({ open = true }, Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, "More", tint = tint) }
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem(text = { Text("Edit Details") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { open = false; management.edit() })
-            DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { open = false; management.delete() })
+            QueueMenuItems(item) { open = false }
+            management.edit?.let { edit -> DropdownMenuItem(text = { Text("Edit Details") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { open = false; edit() }) }
+            management.delete?.let { delete -> DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { open = false; delete() }) }
         }
     }
+}
+
+/** "Play Next" and "Add to Queue" in a track's or video's menu (nothing for anything else, or for what is playing). */
+@Composable
+private fun QueueMenuItems(item: RellmMedia, onDone: () -> Unit) {
+    val playback = LocalModel.current.playback
+    val context = LocalContext.current
+    if (!PlaybackQueue.accepts(item) || playback.isCurrent(item.id)) return
+    fun enqueue(placement: PlaybackQueue.Placement, said: String) {
+        onDone()
+        // (An empty queue starts with it, which speaks for itself.)
+        if (playback.current != null) android.widget.Toast.makeText(context, said, android.widget.Toast.LENGTH_SHORT).show()
+        playback.enqueue(item, placement)
+    }
+    DropdownMenuItem(text = { Text("Play Next") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) }, onClick = { enqueue(PlaybackQueue.Placement.NEXT, "Plays next") })
+    DropdownMenuItem(text = { Text("Add to Queue") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) }, onClick = { enqueue(PlaybackQueue.Placement.LAST, "Added to the queue") })
+}
+
+/** A tile of a post's track or video: a tap plays it, a long press opens its queue menu. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun QueueMenuBox(item: RellmMedia, modifier: Modifier = Modifier, onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val queueable = PlaybackQueue.accepts(item) && !LocalModel.current.playback.isCurrent(item.id)
+    Box(
+        modifier.combinedClickable(enabled = item.fileUrl != null, onLongClickLabel = if (queueable) "Queue options" else null, onLongClick = if (queueable) ({ open = true }) else null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+        DropdownMenu(open, { open = false }) { QueueMenuItems(item) { open = false } }
+    }
+}
+
+/** The gallery's "Edit Details" button, for the photo or video on show, when the reader can. */
+@Composable
+fun GalleryEditButton(item: RellmMedia, onChanged: (RellmMedia) -> Unit = {}) {
+    val video = LocalModel.current.video
+    val target = mediaEditTarget(item) ?: return
+    var editing by remember(item.id) { mutableStateOf<MediaEditTarget?>(null) }
+    IconButton({ video.player?.pause(); editing = target }, Modifier.size(44.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape)) { Icon(Icons.Filled.Edit, "Edit details", tint = Color.White) }
+    editing?.let { MediaEditorDialog(it, onChanged) { editing = null } }
 }
 
 @Composable
 private fun Thumbnail(item: RellmMedia, modifier: Modifier = Modifier) {
     val model = LocalModel.current
     Box(modifier.background(LocalAppTheme.current.surfaceVariant), Alignment.Center) {
-        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item.thumbnailUrl!!), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (item.thumbnailUrl != null) AsyncImage(model.authorize(item, item.thumbnailUrl!!), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Text(when (item.kind) { MediaKind.VIDEO -> "🎬"; MediaKind.AUDIO -> "🎵"; MediaKind.IMAGE -> "🖼️"; else -> "📄" }, fontSize = 30.sp)
     }
 }
 
 @Composable
-private fun VideoCard(item: RellmMedia, management: Management?, open: () -> Unit) {
+private fun VideoCard(item: RellmMedia, management: Management, open: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Play ${item.title}", onClick = open)) {
             Thumbnail(item, Modifier.fillMaxSize())
@@ -433,14 +467,14 @@ private fun VideoCard(item: RellmMedia, management: Management?, open: () -> Uni
                 Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 item.byline?.let { Text(it, fontSize = 12.sp, color = LocalAppTheme.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
-            management?.let { ManageMenu(it) }
+            ManageMenu(item, management)
         }
     }
 }
 
 /** A photo-gallery tile: square, captioned with its title, author and (when several servers are merged) server, as the web tile is. */
 @Composable
-private fun ImageCell(item: RellmMedia, showsServer: Boolean, management: Management?, open: () -> Unit) {
+private fun ImageCell(item: RellmMedia, showsServer: Boolean, management: Management, open: () -> Unit) {
     val licensed = item.visibility == rellm.VisibilityModeration.Visibility.LICENSED
     val description = buildString {
         append(item.title); item.authorName?.let { append(", by $it") }; if (showsServer) append(", on ${item.source.host}"); if (licensed) append(", licensed")
@@ -455,13 +489,13 @@ private fun ImageCell(item: RellmMedia, showsServer: Boolean, management: Manage
             if (line.isNotEmpty()) Text(line, color = Color.White.copy(alpha = 0.88f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (licensed) Text("Licensed", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.Black, modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.8f)).padding(horizontal = 6.dp, vertical = 2.dp))
-        management?.let { ManageMenu(it, Modifier.align(Alignment.TopEnd)) }
+        ManageMenu(item, management, Modifier.align(Alignment.TopEnd), tint = Color.White)
     }
 }
 
 /** Audio, and every kind mixed (My Media): a row with the title, byline, kind and size. Files are fetched by the app and handed to the share sheet. */
 @Composable
-private fun MediaRow(item: RellmMedia, management: Management?, open: () -> Unit) {
+private fun MediaRow(item: RellmMedia, management: Management, open: () -> Unit) {
     val model = LocalModel.current
     val theme = LocalAppTheme.current
     val context = LocalContext.current
@@ -483,7 +517,7 @@ private fun MediaRow(item: RellmMedia, management: Management?, open: () -> Unit
     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(54.dp).clip(RoundedCornerShape(8.dp))) {
             Thumbnail(item, Modifier.fillMaxSize())
-            if (item.kind == MediaKind.AUDIO && current) Icon(if (model.playback.isPlaying) Icons.Filled.VolumeUp else Icons.Filled.Audiotrack, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).padding(6.dp))
+            if (current) Icon(if (model.playback.isPlaying) Icons.Filled.VolumeUp else Icons.Filled.Audiotrack, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).padding(6.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (current) theme.tint else theme.text)
@@ -492,13 +526,13 @@ private fun MediaRow(item: RellmMedia, management: Management?, open: () -> Unit
             if (failed) Text("Couldn't open the file", fontSize = 11.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
         }
         if (downloading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        management?.let { ManageMenu(it) }
+        ManageMenu(item, management)
     }
 }
 
 /** Photos over the whole screen, with each one's details and a share button; more load as the end nears. */
 @Composable
-private fun MediaGallery(latest: List<RellmMedia>, listing: Int, start: Int, hasMore: Boolean, loadMore: () -> Unit, onClose: () -> Unit) {
+private fun MediaGallery(latest: List<RellmMedia>, listing: Int, start: Int, hasMore: Boolean, loadMore: () -> Unit, onChanged: (RellmMedia) -> Unit, onClose: () -> Unit) {
     // The photos in the order they had when the gallery opened, newly loaded ones after them: another server's next page can sort a photo in
     // ahead of the one being looked at, which would otherwise move every page (and Details/Share) one along under the reader. Only pages of the
     // listing it opened on join it: once a search (or a refresh) replaces that listing, the gallery keeps what it has and pages no further.
@@ -520,6 +554,7 @@ private fun MediaGallery(latest: List<RellmMedia>, listing: Int, start: Int, has
         onPage = { page -> if (current && hasMore && page >= images.size - 3) loadMore() },
         actions = { page ->
             val item = images.getOrNull(page)
+            if (item != null) GalleryEditButton(item, onChanged)
             if (item != null) IconButton(onClick = {
                 if (!sharing) { sharing = true; scope.launch { val uri = MediaShare.export(context, model, item); sharing = false; if (uri != null) MediaShare.share(context, uri, item.contentType) } }
             }) { if (sharing) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) else Icon(Icons.Filled.Share, "Share", tint = Color.White) }

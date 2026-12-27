@@ -101,14 +101,18 @@ struct MediaTabPage: View {
 /// The media of a `MediaModel`, laid out by its kind. Puts no scroll view of its own around itself.
 struct MediaListContent: View {
     @ObservedObject var model: MediaModel
-    /// My Media adds a delete/rename menu to every row.
+    /// Called after an item was edited (My Media: what it stores may have changed).
+    var onEdited: () -> Void = {}
+    /// My Media adds "Delete" to every item's menu.
     var manage: ((MediaItem) -> MediaManagement)?
+    @EnvironmentObject private var session: NativeSession
     @EnvironmentObject private var playback: PlaybackCenter
     @EnvironmentObject private var video: VideoCenter
     @Environment(\.appTheme) private var theme
     /// The tokens this list's media is drawn with (an account's own, in its My Media): the queue it starts is played with them.
     @Environment(\.mediaAuthorizer) private var listAuthorizer
     @State private var viewing: MediaItem?
+    @State private var editing: MediaEditTarget?
     /// What the gallery zooms open from and back to (iOS 18+): each photo's tile.
     @Namespace private var zoomSpace
     @State private var searchText = ""
@@ -127,10 +131,22 @@ struct MediaListContent: View {
         .task { await model.loadIfNeeded() }
         .fullScreenCover(item: $viewing) { item in
             // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
-            MediaGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore, zoomSpace: zoomSpace) {
+            MediaGallery(items: model.items.filter { $0.kind == .image }, start: item, hasMore: model.hasMore, zoomSpace: zoomSpace, onEdited: { model.updated($0); onEdited() }) {
                 await model.loadMoreImages()
             }
         }
+        .sheet(item: $editing) { target in
+            MediaEditorSheet(target: target) { item in
+                model.updated(item)
+                onEdited()
+            }
+        }
+    }
+
+    /// What `item`'s menu offers the reader.
+    private func actions(for item: MediaItem) -> MediaActions {
+        let target = session.mediaEditTarget(for: item, preferring: model.owner?.accountId)
+        return MediaActions(item: item, accountId: model.owner?.accountId, edit: target.map { target in { editing = target } }, delete: manage?(item).delete)
     }
 
     private var searchField: some View {
@@ -154,10 +170,10 @@ struct MediaListContent: View {
         case .video?:
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12, alignment: .top)], spacing: 14) {
                 ForEach(model.items) { item in
-                    VideoCard(item: item, manage: manage?(item)) {
+                    VideoCard(item: item, actions: actions(for: item)) {
                         // (Not when the tap is the end of a swipe between tabs: the page moved with the finger.)
                         guard !TabSwipeGuard.swallowsTap else { return }
-                        video.open(item, authorizer: listAuthorizer, stopping: playback)
+                        video.open(item, authorizer: listAuthorizer, accountId: model.owner?.accountId, stopping: playback)
                     }
                         .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
                 }
@@ -166,7 +182,7 @@ struct MediaListContent: View {
             // A photo gallery: square tiles, each captioned with its title, author and (when several servers are merged) server.
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 6)], spacing: 6) {
                 ForEach(model.items) { item in
-                    ImageCell(item: item, showsServer: model.sources.count > 1, manage: manage?(item)) {
+                    ImageCell(item: item, showsServer: model.sources.count > 1, actions: actions(for: item)) {
                         guard !TabSwipeGuard.swallowsTap else { return }
                         viewing = item
                     }
@@ -177,7 +193,7 @@ struct MediaListContent: View {
         default:
             // Audio, and every kind mixed (My Media): rows.
             ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                MediaRow(item: item, manage: manage?(item)) { open(item, at: index) }
+                MediaRow(item: item, actions: actions(for: item)) { open(item, at: index) }
                     .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
             }
         }
@@ -187,7 +203,7 @@ struct MediaListContent: View {
         guard !TabSwipeGuard.swallowsTap else { return }
         switch item.kind {
         case .audio: playback.play(model.items, startAt: index, accountId: model.owner?.accountId, authorizer: listAuthorizer)
-        case .video: video.open(item, authorizer: listAuthorizer, stopping: playback)
+        case .video: video.open(item, authorizer: listAuthorizer, accountId: model.owner?.accountId, stopping: playback)
         case .image: viewing = item
         case .other:
             break
@@ -208,30 +224,45 @@ struct MediaListContent: View {
     }
 }
 
-/// What My Media can do with an item.
+/// What My Media can do with an item (besides what every list offers: `MediaActions`).
 struct MediaManagement {
-    var rename: () -> Void
     var delete: () -> Void
+}
+
+/// The items of a media item's menu: queueing it, and editing or deleting it for those who can.
+struct MediaActions: View {
+    let item: MediaItem
+    var accountId: String?
+    var edit: (() -> Void)?
+    var delete: (() -> Void)?
+
+    var isEmpty: Bool { !PlaybackQueue.accepts(item) && edit == nil && delete == nil }
+
+    var body: some View {
+        QueueActions(item: item, accountId: accountId)
+        if let edit { Button("Edit Details", systemImage: "pencil", action: edit) }
+        if let delete { Button("Delete", systemImage: "trash", role: .destructive, action: delete) }
+    }
 }
 
 // MARK: Cells
 
-private struct ManageMenu: View {
-    let management: MediaManagement
+private struct MoreMenu: View {
+    let actions: MediaActions
+
     var body: some View {
-        Menu {
-            Button { management.rename() } label: { Label("Edit Details", systemImage: "pencil") }
-            Button(role: .destructive) { management.delete() } label: { Label("Delete", systemImage: "trash") }
-        } label: {
-            Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 36).contentShape(Rectangle())
+        if !actions.isEmpty {
+            Menu { actions } label: {
+                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 36, height: 36).contentShape(Rectangle())
+            }
+            .accessibilityLabel("More")
         }
-        .accessibilityLabel("More")
     }
 }
 
 struct VideoCard: View {
     let item: MediaItem
-    var manage: MediaManagement?
+    let actions: MediaActions
     let open: () -> Void
 
     var body: some View {
@@ -246,6 +277,7 @@ struct VideoCard: View {
                     }
             }
             .buttonStyle(.plain)
+            .contextMenu { actions }
             .accessibilityLabel("Play \(item.title)")
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -253,7 +285,7 @@ struct VideoCard: View {
                     if let byline = item.byline { Text(byline).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer(minLength: 0)
-                if let manage { ManageMenu(management: manage) }
+                MoreMenu(actions: actions)
             }
         }
     }
@@ -263,7 +295,7 @@ struct ImageCell: View {
     let item: MediaItem
     /// Whether to name the server (when more than one server's images are merged).
     var showsServer = false
-    var manage: MediaManagement?
+    let actions: MediaActions
     let open: () -> Void
 
     var body: some View {
@@ -279,12 +311,7 @@ struct ImageCell: View {
         .buttonStyle(.plain)
         // (The label is set on the button itself, which keeps its action: VoiceOver reads this and opens the gallery.)
         .accessibilityLabel(accessibilityText)
-        .contextMenu {
-            if let manage {
-                Button { manage.rename() } label: { Label("Edit Details", systemImage: "pencil") }
-                Button(role: .destructive) { manage.delete() } label: { Label("Delete", systemImage: "trash") }
-            }
-        }
+        .contextMenu { actions }
     }
 
     /// The web tile's caption (title, author, server), always shown on a touch screen.
@@ -326,7 +353,7 @@ struct ImageCell: View {
 
 struct MediaRow: View {
     let item: MediaItem
-    var manage: MediaManagement?
+    let actions: MediaActions
     let open: () -> Void
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.appTheme) private var theme
@@ -346,7 +373,7 @@ struct MediaRow: View {
                         .frame(width: 54, height: 54)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay {
-                            if item.kind == .audio, playback.current?.id == item.id {
+                            if playback.current?.id == item.id {
                                 Image(systemName: playback.isPlaying ? "speaker.wave.2.fill" : "speaker.fill")
                                     .foregroundStyle(.white).padding(6).background(.black.opacity(0.5), in: Circle())
                             }
@@ -363,8 +390,9 @@ struct MediaRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .contextMenu { actions }
             if downloading { ProgressView() }
-            if let manage { ManageMenu(management: manage) }
+            MoreMenu(actions: actions)
         }
         .sheet(item: $exported, onDismiss: removeExport) { file in ShareSheet(url: file.url) }
         .alert("Couldn't open the file", isPresented: $downloadFailed) { Button("OK", role: .cancel) {} }
@@ -457,6 +485,12 @@ struct MediaGallery: View {
     /// A video's own proportions (width over height) by item ID, where the network said.
     var aspectRatios: [String: Double] = [:]
     @EnvironmentObject private var video: VideoCenter
+    @EnvironmentObject private var session: NativeSession
+    @State private var editing: MediaEditTarget?
+    /// Items edited from here, as they are now (the list the gallery was opened with isn't its own to change).
+    @State private var edited: [String: MediaItem] = [:]
+    /// Tells the list too, where it can take it.
+    var onEdited: (MediaItem) -> Void = { _ in }
     /// Bumped whenever the reader is near the end: the `.task` below runs the loading, so closing the gallery cancels it.
     @State private var demand = 0
     @State var selection: String
@@ -477,8 +511,9 @@ struct MediaGallery: View {
     init(
         items: [MediaItem], start: MediaItem, hasMore: Bool = false, zoomSpace: Namespace.ID? = nil,
         videoHostKey: @escaping (String) -> String = { "gallery|\($0)" }, aspectRatios: [String: Double] = [:],
-        loadMore: @escaping () async -> Void = {}
+        onEdited: @escaping (MediaItem) -> Void = { _ in }, loadMore: @escaping () async -> Void = {}
     ) {
+        self.onEdited = onEdited
         self.items = items
         self.videoHostKey = videoHostKey
         self.aspectRatios = aspectRatios
@@ -536,6 +571,12 @@ struct MediaGallery: View {
         .interactiveDismissDisabled()
         .imageZoomTransition(sourceID: selection, in: zoomSpace)
         .accessibilityAction(.escape) { dismiss() }
+        .sheet(item: $editing) { target in
+            MediaEditorSheet(target: target) { item in
+                edited[item.id] = item
+                onEdited(item)
+            }
+        }
     }
 
     /// Close, the position, share and details: each on its own dark disc, so they read over a white photo too (and a photo can't
@@ -556,6 +597,10 @@ struct MediaGallery: View {
             if let current {
                 if current.visibility == .globalPublic, let url = current.fileURL {
                     ShareLink(item: url) { disc("square.and.arrow.up") }
+                }
+                if let target = session.mediaEditTarget(for: current) {
+                    Button { video.pause(); editing = target } label: { disc("pencil") }
+                        .accessibilityLabel("Edit Details")
                 }
                 Button { withAnimation { showsDetails.toggle() } } label: { disc("info") }
                     .accessibilityLabel("Details")
@@ -600,7 +645,7 @@ struct MediaGallery: View {
             set: { if $0 { zoomed.insert(id) } else { zoomed.remove(id) } })
     }
 
-    private var current: MediaItem? { items.first { $0.id == selection } }
+    private var current: MediaItem? { edited[selection] ?? items.first { $0.id == selection } }
 
     private func loadMoreIfNeeded() {
         if hasMore, let index = items.firstIndex(where: { $0.id == selection }), index >= items.count - 3 { demand += 1 }

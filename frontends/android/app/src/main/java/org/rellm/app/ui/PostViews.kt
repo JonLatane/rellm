@@ -306,6 +306,7 @@ fun MediaGrid(post: FeedPost) {
         ImageGallery(
             pages.map { it.url }, pages.map { if (it.kind == FeedMediaKind.IMAGE) it.alt else "" }, i,
             videoAt = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { MediaItem.ofAttachment(it, post.source) to galleryKey(it) } },
+            actions = { page -> pages.getOrNull(page)?.let { GalleryEditButton(MediaItem.ofAttachment(it, post.source)) } },
             onClose = ::close,
         )
     }
@@ -318,13 +319,11 @@ private fun AudioTile(media: org.rellm.core.feed.FeedMedia, item: MediaItem, que
     val theme = LocalAppTheme.current
     val playing = model.playback.isCurrent(item.id) && model.playback.isPlaying
     val label = if (media.alt.isEmpty()) "Play audio" else "Play audio: ${media.alt}"
-    Box(
+    QueueMenuBox(
+        item,
         Modifier.fillMaxWidth().aspectRatio(if (single) 2.5f else 2f).clip(RoundedCornerShape(10.dp)).background(theme.surfaceVariant)
-            .clickable(enabled = item.fileUrl != null) {
-                if (model.playback.isCurrent(item.id)) model.playback.toggle() else model.playback.play(queue, queue.indexOfFirst { it.id == item.id }.coerceAtLeast(0))
-            }
             .semantics { contentDescription = if (playing) "Pause audio" else label; stateDescription = "Opens it in the audio player" },
-        contentAlignment = Alignment.Center,
+        onClick = { if (model.playback.isCurrent(item.id)) model.playback.toggle() else model.playback.play(queue, queue.indexOfFirst { it.id == item.id }.coerceAtLeast(0)) },
     ) {
         val preview = media.previewUrl
         if (preview != null) AsyncImage(model.authorize(preview), null, Modifier.fillMaxSize(), contentScale = if (media.previewIsWaveform) ContentScale.FillBounds else ContentScale.Crop)

@@ -46,6 +46,8 @@ data class MediaItem(
     val visibility: VisibilityModeration.Visibility = VisibilityModeration.Visibility.GLOBAL_PUBLIC,
     val isExternal: Boolean = false,
     val isLoopingClip: Boolean = false,
+    /** The account the item was listed with (one account's My Media): its files open with that account's token. Null: the server's active account. */
+    val accountId: String? = null,
 ) {
     data class Credit(val label: String, val value: String)
 
@@ -81,7 +83,7 @@ data class MediaItem(
                 }
             }
             return MediaItem(
-                id = id, mediaId = mediaId, source = source, name = media.alt.ifEmpty { null }, contentType = contentType, kind = kind,
+                id = id, mediaId = mediaId, source = source, name = media.alt.ifEmpty { null }, contentType = contentType, kind = kind, authorId = media.ownerId,
                 thumbnailUrl = media.previewUrl, viewUrl = if (kind == MediaKind.IMAGE) media.url else null, fileUrl = media.url,
                 isExternal = source.kind != SourceKind.RELLM, isLoopingClip = media.isLooping && kind == MediaKind.VIDEO,
             )
@@ -142,6 +144,7 @@ class MediaAdapter(val endpoint: ServerEndpoint) {
             MediaKind.AUDIO -> {
                 if (media.hasMetadata() && media.metadata.hasCoverArtMediaId()) endpoint.mediaUrl(media.metadata.coverArtMediaId, "medium")?.let { return it }
                 listOf(
+                    MediaOuterClass.MediaConversion.AUDIO_COVER_ART_MEDIUM to "audio_cover_art_medium",
                     MediaOuterClass.MediaConversion.AUDIO_PREVIEW_THUMBNAIL_MEDIUM to "audio_preview_medium",
                     MediaOuterClass.MediaConversion.AUDIO_PREVIEW_THUMBNAIL_SMALL to "audio_preview_small",
                     MediaOuterClass.MediaConversion.AUDIO_PREVIEW_THUMBNAIL_LARGE to "audio_preview_large",
@@ -222,6 +225,11 @@ class MediaFeedState {
     /** Forgets a deleted item. */
     fun remove(id: String) {
         for (source in loaded.keys.toList()) loaded[source] = loaded[source].orEmpty().filter { it.id != id }
+    }
+
+    /** Shows an edited item as it is now, where it was. */
+    fun update(item: MediaItem) {
+        for (source in loaded.keys.toList()) loaded[source] = loaded[source].orEmpty().map { if (it.id == item.id) item else it }
     }
 
     val failedSources: List<FeedSource> get() = states.filter { it.value.failed }.keys.sortedBy { it.id }

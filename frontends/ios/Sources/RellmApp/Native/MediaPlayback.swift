@@ -1,106 +1,192 @@
+import Accessibility
 import AVFoundation
 import AVKit
 import Combine
 import MediaPlayer
 import SwiftUI
 
-/// Plays audio -- one queue, one player, for the whole app -- and shows what is playing as a mini player over the
-/// navigation bar, a full player sheet, and the lock screen's controls. (Video plays in its own full-screen view.)
+/// What plays, for the whole app: one queue of audio *and* video (`PlaybackQueue`, as the web app's), the audio player itself, the mini
+/// player over the navigation bar, the full player sheet with the queue, and the lock screen's controls. Video plays in `VideoCenter`,
+/// which this one starts, stops and listens to.
 @MainActor
 final class PlaybackCenter: ObservableObject {
-    @Published private(set) var queue: [MediaItem] = []
-    @Published private(set) var index: Int?
+    @Published private(set) var queue = PlaybackQueue() {
+        didSet { queueChanged(from: oldValue) }
+    }
     @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = false
     @Published private(set) var failed = false
-    /// Seconds into the track, and its length (0 until known).
+    /// Seconds into the audio track, and its length (0 until known). A video's are `VideoCenter.progress`.
     @Published private(set) var position: Double = 0
     @Published private(set) var duration: Double = 0
-    @Published var showsFullPlayer = false
-    /// Called as a track is about to start (the video player ends itself).
-    var willStart: (() -> Void)?
+    @Published var showsFullPlayer = false {
+        didSet {
+            guard showsFullPlayer != oldValue else { return }
+            // A video opened from the player's sheet is shown over that sheet; one playing in a post moves into it.
+            video?.playerSheetUp = showsFullPlayer
+            if showsFullPlayer, let current { video?.moveToPlayer(current.id) }
+        }
+    }
+    /// Plays the queue's videos. Set once by the root view.
+    weak var video: VideoCenter?
 
     /// The tokens private media needs, kept current by the root view.
     @Published var authorizer = MediaAuthorizer() {
         didSet { if authorizer != oldValue { reauthorizeCurrent() } }
     }
-    /// The account the queue's media belongs to when it was started from one account's My Media (nil: the server's active
-    /// account, i.e. `authorizer`), and the tokens for such accounts, kept current by the root view.
-    @Published private(set) var queueAccountId: String?
+    /// The accounts whose own media (their My Media) is in the queue, besides the servers' active ones, and the tokens for such
+    /// accounts, kept current by the root view.
+    @Published private(set) var queueAccountIds: Set<String> = []
     @Published var accountAuthorizers: [String: MediaAuthorizer] = [:] {
         didSet {
-            guard let id = queueAccountId else { return }
-            // Once the account has tokens of its own the starting ones are never needed again: were the account signed out
+            // Once an account has tokens of its own the starting ones are never needed again: were the account signed out
             // later, they must not come back as a fallback.
-            if accountAuthorizers[id] != nil { queueAuthorizer = nil }
+            for id in accountAuthorizers.keys { startingAuthorizers[id] = nil }
             if accountAuthorizers != oldValue { reauthorizeCurrent() }
         }
     }
-    /// What the queue's account's media was being drawn with when it was started (the caller's own authorizer), used until the
-    /// root view has the account's pinned tokens -- so the first request is never made as some other account.
-    private var queueAuthorizer: MediaAuthorizer?
-    /// The tokens for the current queue's media, covers included: the queue account's own when it has one, never another
-    /// account's (an empty set -- no token -- rather than the server's active account's when nothing better is known).
-    var activeAuthorizer: MediaAuthorizer {
-        guard let id = queueAccountId else { return authorizer }
-        return accountAuthorizers[id] ?? queueAuthorizer ?? MediaAuthorizer()
+    /// What an account's media was being drawn with when it was queued (the caller's own authorizer), used until the root view has
+    /// the account's pinned tokens -- so the first request is never made as some other account.
+    private var startingAuthorizers: [String: MediaAuthorizer] = [:]
+    /// The tokens for an entry's media, cover included: its account's own when it has one, never another account's (an empty set -- no
+    /// token -- rather than the server's active account's when nothing better is known).
+    func authorizer(for entry: PlaybackQueue.Entry?) -> MediaAuthorizer {
+        guard let id = entry?.accountId else { return authorizer }
+        return accountAuthorizers[id] ?? startingAuthorizers[id] ?? MediaAuthorizer()
     }
-    /// The URL (token included) the current item was opened with.
-    private var loadedURL: URL?
+    var activeAuthorizer: MediaAuthorizer { authorizer(for: queue.current) }
 
+    /// The URL (token included) the current track was opened with.
+    private var loadedURL: URL?
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var statusObservation: NSKeyValueObservation?
     private var rateObservation: NSKeyValueObservation?
     private var commandsInstalled = false
+    /// Where the lock screen thinks a video is, and since when.
+    private var shownVideoClock: (seconds: Double, at: Date, duration: Double)?
 
-    var current: MediaItem? {
-        guard let index, queue.indices.contains(index) else { return nil }
-        return queue[index]
-    }
+    var current: MediaItem? { queue.current?.item }
+    private var currentIsVideo: Bool { current?.kind == .video }
 
-    var hasNext: Bool { index.map { $0 + 1 < queue.count } ?? false }
-    var hasPrevious: Bool { index.map { $0 > 0 } ?? false }
+    var hasNext: Bool { queue.next != nil }
+    var hasPrevious: Bool { queue.previous != nil }
 
-    // MARK: Controls
+    /// Whether the mini player is over the bar: a track, a video playing in it, or a queue with more in it than the video on show
+    /// (a single video in a post or the viewer has its own controls).
+    var showsMiniPlayer: Bool { current != nil && (!currentIsVideo || queue.entries.count > 1 || videoIsInPlayer) }
+    /// `VideoCenter` is drawing the current video in the mini player or the player sheet, not in a post or the viewer.
+    @Published private(set) var videoIsInPlayer = false
 
-    /// Plays `items` from `start`. Non-audio items in the list are skipped over.
-    func play(_ items: [MediaItem], startAt start: Int, accountId: String? = nil, authorizer queueAuthorizer: MediaAuthorizer? = nil) {
-        let audio = items.enumerated().filter { $0.element.kind == .audio }
-        guard let first = audio.first(where: { $0.offset >= start }) ?? audio.first else { return }
-        // One thing plays at a time: a video (one in Picture in Picture too) ends when a track starts.
-        willStart?()
-        queueAccountId = accountId
-        if let accountId, accountAuthorizers[accountId] == nil {
-            self.queueAuthorizer = queueAuthorizer ?? self.queueAuthorizer
-        } else {
-            self.queueAuthorizer = nil
-        }
-        queue = audio.map(\.element)
-        load(at: audio.firstIndex { $0.offset == first.offset } ?? 0)
+    // MARK: Starting and queueing
+
+    /// Plays the audio track at `start` in `items`, then the rest of that list, then what was already queued.
+    func play(_ items: [MediaItem], startAt start: Int, accountId: String? = nil, authorizer: MediaAuthorizer? = nil) {
+        guard items.indices.contains(start), PlaybackQueue.accepts(items[start]) else { return }
+        noteStarting(authorizer, accountId: accountId)
+        let entries = items[start...].map { PlaybackQueue.Entry(item: $0, accountId: accountId) }
+        // (A list of every kind goes on with its tracks, as its audio page would; its videos are opened one at a time.)
+        queue.playNow(entries[0], following: entries.dropFirst().filter { $0.item.kind == .audio })
+        startCurrent()
         showsFullPlayer = false
     }
 
+    /// "Play Next" / "Add to Queue". With nothing loaded it starts.
+    func enqueue(_ item: MediaItem, _ placement: PlaybackQueue.Placement, accountId: String? = nil, authorizer: MediaAuthorizer? = nil) {
+        noteStarting(authorizer, accountId: accountId)
+        let entry = PlaybackQueue.Entry(item: item, accountId: accountId)
+        var changed = queue
+        let starts = changed.enqueue(entry, placement)
+        queue = changed
+        if starts { startCurrent() }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        let announcement: String
+        if starts { announcement = "Playing \(item.title)" }
+        else if placement == .next { announcement = "\(item.title) plays next" }
+        else { announcement = "\(item.title) added to the queue" }
+        AccessibilityNotification.Announcement(announcement).post()
+    }
+
+    private func noteStarting(_ authorizer: MediaAuthorizer?, accountId: String?) {
+        if let accountId, let authorizer, accountAuthorizers[accountId] == nil { startingAuthorizers[accountId] = authorizer }
+    }
+
+    /// A tap on a queued entry: the current one plays or pauses, another starts. The order stays.
+    func choose(_ id: String) {
+        if id == queue.currentId { return toggle() }
+        go(to: id)
+    }
+
+    private func go(to id: String) {
+        var changed = queue
+        guard changed.select(id) else { return }
+        queue = changed
+        startCurrent()
+    }
+
+    // MARK: Managing the queue
+
+    func move(fromOffsets offsets: IndexSet, toOffset destination: Int) { queue.move(fromOffsets: offsets, toOffset: destination) }
+    func move(_ id: String, by offset: Int) { queue.move(id, by: offset) }
+
+    /// Taking out what is playing moves on to the next entry (still playing, or still paused).
+    func remove(_ id: String) {
+        let wasPlaying = isPlaying
+        var changed = queue
+        let replaced = changed.remove(id)
+        queue = changed
+        guard replaced else { return }
+        if changed.current == nil { stop() } else { startCurrent(autoplay: wasPlaying) }
+    }
+
+    /// Empties the queue but for what is playing.
+    func clearQueue() { queue.clearOthers() }
+
+    /// The item was edited: show its new title, credits and cover.
+    func itemUpdated(_ item: MediaItem) {
+        queue.update(item)
+        updateNowPlaying()
+    }
+
+    private func queueChanged(from old: PlaybackQueue) {
+        guard queue != old else { return }
+        let ids = Set(queue.entries.compactMap(\.accountId))
+        if ids != queueAccountIds { queueAccountIds = ids }
+        startingAuthorizers = startingAuthorizers.filter { ids.contains($0.key) }
+        updateCommands()
+    }
+
+    // MARK: Controls
+
     func toggle() {
-        guard let player else { return }
-        if isPlaying { player.pause() } else {
-            if failed, let index { load(at: index) } else { player.play() }
+        guard let current else { return }
+        if current.kind == .video {
+            // (A video that was closed is still in the queue: play opens it again, here.)
+            if video?.item?.id == current.id { video?.togglePlay() } else { startCurrent() }
+        } else if let player {
+            if isPlaying { player.pause() } else if failed { load() } else { player.play() }
+        } else {
+            load()
         }
     }
 
     func next() {
-        guard let index, index + 1 < queue.count else { return }
-        load(at: index + 1)
+        if let next = queue.next { go(to: next.id) }
     }
 
     func previous() {
-        guard let index else { return }
-        // Past the first few seconds, "previous" restarts the track, as everywhere.
-        if position > 3 || index == 0 { seek(to: 0) } else { load(at: index - 1) }
+        // Past the first few seconds, "previous" restarts what is playing, as everywhere.
+        let elapsed = currentIsVideo ? (video?.progress.seconds ?? 0) : position
+        if elapsed <= 3, let previous = queue.previous { go(to: previous.id) } else { seek(to: 0) }
+    }
+
+    func pause() {
+        if currentIsVideo { video?.pause() } else { player?.pause() }
     }
 
     func seek(to seconds: Double) {
+        if currentIsVideo { video?.seek(to: seconds); return }
         guard let player else { return }
         let target = CMTime(seconds: max(0, min(seconds, duration > 0 ? duration : seconds)), preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -108,34 +194,104 @@ final class PlaybackCenter: ObservableObject {
         updateNowPlaying()
     }
 
+    /// Ends what is playing and empties the queue.
     func stop() {
         teardown()
-        queueAccountId = nil
-        queueAuthorizer = nil
-        queue = []
-        index = nil
+        video?.end()
+        queue = PlaybackQueue()
+        startingAuthorizers = [:]
         isPlaying = false
         failed = false
+        videoIsInPlayer = false
         position = 0
         duration = 0
         showsFullPlayer = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
+    // MARK: Video
+
+    /// The reader opened a video somewhere (a post, a list, the viewer): it is what plays now, and the queue follows it.
+    func videoOpened(_ item: MediaItem, authorizer: MediaAuthorizer, accountId: String?) {
+        teardown()
+        isBuffering = false
+        failed = false
+        guard queue.currentId != item.id else { return }
+        noteStarting(authorizer, accountId: accountId)
+        queue.playNow(PlaybackQueue.Entry(item: item, accountId: accountId))
+    }
+
+    func videoMoved(toPlayer inPlayer: Bool) {
+        if videoIsInPlayer != inPlayer { videoIsInPlayer = inPlayer }
+    }
+
+    func videoPlaying(_ playing: Bool) {
+        guard currentIsVideo else { return }
+        if isPlaying != playing { isPlaying = playing }
+        installCommandsIfNeeded()
+        updateNowPlaying()
+    }
+
+    /// The video's clock: the lock screen counts by itself, so it is only told of what it can't know (a seek, the length).
+    func videoTicked(seconds: Double, duration: Double) {
+        guard currentIsVideo, seconds.isFinite else { return }
+        if let shown = shownVideoClock {
+            let expected = shown.seconds + (isPlaying ? Date().timeIntervalSince(shown.at) : 0)
+            if abs(expected - seconds) < 1.5 && shown.duration == duration { return }
+        }
+        updateNowPlaying()
+    }
+
+    /// The video played to its end: on to the next entry, if there is one.
+    func videoEnded(_ id: String) {
+        guard queue.currentId == id, hasNext else { return }
+        next()
+    }
+
+    /// The reader closed the video. With more in the queue the mini player keeps it (stopped); alone, it goes with its player.
+    func videoClosed(_ id: String) {
+        guard queue.currentId == id else { return }
+        isPlaying = false
+        if queue.entries.count > 1 { updateNowPlaying() } else { stop() }
+    }
+
     // MARK: Loading
+
+    /// Hands the queue's current entry to the player for its kind.
+    private func startCurrent(autoplay: Bool = true) {
+        guard let entry = queue.current else { return }
+        if entry.item.kind == .video {
+            teardown()
+            isPlaying = false
+            isBuffering = false
+            failed = false
+            position = 0
+            duration = 0
+            if autoplay {
+                video?.openFromQueue(entry.item, authorizer: authorizer(for: entry), queue: self)
+            } else {
+                video?.end()
+            }
+            updateNowPlaying()
+        } else {
+            video?.end()
+            isPlaying = false
+            load(autoplay: autoplay)
+        }
+    }
 
     /// A token lasts 15 minutes and rides in the item's URL, so a longer track (or a seek, or a retry after a failure) would
     /// be refused: when the tokens are renewed, reopen the current item with the new one, at the same place.
     private func reauthorizeCurrent() {
-        guard let index, queue.indices.contains(index), let url = queue[index].fileURL else { return }
+        guard player != nil, let entry = queue.current, entry.item.kind == .audio, let url = entry.item.fileURL else { return }
         guard activeAuthorizer.authorize(url) != loadedURL else { return }
-        load(at: index, startAt: position, autoplay: isPlaying || failed)
+        load(startAt: position, autoplay: isPlaying || failed)
     }
 
-    private func load(at newIndex: Int, startAt start: Double = 0, autoplay: Bool = true) {
-        guard queue.indices.contains(newIndex), let url = queue[newIndex].fileURL else { return }
+    /// Opens the queue's current track.
+    private func load(startAt start: Double = 0, autoplay: Bool = true) {
+        guard let current, current.kind == .audio, let url = current.fileURL else { return }
         teardown()
-        index = newIndex
         failed = false
         position = start
         duration = 0
@@ -207,6 +363,7 @@ final class PlaybackCenter: ObservableObject {
         rateObservation = nil
         player?.pause()
         player = nil
+        loadedURL = nil
     }
 
     private func configureSession() {
@@ -244,12 +401,27 @@ final class PlaybackCenter: ObservableObject {
         }
     }
 
+    private func updateCommands() {
+        guard commandsInstalled else { return }
+        MPRemoteCommandCenter.shared().nextTrackCommand.isEnabled = hasNext
+    }
+
     private func updateNowPlaying() {
         guard let item = current else { return }
+        updateCommands()
+        var elapsed = position
+        var duration = self.duration
+        if item.kind == .video {
+            let open = video?.item?.id == item.id
+            elapsed = open ? video?.progress.seconds ?? 0 : 0
+            duration = open ? video?.progress.duration ?? 0 : 0
+            shownVideoClock = (elapsed, Date(), duration)
+        }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: item.title,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: elapsed,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyMediaType: (item.kind == .video ? MPNowPlayingInfoMediaType.video : .audio).rawValue,
         ]
         if let byline = item.byline { info[MPMediaItemPropertyArtist] = byline }
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
@@ -308,178 +480,6 @@ struct MediaThumbnail: View {
     }
 }
 
-// MARK: Audio player UI
-
-/// What is playing, above the navigation bar: cover, title, play/pause, close. Tap for the full player.
-struct AudioMiniPlayer: View {
-    @ObservedObject var playback: PlaybackCenter
-    @Environment(\.appTheme) private var theme
-
-    /// The cover is drawn with the playing queue's own account's tokens (not whichever account is active on the server).
-    var body: some View { player.environment(\.mediaAuthorizer, playback.activeAuthorizer) }
-
-    @ViewBuilder private var player: some View {
-        if let item = playback.current {
-            HStack(spacing: 12) {
-                MediaThumbnail(item: item)
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text(playback.failed ? "Couldn't play this" : (item.byline ?? " ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Button { playback.toggle() } label: {
-                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.title3).frame(width: 40, height: 40)
-                }
-                .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
-                Button { playback.stop() } label: {
-                    Image(systemName: "xmark").font(.subheadline.weight(.semibold)).frame(width: 36, height: 40)
-                }
-                .accessibilityLabel("Stop and close the player")
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(alignment: .bottom) {
-                if playback.duration > 0 {
-                    ProgressView(value: min(playback.position, playback.duration), total: playback.duration)
-                        .progressViewStyle(.linear)
-                        .tint(theme.anchor)
-                        .padding(.horizontal, 18)
-                        .offset(y: 1)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { playback.showsFullPlayer = true }
-            .accessibilityElement(children: .contain)
-            .accessibilityHint("Opens the player")
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-        }
-    }
-}
-
-/// The full audio player: big cover, scrubber, transport, and the queue.
-struct AudioPlayerSheet: View {
-    @ObservedObject var playback: PlaybackCenter
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.appTheme) private var theme
-    @State private var scrubbing = false
-    @State private var scrubPosition: Double = 0
-
-    var body: some View { sheet.environment(\.mediaAuthorizer, playback.activeAuthorizer) }
-
-    private var sheet: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 18) {
-                    if let item = playback.current {
-                        MediaThumbnail(item: item)
-                            .aspectRatio(1, contentMode: .fit)
-                            .frame(maxWidth: 320)
-                            .clipShape(RoundedRectangle(cornerRadius: 18))
-                            .shadow(radius: 10, y: 4)
-                        VStack(spacing: 4) {
-                            Text(item.title).font(.title3.weight(.bold)).multilineTextAlignment(.center)
-                            if let byline = item.byline { Text(byline).foregroundStyle(.secondary) }
-                            if playback.failed { Text("This couldn't be played.").font(.footnote).foregroundStyle(.red) }
-                        }
-                        scrubber
-                        transport
-                        if !item.credits.isEmpty { creditsView(item) }
-                    }
-                    if playback.queue.count > 1 { queueView }
-                }
-                .padding(20)
-            }
-            .navigationTitle("Now Playing")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
-        }
-    }
-
-    private var scrubber: some View {
-        VStack(spacing: 2) {
-            Slider(
-                value: Binding(
-                    get: { scrubbing ? scrubPosition : min(playback.position, max(playback.duration, 1)) },
-                    set: { scrubPosition = $0 }),
-                in: 0...max(playback.duration, 1),
-                onEditingChanged: { editing in
-                    if editing { scrubPosition = playback.position }
-                    else { playback.seek(to: scrubPosition) }
-                    scrubbing = editing
-                }
-            )
-            .disabled(playback.duration <= 0)
-            .accessibilityLabel("Position")
-            .accessibilityValue("\(TimeText.string(playback.position)) of \(TimeText.string(playback.duration))")
-            HStack {
-                Text(TimeText.string(scrubbing ? scrubPosition : playback.position))
-                Spacer()
-                Text(playback.duration > 0 ? TimeText.string(playback.duration) : "--:--")
-            }
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }
-    }
-
-    private var transport: some View {
-        HStack(spacing: 36) {
-            Button { playback.previous() } label: { Image(systemName: "backward.fill").font(.title2) }
-                .accessibilityLabel("Previous")
-            Button { playback.toggle() } label: {
-                Image(systemName: playback.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 60))
-            }
-            .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
-            Button { playback.next() } label: { Image(systemName: "forward.fill").font(.title2) }
-                .disabled(!playback.hasNext)
-                .accessibilityLabel("Next")
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(theme.anchor)
-    }
-
-    private func creditsView(_ item: MediaItem) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(item.credits, id: \.label) { credit in
-                HStack(alignment: .firstTextBaseline) {
-                    Text(credit.label).font(.footnote).foregroundStyle(.secondary).frame(width: 80, alignment: .leading)
-                    Text(credit.value).font(.footnote)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var queueView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Up Next").font(.headline)
-            ForEach(Array(playback.queue.enumerated()), id: \.element.id) { index, item in
-                Button {
-                    playback.play(playback.queue, startAt: index, accountId: playback.queueAccountId)
-                    playback.showsFullPlayer = true
-                } label: {
-                    HStack {
-                        Image(systemName: index == playback.index ? "speaker.wave.2.fill" : "music.note").frame(width: 24)
-                            .foregroundStyle(index == playback.index ? theme.anchor : .secondary)
-                        VStack(alignment: .leading) {
-                            Text(item.title).lineLimit(1)
-                            if let byline = item.byline { Text(byline).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                        }
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 // MARK: Video
 
 /// The one video that is open: owns the player and the system player controller *outside* any view, so the video survives
@@ -499,7 +499,9 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     @Published private(set) var inlineItemId: String?
     /// Which on-screen player (an `InlineVideoPlayer`'s own token, not the media's identity: the same video can be in two posts)
     /// draws and controls the video.
-    @Published private(set) var inlineHost: String?
+    @Published private(set) var inlineHost: String? {
+        didSet { queue?.videoMoved(toPlayer: inlineHost == Self.playerHost) }
+    }
     /// A scroll-away asked for Picture in Picture and it hasn't started: if it fails, the video pauses.
     private var scrollAwayPiPPending = false
     /// Whether the player that started the video is out of view (scrolled off, or its tab not showing) -- what a failed
@@ -532,7 +534,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     private var resumeOnStop = false
     /// Which inline players (`hostKey`s) the scroll view has in view right now -- kept for every player, not only the one with the
     /// video, so a video handed back to a tile (from the gallery) knows whether that tile is showing.
-    private var visibleHosts: Set<String> = []
+    private var visibleHosts: Set<String> = [VideoCenter.playerHost]
     /// For a gallery's player, the post tile the video came from: closing the gallery hands it back there, still playing.
     private var returnHosts: [String: String] = [:]
     /// The post whose video is waiting for its layer to be drawn so it can float (`floatWhenPossible`).
@@ -548,9 +550,21 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     private var displayObserver: Any?
     private weak var displayObserverPlayer: AVPlayer?
     @Published private(set) var isPictureInPicture = false
-    /// Set while a sheet that can start a video (My Media) is up: a full-screen cover can't be presented from under a sheet, so
-    /// the sheet presents it itself (`presentation(inSheet:)`) for as long as it is.
+    /// Set while a sheet that can start a video (My Media, the player's own) is up: a full-screen cover can't be presented from under
+    /// a sheet, so the sheet presents it itself (`presentation(in:)`) for as long as it is.
     @Published var sheetUp = false
+    @Published var playerSheetUp = false
+
+    /// Where the viewer's full-screen cover is attached.
+    enum Presenter { case root, myMedia, player }
+    private var presenter: Presenter { playerSheetUp ? .player : (sheetUp ? .myMedia : .root) }
+
+    /// The queue this player's videos are entries of.
+    private weak var queue: PlaybackCenter?
+    /// The player itself (the mini player, or the player sheet) as the place that draws a video, as a post's tile is by its `hostKey`.
+    /// It is never out of view: it is over every page.
+    static let playerHost = "player"
+    private var endObserver: NSObjectProtocol?
 
     private(set) var item: MediaItem?
     private(set) var authorizer = MediaAuthorizer()
@@ -566,7 +580,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         controller.delegate = self
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
-        controller.updatesNowPlayingInfoCenter = true
+        // (`PlaybackCenter` tells the lock screen about videos too, with the queue's next and previous.)
+        controller.updatesNowPlayingInfoCenter = false
         controller.entersFullScreenWhenPlaybackBegins = false
         controller.videoGravity = .resizeAspect
         if AVPictureInPictureController.isPictureInPictureSupported() {
@@ -577,16 +592,38 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         }
     }
 
-    /// The binding a full-screen cover shows the viewer with: the app's root one, or -- while a sheet is up -- the sheet's.
-    func presentation(inSheet: Bool) -> Binding<MediaItem?> {
+    /// The binding a full-screen cover shows the viewer with: the app's root one, or -- while a sheet is up -- the sheet's. (Whether,
+    /// not which: when one queued video follows another the viewer stays up and shows the new one.)
+    func presentation(in place: Presenter) -> Binding<Bool> {
         Binding(
-            get: { self.sheetUp == inSheet ? self.presented : nil },
-            set: { if $0 == nil, self.sheetUp == inSheet { self.presented = nil } })
+            get: { self.presenter == place && self.presented != nil },
+            set: { if !$0, self.presenter == place { self.presented = nil } })
+    }
+
+    /// Plays one of the queue's videos: in the viewer if that is up (the last video was in it), else in the player.
+    func openFromQueue(_ item: MediaItem, authorizer: MediaAuthorizer, queue: PlaybackCenter) {
+        let inViewer = presented != nil
+        open(item, authorizer: authorizer, stopping: queue, inline: !inViewer, host: inViewer ? nil : Self.playerHost, keepsWindow: true)
+    }
+
+    /// The player's sheet opened: a video playing in a post moves into it.
+    func moveToPlayer(_ id: String) {
+        guard item?.id == id, presented == nil, !isPictureInPicture, inlineHost != nil, inlineHost != Self.playerHost else { return }
+        inlineHost = Self.playerHost
+        hostHidden = false
+        floatingHost = nil
+        floatToken += 1
+        cancelSettlingReturn()
     }
 
     /// Opens `item` in the viewer. The same video that is already open (in PiP, say) just comes back.
     /// `inline`: the video plays in the post that started it (`InlineVideoPlayer`) instead of the full-screen viewer.
-    func open(_ item: MediaItem, authorizer: MediaAuthorizer, stopping audio: PlaybackCenter, inline: Bool = false, host: String? = nil) {
+    /// It becomes the current entry of `audio`'s queue, which follows it. `accountId`: whose media it is, when it isn't being watched as
+    /// the server's active account. `keepsWindow`: a video floating in Picture in Picture gives its window to this one.
+    func open(
+        _ item: MediaItem, authorizer: MediaAuthorizer, accountId: String? = nil, stopping audio: PlaybackCenter, inline: Bool = false, host: String? = nil,
+        keepsWindow: Bool = false
+    ) {
         if self.item?.id == item.id, player != nil {
             if inline {
                 inlineItemId = item.id
@@ -599,27 +636,37 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             return
         }
         guard let url = item.fileURL else { return }
-        close()
-        audio.stop()
+        // (Not a window that is already on its way back into the page.)
+        let floating = keepsWindow && isPictureInPicture && !returningInline && !restoringFromPiP ? player : nil
+        let viewerFloats = floating != nil && viewerPiPSession == playbackSession
+        end(keepingWindow: floating != nil)
+        queue = audio
+        audio.videoOpened(item, authorizer: authorizer, accountId: accountId)
         self.item = item
-        self.authorizer = authorizer
+        // (A video already queued as its owner is opened as them, wherever it was tapped.)
+        let queued = audio.queue.current.flatMap { $0.id == item.id && $0.accountId != nil ? $0 : nil }
+        let opening = queued.map { audio.authorizer(for: $0) } ?? authorizer
+        self.authorizer = opening
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .moviePlayback)
         try? session.setActive(true)
 
-        let avItem = AVPlayerItem(url: authorizer.authorize(url))
+        let avItem = AVPlayerItem(url: opening.authorize(url))
         // The system's controls, lock screen and PiP window show the title.
         let title = AVMutableMetadataItem()
         title.identifier = .commonIdentifierTitle
         title.value = item.title as NSString
         title.extendedLanguageTag = "und"
         avItem.externalMetadata = [title]
-        let made = AVPlayer(playerItem: avItem)
+        // A Picture in Picture window belongs to its player: the next video goes into the same one, or the window would close (and the
+        // system lets an app open another only from the foreground, with the player on screen).
+        let made = floating ?? AVPlayer()
+        made.replaceCurrentItem(with: avItem)
         // Keep going when the screen is off or the app is behind another (PiP, AirPlay).
         made.allowsExternalPlayback = true
         made.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player = made
-        controller.player = made
+        if controller.player !== made { controller.player = made }
         if let start = positions.position(for: item.id) {
             made.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
@@ -633,25 +680,35 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             }
         }
         // The inline player's picture and clock, and whether it is playing.
-        inlineLayer.player = made
+        if inlineLayer.player !== made { inlineLayer.player = made }
         inlineItemId = inline ? item.id : nil
         inlineHost = inline ? host : nil
         hostHidden = false
         playbackSession += 1
+        if viewerFloats { viewerPiPSession = playbackSession }
         progress.reset()
         statusObservation = made.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
             let playing = player.timeControlStatus != .paused
             Task { @MainActor in
                 // (A callback from a player that has since been replaced says nothing about the current one.)
-                guard let self, self.player === player else { return }
+                guard let self, self.player === player, self.item?.id == openedId else { return }
                 self.progress.isPlaying = playing
+                self.queue?.videoPlaying(playing)
             }
         }
         displayObserverPlayer = made
         displayObserver = made.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor in
-                guard let self, self.player === made else { return }
+                guard let self, self.player === made, self.item?.id == openedId else { return }
                 self.progress.update(seconds: time.seconds, duration: made.currentItem?.duration.seconds)
+                self.queue?.videoTicked(seconds: time.seconds, duration: self.progress.duration)
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: avItem, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.player === made, self.item?.id == openedId else { return }
+                // (A video in a post's gallery stays put: what follows would play unseen behind it.)
+                if self.inlineHost?.hasPrefix("gallery|") != true { self.queue?.videoEnded(openedId) }
             }
         }
         presented = inline ? nil : item
@@ -890,8 +947,20 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
     }
 
-    /// Ends the video: the viewer closes, PiP (if on) goes away and the place is remembered.
+    /// The reader is done with the video: it ends, and the queue is told (which keeps it, stopped, while it has more).
     func close() {
+        let closed = item?.id
+        end()
+        if let closed { queue?.videoClosed(closed) }
+    }
+
+    /// Ends the video: the viewer closes, PiP (if on) goes away and the place is remembered.
+    func end() { end(keepingWindow: false) }
+
+    /// `keepingWindow`: the next video takes over the player, and with it the Picture in Picture window (`open`).
+    private func end(keepingWindow: Bool) {
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
         if let player, let item, let progressObserver {
             remember(player.currentTime().seconds, of: item, duration: player.currentItem?.duration.seconds)
             player.removeTimeObserver(progressObserver)
@@ -901,7 +970,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         displayObserver = nil
         displayObserverPlayer = nil
         statusObservation = nil
-        if pip?.isPictureInPictureActive == true {
+        if !keepingWindow, pip?.isPictureInPictureActive == true {
             ignoredPiPStops += 1
             pip?.stopPictureInPicture()
         }
@@ -916,17 +985,17 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         settlingReturn = false
         hostHidden = false
         playbackSession += 1
-        inlineLayer.player = nil
+        if !keepingWindow { inlineLayer.player = nil }
         inlineItemId = nil
         inlineHost = nil
         progress.reset()
         returningInline = false
         player?.pause()
-        controller.player = nil
+        if !keepingWindow { controller.player = nil }
         player = nil
         item = nil
         presented = nil
-        isPictureInPicture = false
+        if !keepingWindow { isPictureInPicture = false }
         restoringFromPiP = false
     }
 
@@ -1150,10 +1219,12 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
     }
 }
 
-/// A video, full screen. The system controls sit under a bar of our own (title, close), so the close button can never land on
+/// A video, full screen. The system controls sit under a bar of our own (title, the queue, close), so the close button can never land on
 /// the system's AirPlay / PiP buttons; PiP (its button, or leaving the app mid-play) keeps the video going in a window.
 struct VideoViewer: View {
     @ObservedObject var center: VideoCenter
+    @EnvironmentObject private var playback: PlaybackCenter
+    @State private var showsQueue = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1167,6 +1238,11 @@ struct VideoViewer: View {
                 Text(center.item?.title ?? "")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
                 Spacer(minLength: 0)
+                if playback.queue.entries.count > 1 {
+                    if playback.hasPrevious { barButton("backward.end.fill", "Previous") { playback.previous() } }
+                    if playback.hasNext { barButton("forward.end.fill", "Next") { playback.next() } }
+                    barButton("list.bullet", "Queue") { showsQueue = true }
+                }
             }
             .padding(.horizontal, 8)
             .frame(minHeight: 48)
@@ -1180,13 +1256,19 @@ struct VideoViewer: View {
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .statusBarHidden(false)
+        .sheet(isPresented: $showsQueue) { QueueSheet(playback: playback) }
+    }
+
+    private func barButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).foregroundStyle(.white).frame(width: 40, height: 44) }
+            .accessibilityLabel(label)
     }
 }
 
 // MARK: Inline video
 
 /// Hosts `VideoCenter.inlineLayer`: the app's one video layer, drawn in whichever post is showing the playing video.
-private final class LayerHostView: UIView {
+final class LayerHostView: UIView {
     var hosted: AVPlayerLayer? {
         didSet {
             guard hosted !== oldValue else { return }
@@ -1209,7 +1291,7 @@ private final class LayerHostView: UIView {
     }
 }
 
-private struct InlineVideoSurface: UIViewRepresentable {
+struct InlineVideoSurface: UIViewRepresentable {
     let layer: AVPlayerLayer
 
     func makeUIView(context: Context) -> LayerHostView {
@@ -1316,6 +1398,7 @@ struct InlineVideoPlayer: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu { QueueActions(item: item) }
         .accessibilityLabel(alt.isEmpty ? "Play video" : "Play video: " + alt)
     }
 
@@ -1341,7 +1424,7 @@ struct InlineVideoPlayer: View {
 /// Play/pause, a scrubber, the time, Picture in Picture and expand, over the inline video. A tap on the picture toggles play.
 /// A wide player has them in one row; a narrow one (a tile of a two-column grid) puts the scrubber on a thin row of its own above
 /// the buttons, so neither the scrubber nor the times are squeezed to nothing (the times are one line, never wrapped).
-private struct InlineControls: View {
+struct InlineControls: View {
     let item: MediaItem
     var canExpand = true
     var expand: () -> Void = {}

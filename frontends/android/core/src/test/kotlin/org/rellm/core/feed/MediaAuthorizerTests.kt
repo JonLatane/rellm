@@ -18,4 +18,15 @@ class MediaAuthorizerTests {
         val once = authorizer.authorize("https://rellm.org/media/abc")
         assertEquals(once, authorizer.authorize(once))
     }
+
+    @Test fun anItemListedWithAnAccountOpensWithThatAccountsTokenOnly() {
+        val url = "https://x.example/media/1"
+        val tokens = MediaTokens.of(listOf(MediaTokens.Token("off", "x.example", "t-off", active = false), MediaTokens.Token("on", "x.example", "t-on", active = true)))
+        assertEquals("$url?authorization=t-on", tokens.authorize(url, null))
+        assertEquals("$url?authorization=t-off", tokens.authorize(url, "off"))
+        assertEquals("$url?authorization=t-on", tokens.authorize(url, "on"))
+        // Signed out since: no token rather than someone else's.
+        assertEquals(url, tokens.authorize(url, "gone"))
+        assertEquals("https://other.example/media/1", tokens.authorize("https://other.example/media/1", "off"))
+    }
 }

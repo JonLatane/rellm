@@ -31,7 +31,10 @@ class RellmAdapter(val endpoint: ServerEndpoint) {
         return endpoint.mediaUrl(media.id, size)
     }
 
-    fun feedMedia(media: MediaOuterClass.MediaReference): FeedMedia? {
+    fun feedMedia(media: MediaOuterClass.MediaReference): FeedMedia? =
+        attachment(media)?.copy(ownerId = if (media.hasAuthor()) media.author.userId.ifEmpty { null } else null)
+
+    private fun attachment(media: MediaOuterClass.MediaReference): FeedMedia? {
         val original = media.sizesList.firstOrNull { it.conversion == MediaOuterClass.MediaConversion.MEDIA_CONVERSION_ORIGINAL }
         val contentType = original?.contentType ?: media.sizesList.firstOrNull()?.contentType ?: ""
         val aspect = original?.takeIf { it.hasAspectRatio() }?.aspectRatio?.toDouble()

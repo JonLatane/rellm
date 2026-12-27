@@ -40,5 +40,8 @@ data class MediaChoice(
 
         /** A navigation tab's icon image: drawn in the tab bar of every reader, signed in or not. */
         val TAB_ICON = MediaChoice("Tab icon", MediaKind.IMAGE, requiresPublic = true, footer = "Tab icons are shown to everyone, so only images visible to everyone can be used.")
+
+        /** A track's cover art: any image of the reader's own. It is drawn with the viewer's own access, so it doesn't have to be public. */
+        val COVER_ART = MediaChoice("Cover art", MediaKind.IMAGE, requiresPublic = false, footer = "People who can play the track but can't see this image won't see its cover, so pick one that is at least as visible as the track.")
     }
 }

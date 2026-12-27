@@ -33,7 +33,7 @@ object MediaShare {
         val folder = File(root, UUID.randomUUID().toString())
         try {
             folder.mkdirs()
-            client.newCall(Request.Builder().url(app.authorize(url)).build()).execute().use { response ->
+            client.newCall(Request.Builder().url(app.authorize(item, url)).build()).execute().use { response ->
                 if (!response.isSuccessful) { folder.deleteRecursively(); return@withContext null }
                 // The title is what the person named it and may carry no extension; the served name says what kind of file it is.
                 val served = response.header("Content-Disposition")?.let { Regex("filename=\"?([^\";]+)\"?").find(it)?.groupValues?.get(1) }

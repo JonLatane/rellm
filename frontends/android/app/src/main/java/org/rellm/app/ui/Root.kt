@@ -172,7 +172,7 @@ fun AppRoot(model: AppModel) {
     val theme = remember(branding, dark) { AppTheme(branding, dark) }
     RellmTheme(theme) {
         // In the system's Picture in Picture window the whole app is the video.
-        if (LocalInPictureInPicture.current && model.video.isOpen) { PictureInPictureSurface(); return@RellmTheme }
+        if (LocalInPictureInPicture.current && (model.video.isOpen || model.playback.current != null)) { PictureInPictureSurface(); return@RellmTheme }
         Crossfade(model.phase, animationSpec = tween(400), label = "phase") { phase ->
             when (phase) {
                 AppModel.Phase.SPLASH -> Splash(model, branding)
@@ -313,7 +313,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             containerColor = theme.background,
             contentWindowInsets = WindowInsets(0),
             topBar = { AppTopBar(model, branding, pages) },
-            bottomBar = { Column { AudioMiniPlayer(); if (!wide) AppBottomBar(branding, tabs, model, pageDrag, browserOn) } },
+            bottomBar = { Column { MiniPlayer(); if (!wide) AppBottomBar(branding, tabs, model, pageDrag, browserOn) } },
         ) { padding ->
             Row(Modifier.fillMaxSize().padding(padding)) {
                 // A wide window always has the sidebar, open (icons and names) or folded to its icons.
@@ -328,7 +328,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             }
         }
         Panels(model)
-        AudioPlayerSheet()
+        PlayerSheet()
         VideoViewer()
     }
 }

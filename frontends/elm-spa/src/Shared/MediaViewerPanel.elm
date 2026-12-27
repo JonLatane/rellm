@@ -863,8 +863,8 @@ update accountsPanelModel msg model =
         EditSaveClicked ->
             case ( currentMedia, model.edit, maybeAccount ) of
                 ( Just media, Just edit, Just account ) ->
-                    -- The Save button is disabled while `fieldErrors` is non-empty; this is the backstop.
-                    if not (Dict.isEmpty (fieldErrors edit)) then
+                    -- The Save button is disabled for these too; this is the backstop.
+                    if not (Dict.isEmpty (fieldErrors edit)) || isWriting edit then
                         ( model, Cmd.none, Nothing )
 
                     else
@@ -919,11 +919,15 @@ update accountsPanelModel msg model =
         DeleteSizeClicked conversion ->
             case ( currentMedia, model.edit, maybeAccount ) of
                 ( Just media, Just edit, Just account ) ->
-                    ( { model | edit = Just { edit | deletingSizes = conversion :: edit.deletingSizes, deleteSizeError = Nothing } }
-                    , deleteMediaSizeTask accountsPanelModel account media.id conversion
-                        |> Task.attempt (GotDeleteSizeResult conversion)
-                    , Nothing
-                    )
+                    if isWriting edit then
+                        ( model, Cmd.none, Nothing )
+
+                    else
+                        ( { model | edit = Just { edit | deletingSizes = conversion :: edit.deletingSizes, deleteSizeError = Nothing } }
+                        , deleteMediaSizeTask accountsPanelModel account media.id conversion
+                            |> Task.attempt (GotDeleteSizeResult conversion)
+                        , Nothing
+                        )
 
                 _ ->
                     ( model, Cmd.none, Nothing )
@@ -1066,6 +1070,14 @@ updateMediaTask accountsPanelModel account mediaId name description visibility m
                 |> withAccessToken (Just token)
                 |> Grpc.toTask
         )
+
+
+{-| Whether a save or a stored version's deletion is on its way. Only one runs at a time: the server reads an
+item's stored versions and writes the list back for both, so the two at once could bring a deleted file's entry back.
+-}
+isWriting : MediaEdit -> Bool
+isWriting edit =
+    edit.status == Submitting || not (List.isEmpty edit.deletingSizes)
 
 
 {-| `DeleteMediaSizes` only ever looks at `sizes`' `conversion`s (see `delete_media_sizes.rs`) --
@@ -1595,7 +1607,7 @@ view audioPlayerActive accountsPanelModel model =
                 , button
                     [ class "media-viewer-panel-edit-size-delete"
                     , stopClick (DeleteSizeClicked size.conversion)
-                    , disabled deleting
+                    , disabled (isWriting edit)
                     ]
                     [ text
                         (if deleting then
@@ -1820,7 +1832,7 @@ view audioPlayerActive accountsPanelModel model =
                                           -- utility classes; this panel isn't inside the nav, so it names the host itself).
                                           classes [ "media-viewer-panel-edit-save", hostnameToCSSClass model.targetHost, "background-color-primary" ]
                                         , onClick EditSaveClicked
-                                        , disabled (edit.status == Submitting || not (Dict.isEmpty (fieldErrors edit)))
+                                        , disabled (isWriting edit || not (Dict.isEmpty (fieldErrors edit)))
                                         ]
                                         [ text
                                             (if edit.status == Submitting then

@@ -224,8 +224,8 @@ private struct MainTabs: View {
         .environmentObject(video)
         // Links anywhere outside the tabs' own handlers (the Accounts panel, say) go to the in-app browser too, when it is on.
         .environment(\.openURL, OpenURLAction { url in model.openInBrowser(url) ? .handled : .systemAction })
-        // Anything that starts playing an audio track ends the video (as opening a video ends the audio).
-        .onAppear { playback.willStart = { [weak video] in video?.close() } }
+        // One queue plays both: the audio player starts, stops and follows the video player.
+        .onAppear { playback.video = video }
         .environmentObject(sidebar)
         .environmentObject(statusArea)
         // Only the Duo's strip reads it; every other layout never looks at what it reports.
@@ -236,17 +236,17 @@ private struct MainTabs: View {
             playback.authorizer = new
             playback.accountAuthorizers = session.pinnedAccountAuthorizers
         }
-        // A queue started from another account's My Media plays with that account's own token, which is kept fresh while it plays.
+        // What was queued from another account's My Media plays with that account's own token, which is kept fresh while it is queued.
         .onChange(of: session.accountMediaTokens, initial: true) { _, _ in playback.accountAuthorizers = session.pinnedAccountAuthorizers }
-        .onChange(of: playback.queueAccountId) { old, new in
-            if let old { session.unpinMediaAccount(old) }
-            if let new { session.pinMediaAccount(new) }
+        .onChange(of: playback.queueAccountIds) { old, new in
+            for id in new.subtracting(old) { session.pinMediaAccount(id) }
+            for id in old.subtracting(new) { session.unpinMediaAccount(id) }
         }
-        .fullScreenCover(item: video.presentation(inSheet: false)) { _ in
-            VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer)
+        .fullScreenCover(isPresented: video.presentation(in: .root)) {
+            VideoViewer(center: video).environment(\.mediaAuthorizer, video.authorizer).environmentObject(playback)
         }
         .sheet(isPresented: $playback.showsFullPlayer) {
-            AudioPlayerSheet(playback: playback).environment(\.appTheme, AppTheme(branding: model.branding, dark: dark))
+            PlayerSheet(playback: playback).environmentObject(playback).environmentObject(video).environment(\.appTheme, AppTheme(branding: model.branding, dark: dark))
         }
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
@@ -480,7 +480,7 @@ private struct MainTabs: View {
                         let top = barBottom + 2
                         // Room is left below it and to its left (`PanelMargins`) -- touching there closes it.
                         // What sits in front of the card at the bottom: the bar and, when something plays, the mini player.
-                        let chrome = (bottomClear ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.current != nil ? 64 : 0)
+                        let chrome = (bottomClear ? safeBottom + 12 : NavBarMetrics.top(safeBottom: safeBottom) + 12) + (playback.showsMiniPlayer ? 64 : 0)
                         // With the keyboard up it covers that chrome, so the card just stops above the keyboard -- unless the keyboard
                         // (or its accessory bar) is too short to cover it all, when the card stops above what is left showing.
                         let bottom = keyboardHeight > 0 ? max(8, chrome + 8 - keyboardHeight) : chrome + PanelMargins.bottom
@@ -531,8 +531,8 @@ private struct MainTabs: View {
                         .accessibilityHidden(!panelOpen)
                     }
                     // Under the Accounts card it would sit on the card's last rows; it comes back when the card closes.
-                    if playback.current != nil && !session.accountsOpen {
-                        AudioMiniPlayer(playback: playback)
+                    if playback.showsMiniPlayer && !session.accountsOpen {
+                        MiniPlayer(playback: playback)
                             .padding(.horizontal, wide ? 12 : NavBarMetrics.horizontalPadding)
                             .padding(.leading, column)
                             .modifier(SidebarShift(drag: sidebar.drag))
@@ -691,11 +691,11 @@ private struct MainTabs: View {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 Group {
                     if item.id == AppTabItem.browserID && (visited.contains(item.id) || item.id == selection) {
-                        BrowserPage(model: model.browser, preferences: preferences, bottomInset: barInset + (playback.current != nil ? 64 : 0))
+                        BrowserPage(model: model.browser, preferences: preferences, bottomInset: barInset + (playback.showsMiniPlayer ? 64 : 0))
                             .environment(\.tabIsSelected, item.id == selection)
                             .environment(\.tabIsFront, item.id == selection && !covered)
                     } else if item.id != AppTabItem.browserID && (visited.contains(item.id) || item.id == selection) {
-                        TabPage(item: item, barInset: barInset, playerShown: playback.current != nil, onPushedChange: { pushed in
+                        TabPage(item: item, barInset: barInset, playerShown: playback.showsMiniPlayer, onPushedChange: { pushed in
                             if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
                         })
                         .environment(\.tabIsSelected, item.id == selection)
@@ -725,7 +725,7 @@ private struct MainTabs: View {
                 isEnabled: {
                     session.panel == nil && !session.accountsOpen && !session.eventPreviews.isShowing && !pushedTabs.contains(selection)
                 },
-                reservedBottom: barInset + (playback.current != nil ? 64 : 0),
+                reservedBottom: barInset + (playback.showsMiniPlayer ? 64 : 0),
                 reservedLeading: column,
                 began: {
                     // The pages either side may never have been shown: have them ready as they slide in.

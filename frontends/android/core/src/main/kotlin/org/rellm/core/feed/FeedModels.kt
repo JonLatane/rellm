@@ -46,6 +46,8 @@ data class FeedMedia(
     val isLooping: Boolean = false,
     /** For audio: the preview is the track's waveform (a strip to stretch, not cover art to crop). */
     val previewIsWaveform: Boolean = false,
+    /** The user who uploaded it, on its Rellm server (null elsewhere, or when the server doesn't say): they can edit it. */
+    val ownerId: String? = null,
 )
 
 data class FeedLinkCard(val url: String, val title: String, val summary: String, val imageUrl: String? = null)
