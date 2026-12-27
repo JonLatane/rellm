@@ -126,6 +126,7 @@ class AppModel(context: Context) {
         // One thing plays at a time; both players ask for the tokens as they open (and again when a token has run out).
         playback.willStartAudio = { wantsNotificationPermission.value = true }
         video.authorizer = ::authorize
+        video.streamsVideo = { host -> (if (host == endpoint.host) _branding.value else _others.value[host])?.streamsVideo == true }
         playback.authorizer = ::authorize
     }
 

@@ -510,6 +510,8 @@ struct MediaGallery: View {
     /// without an `onEnded`): when it goes false and the gallery isn't closing, the photo comes back whatever ended it.
     @GestureState private var isSwiping = false
     @State private var isClosing = false
+    /// The pages' height, which says how far halfway to the window is.
+    @State private var pagesHeight: CGFloat = 0
     @Environment(\.dismiss) private var dismiss
 
     init(
@@ -540,6 +542,8 @@ struct MediaGallery: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            // measurement-ok: only read when a swipe ends, never by the layout.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pagesHeight = $0 }
             .ignoresSafeArea()
             .modifier(GalleryDragStyle(offset: closeDrag))
             .simultaneousGesture(closeSwipe)
@@ -648,7 +652,7 @@ struct MediaGallery: View {
                 // (Whatever it was, a swipe that doesn't close springs back in `onChange(of: isSwiping)`.)
                 guard swipeAxis == .vertical, !zoomed.contains(selection), !isClosing else { return }
                 if drag.translation.height > 0, video.inlineHost == videoHostKey(selection), video.canFloatOut {
-                    if VideoPull.floats(dragged: drag.translation.height, velocity: drag.velocity.height) { floatOut() }
+                    if VideoPull.floats(dragged: drag.translation.height, velocity: drag.velocity.height, height: pagesHeight) { floatOut() }
                     return
                 }
                 if abs(drag.translation.height) > 110 || abs(drag.predictedEndTranslation.height) > 380 {
@@ -666,8 +670,10 @@ struct MediaGallery: View {
 
     private func floatOut() {
         isClosing = true
+        // (On down to where the window will be, rather than staying where the finger left it.)
+        withAnimation(.easeOut(duration: 0.2)) { closeDrag.value = max(closeDrag.value, pagesHeight * 0.4) }
         Task { @MainActor in
-            if await video.floatOut() {
+            if await video.floatOut(settling: .milliseconds(200)) {
                 // (The picture has already left: what remains of the gallery just goes.)
                 var transaction = Transaction()
                 transaction.disablesAnimations = true

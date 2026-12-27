@@ -22,6 +22,8 @@ data class ServerBranding(
     val federation: FederationDefaults = FederationDefaults(),
     /** How wide the Events calendar starts out; null until a server has said. */
     val calendarSpan: CalendarSpan? = null,
+    /** `MediaSettings.hls_streaming_enabled`: the server also serves its videos as HLS (`VideoStream`). Null until it has said. */
+    val streamsVideo: Boolean? = null,
     /** `ExternalCDNConfig.frontend_host`, lowercased: the public address the server says it has, which its push links name. */
     val frontendHost: String? = null,
     /** `EventSettings.show_started_or_long_events_by_default`: the Events filter starts *off* when true. */
@@ -127,6 +129,7 @@ data class ServerBranding(
                     },
                 )
             }
+            if (config.hasMediaSettings()) branding = branding.copy(streamsVideo = config.mediaSettings.hlsStreamingEnabled)
             if (config.hasEventSettings()) {
                 val e = config.eventSettings
                 branding = branding.copy(

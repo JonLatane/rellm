@@ -18,14 +18,20 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okhttp3.Request
 import org.rellm.app.Prefs
+import org.rellm.core.feed.VideoStream
 import org.rellm.core.feed.MediaItem as RellmMedia
 
 /** Where the open video is -- its own object, so the clock's ticks redraw only the controls that show it. */
@@ -82,6 +88,15 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     /** The current token for a media address (they last 15 minutes and ride in the URL), kept current by the app. */
     var authorizer: (RellmMedia, String) -> String = { _, url -> url }
 
+    /** Whether a Rellm server also serves its videos as HLS ([VideoStream]), set by the app from the server's settings. */
+    var streamsVideo: (String) -> Boolean = { false }
+    /** Videos whose stream failed here: they play from their file until the app is next started. */
+    private val streamless = HashSet<String>()
+    /** The open video is being played from its stream. */
+    private var isStream = false
+    private var patience: Job? = null
+    private val warmed = HashSet<String>()
+
     private var ticker: Job? = null
     private var lastRemembered = 0L
     private var reauthorizations = 0
@@ -100,7 +115,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
             progress.isBuffering = state == Player.STATE_BUFFERING
             progress.ended = state == Player.STATE_ENDED
             player?.duration?.takeIf { it > 0 }?.let { progress.durationMs = it }
-            if (state == Player.STATE_READY) { failed = false; reauthorizations = 0 }
+            if (state == Player.STATE_READY) { failed = false; reauthorizations = 0; patience?.cancel() }
             if (state == Player.STATE_ENDED) item?.let { ended ->
                 prefs.setVideoPosition(ended.id, 0)
                 // (A video in a post's gallery stays put: what follows would play unseen behind it.)
@@ -109,6 +124,8 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         }
         override fun onVideoSizeChanged(size: VideoSize) { if (size.width > 0 && size.height > 0) aspect = size.width * size.pixelWidthHeightRatio / size.height }
         override fun onPlayerError(error: PlaybackException) {
+            // A stream that fails (the server has none of this video, or its token ran out) goes on from the file.
+            if (isStream) return playFile()
             // A token lasts 15 minutes: reopen with the new one, at the same place, a couple of times, before giving up.
             val http = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
             if (http && reauthorizations < 2) { reauthorizations++; reauthorize() } else failed = true
@@ -117,7 +134,10 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
 
     private fun build(): ExoPlayer =
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(org.rellm.core.OkHttpTransport.defaultClient))))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(org.rellm.core.OkHttpTransport.defaultClient)))
+                    .setLoadErrorHandlingPolicy(RefusalsAreFinal()),
+            )
             .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).setUsage(C.USAGE_MEDIA).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .build()
@@ -151,7 +171,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     }
 
     private fun start(media: RellmMedia, inlineHost: String?, visible: Boolean, presented: Boolean, autoplay: Boolean) {
-        val url = media.fileUrl ?: return
+        val url = addressOf(media) ?: return
         val made = build()
         made.addListener(listener)
         made.setMediaItem(mediaItemOf(media, url), prefs.videoPosition(media.id))
@@ -163,6 +183,37 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         progress.reset()
         made.playWhenReady = autoplay
         startClock(made)
+        if (isStream) patience = scope.launch { delay(VideoStream.PATIENCE_MS); if (player === made && isStream) playFile() }
+    }
+
+    /** Where [media] is opened from: its stream where its server has one, else its file ([isStream] says which). */
+    private fun addressOf(media: RellmMedia): String? {
+        val playlist = if (media.id !in streamless && streamsVideo(media.source.host)) VideoStream.playlist(media) else null
+        isStream = playlist != null
+        return playlist ?: media.fileUrl
+    }
+
+    private fun playFile() {
+        patience?.cancel()
+        item?.let { streamless += it.id }
+        isStream = false
+        reauthorize()
+    }
+
+    /**
+     * Asks for the beginning of a Rellm video that is on screen, not yet started, so that starting it is quicker: the server fetches a file from its
+     * storage the first time it is asked for it, which is most of the wait. (What comes back isn't kept.)
+     */
+    fun warm(media: RellmMedia) {
+        if (item?.id == media.id || VideoStream.mediaId(media) == null || !warmed.add(media.id)) return
+        val playlist = if (media.id !in streamless && streamsVideo(media.source.host)) VideoStream.playlist(media) else null
+        val url = authorizer(media, playlist ?: media.fileUrl ?: return)
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val request = Request.Builder().url(url).apply { if (playlist == null) header("Range", "bytes=0-65535") }.build()
+                org.rellm.core.OkHttpTransport.defaultClient.newCall(request).execute().use { it.body?.source()?.request(65_536) }
+            }
+        }
     }
 
     private fun mediaItemOf(media: RellmMedia, url: String): MediaItem =
@@ -275,6 +326,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     fun end() {
         remember()
         ticker?.cancel(); ticker = null
+        patience?.cancel(); patience = null; isStream = false
         player?.run { removeListener(listener); release() }
         player = null; item = null; presented = false; inlineHost = null; hostVisible = true; failed = false; aspect = null; presentedBeforePip = false
         progress.reset()
@@ -319,6 +371,14 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         // Left Picture in Picture: the window was closed (the video ends) or expanded back (the viewer, if that's where it came from).
         if (stopped) close() else if (presentedBeforePip && isOpen) presented = true
         presentedBeforePip = false
+    }
+}
+
+/** A server's "no" (404 for a stream it doesn't have, 401 for a token that ran out) is an answer: only what may pass is asked again. */
+private class RefusalsAreFinal : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val status = (info.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        return if (status != null && status in 400..499 && status != 408 && status != 429) C.TIME_UNSET else super.getRetryDelayMsFor(info)
     }
 }
 
