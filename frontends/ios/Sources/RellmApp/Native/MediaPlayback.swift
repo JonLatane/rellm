@@ -73,11 +73,9 @@ final class PlaybackCenter: ObservableObject {
     var hasNext: Bool { queue.next != nil }
     var hasPrevious: Bool { queue.previous != nil }
 
-    /// Whether the mini player is over the bar: a track, a video playing in it, or a queue with more in it than the video on show
-    /// (a single video in a post or the viewer has its own controls).
-    var showsMiniPlayer: Bool { current != nil && (!currentIsVideo || queue.entries.count > 1 || videoIsInPlayer) }
-    /// `VideoCenter` is drawing the current video in the mini player or the player sheet, not in a post or the viewer.
-    @Published private(set) var videoIsInPlayer = false
+    /// Whether the mini player is over the bar: whenever something is loaded, a single video in a post or a floating one included,
+    /// since it is the way to the queue.
+    var showsMiniPlayer: Bool { current != nil }
 
     // MARK: Starting and queueing
 
@@ -202,7 +200,6 @@ final class PlaybackCenter: ObservableObject {
         startingAuthorizers = [:]
         isPlaying = false
         failed = false
-        videoIsInPlayer = false
         position = 0
         duration = 0
         showsFullPlayer = false
@@ -219,10 +216,6 @@ final class PlaybackCenter: ObservableObject {
         guard queue.currentId != item.id else { return }
         noteStarting(authorizer, accountId: accountId)
         queue.playNow(PlaybackQueue.Entry(item: item, accountId: accountId))
-    }
-
-    func videoMoved(toPlayer inPlayer: Bool) {
-        if videoIsInPlayer != inPlayer { videoIsInPlayer = inPlayer }
     }
 
     func videoPlaying(_ playing: Bool) {
@@ -499,9 +492,12 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     @Published private(set) var inlineItemId: String?
     /// Which on-screen player (an `InlineVideoPlayer`'s own token, not the media's identity: the same video can be in two posts)
     /// draws and controls the video.
-    @Published private(set) var inlineHost: String? {
-        didSet { queue?.videoMoved(toPlayer: inlineHost == Self.playerHost) }
-    }
+    @Published private(set) var inlineHost: String?
+    /// A full-screen video was pulled down and let go, and its Picture in Picture window is opening (`floatOut`): the picture is the
+    /// app's own layer now, drawn where the finger left it, so nothing else may take the layer.
+    @Published private(set) var isFloatingOut = false
+    /// Whether that window opened (nil until the system has said).
+    private var floatOutcome: Bool?
     /// A scroll-away asked for Picture in Picture and it hasn't started: if it fails, the video pauses.
     private var scrollAwayPiPPending = false
     /// Whether the player that started the video is out of view (scrolled off, or its tab not showing) -- what a failed
@@ -774,6 +770,53 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         if pip?.isPictureInPicturePossible == true { pip?.startPictureInPicture() }
     }
 
+    /// Whether pulling the full-screen video down can take it to Picture in Picture: it is playing, and there is such a thing here.
+    /// (A paused one is just closed.)
+    var canFloatOut: Bool { pip != nil && item != nil && progress.isPlaying && !isPictureInPicture }
+
+    /// The full-screen video -- the viewer's, or a gallery page's -- was pulled down and let go: it goes to Picture in Picture from
+    /// where it is on the screen. The system's own player can't be told to do that, so it is the app's layer that does, once the
+    /// viewer has drawn it over the system's picture. Answers whether it floated: the viewer is gone then (a gallery closes itself);
+    /// if not, everything is as it was, for the caller to put back in place.
+    func floatOut() async -> Bool {
+        guard canFloatOut, !isFloatingOut, let pip else { return false }
+        isFloatingOut = true
+        floatOutcome = nil
+        let session = playbackSession
+        var asked = false
+        for tick in 0..<150 {
+            try? await Task.sleep(for: .milliseconds(20))
+            // (The video ended or another took its place meanwhile; `end` has cleared the rest.)
+            guard playbackSession == session else { return false }
+            if floatOutcome != nil { break }
+            if asked { continue }
+            // (The app was left mid-pull and the system's player floated by itself.)
+            if isPictureInPicture { break }
+            // The layer needs a moment in the window; its first picture usually comes with it.
+            if pip.isPictureInPicturePossible, inlineLayer.isReadyForDisplay || tick > 20 {
+                asked = true
+                pip.startPictureInPicture()
+            } else if tick >= 50 {
+                break
+            }
+        }
+        let floated = floatOutcome ?? pip.isPictureInPictureActive
+        isFloatingOut = false
+        floatOutcome = nil
+        guard floated else { return false }
+        if presented != nil {
+            // A video that was only ever full screen has the player to come back to.
+            let host = inlineHost ?? Self.playerHost
+            inlineHost = host
+            hostHidden = !visibleHosts.contains(host)
+            // (The picture has already left: the empty viewer just goes.)
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { presented = nil }
+        }
+        return true
+    }
+
     /// The post showing the video playing inline has scrolled out of view: it carries on in Picture in Picture (as the web app's
     /// miniplayer takes a playing inline video that scrolls away), or -- where that isn't possible -- pauses.
     /// The post showing the video came into view or left it (scrolled, or its tab selected / deselected).
@@ -984,6 +1027,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         settleToken += 1
         settlingReturn = false
         hostHidden = false
+        isFloatingOut = false
+        floatOutcome = nil
         playbackSession += 1
         if !keepingWindow { inlineLayer.player = nil }
         inlineItemId = nil
@@ -1035,6 +1080,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        if isFloatingOut { floatOutcome = true }
         // The post came back into view while the window was opening.
         if returnAfterStart { returnAfterStart = false; returnFromPictureInPicture() }
     }
@@ -1045,6 +1091,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
         isPictureInPicture = false
+        if isFloatingOut { floatOutcome = false }
         returnAfterStart = false
         returnWhenVisible = false
         // A video that scrolled away and couldn't float would play on with nothing to see.
@@ -1182,17 +1229,67 @@ struct VideoPositions {
 
 /// The system player controller (controls, AirPlay, PiP, speed, captions) as a SwiftUI view. The controller itself belongs to
 /// `VideoCenter`, so it outlives this view.
+///
+/// Pulling the video down is a UIKit pan on it, beside the player's own gestures: a SwiftUI one isn't told of touches the player takes.
 private struct SystemVideoPlayer: UIViewControllerRepresentable {
     let controller: AVPlayerViewController
+    let pull: VideoPullState
+    /// The finger lifted at this distance down, moving at this speed (nil: the system took the touch away).
+    let released: ((dragged: CGFloat, velocity: CGFloat)?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(pull: pull) }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        let pull: VideoPullState
+        var released: ((dragged: CGFloat, velocity: CGFloat)?) -> Void = { _ in }
+
+        init(pull: VideoPullState) { self.pull = pull }
+
+        @objc func panned(_ pan: UIPanGestureRecognizer) {
+            // (In the window's coordinates: the view itself moves with the finger.)
+            let window = pan.view?.window
+            let moved = pan.translation(in: window)
+            switch pan.state {
+            case .began, .changed:
+                pull.offset = CGSize(width: moved.x, height: max(0, moved.y))
+            case .ended:
+                released((dragged: moved.y, velocity: pan.velocity(in: window).y))
+            default:
+                released(nil)
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view, pull.follows else { return false }
+            let velocity = pan.velocity(in: view.window)
+            guard VideoPull.begins(x: velocity.x, y: velocity.y), view.bounds.width > 0, view.bounds.height > 0 else { return false }
+            // It shrinks about the finger, so what is under the finger stays there.
+            let point = pan.location(in: view)
+            pull.anchor = UnitPoint(x: point.x / view.bounds.width, y: point.y / view.bounds.height)
+            pull.height = view.bounds.height
+            return true
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
 
     func makeUIViewController(context: Context) -> UIViewController {
         let host = UIViewController()
-        host.view.backgroundColor = .black
+        // (The viewer's own black is behind it, so the bars beside the picture don't travel with the finger.)
+        host.view.backgroundColor = .clear
+        controller.view.backgroundColor = .clear
         attach(controller, to: host)
+        context.coordinator.released = released
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.panned(_:)))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        host.view.addGestureRecognizer(pan)
         return host
     }
 
     func updateUIViewController(_ host: UIViewController, context: Context) {
+        context.coordinator.released = released
         if controller.parent !== host { attach(controller, to: host) }
     }
 
@@ -1209,7 +1306,7 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
         controller.didMove(toParent: host)
     }
 
-    static func dismantleUIViewController(_ host: UIViewController, coordinator: ()) {
+    static func dismantleUIViewController(_ host: UIViewController, coordinator: Coordinator) {
         // The controller is kept by `VideoCenter` (PiP needs it alive); only let go of this host.
         for child in host.children where child is AVPlayerViewController {
             child.willMove(toParent: nil)
@@ -1219,12 +1316,44 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
     }
 }
 
-/// A video, full screen. The system controls sit under a bar of our own (title, the queue, close), so the close button can never land on
+/// Where a full-screen video is under a pulling finger. Its own object, which only `VideoPullStyle`/`VideoPullFade` observe, so a touch
+/// moves the picture without re-running the viewer's body.
+@MainActor
+final class VideoPullState: ObservableObject {
+    @Published var offset = CGSize.zero
+    /// Where on the picture the finger took hold, and the picture's height.
+    var anchor = UnitPoint.center
+    var height: CGFloat = 0
+    /// Whether a new pull may begin (not while the last one is going to its window).
+    var follows = true
+}
+
+private struct VideoPullStyle: ViewModifier {
+    @ObservedObject var pull: VideoPullState
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(VideoPull.scale(dragged: pull.offset.height, height: pull.height), anchor: pull.anchor)
+            .offset(pull.offset)
+    }
+}
+
+/// Fades what it wraps as the video is pulled down (`sooner`: that many times faster than the black behind it).
+private struct VideoPullFade: ViewModifier {
+    @ObservedObject var pull: VideoPullState
+    var sooner: CGFloat = 1
+
+    func body(content: Content) -> some View { content.opacity(VideoPull.backdrop(dragged: pull.offset.height * sooner)) }
+}
+
+/// A video, full screen. Pull it down and it follows the finger, shrinking over the page behind it: let go and it goes on in Picture in
+/// Picture (a paused one closes), or push it back up. The system controls sit under a bar of our own (title, the queue, close), so the close button can never land on
 /// the system's AirPlay / PiP buttons; PiP (its button, or leaving the app mid-play) keeps the video going in a window.
 struct VideoViewer: View {
     @ObservedObject var center: VideoCenter
     @EnvironmentObject private var playback: PlaybackCenter
     @State private var showsQueue = false
+    @State private var pull = VideoPullState()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1238,26 +1367,50 @@ struct VideoViewer: View {
                 Text(center.item?.title ?? "")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
                 Spacer(minLength: 0)
-                if playback.queue.entries.count > 1 {
-                    if playback.hasPrevious { barButton("backward.end.fill", "Previous") { playback.previous() } }
-                    if playback.hasNext { barButton("forward.end.fill", "Next") { playback.next() } }
-                    barButton("list.bullet", "Queue") { showsQueue = true }
-                }
+                if playback.hasPrevious { barButton("backward.end.fill", "Previous") { playback.previous() } }
+                if playback.hasNext { barButton("forward.end.fill", "Next") { playback.next() } }
+                barButton("list.bullet", "Queue") { showsQueue = true }
             }
             .padding(.horizontal, 8)
             .frame(minHeight: 48)
+            .modifier(VideoPullFade(pull: pull, sooner: 2.5))
+            .allowsHitTesting(!center.isFloatingOut)
             if center.controller.player != nil {
-                SystemVideoPlayer(controller: center.controller)
+                ZStack {
+                    // (Gone once the window has the picture, or it would be seen twice.)
+                    SystemVideoPlayer(controller: center.controller, pull: pull, released: released)
+                        .opacity(center.isFloatingOut && center.isPictureInPicture ? 0 : 1)
+                        .allowsHitTesting(!center.isFloatingOut)
+                    if center.isFloatingOut { InlineVideoSurface(layer: center.inlineLayer, background: .clear).allowsHitTesting(false) }
+                }
+                .modifier(VideoPullStyle(pull: pull))
             } else {
                 ContentUnavailableView("Can't play this video", systemImage: "film")
                     .foregroundStyle(.white).frame(maxHeight: .infinity)
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Color.black.ignoresSafeArea().modifier(VideoPullFade(pull: pull)))
+        // (The black is faded by the pull, so the cover itself has none: the page behind shows through.)
+        .presentationBackground(.clear)
         .preferredColorScheme(.dark)
         .statusBarHidden(false)
         .sheet(isPresented: $showsQueue) { QueueSheet(playback: playback) }
+        .accessibilityAction(.escape) { center.dismissViewer() }
     }
+
+    private func released(_ lift: (dragged: CGFloat, velocity: CGFloat)?) {
+        guard let lift, VideoPull.floats(dragged: lift.dragged, velocity: lift.velocity) else { return putBack() }
+        // (Nothing playing to carry on, or no Picture in Picture on this device: the same as the close button.)
+        guard center.canFloatOut else { return center.dismissViewer() }
+        pull.follows = false
+        Task { @MainActor in
+            let floated = await center.floatOut()
+            pull.follows = true
+            if !floated { putBack() }
+        }
+    }
+
+    private func putBack() { withAnimation(.spring(duration: 0.3)) { pull.offset = .zero } }
 
     private func barButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).foregroundStyle(.white).frame(width: 40, height: 44) }
@@ -1293,10 +1446,11 @@ final class LayerHostView: UIView {
 
 struct InlineVideoSurface: UIViewRepresentable {
     let layer: AVPlayerLayer
+    var background = UIColor.black
 
     func makeUIView(context: Context) -> LayerHostView {
         let view = LayerHostView()
-        view.backgroundColor = .black
+        view.backgroundColor = background
         view.hosted = layer
         return view
     }
@@ -1343,10 +1497,13 @@ struct InlineVideoPlayer: View {
     var body: some View {
         ZStack {
             if isCurrent {
-                if video.isPictureInPicture {
+                if video.isFloatingOut, video.presented != nil {
+                    // The full-screen viewer has the layer, on its way to Picture in Picture.
+                    Color.black
+                } else if video.isPictureInPicture {
                     // (The video's layer stays in the hierarchy while it floats, so it is still there to come back to.)
                     InlineVideoSurface(layer: video.inlineLayer)
-                    pictureInPicturePlaceholder
+                    if !video.isFloatingOut { pictureInPicturePlaceholder }
                 } else if video.presented != nil {
                     // The full-screen viewer has the video; keep the box so the post doesn't jump.
                     Color.black

@@ -196,13 +196,13 @@ private fun SheetVideo(item: RellmMedia) {
     }
 }
 
-/** The queue by itself, over the full-screen video viewer. */
+/** The queue by itself, over the full-screen video viewer or a gallery ([onChoose]: another entry than the one playing was tapped, and starts). */
 @Composable
-fun QueueSheet(onDismiss: () -> Unit) {
+fun QueueSheet(onChoose: () -> Unit = {}, onDismiss: () -> Unit) {
     val theme = LocalAppTheme.current
     ModalBottomSheet(onDismiss, containerColor = theme.background, contentColor = theme.text) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
-            QueueList()
+            QueueList(onChoose = onChoose)
             Box(Modifier.heightIn(min = 24.dp))
         }
     }
@@ -210,7 +210,7 @@ fun QueueSheet(onDismiss: () -> Unit) {
 
 /** What is queued, playing and to come: tap an entry to play it, hold and drag it to reorder, or take it out. */
 @Composable
-fun QueueList(modifier: Modifier = Modifier) {
+fun QueueList(modifier: Modifier = Modifier, onChoose: () -> Unit = {}) {
     val playback = LocalModel.current.playback
     val theme = LocalAppTheme.current
     val items = playback.queue.items
@@ -223,6 +223,7 @@ fun QueueList(modifier: Modifier = Modifier) {
             Text("${items.size}", fontSize = 14.sp, color = theme.muted, modifier = Modifier.weight(1f).semantics { contentDescription = if (items.size == 1) "1 item" else "${items.size} items" })
             if (items.size > 1) TextButton({ playback.clearQueue() }) { Text("Clear") }
         }
+        if (items.isEmpty()) Text("Nothing is queued.", color = theme.muted, modifier = Modifier.padding(vertical = 12.dp))
         items.forEachIndexed { index, item ->
             key(item.id) {
                 val now = item.id == playback.queue.currentId
@@ -234,7 +235,7 @@ fun QueueList(modifier: Modifier = Modifier) {
                     Modifier.fillMaxWidth().zIndex(if (reorder.dragging == item.id) 1f else 0f)
                         .reorderable(reorder, item.id, fixed = items.size < 2) { dragged, onto -> playback.moveOnto(dragged, onto) }
                         .clip(RoundedCornerShape(10.dp)).background(if (now) theme.surfaceVariant else theme.background)
-                        .clickable(onClickLabel = "Play") { playback.choose(item.id) }
+                        .clickable(onClickLabel = "Play") { playback.choose(item.id); if (!now) onChoose() }
                         .semantics { customActions = moves; if (now) stateDescription = if (playback.isPlaying) "Playing" else "Paused" }
                         .padding(start = 6.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),

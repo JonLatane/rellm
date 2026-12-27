@@ -485,7 +485,11 @@ struct MediaGallery: View {
     /// A video's own proportions (width over height) by item ID, where the network said.
     var aspectRatios: [String: Double] = [:]
     @EnvironmentObject private var video: VideoCenter
+    @EnvironmentObject private var playback: PlaybackCenter
     @EnvironmentObject private var session: NativeSession
+    @State private var showsQueue = false
+    /// The gallery goes once its queue sheet has (a sheet over it would take the dismissal for itself).
+    @State private var leavesAfterQueue = false
     @State private var editing: MediaEditTarget?
     /// Items edited from here, as they are now (the list the gallery was opened with isn't its own to change).
     @State private var edited: [String: MediaItem] = [:]
@@ -549,6 +553,10 @@ struct MediaGallery: View {
                 // A video that is playing stops when the reader swipes to another page (its own page is the only place it plays).
                 if video.item?.id != now, video.inlineHost != nil, !video.isPictureInPicture { video.pause() }
             }
+            // The queue went on to another video (what was playing was taken out): it plays in the player over the pages, not behind this.
+            .onChange(of: video.inlineHost) { _, host in
+                if host == VideoCenter.playerHost, !isClosing { leave() }
+            }
             // (Also when it opens on one of the last photos, and after each page lands: the reader may be at the end already.)
             .onChange(of: items.count) { _, _ in loadMoreIfNeeded() }
             .onAppear {
@@ -571,6 +579,8 @@ struct MediaGallery: View {
         .interactiveDismissDisabled()
         .imageZoomTransition(sourceID: selection, in: zoomSpace)
         .accessibilityAction(.escape) { dismiss() }
+        // (Something else to play, a track or a video, isn't in the gallery: choosing it leaves.)
+        .sheet(isPresented: $showsQueue, onDismiss: { if leavesAfterQueue { dismiss() } }) { QueueSheet(playback: playback, onChoose: leave) }
         .sheet(item: $editing) { target in
             MediaEditorSheet(target: target) { item in
                 edited[item.id] = item
@@ -595,6 +605,10 @@ struct MediaGallery: View {
                 Spacer()
             }
             if let current {
+                if current.kind == .video {
+                    Button { showsQueue = true } label: { disc("list.bullet") }
+                        .accessibilityLabel("Queue")
+                }
                 if current.visibility == .globalPublic, let url = current.fileURL {
                     ShareLink(item: url) { disc("square.and.arrow.up") }
                 }
@@ -620,23 +634,49 @@ struct MediaGallery: View {
     }
 
     /// A mostly-vertical drag moves the photo with the finger and closes the gallery past a distance or a flick; a sideways one is
-    /// the pages' (and a photo pinched in is panned instead).
+    /// the pages' (and a photo pinched in is panned instead). A video playing on the page goes to Picture in Picture when pulled down
+    /// (`VideoPull`, as from the full-screen viewer), and back to its post when pushed up or paused.
     private var closeSwipe: some Gesture {
         DragGesture(minimumDistance: 14)
             .updating($isSwiping) { _, swiping, _ in swiping = true }
             .onChanged { drag in
                 if swipeAxis == nil { swipeAxis = abs(drag.translation.height) > abs(drag.translation.width) * 1.2 ? .vertical : .horizontal }
-                guard swipeAxis == .vertical, !zoomed.contains(selection) else { return }
+                guard swipeAxis == .vertical, !zoomed.contains(selection), !isClosing else { return }
                 closeDrag.value = drag.translation.height
             }
             .onEnded { drag in
                 // (Whatever it was, a swipe that doesn't close springs back in `onChange(of: isSwiping)`.)
-                guard swipeAxis == .vertical, !zoomed.contains(selection) else { return }
+                guard swipeAxis == .vertical, !zoomed.contains(selection), !isClosing else { return }
+                if drag.translation.height > 0, video.inlineHost == videoHostKey(selection), video.canFloatOut {
+                    if VideoPull.floats(dragged: drag.translation.height, velocity: drag.velocity.height) { floatOut() }
+                    return
+                }
                 if abs(drag.translation.height) > 110 || abs(drag.predictedEndTranslation.height) > 380 {
                     isClosing = true
                     dismiss()
                 }
             }
+    }
+
+    private func leave() {
+        // (Choosing a video asks twice, here and through its new host: the sheet already on its way out closes the gallery.)
+        guard !leavesAfterQueue else { return }
+        if showsQueue { leavesAfterQueue = true; showsQueue = false } else { dismiss() }
+    }
+
+    private func floatOut() {
+        isClosing = true
+        Task { @MainActor in
+            if await video.floatOut() {
+                // (The picture has already left: what remains of the gallery just goes.)
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { dismiss() }
+            } else {
+                isClosing = false
+                withAnimation(.spring(duration: 0.3)) { closeDrag.value = 0 }
+            }
+        }
     }
 
     private func zoomedBinding(for id: String) -> Binding<Bool> {

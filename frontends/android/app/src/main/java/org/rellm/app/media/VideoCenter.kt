@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -210,6 +211,20 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     /** The inline player's "expand": the full-screen viewer, carrying on from the same moment. */
     fun expand() { if (isOpen) presented = true }
 
+    /** Whether the video is under way (buffering included), so there is something to carry on in the small window: not paused, over or failed. */
+    val isUnderWay: Boolean get() = player?.playWhenReady == true && !progress.ended && !failed
+
+    /** The full-screen video (the viewer's, or a gallery page's) was pulled down: it goes on in the small window over the page, whether or not its post is in view. */
+    fun floatOut() {
+        if (!isOpen) return
+        inlineHost = PLAYER_HOST
+        hostVisible = false
+        presented = false
+    }
+
+    /** Where the small window's corner goes (the bottom right of the page, in the window's pixels), for a video on its way there. */
+    var miniCorner: Offset? = null
+
     /** The post showing the video came into view or left it (scrolled, its page left, its tab deselected). */
     fun inlineVisibility(host: String, visible: Boolean) {
         // (Kept for every player, not only the one drawing the video, so a video handed back to a post knows whether the post is in view.)
@@ -310,5 +325,5 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
 /** The host-key prefix of the player a post's gallery draws a video in (the tile's own key follows it). */
 const val GALLERY_HOST_PREFIX = "gallery:"
 
-/** The host key of a video the queue started: no post's player draws it. */
+/** The host key of a video the queue started, or one pulled down out of full screen: no post's player draws it. */
 const val PLAYER_HOST = "player"

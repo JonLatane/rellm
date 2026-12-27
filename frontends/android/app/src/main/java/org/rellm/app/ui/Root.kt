@@ -318,7 +318,10 @@ fun Shell(model: AppModel, branding: ServerBranding) {
             Row(Modifier.fillMaxSize().padding(padding)) {
                 // A wide window always has the sidebar, open (icons and names) or folded to its icons.
                 if (wide) AppRail(branding, tabs, model, browserOn, railDrag)
-                Box(Modifier.weight(1f).fillMaxSize().besideRail(railDrag)) {
+                Box(
+                    Modifier.weight(1f).fillMaxSize().besideRail(railDrag)
+                        .onGloballyPositioned { model.video.miniCorner = it.boundsInWindow().bottomRight },
+                ) {
                     // (A web page keeps its own sideways drags: swiping back to the tabs starts from the bars.)
                     val pageDrags = browserOn && nav.selectedTab == tabs.size && nav.current.isEmpty() && model.browser.session.selected.url != null
                     Content(pages, Modifier.tabSwipe(pages.size, pageDrag, enabled = !pageDrags))
