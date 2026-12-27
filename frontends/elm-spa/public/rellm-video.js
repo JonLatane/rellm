@@ -304,7 +304,7 @@
   function freshen(video, url) {
     var player = video.closest("rellm-video");
     var token = /[?&]authorization=([^&#]*)/.exec((player && player.getAttribute("data-stream-src")) || "");
-    return token ? url.replace(/([?&]authorization=)[^&#]*/, function (_all, name) { return name + token[1]; }) : url;
+    return token ? url.replace(/([?&]authorization=)[^&#]*/, function (_all, name) { return name + encodeURIComponent(token[1]); }) : url;
   }
 
   function streamIfLong(video, stream) {
