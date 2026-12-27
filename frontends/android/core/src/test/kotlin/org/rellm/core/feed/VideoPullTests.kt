@@ -13,20 +13,27 @@ class VideoPullTests {
         assertFalse(VideoPull.begins(0f, -20f))
     }
 
-    @Test fun itFloatsPastADistanceOrOnAFlick() {
-        assertTrue(VideoPull.floats(120f, 0f))
-        assertFalse(VideoPull.floats(60f, 0f))
-        assertTrue(VideoPull.floats(40f, 900f))
+    @Test fun itGoesToWhicheverEndIsCloser() {
+        assertTrue(VideoPull.floats(210f, 0f, 800f))
+        assertFalse(VideoPull.floats(190f, 0f, 800f))
+        // A slow finger, either way, doesn't change which is closer.
+        assertTrue(VideoPull.floats(700f, -200f, 800f))
+        assertFalse(VideoPull.floats(60f, 200f, 800f))
+        // On its side the screen is shorter, and so is halfway.
+        assertTrue(VideoPull.floats(110f, 0f, 400f))
     }
 
-    @Test fun aPullOnItsWayBackUpIsTakenBack() {
-        assertFalse(VideoPull.floats(200f, -900f))
-        assertFalse(VideoPull.floats(180f, -200f))
-        assertFalse(VideoPull.floats(700f, -60f))
-        assertTrue(VideoPull.floats(180f, -20f))
-        assertFalse(VideoPull.floats(0f, 5000f))
-        assertFalse(VideoPull.floats(-50f, 5000f))
-        assertFalse(VideoPull.floats(200f, Float.NaN))
+    @Test fun aFlickSaysWhichWay() {
+        assertTrue(VideoPull.floats(40f, 900f, 800f))
+        assertFalse(VideoPull.floats(500f, -900f, 800f))
+    }
+
+    @Test fun whatIsNoPullGoesBack() {
+        assertFalse(VideoPull.floats(0f, 5000f, 800f))
+        assertFalse(VideoPull.floats(-50f, 5000f, 800f))
+        assertFalse(VideoPull.floats(200f, 0f, 0f))
+        // No speed to go by: where it is decides.
+        assertTrue(VideoPull.floats(300f, Float.NaN, 800f))
     }
 
     @Test fun theVideoShrinksAndTheBlackFadesWithTheFinger() {

@@ -30,6 +30,8 @@ struct ServerBranding: Codable, Equatable, Sendable {
     var calendarLookbackDays: Int?
     /// `PostSettings.default_sort`: the feed the Posts page starts on (nil: Recent).
     var defaultPostsSort: DefaultPostsSort?
+    /// `MediaSettings.hls_streaming_enabled`: the server also serves its videos as HLS (`VideoStream`). Nil until it has said.
+    var streamsVideo: Bool?
     /// `ExternalCDNConfig.frontend_host`, lowercased: the public address the server says it has, which its push links name.
     var frontendHost: String?
 
@@ -268,6 +270,9 @@ extension ServerBranding {
                     branding.calendarSpan = (try? Self.decodeCalendarSpan(settings)) ?? .week
                     branding.mergeEventSettings(settings)
                 }
+            case 24:
+                // `MediaSettings.hls_streaming_enabled = 22` (absent: false, the proto's zero value).
+                if let settings = field.value.message { branding.streamsVideo = (try? Self.decodeStreamsVideo(settings)) ?? false }
             default:
                 break
             }
@@ -284,6 +289,14 @@ extension ServerBranding {
             }
         }
         return nil
+    }
+
+    private static func decodeStreamsVideo(_ bytes: [UInt8]) throws -> Bool {
+        var reader = ProtoReader(bytes)
+        while let field = try reader.next() {
+            if field.number == 22 { return (field.value.uint ?? 0) != 0 }
+        }
+        return false
     }
 
     private static func decodeDefaultPostsSort(_ bytes: [UInt8]) throws -> DefaultPostsSort {

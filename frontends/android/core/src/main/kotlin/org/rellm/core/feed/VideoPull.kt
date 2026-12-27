@@ -7,14 +7,14 @@ import kotlin.math.abs
  * twin). Distances are dp down the screen from where the pull began, velocities dp a second.
  */
 object VideoPull {
-    /** How far down the video goes, when let go there. */
-    const val DISTANCE = 110f
+    /**
+     * Halfway between full screen and the window, as a part of the screen's height: the window is about half a screen down from the middle, where the
+     * video starts.
+     */
+    const val HALFWAY = 0.25f
 
-    /** How much further than the lift a moving finger carries, in seconds of its velocity. */
-    const val FLICK_SECONDS = 0.15f
-
-    /** Moving up faster than this is taking the pull back (a finger held still wavers by less). */
-    const val BACK_VELOCITY = 50f
+    /** A finger moving at least this fast is a flick, which says where the video goes by its direction, wherever it is. */
+    const val FLICK_VELOCITY = 600f
 
     /** The smallest the video gets under the finger. */
     const val SMALLEST = 0.45f
@@ -26,11 +26,14 @@ object VideoPull {
     fun begins(x: Float, y: Float): Boolean = y > 0f && y > abs(x) * 1.2f
 
     /**
-     * Whether a video let go [dragged] down, moving at [velocity], goes to its window. One on its way back up doesn't, however far down it still is: that
-     * is how a pull is taken back.
+     * Whether a video let go [dragged] down a screen [height] tall goes to its window rather than back to full screen: to whichever it is closer to, or
+     * the way it was flicked. There is no third answer, so it never stays where it was let go.
      */
-    fun floats(dragged: Float, velocity: Float): Boolean =
-        dragged > 0f && velocity.isFinite() && velocity >= -BACK_VELOCITY && dragged + velocity * FLICK_SECONDS >= DISTANCE
+    fun floats(dragged: Float, velocity: Float, height: Float): Boolean = when {
+        dragged <= 0f || !dragged.isFinite() || height <= 0f -> false
+        velocity.isFinite() && abs(velocity) >= FLICK_VELOCITY -> velocity > 0f
+        else -> dragged >= height * HALFWAY
+    }
 
     /** The video's size under the finger: full where the pull began, shrinking evenly over the [height] of the screen. */
     fun scale(dragged: Float, height: Float): Float =

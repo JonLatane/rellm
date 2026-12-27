@@ -510,6 +510,10 @@ struct MediaGallery: View {
     /// without an `onEnded`): when it goes false and the gallery isn't closing, the photo comes back whatever ended it.
     @GestureState private var isSwiping = false
     @State private var isClosing = false
+    /// The pages' size, which says how far halfway to the window is.
+    @State private var pagesSize: CGSize = .zero
+    /// Where a video let go toward its window has gone to meet it (`VideoPull.landing`); nil while the pages follow the finger.
+    @State private var landing: CGSize?
     @Environment(\.dismiss) private var dismiss
 
     init(
@@ -540,8 +544,10 @@ struct MediaGallery: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            // measurement-ok: only read when a swipe ends, never by the layout.
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { pagesSize = $0 }
             .ignoresSafeArea()
-            .modifier(GalleryDragStyle(offset: closeDrag))
+            .modifier(GalleryDragStyle(offset: closeDrag, landing: landing))
             .simultaneousGesture(closeSwipe)
             .onChange(of: isSwiping) { _, swiping in
                 guard !swiping, !isClosing else { return }
@@ -648,7 +654,7 @@ struct MediaGallery: View {
                 // (Whatever it was, a swipe that doesn't close springs back in `onChange(of: isSwiping)`.)
                 guard swipeAxis == .vertical, !zoomed.contains(selection), !isClosing else { return }
                 if drag.translation.height > 0, video.inlineHost == videoHostKey(selection), video.canFloatOut {
-                    if VideoPull.floats(dragged: drag.translation.height, velocity: drag.velocity.height) { floatOut() }
+                    if VideoPull.floats(dragged: drag.translation.height, velocity: drag.velocity.height, height: pagesSize.height) { floatOut() }
                     return
                 }
                 if abs(drag.translation.height) > 110 || abs(drag.predictedEndTranslation.height) > 380 {
@@ -666,15 +672,24 @@ struct MediaGallery: View {
 
     private func floatOut() {
         isClosing = true
+        // On to where the window will be, however far down it was let go, rather than staying where the finger left it. (The distance
+        // only fades the black and the buttons from here on.)
+        withAnimation(.easeOut(duration: 0.2)) {
+            landing = VideoPull.landing(anchorX: 0.5, anchorY: 0.5, width: pagesSize.width, height: pagesSize.height)
+            closeDrag.value = max(closeDrag.value, pagesSize.height)
+        }
         Task { @MainActor in
-            if await video.floatOut() {
+            if await video.floatOut(settling: .milliseconds(200)) {
                 // (The picture has already left: what remains of the gallery just goes.)
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { dismiss() }
             } else {
                 isClosing = false
-                withAnimation(.spring(duration: 0.3)) { closeDrag.value = 0 }
+                withAnimation(.spring(duration: 0.3)) {
+                    landing = nil
+                    closeDrag.value = 0
+                }
             }
         }
     }
@@ -713,14 +728,15 @@ private struct FittedPhotoSizeKey: PreferenceKey {
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }
 
-/// Moves and shrinks the photos with a closing swipe.
+/// Moves and shrinks the photos with a closing swipe, or puts a video that is off to its window at `landing`.
 private struct GalleryDragStyle: ViewModifier {
     @ObservedObject var offset: FollowingOffset
+    let landing: CGSize?
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(1 - min(abs(offset.value) / 1500, 0.15))
-            .offset(y: offset.value)
+            .scaleEffect(landing == nil ? 1 - min(abs(offset.value) / 1500, 0.15) : VideoPull.smallest)
+            .offset(landing ?? CGSize(width: 0, height: offset.value))
     }
 }
 

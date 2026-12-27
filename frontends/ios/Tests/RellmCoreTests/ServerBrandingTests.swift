@@ -17,6 +17,13 @@ final class ServerBrandingTests: XCTestCase {
         XCTAssertTrue(branding.tabs.tabs.isEmpty)
     }
 
+    func testReadsWhetherTheServerStreamsItsVideos() throws {
+        XCTAssertEqual(try ServerBranding.decode(serverConfiguration: PB.bytes(24, PB.uint(22, 1))).streamsVideo, true)
+        // Off is the proto's zero value: not sent.
+        XCTAssertEqual(try ServerBranding.decode(serverConfiguration: PB.bytes(24, PB.uint(1, 1))).streamsVideo, false)
+        XCTAssertNil(try ServerBranding.decode(serverConfiguration: []).streamsVideo)
+    }
+
     func testReadsTheEventsCalendarsDefaultView() throws {
         func span(_ mode: UInt64?) throws -> CalendarSpan? {
             let settings = mode.map { PB.uint(8, $0) } ?? PB.uint(9, 1)

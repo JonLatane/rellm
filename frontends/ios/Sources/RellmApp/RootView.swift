@@ -225,7 +225,14 @@ private struct MainTabs: View {
         // Links anywhere outside the tabs' own handlers (the Accounts panel, say) go to the in-app browser too, when it is on.
         .environment(\.openURL, OpenURLAction { url in model.openInBrowser(url) ? .handled : .systemAction })
         // One queue plays both: the audio player starts, stops and follows the video player.
-        .onAppear { playback.video = video }
+        .onAppear {
+            playback.video = video
+            let brandings = session.serverBrandings
+            video.streamsVideo = { [weak model] host in
+                guard let model else { return false }
+                return (host == model.session.mainHost ? model.branding : brandings.branding(for: host))?.streamsVideo ?? false
+            }
+        }
         .environmentObject(sidebar)
         .environmentObject(statusArea)
         // Only the Duo's strip reads it; every other layout never looks at what it reports.

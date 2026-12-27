@@ -485,7 +485,10 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     @Published var presented: MediaItem? {
         // With the full-screen viewer up the system's own controller is the one to go to Picture in Picture when the app leaves;
         // otherwise (a video playing inline in a post) the inline layer's is.
-        didSet { pip?.canStartPictureInPictureAutomaticallyFromInline = presented == nil }
+        didSet {
+            pip?.canStartPictureInPictureAutomaticallyFromInline = presented == nil
+            if presented == nil { isPulled = false }
+        }
     }
     /// The video playing *inline* in a post (its `MediaItem.id`), if that is how the open video was started: the post's player
     /// draws `inlineLayer`, and scrolling it away moves it to Picture in Picture.
@@ -496,6 +499,11 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// A full-screen video was pulled down and let go, and its Picture in Picture window is opening (`floatOut`): the picture is the
     /// app's own layer now, drawn where the finger left it, so nothing else may take the layer.
     @Published private(set) var isFloatingOut = false
+    /// The finger is pulling the full-screen video down: its viewer already draws the app's own layer, so that Picture in Picture can
+    /// start the moment it is let go.
+    @Published var isPulled = false
+    /// The video whose pull asked for a window (`playbackSession`), should the system open it only after `floatOut` gave up waiting.
+    private var floatAsked: Int?
     /// Whether that window opened (nil until the system has said).
     private var floatOutcome: Bool?
     /// A scroll-away asked for Picture in Picture and it hasn't started: if it fails, the video pauses.
@@ -545,6 +553,21 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     private var statusObservation: NSKeyValueObservation?
     private var displayObserver: Any?
     private weak var displayObserverPlayer: AVPlayer?
+    /// Whether a Rellm server also serves its videos as HLS (`VideoStream`), set by the app from the server's settings.
+    var streamsVideo: (String) -> Bool = { _ in false }
+    /// Videos whose stream failed here: they play from their file until the app is next started.
+    private var streamless: Set<String> = []
+    /// What the open item was opened from (token included), and whether that is its stream.
+    private var openedURL: URL?
+    private var isStream = false
+    private var itemObservation: NSKeyValueObservation?
+    private var failureObserver: NSObjectProtocol?
+    private var startTask: Task<Void, Never>?
+    /// The video has been stopped by the reader (or the system), as opposed to by its file failing.
+    private var isHeld = false
+    /// Videos on screen that haven't been started, with their headers already read (`warm`): the newest few, by address.
+    private var warmed: [(url: URL, asset: AVURLAsset)] = []
+    private static let warmLimit = 4
     @Published private(set) var isPictureInPicture = false
     /// Set while a sheet that can start a video (My Media, the player's own) is up: a full-screen cover can't be presented from under
     /// a sheet, so the sheet presents it itself (`presentation(in:)`) for as long as it is.
@@ -631,7 +654,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             }
             return
         }
-        guard let url = item.fileURL else { return }
+        guard item.fileURL != nil else { return }
         // (Not a window that is already on its way back into the page.)
         let floating = keepsWindow && isPictureInPicture && !returningInline && !restoringFromPiP ? player : nil
         let viewerFloats = floating != nil && viewerPiPSession == playbackSession
@@ -647,25 +670,16 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         try? session.setCategory(.playback, mode: .moviePlayback)
         try? session.setActive(true)
 
-        let avItem = AVPlayerItem(url: opening.authorize(url))
-        // The system's controls, lock screen and PiP window show the title.
-        let title = AVMutableMetadataItem()
-        title.identifier = .commonIdentifierTitle
-        title.value = item.title as NSString
-        title.extendedLanguageTag = "und"
-        avItem.externalMetadata = [title]
         // A Picture in Picture window belongs to its player: the next video goes into the same one, or the window would close (and the
         // system lets an app open another only from the foreground, with the player on screen).
         let made = floating ?? AVPlayer()
-        made.replaceCurrentItem(with: avItem)
         // Keep going when the screen is off or the app is behind another (PiP, AirPlay).
         made.allowsExternalPlayback = true
         made.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player = made
+        isHeld = false
+        load(into: made, item: item, from: positions.position(for: item.id))
         if controller.player !== made { controller.player = made }
-        if let start = positions.position(for: item.id) {
-            made.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        }
         // (A sample belongs to the video it was taken from: one queued just before another video opens is dropped, not saved as
         // the new video's place.)
         let openedId = item.id
@@ -685,9 +699,11 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         progress.reset()
         statusObservation = made.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
             let playing = player.timeControlStatus != .paused
+            let failed = player.currentItem?.status == .failed
             Task { @MainActor in
                 // (A callback from a player that has since been replaced says nothing about the current one.)
                 guard let self, self.player === player, self.item?.id == openedId else { return }
+                if playing { self.isHeld = false } else if !failed { self.isHeld = true }
                 self.progress.isPlaying = playing
                 self.queue?.videoPlaying(playing)
             }
@@ -700,15 +716,135 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
                 self.queue?.videoTicked(seconds: time.seconds, duration: self.progress.duration)
             }
         }
+        presented = inline ? nil : item
+        made.play()
+    }
+
+    // MARK: Loading
+
+    /// Where `item` is opened from: its stream where its server has one, else its file.
+    private func address(of item: MediaItem) -> (url: URL, isStream: Bool)? {
+        if !streamless.contains(item.id), let playlist = VideoStream.playlist(of: item), streamsVideo(item.source.host) { return (playlist, true) }
+        return item.fileURL.map { ($0, false) }
+    }
+
+    /// Puts `item` into the player, at `start` seconds, and sees it off (`watchStart`) or onto its file if its stream fails.
+    private func load(into player: AVPlayer, item: MediaItem, from start: Double?) {
+        guard let address = address(of: item) else { return }
+        stopWatchingItem()
+        let url = authorizer.authorize(address.url)
+        openedURL = url
+        isStream = address.isStream
+        // (One that was read ahead is used once, and not if that failed.)
+        let ready = warmed.firstIndex { $0.url == url }.map { warmed.remove(at: $0).asset }
+        var usable = ready
+        if case .failed? = ready?.status(of: .isPlayable) { usable = nil }
+        let avItem = AVPlayerItem(asset: usable ?? AVURLAsset(url: url))
+        // The system's controls, lock screen and PiP window show the title.
+        let title = AVMutableMetadataItem()
+        title.identifier = .commonIdentifierTitle
+        title.value = item.title as NSString
+        title.extendedLanguageTag = "und"
+        avItem.externalMetadata = [title]
+        player.replaceCurrentItem(with: avItem)
+        if let start {
+            // (From the nearest picture at or a little before it: the exact one has to be worked out from there first.)
+            player.seek(
+                to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: CMTime(seconds: 3, preferredTimescale: 600), toleranceAfter: .zero)
+        }
+        let openedId = item.id
         endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: avItem, queue: .main) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.player === made, self.item?.id == openedId else { return }
+                guard let self, self.player === player, self.item?.id == openedId else { return }
                 // (A video in a post's gallery stays put: what follows would play unseen behind it.)
                 if self.inlineHost?.hasPrefix("gallery|") != true { self.queue?.videoEnded(openedId) }
             }
         }
-        presented = inline ? nil : item
-        made.play()
+        itemObservation = avItem.observe(\.status, options: [.new]) { [weak self] avItem, _ in
+            guard avItem.status == .failed else { return }
+            Task { @MainActor in self?.itemFailed(avItem, wasPlaying: false) }
+        }
+        failureObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: avItem, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.itemFailed(avItem, wasPlaying: true) }
+        }
+        watchStart(player, avItem, start: start)
+    }
+
+    private func stopWatchingItem() {
+        startTask?.cancel()
+        startTask = nil
+        itemObservation = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
+        failureObserver = nil
+    }
+
+    /// Starts the video as soon as there is a second of it, where the system would wait until it expects never to stall (it still
+    /// waits like that if the video does stall later). A stream that can't begin in time -- not open, or open with too little of it
+    /// loaded -- gives way to the file.
+    private func watchStart(_ player: AVPlayer, _ avItem: AVPlayerItem, start: Double?) {
+        let began = Date()
+        startTask = Task { @MainActor [weak self] in
+            while Date().timeIntervalSince(began) < 30 {
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled, let self, self.player === player, player.currentItem === avItem, avItem.status != .failed else { return }
+                if avItem.status == .readyToPlay {
+                    // (Playing already, or the reader paused it.)
+                    guard player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+                    let now = player.currentTime().seconds
+                    let ahead = avItem.loadedTimeRanges.map(\.timeRangeValue)
+                        .first { $0.start.seconds <= now + 0.1 && $0.end.seconds > now }.map { $0.end.seconds - now } ?? 0
+                    let length = avItem.duration.seconds
+                    if VideoStream.canBegin(ahead: ahead, left: length.isFinite ? length - now : nil) {
+                        player.playImmediately(atRate: player.defaultRate)
+                        return
+                    }
+                }
+                if self.isStream, Date().timeIntervalSince(began) > VideoStream.patience {
+                    self.playFile(at: start, playing: !self.isHeld)
+                    return
+                }
+            }
+        }
+    }
+
+    /// The open video can't go on: from a stream it goes on from its file; from a file only if there is a newer token to ask with (they
+    /// last 15 minutes and ride in the address).
+    private func itemFailed(_ avItem: AVPlayerItem, wasPlaying: Bool) {
+        guard let player, player.currentItem === avItem, let item else { return }
+        let now = player.currentTime().seconds
+        let at = now.isFinite && now > 0 ? now : positions.position(for: item.id)
+        let playing = wasPlaying || !isHeld
+        if isStream { return playFile(at: at, playing: playing) }
+        refreshAuthorizer()
+        guard let url = item.fileURL, authorizer.authorize(url) != openedURL else { return }
+        load(into: player, item: item, from: at)
+        if playing { player.play() }
+    }
+
+    private func playFile(at start: Double?, playing: Bool) {
+        guard let player, let item else { return }
+        streamless.insert(item.id)
+        refreshAuthorizer()
+        load(into: player, item: item, from: start)
+        if playing { player.play() }
+    }
+
+    private func refreshAuthorizer() {
+        if let queue, queue.queue.currentId == item?.id { authorizer = queue.activeAuthorizer }
+    }
+
+    /// Reads the header of a Rellm video that is on screen, not yet started, so that starting it is quicker: the server fetches a file
+    /// from its storage the first time it is asked for it, which is most of the wait.
+    func warm(_ item: MediaItem, authorizer: MediaAuthorizer) {
+        guard self.item?.id != item.id, VideoStream.mediaId(of: item) != nil, let address = address(of: item) else { return }
+        let url = authorizer.authorize(address.url)
+        guard !warmed.contains(where: { $0.url == url }) else { return }
+        let asset = AVURLAsset(url: url)
+        warmed.append((url, asset))
+        if warmed.count > Self.warmLimit { warmed.removeFirst().asset.cancelLoading() }
+        Task { _ = try? await asset.load(.isPlayable, .duration) }
     }
 
     // MARK: Inline playback
@@ -778,43 +914,59 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// where it is on the screen. The system's own player can't be told to do that, so it is the app's layer that does, once the
     /// viewer has drawn it over the system's picture. Answers whether it floated: the viewer is gone then (a gallery closes itself);
     /// if not, everything is as it was, for the caller to put back in place.
-    func floatOut() async -> Bool {
+    /// `settling`: how long the picture takes to get to where the window will be.
+    func floatOut(settling: Duration) async -> Bool {
         guard canFloatOut, !isFloatingOut, let pip else { return false }
         isFloatingOut = true
         floatOutcome = nil
         let session = playbackSession
-        var asked = false
-        for tick in 0..<150 {
+        let clock = ContinuousClock()
+        let began = clock.now
+        var askedAt: ContinuousClock.Instant?
+        while true {
             try? await Task.sleep(for: .milliseconds(20))
             // (The video ended or another took its place meanwhile; `end` has cleared the rest.)
             guard playbackSession == session else { return false }
             if floatOutcome != nil { break }
-            if asked { continue }
+            if let askedAt {
+                // (Once the window has begun to open the picture is the system's, and it only has to finish.)
+                if askedAt.duration(to: clock.now) > .seconds(isPictureInPicture ? 3 : 1) { break }
+                continue
+            }
             // (The app was left mid-pull and the system's player floated by itself.)
             if isPictureInPicture { break }
+            // The picture first gets to where the window will be (`settling`), or the window would open from wherever it had got to.
+            let waited = began.duration(to: clock.now)
+            guard waited >= settling else { continue }
             // The layer needs a moment in the window; its first picture usually comes with it.
-            if pip.isPictureInPicturePossible, inlineLayer.isReadyForDisplay || tick > 20 {
-                asked = true
+            if pip.isPictureInPicturePossible, inlineLayer.isReadyForDisplay || waited > settling + .milliseconds(200) {
+                askedAt = clock.now
+                floatAsked = session
                 pip.startPictureInPicture()
-            } else if tick >= 50 {
+            } else if waited > settling + .milliseconds(500) {
                 break
             }
         }
-        let floated = floatOutcome ?? pip.isPictureInPictureActive
+        let floated = floatOutcome ?? (isPictureInPicture || pip.isPictureInPictureActive)
         isFloatingOut = false
         floatOutcome = nil
         guard floated else { return false }
-        if presented != nil {
-            // A video that was only ever full screen has the player to come back to.
-            let host = inlineHost ?? Self.playerHost
-            inlineHost = host
-            hostHidden = !visibleHosts.contains(host)
-            // (The picture has already left: the empty viewer just goes.)
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { presented = nil }
-        }
+        floatAsked = nil
+        leaveViewerFloating()
         return true
+    }
+
+    /// The full-screen viewer goes, its video now in a window.
+    private func leaveViewerFloating() {
+        guard presented != nil else { return }
+        // A video that was only ever full screen has the player to come back to.
+        let host = inlineHost ?? Self.playerHost
+        inlineHost = host
+        hostHidden = !visibleHosts.contains(host)
+        // (The picture has already left: the empty viewer just goes.)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { presented = nil }
     }
 
     /// The post showing the video playing inline has scrolled out of view: it carries on in Picture in Picture (as the web app's
@@ -1002,8 +1154,9 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
 
     /// `keepingWindow`: the next video takes over the player, and with it the Picture in Picture window (`open`).
     private func end(keepingWindow: Bool) {
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        endObserver = nil
+        stopWatchingItem()
+        openedURL = nil
+        isStream = false
         if let player, let item, let progressObserver {
             remember(player.currentTime().seconds, of: item, duration: player.currentItem?.duration.seconds)
             player.removeTimeObserver(progressObserver)
@@ -1028,7 +1181,9 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         settlingReturn = false
         hostHidden = false
         isFloatingOut = false
+        isPulled = false
         floatOutcome = nil
+        floatAsked = nil
         playbackSession += 1
         if !keepingWindow { inlineLayer.player = nil }
         inlineItemId = nil
@@ -1081,6 +1236,9 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
         if isFloatingOut { floatOutcome = true }
+        // (The window a pull asked for came after all, with the viewer already back in place: it still gets the video.)
+        else if floatAsked == playbackSession { leaveViewerFloating() }
+        floatAsked = nil
         // The post came back into view while the window was opening.
         if returnAfterStart { returnAfterStart = false; returnFromPictureInPicture() }
     }
@@ -1092,6 +1250,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
         isPictureInPicture = false
         if isFloatingOut { floatOutcome = false }
+        floatAsked = nil
         returnAfterStart = false
         returnWhenVisible = false
         // A video that scrolled away and couldn't float would play on with nothing to see.
@@ -1236,6 +1395,8 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
     let pull: VideoPullState
     /// The finger lifted at this distance down, moving at this speed (nil: the system took the touch away).
     let released: ((dragged: CGFloat, velocity: CGFloat)?) -> Void
+    /// A pull has begun.
+    let began: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(pull: pull) }
 
@@ -1243,6 +1404,7 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let pull: VideoPullState
         var released: ((dragged: CGFloat, velocity: CGFloat)?) -> Void = { _ in }
+        var began: () -> Void = {}
 
         init(pull: VideoPullState) { self.pull = pull }
 
@@ -1252,6 +1414,7 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
             let moved = pan.translation(in: window)
             switch pan.state {
             case .began, .changed:
+                if pan.state == .began { began() }
                 pull.offset = CGSize(width: moved.x, height: max(0, moved.y))
             case .ended:
                 released((dragged: moved.y, velocity: pan.velocity(in: window).y))
@@ -1267,7 +1430,7 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
             // It shrinks about the finger, so what is under the finger stays there.
             let point = pan.location(in: view)
             pull.anchor = UnitPoint(x: point.x / view.bounds.width, y: point.y / view.bounds.height)
-            pull.height = view.bounds.height
+            pull.size = view.bounds.size
             return true
         }
 
@@ -1281,6 +1444,7 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
         controller.view.backgroundColor = .clear
         attach(controller, to: host)
         context.coordinator.released = released
+        context.coordinator.began = began
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.panned(_:)))
         pan.maximumNumberOfTouches = 1
         pan.delegate = context.coordinator
@@ -1290,6 +1454,7 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
 
     func updateUIViewController(_ host: UIViewController, context: Context) {
         context.coordinator.released = released
+        context.coordinator.began = began
         if controller.parent !== host { attach(controller, to: host) }
     }
 
@@ -1321,9 +1486,11 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
 @MainActor
 final class VideoPullState: ObservableObject {
     @Published var offset = CGSize.zero
-    /// Where on the picture the finger took hold, and the picture's height.
+    /// Let go and on its way to its window: at the size and place the window opens from.
+    @Published var isLanding = false
+    /// Where on the picture the finger took hold, and the size of the view it is in.
     var anchor = UnitPoint.center
-    var height: CGFloat = 0
+    var size = CGSize.zero
     /// Whether a new pull may begin (not while the last one is going to its window).
     var follows = true
 }
@@ -1333,7 +1500,7 @@ private struct VideoPullStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(VideoPull.scale(dragged: pull.offset.height, height: pull.height), anchor: pull.anchor)
+            .scaleEffect(pull.isLanding ? VideoPull.smallest : VideoPull.scale(dragged: pull.offset.height, height: pull.size.height), anchor: pull.anchor)
             .offset(pull.offset)
     }
 }
@@ -1343,7 +1510,7 @@ private struct VideoPullFade: ViewModifier {
     @ObservedObject var pull: VideoPullState
     var sooner: CGFloat = 1
 
-    func body(content: Content) -> some View { content.opacity(VideoPull.backdrop(dragged: pull.offset.height * sooner)) }
+    func body(content: Content) -> some View { content.opacity(pull.isLanding ? 0 : VideoPull.backdrop(dragged: pull.offset.height * sooner)) }
 }
 
 /// A video, full screen. Pull it down and it follows the finger, shrinking over the page behind it: let go and it goes on in Picture in
@@ -1378,10 +1545,10 @@ struct VideoViewer: View {
             if center.controller.player != nil {
                 ZStack {
                     // (Gone once the window has the picture, or it would be seen twice.)
-                    SystemVideoPlayer(controller: center.controller, pull: pull, released: released)
+                    SystemVideoPlayer(controller: center.controller, pull: pull, released: released, began: { center.isPulled = center.canFloatOut })
                         .opacity(center.isFloatingOut && center.isPictureInPicture ? 0 : 1)
                         .allowsHitTesting(!center.isFloatingOut)
-                    if center.isFloatingOut { InlineVideoSurface(layer: center.inlineLayer, background: .clear).allowsHitTesting(false) }
+                    if center.isFloatingOut || center.isPulled { InlineVideoSurface(layer: center.inlineLayer, background: .clear).allowsHitTesting(false) }
                 }
                 .modifier(VideoPullStyle(pull: pull))
             } else {
@@ -1399,18 +1566,29 @@ struct VideoViewer: View {
     }
 
     private func released(_ lift: (dragged: CGFloat, velocity: CGFloat)?) {
-        guard let lift, VideoPull.floats(dragged: lift.dragged, velocity: lift.velocity) else { return putBack() }
+        guard let lift, VideoPull.floats(dragged: lift.dragged, velocity: lift.velocity, height: pull.size.height) else { return putBack() }
         // (Nothing playing to carry on, or no Picture in Picture on this device: the same as the close button.)
         guard center.canFloatOut else { return center.dismissViewer() }
         pull.follows = false
+        // It goes on to where the window will be at once, whatever the system takes to open it: never left where the finger was.
+        withAnimation(.easeOut(duration: 0.2)) {
+            pull.isLanding = true
+            pull.offset = VideoPull.landing(anchorX: pull.anchor.x, anchorY: pull.anchor.y, width: pull.size.width, height: pull.size.height)
+        }
         Task { @MainActor in
-            let floated = await center.floatOut()
+            let floated = await center.floatOut(settling: .milliseconds(200))
             pull.follows = true
             if !floated { putBack() }
         }
     }
 
-    private func putBack() { withAnimation(.spring(duration: 0.3)) { pull.offset = .zero } }
+    private func putBack() {
+        center.isPulled = false
+        withAnimation(.spring(duration: 0.3)) {
+            pull.isLanding = false
+            pull.offset = .zero
+        }
+    }
 
     private func barButton(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol).foregroundStyle(.white).frame(width: 40, height: 44) }
@@ -1525,6 +1703,12 @@ struct InlineVideoPlayer: View {
         // built, off to the side).
         .onChange(of: inViewport && tabIsSelected, initial: true) { _, visible in
             video.inlineVisibility(host: hostKey, visible: visible)
+        }
+        // On screen for a moment and not started: its header is read ahead.
+        .task(id: inViewport && tabIsSelected && !isCurrent) {
+            guard inViewport, tabIsSelected, !isCurrent else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { video.warm(item, authorizer: authorizer) }
         }
         .onAppear { video.inlineHostMounted(hostKey) }
         .onDisappear { video.inlineHostUnmounted(hostKey) }

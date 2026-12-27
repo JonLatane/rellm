@@ -198,6 +198,8 @@ fun InlineVideo(
     // (Reported even while another player has the video, so handing it back knows whether this one is in view.)
     LaunchedEffect(visible, current) { center.inlineVisibility(hostKey, visible) }
     DisposableEffect(hostKey) { onDispose { center.inlineVisibility(hostKey, false) } }
+    // On screen for a moment and not started: the server is asked for its beginning ahead.
+    LaunchedEffect(visible, current, item.id) { if (visible && !current) { delay(400); center.warm(item) } }
     Box(modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp)).background(Color.Black).reportsVisibleFraction { fraction = it }) {
         when {
             !current -> QueueMenuBox(item, Modifier.fillMaxSize().semantics { contentDescription = "Play video ${item.title}" }, onClick = { center.open(item, inline = true, host = hostKey) }) { Poster(item, Modifier.fillMaxSize()) }
@@ -265,10 +267,10 @@ internal fun InlineControls(center: VideoCenter, onExpand: (() -> Unit)?) {
 
 /**
  * Follows a pull down on what it wraps ([VideoPull]): [onPull] is how far the finger is from where it took hold ([from]), [onEnd] where and how fast
- * (px a second) it was let go; [onCancel] when another finger joins or the touch is taken away. Taps and sideways drags are left alone. It must be on
+ * (px a second) it was let go, and the height it had to go; [onCancel] when another finger joins or the touch is taken away. Taps and sideways drags are left alone. It must be on
  * something that doesn't move with the finger, or its own positions would.
  */
-private fun Modifier.pullsDown(enabled: () -> Boolean, onPull: (from: Offset, moved: Offset) -> Unit, onEnd: (dragged: Float, velocity: Float) -> Unit, onCancel: () -> Unit): Modifier =
+private fun Modifier.pullsDown(enabled: () -> Boolean, onPull: (from: Offset, moved: Offset) -> Unit, onEnd: (dragged: Float, velocity: Float, height: Float) -> Unit, onCancel: () -> Unit): Modifier =
     pointerInput(Unit) {
         val slop = viewConfiguration.touchSlop
         awaitEachGesture {
@@ -288,7 +290,7 @@ private fun Modifier.pullsDown(enabled: () -> Boolean, onPull: (from: Offset, mo
                     val moved = change.position - down.position
                     tracker.addPosition(change.uptimeMillis, change.position)
                     if (!change.pressed) {
-                        if (pulling) { change.consume(); ended = true; onEnd(moved.y, tracker.calculateVelocity().y) }
+                        if (pulling) { change.consume(); ended = true; onEnd(moved.y, tracker.calculateVelocity().y, size.height.toFloat()) }
                         break
                     }
                     if (!pulling && moved.getDistance() > slop) { if (VideoPull.begins(moved.x, moved.y)) pulling = true else break }
@@ -359,8 +361,8 @@ fun VideoViewer() {
     LaunchedEffect(controls, progress.isPlaying, scrubbing) { if (controls && progress.isPlaying && scrubbing == null) { delay(3500); controls = false } }
     Dialog(onDismissRequest = { center.dismissViewer() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         fun putBack() { pull.settling = scope.launch { pull.putBack() } }
-        fun released(dragged: Float, velocity: Float) {
-            if (!VideoPull.floats(dragged / density.density, velocity / density.density)) return putBack()
+        fun released(dragged: Float, velocity: Float, height: Float) {
+            if (!VideoPull.floats(dragged / density.density, velocity / density.density, height / density.density)) return putBack()
             // (Nothing playing to carry on: the same as the close button.)
             if (!center.isUnderWay) return center.dismissViewer()
             pull.leaving = true
@@ -579,8 +581,8 @@ fun ImageGallery(
                 Modifier.fillMaxSize().pullsDown(
                     { videoShown != null && !closing },
                     onPull = { _, moved -> if (!closing) { springBack?.cancel(); springBack = null; closeDrag = moved.y.coerceAtLeast(0f) } },
-                    onEnd = { dragged, velocity ->
-                        if (closing || !VideoPull.floats(dragged / density.density, velocity / density.density)) putBack()
+                    onEnd = { dragged, velocity, height ->
+                        if (closing || !VideoPull.floats(dragged / density.density, velocity / density.density, height / density.density)) putBack()
                         else {
                             closing = true
                             if (center.inlineHost == videoShown?.second && center.isUnderWay) center.floatOut()
