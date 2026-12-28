@@ -103,6 +103,15 @@ struct PlayerSheet: View {
                             VStack(spacing: 4) {
                                 Text(item.title).font(.title3.weight(.bold)).multilineTextAlignment(.center)
                                 if let byline = item.byline { Text(byline).foregroundStyle(.secondary) }
+                                if let route = item.postRoute {
+                                    Button("View Post", systemImage: "text.bubble") {
+                                        dismiss()
+                                        session.showOverPages(route)
+                                    }
+                                    .font(.subheadline)
+                                    .buttonStyle(.borderless)
+                                    .padding(.top, 4)
+                                }
                                 if playback.failed { Text("This couldn't be played.").font(.footnote).foregroundStyle(.red) }
                             }
                             // (A video has its own scrubber, over the picture.)

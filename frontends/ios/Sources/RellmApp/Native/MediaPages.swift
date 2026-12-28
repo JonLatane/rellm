@@ -17,6 +17,7 @@ struct MediaKindPage: View {
             MediaListContent(model: model).padding(.top, 8)
         }
         .reportsScroll()
+        .topBarAccessory(id: "media-\(kind.rawValue)") { MediaBarAccessory(model: model) }
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable { await model.reload() }
@@ -76,6 +77,7 @@ struct MediaTabPage: View {
             MediaListContent(model: model)
         }
         .reportsScroll()
+        .topBarAccessory(id: "media-tab-\(section.rawValue)") { MediaBarAccessory(model: model) }
         .id(section)
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
@@ -93,6 +95,17 @@ struct MediaTabPage: View {
             models[section] = model
             return model
         }
+    }
+}
+
+/// How much of the list each server and person has, in the top bar; unchecking one hides theirs.
+private struct MediaBarAccessory: View {
+    @ObservedObject var model: MediaModel
+
+    var body: some View {
+        CountabilibarView(
+            chips: model.chips, hasHidden: model.bar.hasHidden, toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
+            showAll: { model.showAll() }, noun: "items", inset: CountabilibarView.inBar)
     }
 }
 
@@ -170,7 +183,7 @@ struct MediaListContent: View {
         case .video?:
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12, alignment: .top)], spacing: 14) {
                 ForEach(model.items) { item in
-                    VideoCard(item: item, actions: actions(for: item)) {
+                    VideoCard(item: item, showsSource: model.sources.count > 1, actions: actions(for: item)) {
                         // (Not when the tap is the end of a swipe between tabs: the page moved with the finger.)
                         guard !TabSwipeGuard.swallowsTap else { return }
                         video.open(item, authorizer: listAuthorizer, accountId: model.owner?.accountId, stopping: playback)
@@ -193,7 +206,7 @@ struct MediaListContent: View {
         default:
             // Audio, and every kind mixed (My Media): rows.
             ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                MediaRow(item: item, actions: actions(for: item)) { open(item, at: index) }
+                MediaRow(item: item, showsSource: model.owner == nil && model.sources.count > 1, actions: actions(for: item)) { open(item, at: index) }
                     .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
             }
         }
@@ -214,11 +227,18 @@ struct MediaListContent: View {
     private var footer: some View {
         if model.isLoading || !model.hasLoaded {
             ProgressView().frame(maxWidth: .infinity).padding()
+        } else if model.hasMore {
+            // The list reads on by itself as it is scrolled, but a network's next posts may have had nothing for it to scroll to.
+            VStack(spacing: 10) {
+                if model.items.isEmpty { Text("Nothing in the latest posts.").font(.subheadline).foregroundStyle(.secondary) }
+                Button(model.items.isEmpty ? "Keep Looking" : "Load More") { Task { await model.loadMore() } }.buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity).padding()
         } else if model.items.isEmpty {
             ContentUnavailableView(
                 searchText.isEmpty ? "Nothing here yet" : "No matches", systemImage: model.fixedKind.map(MediaThumbnail.symbol) ?? "photo.on.rectangle",
                 description: Text(searchText.isEmpty ? "Pull down to refresh." : "Try another search."))
-        } else if !model.hasMore {
+        } else {
             Text("That's everything").font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding()
         }
     }
@@ -229,17 +249,23 @@ struct MediaManagement {
     var delete: () -> Void
 }
 
-/// The items of a media item's menu: queueing it, and editing or deleting it for those who can.
+/// The items of a media item's menu: queueing it, the post it is from and whose it is, and editing or deleting it for those who can.
 struct MediaActions: View {
     let item: MediaItem
     var accountId: String?
     var edit: (() -> Void)?
     var delete: (() -> Void)?
+    @Environment(\.openRoute) private var openRoute
 
-    var isEmpty: Bool { !PlaybackQueue.accepts(item) && edit == nil && delete == nil }
+    var isEmpty: Bool { !PlaybackQueue.accepts(item) && item.postRoute == nil && profile == nil && edit == nil && delete == nil }
+
+    /// (Not in My Media, where everything is the reader's own.)
+    private var profile: ProfileRef? { accountId == nil ? item.author?.profile : nil }
 
     var body: some View {
         QueueActions(item: item, accountId: accountId)
+        if let route = item.postRoute { Button("View Post", systemImage: "text.bubble") { openRoute(route) } }
+        if let profile { Button("View Profile", systemImage: "person.crop.circle") { openRoute(.profile(profile)) } }
         if let edit { Button("Edit Details", systemImage: "pencil", action: edit) }
         if let delete { Button("Delete", systemImage: "trash", role: .destructive, action: delete) }
     }
@@ -260,8 +286,54 @@ private struct MoreMenu: View {
     }
 }
 
+extension MediaItem {
+    /// The page of the Mastodon or Bluesky post the item came in.
+    var postRoute: AppRoute? { postId.map { .federatedPost(source: source, id: $0) } }
+}
+
+/// The small line under a video: whose it is (a way to their page), from when, and from where when several places are merged.
+private struct MediaByline: View {
+    let item: MediaItem
+    let showsSource: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                if let author = item.author, let url = author.profile?.url {
+                    Link(destination: url) { person(author) }.buttonStyle(.plain).accessibilityHint("Opens their profile")
+                } else if let author = item.author {
+                    person(author)
+                } else if let byline = item.byline {
+                    Text(byline).lineLimit(1)
+                }
+                if let date = item.createdAt { Text(date.formatted(date: .abbreviated, time: .omitted)).lineLimit(1).fixedSize() }
+            }
+            if showsSource {
+                SourceStyled(source: item.source) { style in
+                    HStack(spacing: 5) {
+                        SourceLabel(style: style, logoSize: 14, showsName: false).accessibilityHidden(true)
+                        Text(style.name).lineLimit(1)
+                    }
+                }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    private func person(_ author: FeedAuthor) -> some View {
+        HStack(spacing: 5) {
+            AvatarView(url: author.avatarURL, name: author.name, size: 18)
+            Text(item.byline ?? author.name).lineLimit(1)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
 struct VideoCard: View {
     let item: MediaItem
+    /// Whether to name where it is from (when more than one server or network is merged).
+    var showsSource = false
     let actions: MediaActions
     let open: () -> Void
 
@@ -282,7 +354,7 @@ struct VideoCard: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                    if let byline = item.byline { Text(byline).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    MediaByline(item: item, showsSource: showsSource)
                 }
                 Spacer(minLength: 0)
                 MoreMenu(actions: actions)
@@ -353,6 +425,8 @@ struct ImageCell: View {
 
 struct MediaRow: View {
     let item: MediaItem
+    /// Whether to name where it is from (when more than one server or network is merged).
+    var showsSource = false
     let actions: MediaActions
     let open: () -> Void
     @EnvironmentObject private var playback: PlaybackCenter
@@ -382,8 +456,7 @@ struct MediaRow: View {
                         Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                             .foregroundStyle(playback.current?.id == item.id ? theme.anchor : Color.primary)
                         if let byline = item.byline { Text(byline).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                        Text("\(item.kind == .other ? "File" : item.kind.rawValue.capitalized) · \(ByteFormat.string(item.originalBytes))")
-                            .font(.caption2).foregroundStyle(.secondary)
+                        Text(facts).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }
@@ -396,6 +469,15 @@ struct MediaRow: View {
         }
         .sheet(item: $exported, onDismiss: removeExport) { file in ShareSheet(url: file.url) }
         .alert("Couldn't open the file", isPresented: $downloadFailed) { Button("OK", role: .cancel) {} }
+    }
+
+    /// "Audio · 4 MB", or for a file from a post, whose size nobody says, "Audio · Mar 3, 2026"; then where it is from.
+    private var facts: String {
+        var parts = [item.kind == .other ? "File" : item.kind.rawValue.capitalized]
+        if item.postId == nil { parts.append(ByteFormat.string(item.originalBytes)) }
+        else if let date = item.createdAt { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
+        if showsSource { parts.append(item.source.title) }
+        return parts.joined(separator: " · ")
     }
 
     /// Fetches the file inside the app and hands the local copy to the share sheet. The account's token never goes into

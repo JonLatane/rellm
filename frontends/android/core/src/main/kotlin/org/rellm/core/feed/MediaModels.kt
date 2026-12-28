@@ -48,6 +48,10 @@ data class MediaItem(
     val isLoopingClip: Boolean = false,
     /** The account the item was listed with (one account's My Media): its files open with that account's token. Null: the server's active account. */
     val accountId: String? = null,
+    /** Whose it is, with what a link to them needs ([authorName] is the same person as plain text). */
+    val author: FeedAuthor? = null,
+    /** The Mastodon or Bluesky post it came in, by its ID on [source] (null for a file of a library). */
+    val postId: String? = null,
 ) {
     data class Credit(val label: String, val value: String)
 
@@ -109,6 +113,7 @@ class MediaAdapter(val endpoint: ServerEndpoint) {
             totalBytes = media.sizesList.sumOf { it.sizeBytes.coerceAtLeast(0) }, originalBytes = original?.sizeBytes ?: 0,
             credits = credits(media.metadata, media.hasMetadata()), thumbnailUrl = thumbnail(media, kind), viewUrl = viewUrl(media, kind),
             fileUrl = fileUrl(media), generated = media.generated, visibility = media.visibility, isExternal = external,
+            author = if (media.hasAuthor()) RellmAdapter(endpoint).author(media.author) else null,
         )
     }
 
@@ -180,7 +185,8 @@ class MediaAdapter(val endpoint: ServerEndpoint) {
  * best-first order with the servers taking turns.
  */
 class MediaFeedState {
-    data class SourceState(val nextPage: Int = 0, val hasMore: Boolean = true, val failed: Boolean = false)
+    /** [cursor]: where a Mastodon or Bluesky source goes on (they have no page numbers). */
+    data class SourceState(val nextPage: Int = 0, val hasMore: Boolean = true, val failed: Boolean = false, val cursor: String? = null)
 
     private var states: Map<FeedSource, SourceState> = emptyMap()
     private val loaded = LinkedHashMap<FeedSource, List<MediaItem>>()
@@ -209,12 +215,19 @@ class MediaFeedState {
     val hasMore: Boolean get() = pending.isNotEmpty()
 
     fun page(source: FeedSource): Int = states[source]?.nextPage ?: 0
+    fun cursor(source: FeedSource): String? = states[source]?.cursor
 
     fun record(items: List<MediaItem>, hasMore: Boolean, source: FeedSource) {
         val state = states[source] ?: return // the list was reset while this was in flight
-        val known = loaded[source].orEmpty().map { it.id }.toSet()
-        loaded[source] = loaded[source].orEmpty() + items.filter { it.id !in known }
+        val known = loaded[source].orEmpty().mapTo(HashSet()) { it.id }
+        loaded[source] = loaded[source].orEmpty() + items.filter { known.add(it.id) }
         states = states + (source to state.copy(nextPage = state.nextPage + 1, hasMore = hasMore, failed = false))
+    }
+
+    /** The same for a source that goes on from a cursor: no [next] is its end. */
+    fun record(items: List<MediaItem>, next: String?, source: FeedSource) {
+        record(items, next != null, source)
+        states[source]?.let { states = states + (source to it.copy(cursor = next)) }
     }
 
     fun fail(source: FeedSource) {
@@ -234,8 +247,10 @@ class MediaFeedState {
 
     val failedSources: List<FeedSource> get() = states.filter { it.value.failed }.keys.sortedBy { it.id }
 
-    /** Everything loaded: newest first (undated last), a server's own order breaking ties -- or, for a search, the servers taking turns. */
-    val items: List<MediaItem>
+    /** Everything loaded: newest first (undated last), a server's own order breaking ties -- or, for a search, the servers taking turns. (A file two sources list -- one post seen from two Mastodon instances -- is there once.) */
+    val items: List<MediaItem> get() = merged.distinctBy { it.id }
+
+    private val merged: List<MediaItem>
         get() {
             if (ranked) {
                 val lists = loaded.keys.sortedBy { it.id }.map { loaded[it].orEmpty() }

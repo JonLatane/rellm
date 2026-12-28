@@ -3,7 +3,7 @@ package org.rellm.core.feed
 /** What a Countabilibar counts. */
 enum class CountKind(val singular: String, val plural: String) {
     // In the order a mixed count reads: "3 events, 5 posts".
-    EVENT("event", "events"), POST("post", "posts"), PERSON("person", "people");
+    EVENT("event", "events"), POST("post", "posts"), PERSON("person", "people"), VIDEO("video", "videos"), TRACK("track", "tracks"), IMAGE("image", "images");
 
     fun noun(count: Int) = if (count == 1) singular else plural
 
@@ -70,7 +70,7 @@ data class Countabilibar(
 
     data class SourceCount(val source: FeedSource, val count: Int, val isHidden: Boolean, val authors: List<AuthorCount>, val kinds: Map<CountKind, Int> = emptyMap()) {
         val id: String get() = source.id
-        val title: String get() = if (source.kind == SourceKind.BLUESKY) "Bluesky" else source.host
+        val title: String get() = source.title
         val hiddenAuthorCount: Int get() = authors.count { it.isHidden }
         /** "3 events, 5 posts" when the count mixes kinds, else the number. */
         val label: String get() = CountKind.label(count, kinds)

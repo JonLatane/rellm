@@ -13,13 +13,16 @@ protocol Countable {
 /// What a Countabilibar counts.
 enum CountKind: Int, CaseIterable, Sendable {
     // In the order a mixed count reads: "3 events, 5 posts".
-    case event, post, person
+    case event, post, person, video, track, image
 
     func noun(_ count: Int) -> String {
         switch self {
         case .event: return count == 1 ? "event" : "events"
         case .post: return count == 1 ? "post" : "posts"
         case .person: return count == 1 ? "person" : "people"
+        case .video: return count == 1 ? "video" : "videos"
+        case .track: return count == 1 ? "track" : "tracks"
+        case .image: return count == 1 ? "image" : "images"
         }
     }
 
@@ -71,7 +74,7 @@ struct Countabilibar: Equatable, Sendable {
         /// "3 events, 5 posts" when the count mixes kinds, else the number.
         var label: String { CountKind.label(total: count, kinds: kinds) }
         func spoken(noun: String) -> String { CountKind.spoken(total: count, kinds: kinds, noun: noun) }
-        var title: String { source.kind == .bluesky ? "Bluesky" : source.host }
+        var title: String { source.title }
         /// The authors hidden on this source, whether or not any of their posts are currently loaded.
         var hiddenAuthorCount: Int { authors.filter(\.isHidden).count }
     }
