@@ -17,6 +17,9 @@ enum class SourceKind { RELLM, MASTODON, BLUESKY;
 data class FeedSource(val kind: SourceKind, val host: String) {
     val id: String get() = "${kind.key}:$host"
 
+    /** What the reader knows it as. */
+    val title: String get() = if (kind == SourceKind.BLUESKY) "Bluesky" else host
+
     companion object {
         val BLUESKY = FeedSource(SourceKind.BLUESKY, "bsky.app")
     }

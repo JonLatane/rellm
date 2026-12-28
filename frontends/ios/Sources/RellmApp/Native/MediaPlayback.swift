@@ -1550,6 +1550,7 @@ private struct VideoPullFade: ViewModifier {
 struct VideoViewer: View {
     @ObservedObject var center: VideoCenter
     @EnvironmentObject private var playback: PlaybackCenter
+    @EnvironmentObject private var session: NativeSession
     @State private var showsQueue = false
     @State private var pull = VideoPullState()
 
@@ -1567,6 +1568,13 @@ struct VideoViewer: View {
                 Spacer(minLength: 0)
                 if playback.hasPrevious { barButton("backward.end.fill", "Previous") { playback.previous() } }
                 if playback.hasNext { barButton("forward.end.fill", "Next") { playback.next() } }
+                if let route = center.item?.postRoute {
+                    barButton("text.bubble", "View Post") {
+                        center.dismissViewer()
+                        playback.showsFullPlayer = false
+                        session.showOverPages(route)
+                    }
+                }
                 barButton("list.bullet", "Queue") { showsQueue = true }
             }
             .padding(.horizontal, 8)

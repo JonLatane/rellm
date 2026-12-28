@@ -49,6 +49,13 @@ final class NativeSession: ObservableObject {
     func noteNavigation() { navigationMoves += 1 }
     /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
     @Published var pendingRoute: AppRoute? { didSet { if pendingRoute != nil { noteNavigation() } } }
+
+    /// Opens `route` on the selected tab from a player over the pages, putting away the panels that would be over it.
+    func showOverPages(_ route: AppRoute) {
+        accountsOpen = false
+        panel = nil
+        pendingRoute = route
+    }
     /// Told when accounts were signed in or out or switched on or off, and once the saved ones are loaded (push registration follows them).
     var onAccountsChanged: (() -> Void)?
     /// The policy prompt on screen: an account whose server's policies changed (`PolicyPrompt` shows it).

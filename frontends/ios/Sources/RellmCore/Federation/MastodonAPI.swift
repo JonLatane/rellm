@@ -224,6 +224,8 @@ struct MastodonAPI: Sendable {
         /// What is trending on the instance.
         case trending
         case account(id: String)
+        /// Posts with media: under a hashtag, or this instance's own.
+        case media(tag: String?)
     }
 
     struct Page: Equatable, Sendable {
@@ -246,6 +248,14 @@ struct MastodonAPI: Sendable {
             path = "/api/v1/accounts/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)/statuses"
             query.append(("exclude_replies", "true"))
             query.append(("exclude_reblogs", "true"))
+        case .media(let tag):
+            if let tag {
+                path = "/api/v1/timelines/tag/\(Self.pathSegment(tag))"
+            } else {
+                path = "/api/v1/timelines/public"
+                query.append(("local", "true"))
+            }
+            query.append(("only_media", "true"))
         }
         if let cursor {
             query.append((timeline == .trending ? "offset" : "max_id", cursor))

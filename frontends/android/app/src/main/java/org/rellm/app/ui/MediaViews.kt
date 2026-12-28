@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
@@ -348,6 +349,7 @@ private fun miniAspect(center: VideoCenter): Float = (center.aspect ?: (16f / 9f
 fun VideoViewer() {
     val center = LocalModel.current.video
     val playback = LocalModel.current.playback
+    val nav = LocalNav.current
     var showsQueue by remember { mutableStateOf(false) }
     if (!center.presented || center.item == null) { if (showsQueue) showsQueue = false; return }
     val item = center.item!!
@@ -397,6 +399,9 @@ fun VideoViewer() {
                 Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ center.dismissViewer() }) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
                     Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    item.postRoute?.let { route ->
+                        IconButton({ center.dismissViewer(); playback.showsFullPlayer = false; nav.push(route) }) { Icon(Icons.AutoMirrored.Filled.Article, "View post", tint = Color.White) }
+                    }
                     IconButton({ showsQueue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = Color.White) }
                     if (center.canPictureInPicture && activity != null) IconButton({ center.enterSystemPip(activity) }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
                 }

@@ -10,6 +10,8 @@ struct FeedSource: Hashable, Codable, Sendable, Identifiable {
     var host: String
 
     var id: String { "\(kind.rawValue):\(host)" }
+    /// What the reader knows it as.
+    var title: String { kind == .bluesky ? "Bluesky" : host }
     static let bluesky = FeedSource(kind: .bluesky, host: "bsky.app")
 }
 

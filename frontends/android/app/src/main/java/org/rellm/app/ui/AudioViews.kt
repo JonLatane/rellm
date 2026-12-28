@@ -123,6 +123,7 @@ fun MiniPlayer(modifier: Modifier = Modifier) {
 fun PlayerSheet() {
     val model = LocalModel.current
     val playback = model.playback
+    val nav = LocalNav.current
     if (!playback.showsFullPlayer || playback.current == null) return
     val theme = LocalAppTheme.current
     ModalBottomSheet({ playback.showsFullPlayer = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = theme.background, contentColor = theme.text) {
@@ -142,6 +143,7 @@ fun PlayerSheet() {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 item.byline?.let { Text(it, color = theme.muted, textAlign = TextAlign.Center) }
+                item.postRoute?.let { route -> TextButton({ playback.showsFullPlayer = false; nav.push(route) }) { Text("View Post") } }
                 if (playback.failed) Text("This couldn't be played.", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
             }
             // (A video has its own scrubber, over the picture.)

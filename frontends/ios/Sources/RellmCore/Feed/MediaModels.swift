@@ -61,12 +61,18 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
     var isExternal: Bool
     /// A silent clip that loops by itself (a Mastodon `gifv`), played by `GifvPlayer` rather than the video player.
     var isLoopingClip = false
+    /// Whose it is, with what a link to them needs (`authorName` is the same person as plain text).
+    var author: FeedAuthor?
+    /// The Mastodon or Bluesky post it came in, by its ID on `source` (nil for a file of a library).
+    var postId: String?
 
     /// What to call it when it has no name.
     var title: String {
         if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
-        return "Untitled \(kind == .other ? "file" : kind.rawValue)"
+        return Self.untitled(kind)
     }
+
+    static func untitled(_ kind: MediaKind) -> String { "Untitled \(kind == .other ? "file" : kind.rawValue)" }
 
     /// "Artist - Album", or whichever there is; for a track's second line.
     var byline: String? {
@@ -123,7 +129,7 @@ struct MediaAdapter: Sendable {
         let external = media.hasURL && Self.externalURL(media.url) != nil
         let name = media.hasName ? media.name : nil
         let description = media.hasDescription_p ? media.description_p : nil
-        return MediaItem(
+        var item = MediaItem(
             id: "\(endpoint.host)/\(media.id)", mediaId: media.id, source: source,
             name: name, description: description, contentType: contentType, kind: kind,
             authorId: media.hasAuthor ? media.author.userID : nil,
@@ -133,6 +139,8 @@ struct MediaAdapter: Sendable {
             credits: Self.credits(media.metadata, has: media.hasMetadata),
             thumbnailURL: thumbnail(media, kind: kind), viewURL: viewURL(media, kind: kind), fileURL: fileURL(media),
             generated: media.generated, visibility: media.visibility, isExternal: external)
+        if media.hasAuthor { item.author = RellmAdapter(endpoint: endpoint).author(media.author) }
+        return item
     }
 
     /// An `https://` URL only: `url` is something a server (or another network's user) wrote.
@@ -206,6 +214,8 @@ struct MediaAdapter: Sendable {
 struct MediaFeedState: Sendable, Equatable {
     struct SourceState: Equatable, Sendable {
         var nextPage = 0
+        /// Where a Mastodon or Bluesky source goes on (they have no page numbers).
+        var cursor: String?
         var hasMore = true
         var failed = false
     }
@@ -238,14 +248,21 @@ struct MediaFeedState: Sendable, Equatable {
     var hasMore: Bool { !pending.isEmpty }
 
     func page(for source: FeedSource) -> Int { sources[source]?.nextPage ?? 0 }
+    func cursor(for source: FeedSource) -> String? { sources[source]?.cursor }
 
     mutating func record(_ items: [MediaItem], hasMore: Bool, for source: FeedSource) {
         guard sources[source] != nil else { return }  // the list was reset while this was in flight
-        let known = Set(loaded[source, default: []].map(\.id))
-        loaded[source, default: []] += items.filter { !known.contains($0.id) }
+        var known = Set(loaded[source, default: []].map(\.id))
+        loaded[source, default: []] += items.filter { known.insert($0.id).inserted }
         sources[source]?.nextPage += 1
         sources[source]?.hasMore = hasMore
         sources[source]?.failed = false
+    }
+
+    /// The same for a source that goes on from a cursor: no `next` is its end.
+    mutating func record(_ items: [MediaItem], next: String?, for source: FeedSource) {
+        record(items, hasMore: next != nil, for: source)
+        sources[source]?.cursor = next
     }
 
     mutating func fail(_ source: FeedSource) {
@@ -266,7 +283,13 @@ struct MediaFeedState: Sendable, Equatable {
 
     /// Everything loaded: newest first (undated last), a server's own order breaking ties -- or, for a search, each
     /// server's best-first order, the servers taking turns (every server's best, then every server's second best...).
+    /// (A file two sources list -- one post seen from two Mastodon instances -- is there once.)
     var items: [MediaItem] {
+        var seen = Set<String>()
+        return merged.filter { seen.insert($0.id).inserted }
+    }
+
+    private var merged: [MediaItem] {
         if ranked {
             let lists = loaded.keys.sorted { $0.id < $1.id }.map { loaded[$0] ?? [] }
             let longest = lists.map(\.count).max() ?? 0

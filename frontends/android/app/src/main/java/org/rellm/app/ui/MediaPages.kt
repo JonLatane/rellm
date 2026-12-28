@@ -23,12 +23,14 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.VolumeUp
@@ -75,17 +77,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.rellm.app.AppModel
 import org.rellm.core.feed.ByteFormat
+import org.rellm.core.feed.Countabilibar
+import org.rellm.core.feed.FeedAuthor
+import org.rellm.core.feed.FeedLoader
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.MediaFeedState
 import org.rellm.core.feed.MediaKind
 import org.rellm.core.feed.PlaybackQueue
 import org.rellm.core.feed.RellmDataSource
 import org.rellm.core.feed.SourceKind
+import org.rellm.core.feed.countable
+import org.rellm.core.feed.isHidden
+import org.rellm.core.feed.mediaPage
+import org.rellm.core.feed.mediaSources
 import org.rellm.core.feed.MediaItem as RellmMedia
 
 /**
- * A list of media from every enabled Rellm server (or, for My Media, one account's own on its server): a kind of media (video, audio, images, or
- * all), a search, and pages loaded as the reader scrolls. The paging and merging rules are [MediaFeedState]'s (core, tested); this loads the pages.
+ * A list of media from every enabled Rellm server (or, for My Media, one account's own on its server) and, for videos and audio, from the posts
+ * of the reader's Mastodon instances and Bluesky ([org.rellm.core.feed.FederatedMedia]): a kind of media (video, audio, images, or all), a
+ * search, and pages loaded as the reader scrolls. The paging and merging rules are [MediaFeedState]'s (core, tested); this loads the pages.
  * [host] null means "every server that is on".
  */
 class MediaModel(private val app: AppModel, private val host: String?, val kind: MediaKind?, private val accountId: String?) {
@@ -100,6 +110,9 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
     var search by mutableStateOf("")
         private set
     var more by mutableStateOf(false)
+        private set
+    /** The Countabilibar's chips: what each server and person has here (none on My Media). */
+    var chips by mutableStateOf<List<Countabilibar.SourceCount>>(emptyList())
         private set
     /** Which listing [items] belong to: it changes with every reload (a new search, a refresh, another kind) and when a server starts over. */
     var listing by androidx.compose.runtime.mutableIntStateOf(0)
@@ -117,6 +130,12 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
     private var contexts: Map<FeedSource, List<String>> = emptyMap()
     private val epochs = HashMap<FeedSource, Int>()
     private var inFlight = 0
+    private var bar = Countabilibar()
+    /** The sources being asked right now, each by which load: one is never asked for the same page twice. */
+    private val asking = HashMap<FeedSource, Int>()
+    private var loads = 0
+    /** How long the list was when its end last asked for more by itself ([endInSight]). */
+    private var readOnAt = -1
     private var activeSearch = ""
     private var activeKind: MediaKind? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -126,7 +145,8 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
     private fun sources(): List<FeedSource> {
         host?.let { return listOf(FeedSource(SourceKind.RELLM, it)) }
         val book = app.accounts.book
-        return book.rellmServers(app.endpoint.host).map { FeedSource(SourceKind.RELLM, it) }.filter { !book.isPaused(it) }
+        return book.rellmServers(app.endpoint.host).map { FeedSource(SourceKind.RELLM, it) }.filter { !book.isPaused(it) } +
+            FeedLoader.mediaSources(book, app.endpoint.host, kind)
     }
 
     /** What a change of accounts or servers would have to differ in for this list to read anything again. */
@@ -144,6 +164,8 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         val sources = sources()
         contexts = app.accounts.book.contexts(sources)
         inFlight = 0
+        asking.clear()
+        readOnAt = -1
         state.reset(sources, ranked = activeSearch.isNotEmpty())
         items = emptyList(); loaded = false; failedHosts = emptyList(); more = false
         scope.launch { loadPages(mine) }
@@ -158,7 +180,7 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         val removed = contexts.keys - now.keys
         contexts = now
         if (changed.isEmpty() && removed.isEmpty()) return
-        for (source in changed + removed) epochs[source] = (epochs[source] ?: 0) + 1
+        for (source in changed + removed) { epochs[source] = (epochs[source] ?: 0) + 1; asking.remove(source) }
         // An open gallery keeps what it has: pages read as someone else must not join it.
         listing++
         state.resync(sources, changed)
@@ -173,6 +195,16 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
         scope.launch { loadPages(mine) }
     }
 
+    /**
+     * The end of the list is on screen: reads on, once per length of the list. (A network's next posts may hold nothing this page lists; the
+     * list, still ending on screen, would otherwise go on asking for as long as it is open. "Load More" goes on from there.)
+     */
+    fun endInSight() {
+        if (loading || !more || items.isEmpty() || readOnAt == items.size) return
+        readOnAt = items.size
+        loadMore()
+    }
+
     /** For a gallery that wants more: loads pages until one brings more images (a mixed list's next page may hold none), or there are no more, or one fails. */
     fun loadMoreImages() {
         if (!more) return
@@ -181,7 +213,7 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
             while (loading) delay(120)
             if (mine != generation) return@launch
             val before = items.count { it.kind == MediaKind.IMAGE }
-            while (state.hasMore && mine == generation) {
+            while (more && mine == generation) {
                 loadPages(mine)
                 if (items.count { it.kind == MediaKind.IMAGE } > before || failedHosts.isNotEmpty()) break
             }
@@ -189,8 +221,11 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
     }
 
     private suspend fun loadPages(mine: Int, only: Set<FeedSource>? = null) {
-        val pending = state.pending.filter { only == null || it in only }
-        if (pending.isEmpty()) { loaded = true; publish(); loading = inFlight > 0; return }
+        val pending = state.pending.filter { (only == null || it in only) && bar.shouldFetch(it) && it !in asking }
+        // (What is still on its way says so itself when it lands.)
+        if (pending.isEmpty()) { if (inFlight == 0) loaded = true; publish(); loading = inFlight > 0; return }
+        val load = ++loads
+        for (source in pending) asking[source] = load
         inFlight++
         loading = true
         val asked = HashMap(epochs)
@@ -200,24 +235,33 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
             coroutineScope {
                 pending.map { source ->
                     async {
-                        try {
-                            val ds = app.dataSource(source.host, accountId)
-                            val user = if (accountId != null) ds.activeAccount()?.userId else null
-                            Triple(source, ds.media(request.copy(userId = user, page = state.page(source))), false)
+                        // What to do with the answer, once it is known to be still wanted.
+                        val record: () -> Unit = try {
+                            if (source.kind == SourceKind.RELLM) {
+                                val ds = app.dataSource(source.host, accountId)
+                                val user = if (accountId != null) ds.activeAccount()?.userId else null
+                                val found = ds.media(request.copy(userId = user, page = state.page(source)));
+                                { state.record(found.items.map(::listed), found.hasMore, source) }
+                            } else {
+                                val found = app.loader.mediaPage(source, request.kind ?: MediaKind.OTHER, state.cursor(source), activeSearch);
+                                { state.record(found.items, found.next, source) }
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
-                            Triple(source, null, false)
+                            { state.fail(source) }
                         }
+                        if (mine != generation || asked[source] != epochs[source]) return@async
+                        if (asking[source] == load) asking.remove(source)
+                        record()
+                        // (Shown as each source answers: reading through a network's posts takes longer than a library's page.)
+                        publish()
                     }
-                }.awaitAll().forEach { (source, result, _) ->
-                    if (mine != generation || asked[source] != epochs[source]) return@forEach
-                    if (result != null) state.record(result.items.map(::listed), result.hasMore, source) else state.fail(source)
-                }
+                }.awaitAll()
             }
         } catch (e: CancellationException) {
             interrupted = true
-            if (mine == generation) { inFlight--; loading = inFlight > 0 }
+            if (mine == generation) { asking.values.removeAll { it == load }; inFlight--; loading = inFlight > 0 }
             throw e
         }
         if (mine != generation) return
@@ -229,9 +273,27 @@ class MediaModel(private val app: AppModel, private val host: String?, val kind:
 
     private fun publish() {
         // A server may send more than was asked (a stale cache, an old server): the list shows what the kind says.
-        items = state.items.filter { item -> effectiveKind?.let { item.kind == it } ?: true }
-        more = state.hasMore
-        failedHosts = state.failedSources.map { it.host }
+        val listed = state.items.filter { item -> effectiveKind?.let { item.kind == it } ?: true }
+        items = listed.filter { !bar.isHidden(it) }
+        more = state.pending.any(bar::shouldFetch)
+        failedHosts = state.failedSources.map { it.title }
+        if (host != null) return
+        val counted = listed.mapNotNull { it.countable() }
+        val sources = sources()
+        bar = bar.registered(counted, sources)
+        chips = bar.counts(counted, sources)
+    }
+
+    fun toggle(source: FeedSource) = barChanged(bar.toggle(source))
+    fun toggle(author: FeedAuthor) = barChanged(bar.toggle(author))
+
+    /** Only what is shown changes, except that a source checked again before it was ever read is read now. */
+    private fun barChanged(changed: Countabilibar) {
+        bar = changed
+        publish()
+        val unread = state.pending.filterTo(HashSet()) { bar.shouldFetch(it) && state.page(it) == 0 }
+        val mine = generation
+        if (unread.isNotEmpty()) scope.launch { loadPages(mine, unread) }
     }
 
     suspend fun delete(item: RellmMedia) {
@@ -334,9 +396,11 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
     val columns = when (fixedKind) { MediaKind.VIDEO -> GridCells.Adaptive(220.dp); MediaKind.IMAGE -> GridCells.Adaptive(150.dp); else -> GridCells.Fixed(1) }
     val state = rememberLazyGridState()
     val showsServers = remember(media.items) { media.items.map { it.source.host }.distinct().size > 1 }
-    LaunchedEffect(state, media.items.size) {
-        androidx.compose.runtime.snapshotFlow { state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.collect { if (it >= media.items.size - 6) media.loadMore() }
+    LaunchedEffect(state, media) {
+        androidx.compose.runtime.snapshotFlow { Triple(state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, media.items.size, media.loading) }
+            .collect { (last, count, _) -> if (last >= count - 6) media.endInSight() }
     }
+    if (!manage) TopBarAccessory { CountabilibarView(media.chips, media::toggle, media::toggle) }
     val admins by model.adminAccountIds.collectAsState()
     fun management(item: RellmMedia) =
         Management(mediaEditTarget(book, admins, item)?.let { target -> { editing = target } }, if (manage) ({ deleting = item }) else null)
@@ -352,9 +416,9 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
             media.error?.let { error -> item(span = { GridItemSpan(maxLineSpan) }) { ErrorLine(error, onRetry = media::reload) } }
             items(media.items, key = { it.id }, contentType = { it.kind }) { item ->
                 when (item.kind) {
-                    MediaKind.VIDEO if fixedKind == MediaKind.VIDEO -> VideoCard(item, management(item)) { model.video.open(item) }
+                    MediaKind.VIDEO if fixedKind == MediaKind.VIDEO -> VideoCard(item, showsServers, management(item)) { model.video.open(item) }
                     MediaKind.IMAGE if fixedKind == MediaKind.IMAGE -> ImageCell(item, showsServers, management(item)) { viewing = item }
-                    else -> MediaRow(item, management(item)) {
+                    else -> MediaRow(item, showsServers, management(item)) {
                         when (item.kind) {
                             MediaKind.IMAGE -> viewing = item
                             MediaKind.VIDEO -> model.video.open(item)
@@ -368,7 +432,13 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
                 }
             }
             if (media.loading) item(span = { GridItemSpan(maxLineSpan) }) { Loading(Modifier.fillMaxWidth().padding(16.dp)) }
-            else if (media.loaded && media.items.isEmpty() && media.error == null) item(span = { GridItemSpan(maxLineSpan) }) {
+            else if (media.loaded && media.more) item(span = { GridItemSpan(maxLineSpan) }) {
+                // The list reads on by itself as it is scrolled, but a network's next posts may have had nothing for it to scroll to.
+                Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (media.items.isEmpty()) Text("Nothing in the latest posts.", fontSize = 14.sp, color = LocalAppTheme.current.muted)
+                    OutlinedButton({ media.loadMore() }) { Text(if (media.items.isEmpty()) "Keep Looking" else "Load More") }
+                }
+            } else if (media.loaded && media.items.isEmpty() && media.error == null) item(span = { GridItemSpan(maxLineSpan) }) {
                 EmptyState(if (media.search.isBlank()) "Nothing here yet" else "No matches", if (media.search.isBlank()) "Pull down to refresh." else "Try another search.")
             } else if (media.loaded && !media.more && media.items.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text("That's everything", fontSize = 12.sp, color = LocalAppTheme.current.muted, modifier = Modifier.fillMaxWidth().padding(12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -393,12 +463,17 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
 
 @Composable
 private fun ManageMenu(item: RellmMedia, management: Management, modifier: Modifier = Modifier, tint: Color = androidx.compose.material3.LocalContentColor.current) {
-    if (!PlaybackQueue.accepts(item) && management.edit == null && management.delete == null) return
+    val nav = LocalNav.current
+    // (Not in My Media, where everything is the reader's own.)
+    val profile = item.author?.profile?.takeIf { item.accountId == null }
+    if (!PlaybackQueue.accepts(item) && item.postRoute == null && profile == null && management.edit == null && management.delete == null) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         IconButton({ open = true }, Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, "More", tint = tint) }
         DropdownMenu(open, { open = false }) {
             QueueMenuItems(item) { open = false }
+            item.postRoute?.let { route -> DropdownMenuItem(text = { Text("View Post") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Article, null) }, onClick = { open = false; nav.push(route) }) }
+            profile?.let { ref -> DropdownMenuItem(text = { Text("View Profile") }, leadingIcon = { Icon(Icons.Filled.Person, null) }, onClick = { open = false; nav.push(Route.Profile(ref)) }) }
             management.edit?.let { edit -> DropdownMenuItem(text = { Text("Edit Details") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { open = false; edit() }) }
             management.delete?.let { delete -> DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { open = false; delete() }) }
         }
@@ -455,8 +530,31 @@ private fun Thumbnail(item: RellmMedia, modifier: Modifier = Modifier) {
     }
 }
 
+/** The page of the Mastodon or Bluesky post the item came in. */
+val RellmMedia.postRoute: Route? get() = postId?.let { Route.Federated(source, it) }
+
+private fun day(at: java.time.Instant): String =
+    java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withZone(java.time.ZoneId.systemDefault()).format(at)
+
+/** The small lines under a video: whose it is (a way to their page), from when, and from where when several places are merged. */
 @Composable
-private fun VideoCard(item: RellmMedia, management: Management, open: () -> Unit) {
+private fun MediaByline(item: RellmMedia, showsServer: Boolean) {
+    val nav = LocalNav.current
+    val muted = LocalAppTheme.current.muted
+    val profile = item.author?.profile
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val person = if (profile == null) Modifier else Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Open their profile") { nav.push(Route.Profile(profile)) }
+        Row(Modifier.weight(1f, fill = false).then(person), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            item.author?.let { Avatar(it, 18.dp) }
+            item.byline?.let { Text(it, fontSize = 12.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+        item.createdAt?.let { Text(day(it), fontSize = 12.sp, color = muted, maxLines = 1) }
+    }
+    if (showsServer) Text(item.source.title, fontSize = 12.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun VideoCard(item: RellmMedia, showsServer: Boolean, management: Management, open: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Play ${item.title}", onClick = open)) {
             Thumbnail(item, Modifier.fillMaxSize())
@@ -465,7 +563,7 @@ private fun VideoCard(item: RellmMedia, management: Management, open: () -> Unit
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                item.byline?.let { Text(it, fontSize = 12.sp, color = LocalAppTheme.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                MediaByline(item, showsServer)
             }
             ManageMenu(item, management)
         }
@@ -495,7 +593,7 @@ private fun ImageCell(item: RellmMedia, showsServer: Boolean, management: Manage
 
 /** Audio, and every kind mixed (My Media): a row with the title, byline, kind and size. Files are fetched by the app and handed to the share sheet. */
 @Composable
-private fun MediaRow(item: RellmMedia, management: Management, open: () -> Unit) {
+private fun MediaRow(item: RellmMedia, showsServer: Boolean, management: Management, open: () -> Unit) {
     val model = LocalModel.current
     val theme = LocalAppTheme.current
     val context = LocalContext.current
@@ -522,7 +620,13 @@ private fun MediaRow(item: RellmMedia, management: Management, open: () -> Unit)
         Column(Modifier.weight(1f)) {
             Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (current) theme.tint else theme.text)
             item.byline?.let { Text(it, fontSize = 12.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            Text("${if (item.kind == MediaKind.OTHER) "File" else item.kind.label.replaceFirstChar { it.uppercase() }} · ${ByteFormat.string(item.originalBytes)}", fontSize = 11.sp, color = theme.muted)
+            // (Nobody says how big a file from a post is.)
+            val facts = listOfNotNull(
+                if (item.kind == MediaKind.OTHER) "File" else item.kind.label.replaceFirstChar { it.uppercase() },
+                if (item.postId == null) ByteFormat.string(item.originalBytes) else item.createdAt?.let(::day),
+                item.source.title.takeIf { showsServer },
+            )
+            Text(facts.joinToString(" · "), fontSize = 11.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (failed) Text("Couldn't open the file", fontSize = 11.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
         }
         if (downloading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)

@@ -23,6 +23,8 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
         data object Local : Timeline
         data object Trending : Timeline
         data class Account(val id: String) : Timeline
+        /** Posts with media: under a hashtag, or this instance's own. */
+        data class Media(val tag: String?) : Timeline
     }
 
     // OAuth
@@ -91,6 +93,11 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
             Timeline.Local -> { query += "local" to "true"; "/api/v1/timelines/public" }
             Timeline.Trending -> "/api/v1/trends/statuses"
             is Timeline.Account -> { query += "exclude_replies" to "true"; query += "exclude_reblogs" to "true"; "/api/v1/accounts/${segment(timeline.id)}/statuses" }
+            is Timeline.Media -> {
+                if (timeline.tag == null) query += "local" to "true"
+                query += "only_media" to "true"
+                if (timeline.tag == null) "/api/v1/timelines/public" else "/api/v1/timelines/tag/${segment(timeline.tag)}"
+            }
         }
         if (cursor != null) query += (if (timeline == Timeline.Trending) "offset" else "max_id") to cursor
         val statuses = send(instance, path, token = token, query = query).first.array
