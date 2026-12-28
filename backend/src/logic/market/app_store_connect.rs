@@ -1,7 +1,8 @@
 //! Setting a Market product's App Store price through the App Store Connect API
 //! (<https://developer.apple.com/documentation/appstoreconnectapi>), so the admin doesn't enter `MarketProduct.apple_amount`
 //! by hand in App Store Connect. Used by `rpcs::market::sync_apple_price`; the credentials (`AppStoreConnectConfig`: an
-//! API key's issuer ID, key ID and `.p8` private key) live in `app_store_connect_credentials`.
+//! API key's issuer ID, key ID and `.p8` private key) live in `app_store_connect_credentials`, or, while none are saved
+//! there, in the `APP_STORE_CONNECT_*` environment variables.
 //!
 //! Apple only sells fixed *price points*, so the price set is the lowest one at or above what was asked for, in the US
 //! base territory (`USA`). A one-time in-app purchase then has its other territories derived by Apple from that base; a
@@ -43,27 +44,86 @@ pub struct ConnectCredentials {
     pub private_key: String,
 }
 
-/// This server's stored credentials, if any.
-pub fn server_connect_credentials(conn: &mut PgPooledConnection) -> Option<ConnectCredentials> {
+impl ConnectCredentials {
+    /// The key the process environment holds (`APP_STORE_CONNECT_ISSUER_ID`, `_KEY_ID` and `_PRIVATE_KEY`; in Kubernetes, the
+    /// `rellm-app-store-connect` secret `rellm deploy app_store_connect_key` makes).
+    fn from_env() -> Option<Self> {
+        Self::from_vars(&|name| std::env::var(name).ok())
+    }
+
+    /// `from_env` over any source of variables (so specs need not touch the process environment). All three, or none.
+    pub fn from_vars(get: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
+        let var = |suffix: &str| {
+            get(&format!("APP_STORE_CONNECT_{suffix}")).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+        };
+        match (var("ISSUER_ID"), var("KEY_ID"), var("PRIVATE_KEY")) {
+            (Some(issuer_id), Some(key_id), Some(private_key)) => {
+                // (An `.env` file holds the key on one line, with `\n` for the line breaks.)
+                Some(Self { issuer_id, key_id, private_key: private_key.replace("\\n", "\n") })
+            }
+            (None, None, None) => None,
+            _ => {
+                log::warn!(
+                    "App Store Connect is not configured: APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_ID and APP_STORE_CONNECT_PRIVATE_KEY must all be set"
+                );
+                None
+            }
+        }
+    }
+}
+
+/// The credentials an admin saved, if any.
+fn saved_connect_credentials(conn: &mut PgPooledConnection) -> Result<Option<ConnectCredentials>, diesel::result::Error> {
     app_store_connect_credentials::table
         .select(ConnectCredentials::as_select())
         .first(conn)
         .optional()
-        .unwrap_or_else(|e| {
-            log::error!("Failed to read App Store Connect credentials: {:?}", crate::logic::log_redaction::safe_error(&e));
-            None
-        })
+        .inspect_err(|e| log::error!("Failed to read App Store Connect credentials: {:?}", crate::logic::log_redaction::safe_error(e)))
+}
+
+/// The credentials this server uses: the saved ones, else the process environment's.
+pub fn server_connect_credentials(conn: &mut PgPooledConnection) -> Option<ConnectCredentials> {
+    connect_credentials_or(ConnectCredentials::from_env(), conn)
+}
+
+/// The saved credentials, else `environment`'s. (A failed read is `None`: a saved key that can't be read is never quietly
+/// swapped for another one.)
+pub fn connect_credentials_or(environment: Option<ConnectCredentials>, conn: &mut PgPooledConnection) -> Option<ConnectCredentials> {
+    saved_connect_credentials(conn).ok()?.or(environment)
 }
 
 /// The credentials as an admin sees them: IDs shown, the private key never (only whether one is stored). `None` when
-/// nothing is saved.
+/// nothing is saved and the process environment holds no key either.
 pub fn connect_config_proto(conn: &mut PgPooledConnection) -> Option<crate::protos::AppStoreConnectConfig> {
-    server_connect_credentials(conn).map(|c| crate::protos::AppStoreConnectConfig {
-        connect_issuer_id: c.issuer_id,
-        connect_key_id: c.key_id,
-        connect_private_key: String::new(),
-        connect_private_key_set: !c.private_key.is_empty(),
-    })
+    connect_config_proto_or(ConnectCredentials::from_env(), conn)
+}
+
+/// `connect_config_proto` with the environment's credentials given. Theirs are reported as `using_environment` alone, with no
+/// IDs: a client that echoes the configuration back must not ask to save IDs without their key.
+pub fn connect_config_proto_or(
+    environment: Option<ConnectCredentials>,
+    conn: &mut PgPooledConnection,
+) -> Option<crate::protos::AppStoreConnectConfig> {
+    match saved_connect_credentials(conn).ok()? {
+        Some(c) => Some(crate::protos::AppStoreConnectConfig {
+            connect_issuer_id: c.issuer_id,
+            connect_key_id: c.key_id,
+            connect_private_key: String::new(),
+            connect_private_key_set: !c.private_key.is_empty(),
+            using_environment: false,
+        }),
+        None => environment.map(|_| crate::protos::AppStoreConnectConfig { using_environment: true, ..Default::default() }),
+    }
+}
+
+/// Applies a `ConfigureServer`'s App Store Connect settings (`save_connect_credentials`), unless they are only the echo of
+/// "the environment's key is in use": that asks for nothing, and must not clear a key another admin saved meanwhile.
+pub fn save_connect_config(config: &crate::protos::AppStoreConnectConfig, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let blank = [&config.connect_issuer_id, &config.connect_key_id, &config.connect_private_key].iter().all(|v| v.trim().is_empty());
+    if config.using_environment && blank {
+        return Ok(());
+    }
+    save_connect_credentials(&config.connect_issuer_id, &config.connect_key_id, &config.connect_private_key, conn)
 }
 
 /// Stores the credentials (the one row). A blank `private_key` keeps the stored one (it is write-only), and the call is
@@ -75,7 +135,8 @@ pub fn save_connect_credentials(
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
     let (issuer_id, key_id, private_key) = (issuer_id.trim(), key_id.trim(), private_key.trim());
-    let stored = server_connect_credentials(conn);
+    // Only a saved key counts here: the environment's is never copied into the database.
+    let stored = saved_connect_credentials(conn).map_err(|_| Status::new(Code::Internal, "failed_to_save_app_store_connect"))?;
     if issuer_id.is_empty() && key_id.is_empty() && private_key.is_empty() {
         diesel::delete(app_store_connect_credentials::table).execute(conn).map_err(|e| {
             log::error!("Failed to clear App Store Connect credentials: {:?}", crate::logic::log_redaction::safe_error(&e));
@@ -389,7 +450,10 @@ fn set_in_app_purchase_price(api: &dyn AppStoreConnectApi, app: &str, apple_prod
                 "type": "inAppPurchasePrices",
                 "id": "${price}",
                 "attributes": {"startDate": null},
-                "relationships": {"inAppPurchasePricePoint": {"data": {"type": "inAppPurchasePricePoints", "id": point}}},
+                "relationships": {
+                    "inAppPurchaseV2": {"data": {"type": "inAppPurchases", "id": purchase}},
+                    "inAppPurchasePricePoint": {"data": {"type": "inAppPurchasePricePoints", "id": point}},
+                },
             }],
         }),
     )?;

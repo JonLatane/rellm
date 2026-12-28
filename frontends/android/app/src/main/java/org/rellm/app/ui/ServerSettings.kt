@@ -701,6 +701,7 @@ private fun MarketForm(config: ServerConfiguration, saving: Boolean, error: Stri
     // production and sandbox Server Notifications URLs at https://<this server>/webhooks/apple.
     for (spec in listOf(Providers.stripe, Providers.appStore, Providers.appStoreConnect)) ProviderCard(spec, config, saving, save)
     Note("In App Store Connect, point the production and sandbox Server Notifications URLs at https://<this server>/webhooks/apple. The App Store Connect key lets the Market's \"Set App Store Price\" set prices there; its private key is never shown again.")
+    if (config.appStoreConnectConfig.usingEnvironment) Note("An App Store Connect key set up with \"rellm deploy app_store_connect_key\" is in use. One saved here is used in its place.")
 }
 
 @Composable

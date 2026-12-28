@@ -162,6 +162,25 @@ spec:
                   name: rellm-apns
                   key: production-private-key
                   optional: true
+            # Sets Market products' App Store prices (see backend/.env-example); optional.
+            - name: APP_STORE_CONNECT_ISSUER_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-app-store-connect
+                  key: issuer-id
+                  optional: true
+            - name: APP_STORE_CONNECT_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-app-store-connect
+                  key: key-id
+                  optional: true
+            - name: APP_STORE_CONNECT_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rellm-app-store-connect
+                  key: private-key
+                  optional: true
             - name: APPLE_APP_IDS
               valueFrom:
                 secretKeyRef:

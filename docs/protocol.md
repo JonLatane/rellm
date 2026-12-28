@@ -4099,6 +4099,9 @@ Store Connect. Create a *Team Key* under App Store Connect &gt; Users and Access
 (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
 ever used except to call that API, and all three are needed.
 
+A key saved here replaces the server&#39;s `APP_STORE_CONNECT_*` environment variables entirely (they are the fallback while
+nothing is saved; `rellm deploy app_store_connect_key` sets them).
+
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
@@ -4106,6 +4109,7 @@ ever used except to call that API, and all three are needed.
 | connect_key_id | [string](#string) |  | The key&#39;s ID (10 characters, e.g. `2X9R4HXF34`). |
 | connect_private_key | [string](#string) |  | The contents of the `.p8` file (a PKCS#8 PEM, `-----BEGIN PRIVATE KEY-----`...). Never serialized once written (write-only; a blank value on `ConfigureServer` means &#34;leave what&#39;s stored alone&#34;). |
 | connect_private_key_set | [bool](#bool) |  | Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show &#34;saved&#34; without the key. |
+| using_environment | [bool](#bool) |  | Output only: nothing is saved here and the server&#39;s own `APP_STORE_CONNECT_*` environment variables are in use (the other fields are then blank), so a client can say so. A configuration echoed back to `ConfigureServer` like this, with every other field blank, changes nothing. |
 
 
 
@@ -4732,7 +4736,7 @@ Configuration for a Rellm server instance.
 | postmark_config | [PostmarkConfig](#rellm-PostmarkConfig) | optional | Postmark Config -- see [`PostmarkConfig`](#rellm-PostmarkConfig). Only serialized for admin users. |
 | sendgrid_config | [SendgridConfig](#rellm-SendgridConfig) | optional | SendGrid Config -- see [`SendgridConfig`](#rellm-SendgridConfig). Only serialized for admin users. |
 | mailgun_config | [MailgunConfig](#rellm-MailgunConfig) | optional | Mailgun Config -- see [`MailgunConfig`](#rellm-MailgunConfig). Only serialized for admin users. |
-| app_store_connect_config | [AppStoreConnectConfig](#rellm-AppStoreConnectConfig) | optional | App Store Connect API credentials, used to set a Market product&#39;s App Store price from this server (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users. |
+| app_store_connect_config | [AppStoreConnectConfig](#rellm-AppStoreConnectConfig) | optional | App Store Connect API credentials, used to set a Market product&#39;s App Store price from this server (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users. (With none saved, the server&#39;s `APP_STORE_CONNECT_*` environment variables are used instead.) |
 | apns_config | [ApnsConfig](#rellm-ApnsConfig) | optional | Apple Push Notification service keys, used to push Messages and fulfillment notes to the native app&#39;s devices. See [`ApnsConfig`](#rellm-ApnsConfig). Only serialized for admin users. (With none saved, the server&#39;s `APNS_*` environment variables are used instead.) |
 | fcm_config | [FcmConfig](#rellm-FcmConfig) | optional | The Firebase Cloud Messaging service account, used to push Messages and fulfillment notes to the native Android app&#39;s devices. See [`FcmConfig`](#rellm-FcmConfig). Only serialized for admin users. (With none saved, the server&#39;s `FCM_SERVICE_ACCOUNT_JSON` environment variable is used instead.) |
 | subdomain_settings | [SubdomainSettings](#rellm-SubdomainSettings) | optional | Set *only* on the virtual configuration a server returns to requests addressed to a user&#39;s Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)). Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is derived from the owner&#39;s [`UserSubdomain`](#rellm-UserSubdomain) (stored on the user), and edited through [`SaveSubdomainSettings`](#grpc-api-SaveSubdomainSettings). Clients tell a subdomain from a full server by checking `subdomain_settings?.subdomain_of`. |

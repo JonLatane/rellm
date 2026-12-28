@@ -22,6 +22,9 @@ final class AppStorePurchases {
         /// Paid, but the server looked at the transaction and won't take it (expired, wrong environment, a changed product):
         /// retrying changes nothing, so the reader is told to ask Apple for a refund.
         case paidServerRejected
+        /// Nothing was bought: this Apple Account already has the product, from another purchase (another Rellm account's, say),
+        /// and the App Store answered with that one.
+        case alreadySubscribed
         case cancelled
         /// Waiting for someone else's approval (Ask to Buy, Strong Customer Authentication).
         case pending
@@ -68,7 +71,9 @@ final class AppStorePurchases {
             save()
             switch try await product.purchase(options: [.appAccountToken(token)]) {
             case .success(let verification):
-                switch await redeem(verification) {
+                let redemption = await redeem(verification)
+                if case .verified(let transaction) = verification, transaction.appAccountToken != token { return .alreadySubscribed }
+                switch redemption {
                 case .redeemed: return .purchased
                 case .rejected: return .paidServerRejected
                 case .retryLater: return .paidServerPending

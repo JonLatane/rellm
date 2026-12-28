@@ -380,7 +380,7 @@ Products are bought with the App Store (StoreKit 2) -- the app never sends anyon
 
 * An admin gives each product an **App Store product ID** (Market tab on the web, or the product's form) and sets the
   matching price in App Store Connect: **18% above the web price**, to cover Apple's 15% fee. The server shows that target
-  (`apple_amount`) and the app displays it. With an App Store Connect API key saved on the server (Market tab on the web),
+  (`apple_amount`) and the app displays it. With an App Store Connect API key on the server (`rellm deploy app_store_connect_key`, or the Market tab on the web),
   each product's **Set App Store Price** button has the server set it through the App Store Connect API (to the cheapest
   price point at or above the target, US territory; the app has no screen for the key or the button). What Apple actually
   charged is what the server records.
@@ -393,7 +393,12 @@ Products are bought with the App Store (StoreKit 2) -- the app never sends anyon
   A transaction is only `finish()`ed once a server has taken it.
 * App Store subscriptions are billed and cancelled by Apple: the server refuses to cancel them (`manage_in_app_store`), and
   the app links to the App Store's subscription settings instead. Server admins set the App Store Server Notifications V2
-  URL of the app to `https://<server>/webhooks/apple`, which keeps renewals, expiry and refunds current without the app.
+  URL of the app to `https://<server>/webhooks/apple`, which keeps renewals, expiry and refunds current without the app. **Without that URL the server never
+  hears that someone turned renewal off** (StoreKit doesn't report it to the app as a transaction), and only ends the
+  subscription 30 days after its paid period.
+* Give every subscription product a **subscription group of its own**: Apple lets one Apple Account hold one subscription per
+  group, so a second product of the same group replaces the first. One Apple Account can also buy for several Rellm accounts,
+  but not hold the same subscription twice: the App Store answers with the one it has.
 
 ## Universal links and saved passwords
 

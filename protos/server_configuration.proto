@@ -188,7 +188,8 @@ message ServerConfiguration {
   optional MailgunConfig mailgun_config = 133;
 
   // App Store Connect API credentials, used to set a Market product's App Store price from this server
-  // (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users.
+  // (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users. (With none
+  // saved, the server's `APP_STORE_CONNECT_*` environment variables are used instead.)
   optional AppStoreConnectConfig app_store_connect_config = 134;
 
   // Apple Push Notification service keys, used to push Messages and fulfillment notes to the native app's devices. See
@@ -1256,6 +1257,9 @@ message AppleConfig {
 // Store Connect. Create a *Team Key* under App Store Connect > Users and Access > Integrations > App Store Connect API
 // (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
 // ever used except to call that API, and all three are needed.
+//
+// A key saved here replaces the server's `APP_STORE_CONNECT_*` environment variables entirely (they are the fallback while
+// nothing is saved; `rellm deploy app_store_connect_key` sets them).
 message AppStoreConnectConfig {
   // The team's Issuer ID (a UUID shown above the keys list).
   string connect_issuer_id = 1;
@@ -1266,6 +1270,10 @@ message AppStoreConnectConfig {
   string connect_private_key = 3;
   // Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
   bool connect_private_key_set = 4;
+  // Output only: nothing is saved here and the server's own `APP_STORE_CONNECT_*` environment variables are in use (the
+  // other fields are then blank), so a client can say so. A configuration echoed back to `ConfigureServer` like this,
+  // with every other field blank, changes nothing.
+  bool using_environment = 5;
 }
 
 // The Apple Push Notification service (APNs) provider keys this server pushes to the native iOS/macOS app with. Create a

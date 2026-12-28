@@ -12,12 +12,14 @@
 # takes the resolved dir as an explicit argument. Not meant to be run standalone -- it's sourced
 # into a launcher that's already running under `set -euo pipefail`.
 
-# Usage: _rellm_push_key_var <--apns-...|--fcm-key> <value>
-# The PUSH_* make variable for one of native_push_keys' flags (--create-fcm-key takes a project ID, not a file). A key *file* is made absolute, because `make -C` runs in the
+# Usage: _rellm_key_var <--apns-...|--fcm-key|--connect-...> <value>
+# The PUSH_* make variable for one of native_push_keys' flags (--create-fcm-key takes a project ID, not a file), or the
+# CONNECT_* one for app_store_connect_key's. A key *file* is made absolute, because `make -C` runs in the
 # deploys directory, not where `rellm` was run.
-_rellm_push_key_var() {
+_rellm_key_var() {
   local name value="$2"
-  name="PUSH_$(printf '%s' "${1#--}" | tr 'a-z-' 'A-Z_')"
+  name="$(printf '%s' "${1#--}" | tr 'a-z-' 'A-Z_')"
+  case "$1" in --connect-*) ;; *) name="PUSH_$name" ;; esac
   case "$1" in
     *-id|--create-fcm-key) ;;
     *)
@@ -49,14 +51,16 @@ _rellm_push_key_var() {
 #   --apns-key-id <id>, --apns-sandbox-key-id, --apns-production-key-id ->  PUSH_APNS_KEY_ID=<id>, ...
 #   --fcm-key <file>                                                    ->  PUSH_FCM_KEY=<absolute file>
 #   --create-fcm-key <project>                                          ->  PUSH_CREATE_FCM_KEY=<project>
+#   --connect-key <file>                                                ->  CONNECT_KEY=<absolute file>
+#   --connect-key-id <id>, --connect-issuer-id <uuid>                   ->  CONNECT_KEY_ID=<id>, CONNECT_ISSUER_ID=<uuid>
 #   --tail                                                              ->  LOG_TAIL=1
 #   --lines <n> | --lines=<n>                                           ->  LOG_LINES=<n>
 # and a bare version after set_backend_version becomes VERSION=<version>.
 # --domain only means something to the *_ingress_domain/*_email_domain targets, --confirm to the
 # destructive targets that ask for it (the value must still be the namespace -- it's a typed
 # confirmation, not a yes/no), --team-id/--brand to native_app_links/native_app_links_plan, --team-id and the
-# --apns-*/--fcm-key flags to native_push_keys/native_push_keys_plan, and --tail/--lines
-# only to the view_*_logs targets (see kubernetes_logs.sh). To dry-run a
+# --apns-*/--fcm-key flags to native_push_keys/native_push_keys_plan, the --connect-* flags to
+# app_store_connect_key/app_store_connect_key_plan, and --tail/--lines only to the view_*_logs targets (see kubernetes_logs.sh). To dry-run a
 # target, use make's long spelling, --dry-run.
 _rellm_deploys_run() {
   local deploys_dir="$1"
@@ -94,15 +98,15 @@ _rellm_deploys_run() {
         make_args+=("NAMESPACE=${value#=}")
         shift
         ;;
-      --apns-key|--apns-key-id|--apns-sandbox-key|--apns-sandbox-key-id|--apns-sandbox-team-id|--apns-production-key|--apns-production-key-id|--apns-production-team-id|--fcm-key|--create-fcm-key)
+      --apns-key|--apns-key-id|--apns-sandbox-key|--apns-sandbox-key-id|--apns-sandbox-team-id|--apns-production-key|--apns-production-key-id|--apns-production-team-id|--fcm-key|--create-fcm-key|--connect-key|--connect-key-id|--connect-issuer-id)
         if [ $# -lt 2 ]; then
           echo "rellm deploy: $1 needs a value." >&2
           exit 1
         fi
-        make_args+=("$(_rellm_push_key_var "$1" "$2")")
+        make_args+=("$(_rellm_key_var "$1" "$2")")
         shift 2
         ;;
-      --apns-*=*|--fcm-key=*|--create-fcm-key=*) make_args+=("$(_rellm_push_key_var "${1%%=*}" "${1#*=}")"); shift ;;
+      --apns-*=*|--fcm-key=*|--create-fcm-key=*|--connect-*=*) make_args+=("$(_rellm_key_var "${1%%=*}" "${1#*=}")"); shift ;;
       --tail) make_args+=("LOG_TAIL=1"); shift ;;
       *=*) make_args+=("$1"); shift ;;
       set_backend_version) set_version=1; make_args+=("$1"); shift ;;

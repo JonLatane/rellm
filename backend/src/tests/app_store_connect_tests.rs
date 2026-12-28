@@ -191,6 +191,7 @@ fn a_one_time_purchase_gets_a_price_schedule_in_the_base_territory() {
     assert_eq!(body["data"]["relationships"]["baseTerritory"]["data"]["id"], "USA");
     let included = &body["included"][0];
     assert_eq!(included["relationships"]["inAppPurchasePricePoint"]["data"]["id"], "p2");
+    assert_eq!(included["relationships"]["inAppPurchaseV2"]["data"]["id"], "iap1");
     // The schedule's manual price points at the included price by its local id.
     assert_eq!(body["data"]["relationships"]["manualPrices"]["data"][0]["id"], included["id"]);
 }
@@ -342,7 +343,7 @@ fn only_admins_see_the_credentials_in_the_server_configuration_and_saving_it_kee
             connect_issuer_id: "issuer".into(),
             connect_key_id: "KEY0000001".into(),
             connect_private_key: pem(),
-            connect_private_key_set: false,
+            ..Default::default()
         });
         let saved = configure_server(config.clone(), &admin, conn)?;
         let shown = saved.app_store_connect_config.expect("the saving admin sees it");
@@ -363,6 +364,51 @@ fn only_admins_see_the_credentials_in_the_server_configuration_and_saving_it_kee
         config.app_store_connect_config = None;
         configure_server(config, &admin, conn)?;
         assert_eq!(server_connect_credentials(conn).unwrap().key_id, "KEY0000009");
+        Ok(())
+    });
+}
+
+#[test]
+fn the_environments_key_needs_all_three_variables_and_takes_escaped_line_breaks() {
+    let of = |vars: &[(&str, &str)]| {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (format!("APP_STORE_CONNECT_{k}"), v.to_string())).collect();
+        ConnectCredentials::from_vars(&move |name| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()))
+    };
+    let one_line = pem().trim().replace('\n', "\\n");
+    let key = of(&[("ISSUER_ID", " issuer \n"), ("KEY_ID", "KEY0000001"), ("PRIVATE_KEY", &one_line)]).expect("all three are set");
+    assert_eq!((key.issuer_id.as_str(), key.key_id.as_str()), ("issuer", "KEY0000001"));
+    assert_eq!(key.private_key, pem().trim());
+    assert!(bearer_token(&key, UNIX_EPOCH + Duration::from_secs(1_700_000_000)).is_ok());
+    assert!(of(&[]).is_none());
+    assert!(of(&[("ISSUER_ID", "issuer"), ("KEY_ID", "KEY0000001")]).is_none());
+    assert!(of(&[("ISSUER_ID", "issuer"), ("KEY_ID", " "), ("PRIVATE_KEY", &one_line)]).is_none());
+}
+
+#[test]
+fn a_saved_key_replaces_the_environments_which_is_only_reported_as_in_use() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        let used = |conn: &mut _| app_store_connect::connect_credentials_or(Some(credentials()), conn);
+        assert_eq!(used(conn), Some(credentials()));
+        let shown = app_store_connect::connect_config_proto_or(Some(credentials()), conn).unwrap();
+        assert_eq!(shown, AppStoreConnectConfig { using_environment: true, ..Default::default() });
+        // Echoing that back asks for nothing.
+        app_store_connect::save_connect_config(&shown, conn)?;
+        assert_eq!(used(conn), Some(credentials()));
+        // IDs alone can't be saved over it: the environment's key is never paired with other IDs.
+        let ids = AppStoreConnectConfig { connect_issuer_id: "i".into(), connect_key_id: "k".into(), ..shown.clone() };
+        assert_eq!(app_store_connect::save_connect_config(&ids, conn).unwrap_err().message(), "app_store_connect_key_required");
+
+        save_connect_credentials("saved", "KEY0000002", &pem(), conn)?;
+        assert_eq!(used(conn).unwrap().issuer_id, "saved");
+        let now = app_store_connect::connect_config_proto_or(Some(credentials()), conn).unwrap();
+        assert_eq!((now.connect_issuer_id.as_str(), now.using_environment), ("saved", false));
+        // A stale echo, from before that key was saved, doesn't clear it; blank fields without the flag do.
+        app_store_connect::save_connect_config(&shown, conn)?;
+        assert_eq!(used(conn).unwrap().issuer_id, "saved");
+        app_store_connect::save_connect_config(&AppStoreConnectConfig::default(), conn)?;
+        assert_eq!(used(conn), Some(credentials()));
         Ok(())
     });
 }

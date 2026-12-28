@@ -8527,6 +8527,10 @@ directory</a> is (<code>{name}</code> denotes a
       (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded <code>.p8</code> private key. Nothing here is
       ever used except to call that API, and all three are needed.
     </p>
+    <p>
+      A key saved here replaces the server's <code>APP_STORE_CONNECT_*</code> environment variables entirely (they are the fallback while
+      nothing is saved; <code>rellm deploy app_store_connect_key</code> sets them).
+    </p>
     <table>
       <thead>
         <tr>
@@ -8560,6 +8564,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#bool">bool</a></td>
           <td></td>
           <td>Output only: a private key is stored (ignored by <code>ConfigureServer</code>), so a client can show "saved" without the key.</td>
+        </tr>
+        <tr>
+          <td>using_environment</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Output only: nothing is saved here and the server's own <code>APP_STORE_CONNECT_*</code> environment variables are in use (the other fields are then blank), so a client can say so. A configuration echoed back to <code>ConfigureServer</code> like this, with every other field blank, changes nothing.</td>
         </tr>
       </tbody>
     </table>
@@ -10037,7 +10047,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>app_store_connect_config</td>
           <td><a href="#rellm-AppStoreConnectConfig">AppStoreConnectConfig</a></td>
           <td>optional</td>
-          <td>App Store Connect API credentials, used to set a Market product's App Store price from this server (<code>SyncApplePrice</code>). See <a href="#rellm-AppStoreConnectConfig"><code>AppStoreConnectConfig</code></a>. Only serialized for admin users.</td>
+          <td>App Store Connect API credentials, used to set a Market product's App Store price from this server (<code>SyncApplePrice</code>). See <a href="#rellm-AppStoreConnectConfig"><code>AppStoreConnectConfig</code></a>. Only serialized for admin users. (With none saved, the server's <code>APP_STORE_CONNECT_*</code> environment variables are used instead.)</td>
         </tr>
         <tr>
           <td>apns_config</td>

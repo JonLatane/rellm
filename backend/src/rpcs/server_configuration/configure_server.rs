@@ -532,12 +532,7 @@ pub fn configure_server(
                 }
             }
             if let Some(connect) = request.app_store_connect_config.as_ref() {
-                if let Err(refusal) = crate::logic::app_store_connect::save_connect_credentials(
-                    &connect.connect_issuer_id,
-                    &connect.connect_key_id,
-                    &connect.connect_private_key,
-                    conn,
-                ) {
+                if let Err(refusal) = crate::logic::app_store_connect::save_connect_config(connect, conn) {
                     connect_refusal = Some(refusal);
                     return Err(diesel::result::Error::RollbackTransaction);
                 }

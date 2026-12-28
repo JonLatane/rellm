@@ -122,7 +122,8 @@ fun MarketPage() {
                         Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         Text(item.detail(), fontSize = 12.sp, color = theme.muted)
                     }
-                    if (item.billedByApple) Text("Billed by Apple", fontSize = 12.sp, color = theme.muted)
+                    // Only the App Store can end it, so the way there is offered here too.
+                    if (item.billedByApple) TextButton({ nav.externalLink = org.rellm.core.feed.SubscriptionItem.APP_STORE_MANAGEMENT_URL }) { Text("Manage at Apple", fontSize = 12.sp) }
                 }
             }
             Text("Products", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)

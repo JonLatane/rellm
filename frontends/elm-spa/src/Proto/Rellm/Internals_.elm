@@ -9318,9 +9318,14 @@ type alias Proto__Rellm__ApnsConfig =
 
 -}
 fieldNumbersProto__Rellm__AppStoreConnectConfig :
-    { connectIssuerId : Int, connectKeyId : Int, connectPrivateKey : Int, connectPrivateKeySet : Int }
+    { connectIssuerId : Int
+    , connectKeyId : Int
+    , connectPrivateKey : Int
+    , connectPrivateKeySet : Int
+    , usingEnvironment : Int
+    }
 fieldNumbersProto__Rellm__AppStoreConnectConfig =
-    { connectIssuerId = 1, connectKeyId = 2, connectPrivateKey = 3, connectPrivateKeySet = 4 }
+    { connectIssuerId = 1, connectKeyId = 2, connectPrivateKey = 3, connectPrivateKeySet = 4, usingEnvironment = 5 }
 
 
 {-| Default for Proto__Rellm__AppStoreConnectConfig. Should only be used for 'required' decoders as an initial value.
@@ -9328,7 +9333,12 @@ fieldNumbersProto__Rellm__AppStoreConnectConfig =
 -}
 defaultProto__Rellm__AppStoreConnectConfig : Proto__Rellm__AppStoreConnectConfig
 defaultProto__Rellm__AppStoreConnectConfig =
-    { connectIssuerId = "", connectKeyId = "", connectPrivateKey = "", connectPrivateKeySet = False }
+    { connectIssuerId = ""
+    , connectKeyId = ""
+    , connectPrivateKey = ""
+    , connectPrivateKeySet = False
+    , usingEnvironment = False
+    }
 
 
 {-| Declares how to decode a `Proto__Rellm__AppStoreConnectConfig` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -9342,6 +9352,7 @@ decodeProto__Rellm__AppStoreConnectConfig =
         , Protobuf.Decode.optional 2 Protobuf.Decode.string (\a r -> { r | connectKeyId = a })
         , Protobuf.Decode.optional 3 Protobuf.Decode.string (\a r -> { r | connectPrivateKey = a })
         , Protobuf.Decode.optional 4 Protobuf.Decode.bool (\a r -> { r | connectPrivateKeySet = a })
+        , Protobuf.Decode.optional 5 Protobuf.Decode.bool (\a r -> { r | usingEnvironment = a })
         ]
 
 
@@ -9355,6 +9366,7 @@ encodeProto__Rellm__AppStoreConnectConfig value =
         , ( 2, Protobuf.Encode.string value.connectKeyId )
         , ( 3, Protobuf.Encode.string value.connectPrivateKey )
         , ( 4, Protobuf.Encode.bool value.connectPrivateKeySet )
+        , ( 5, Protobuf.Encode.bool value.usingEnvironment )
         ]
 
 
@@ -9362,7 +9374,12 @@ encodeProto__Rellm__AppStoreConnectConfig value =
 
 -}
 type alias Proto__Rellm__AppStoreConnectConfig =
-    { connectIssuerId : String, connectKeyId : String, connectPrivateKey : String, connectPrivateKeySet : Bool }
+    { connectIssuerId : String
+    , connectKeyId : String
+    , connectPrivateKey : String
+    , connectPrivateKeySet : Bool
+    , usingEnvironment : Bool
+    }
 
 
 {-| The field numbers for the fields of `Proto__Rellm__AppleConfig`. This is mostly useful for internals, like documentation generation.

@@ -681,13 +681,17 @@ appleDisplayView maybeAdminAccount appleConfig connectConfig =
             [ text
                 (case connectConfig of
                     Just connect ->
-                        connect.connectKeyId
-                            ++ (if connect.connectPrivateKeySet then
-                                    " (private key saved)"
+                        if connect.usingEnvironment then
+                            "In use from the server's environment (rellm deploy app_store_connect_key)"
 
-                                else
-                                    " (no private key)"
-                               )
+                        else
+                            connect.connectKeyId
+                                ++ (if connect.connectPrivateKeySet then
+                                        " (private key saved)"
+
+                                    else
+                                        " (no private key)"
+                                   )
 
                     Nothing ->
                         "—"
@@ -757,7 +761,7 @@ appleEditView privateKeySaved edit =
             ]
             []
         )
-    , Common.settingsNote "Optional. An App Store Connect API key (Users and Access, Integrations, App Store Connect API; role App Manager or Admin) lets this server set each product's App Store price for you (the product's \"Set App Store Price\" button on the Market page). The private key is never shown again once saved; leave it blank to keep the one saved. Clear all three fields to remove the key. Note that for a one-time product the button replaces the product's whole manual price schedule in App Store Connect with the one US price: regional price overrides and scheduled price changes made there are removed (subscriptions keep their other territories and existing subscribers' prices)."
+    , Common.settingsNote "Optional. An App Store Connect API key (Users and Access, Integrations, App Store Connect API; role App Manager or Admin) lets this server set each product's App Store price for you (the product's \"Set App Store Price\" button on the Market page). The private key is never shown again once saved; leave it blank to keep the one saved. Clear all three fields to remove the key. Whoever runs the server can set the key up with \"rellm deploy app_store_connect_key\" instead; a key saved here is used in its place. Note that for a one-time product the button replaces the product's whole manual price schedule in App Store Connect with the one US price: regional price overrides and scheduled price changes made there are removed (subscriptions keep their other territories and existing subscribers' prices)."
     , div [ class "server-details-feature-settings-actions" ]
         [ Common.editSaveButton AppleSaveClicked edit.status
         , Common.editCancelButton AppleCancelClicked edit.status
@@ -771,7 +775,7 @@ appleEditView privateKeySaved edit =
 appleSetupNote : Html Msg
 appleSetupNote =
     Common.settingsNote
-        "The native iOS/macOS app sells Market products through the App Store. Create each product's in-app purchase in App Store Connect (one-time products as non-consumable, monthly/annual ones as auto-renewable subscriptions), enter its identifier on the product here, and point App Store Server Notifications (version 2) at /webhooks/apple on this server's backend host. App Store prices should be the web price plus 18%, which covers Apple's 15% commission: with an App Store Connect API key saved below, each product's \"Set App Store Price\" button on the Market page sets it for you; otherwise the page shows the exact figure to enter by hand."
+        "The native iOS/macOS app sells Market products through the App Store. Create each product's in-app purchase in App Store Connect (one-time products as non-consumable, monthly/annual ones as auto-renewable subscriptions, each in a subscription group of its own: a person can hold only one subscription per group), enter its identifier on the product here, and point App Store Server Notifications (version 2, production and sandbox) at /webhooks/apple on this server's backend host: that is how the server learns of cancellations. App Store prices should be the web price plus 18%, which covers Apple's 15% commission: with an App Store Connect API key set up, each product's \"Set App Store Price\" button on the Market page sets it for you; otherwise the page shows the exact figure to enter by hand."
 
 
 emptyToNothing : String -> Maybe String

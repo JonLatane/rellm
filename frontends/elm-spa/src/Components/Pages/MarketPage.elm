@@ -1216,7 +1216,7 @@ applePriceSyncView model product =
 applePriceSyncErrorText : String -> String
 applePriceSyncErrorText err =
     if String.contains "app_store_connect_not_configured" err then
-        "Add the App Store Connect API key on the server's Market tab first."
+        "Add the App Store Connect API key on the server's Market tab (or with \"rellm deploy app_store_connect_key\") first."
 
     else if String.contains "apple_not_configured" err then
         "Turn on the App Store (with the app's bundle ID) on the server's Market tab first."

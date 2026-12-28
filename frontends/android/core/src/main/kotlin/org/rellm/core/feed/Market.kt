@@ -87,6 +87,11 @@ data class SubscriptionItem(
         return parts.joinToString(" · ")
     }
 
+    companion object {
+        /** Where a subscription bought in the iOS/macOS app is canceled (iOS: `SubscriptionItem.appStoreManagementURL`). */
+        const val APP_STORE_MANAGEMENT_URL = "https://apps.apple.com/account/subscriptions"
+    }
+
     val stateText: String get() = when (state) { State.ACTIVE -> "Active"; State.ENDS_AT_RENEWAL -> "Ends at renewal"; State.CANCELED -> "Canceled" }
 }
 

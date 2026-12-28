@@ -6961,7 +6961,12 @@ type alias ApnsConfig =
 
 -}
 fieldNumbersAppStoreConnectConfig :
-    { connectIssuerId : Int, connectKeyId : Int, connectPrivateKey : Int, connectPrivateKeySet : Int }
+    { connectIssuerId : Int
+    , connectKeyId : Int
+    , connectPrivateKey : Int
+    , connectPrivateKeySet : Int
+    , usingEnvironment : Int
+    }
 fieldNumbersAppStoreConnectConfig =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__AppStoreConnectConfig
 
@@ -6996,6 +7001,9 @@ encodeAppStoreConnectConfig =
  (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
  ever used except to call that API, and all three are needed.
 
+ A key saved here replaces the server's `APP_STORE_CONNECT_*` environment variables entirely (they are the fallback while
+ nothing is saved; `rellm deploy app_store_connect_key` sets them).
+
 
 ## Fields
 
@@ -7018,6 +7026,13 @@ encodeAppStoreConnectConfig =
 ### connectPrivateKeySet
 
  Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
+
+
+### usingEnvironment
+
+ Output only: nothing is saved here and the server's own `APP_STORE_CONNECT_*` environment variables are in use (the
+ other fields are then blank), so a client can say so. A configuration echoed back to `ConfigureServer` like this,
+ with every other field blank, changes nothing.
 
 
 -}

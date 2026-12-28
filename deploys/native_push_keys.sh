@@ -82,7 +82,7 @@ done
 if (( apply )); then [[ -n "$namespace" ]] || { echo "set NAMESPACE (or --namespace): the namespace of the server; there is deliberately no default" >&2; exit 2; }; fi
 kubectl_flags=(${KUBECTL_FLAGS:-})
 
-# >>> rellm home migration (identical in docs/rellm_linux.sh, docs/rellm_homebrew.sh, deploys/native_app_links.sh and native_push_keys.sh)
+# >>> rellm home migration (identical in docs/rellm_linux.sh, docs/rellm_homebrew.sh, deploys/native_app_links.sh, native_push_keys.sh and app_store_connect_key.sh)
 # ~/.rellm is a directory (`env`, native app keys). It used to be the config file itself, which this moves to
 # ~/.rellm/env. Safe to run twice, or from two processes at once: unlike `mv`, `ln` and `rm -f` leave a directory alone.
 rellm_migrate_home() {

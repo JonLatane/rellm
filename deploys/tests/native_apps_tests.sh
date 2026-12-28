@@ -24,7 +24,7 @@ done < "$manifest"
 # --- every server manifest hands the server those secrets (the central-data one, which CI applies, once didn't)
 for m in "$DEPLOYS_SRC"/k8s/server_*.yaml; do
   case "$m" in *.generated.yaml) continue ;; esac
-  for var in APPLE_APP_IDS ANDROID_APP_LINKS APNS_KEY_ID FCM_SERVICE_ACCOUNT_JSON; do
+  for var in APPLE_APP_IDS ANDROID_APP_LINKS APNS_KEY_ID FCM_SERVICE_ACCOUNT_JSON APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_PRIVATE_KEY; do
     check_eq "$(basename "$m") sets $var" "1" "$(grep -c "name: $var\$" "$m")"
   done
 done

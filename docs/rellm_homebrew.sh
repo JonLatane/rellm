@@ -27,7 +27,7 @@
 #
 set -euo pipefail
 
-# >>> rellm home migration (identical in docs/rellm_linux.sh, docs/rellm_homebrew.sh, deploys/native_app_links.sh and native_push_keys.sh)
+# >>> rellm home migration (identical in docs/rellm_linux.sh, docs/rellm_homebrew.sh, deploys/native_app_links.sh, native_push_keys.sh and app_store_connect_key.sh)
 # ~/.rellm is a directory (`env`, native app keys). It used to be the config file itself, which this moves to
 # ~/.rellm/env. Safe to run twice, or from two processes at once: unlike `mv`, `ln` and `rm -f` leave a directory alone.
 rellm_migrate_home() {
@@ -62,10 +62,10 @@ rellm_migrate_home() {
 }
 # <<< rellm home migration
 
-# `deploy native_app_links_plan` (like native_push_keys_plan) is a dry run: it reads the config wherever it is, and moves and creates nothing.
+# `deploy native_app_links_plan` (like native_push_keys_plan and app_store_connect_key_plan) is a dry run: it reads the config wherever it is, and moves and creates nothing.
 rellm_dry_run=""
 if [ "${1:-}" = deploy ]; then
-  case " $* " in *" native_app_links_plan "*|*" native_push_keys_plan "*) rellm_dry_run=1 ;; esac
+  case " $* " in *" native_app_links_plan "*|*" native_push_keys_plan "*|*" app_store_connect_key_plan "*) rellm_dry_run=1 ;; esac
 fi
 RELLM_ENV="$HOME/.rellm/env"
 if [ -n "$rellm_dry_run" ]; then
@@ -311,6 +311,8 @@ Commands:
                              --apns-key <AuthKey_....p8> / --fcm-key <service-account.json> give
                              native_push_keys the push notification keys;
                              --create-fcm-key <firebase-project> makes the Android one with gcloud.
+                             --connect-key <AuthKey_....p8> / --connect-issuer-id <uuid> give
+                             app_store_connect_key the key that sets Market products' App Store prices.
                              (So to make a dry run, spell it --dry-run, not -n.)
 
                              Viewing logs (see "Viewing Logs" in deploys/README.md); they all take
@@ -672,7 +674,7 @@ _rellm_complete() {
     if [ "$prev" = "-n" ] || [ "$prev" = "--namespace" ]; then
       COMPREPLY=( $(compgen -W "$(rellm --list-namespaces)" -- "$cur") )
     elif [ "${cur#-}" != "$cur" ]; then
-      COMPREPLY=( $(compgen -W "-n --namespace --domain --confirm --team-id --brand --apns-key --apns-key-id --apns-sandbox-key --apns-sandbox-key-id --apns-sandbox-team-id --apns-production-key --apns-production-key-id --apns-production-team-id --fcm-key --create-fcm-key --tail --lines" -- "$cur") )
+      COMPREPLY=( $(compgen -W "-n --namespace --domain --confirm --team-id --brand --apns-key --apns-key-id --apns-sandbox-key --apns-sandbox-key-id --apns-sandbox-team-id --apns-production-key --apns-production-key-id --apns-production-team-id --fcm-key --create-fcm-key --connect-key --connect-key-id --connect-issuer-id --tail --lines" -- "$cur") )
     elif [[ " ${COMP_WORDS[*]:2:COMP_CWORD-2} " == *" set_backend_version "* &&
             ! " ${COMP_WORDS[*]:2:COMP_CWORD-2}" =~ \ v?[0-9] ]]; then
       # Newest first; bash before 4.4 (macOS's own) has no nosort and lists them oldest first.
@@ -705,7 +707,7 @@ _rellm() {
     fi
     if [[ ${words[CURRENT]} == -* ]]; then
       local -a flags
-      flags=('-n:Kubernetes namespace' '--namespace:Kubernetes namespace' '--domain:Domain, for the *_domain targets' '--confirm:Retype the namespace to confirm a destructive target' '--team-id:Apple App ID Prefix, for native_app_links' '--brand:Name only this brand app, for native_app_links' '--apns-key:Apple Push .p8 key file, for native_push_keys' '--apns-key-id:Its key ID, if the file name lacks it' '--apns-sandbox-key:Sandbox-only .p8 key file' '--apns-sandbox-key-id:Its key ID' '--apns-sandbox-team-id:Its team ID, if different from --team-id' '--apns-production-key:Production-only .p8 key file' '--apns-production-key-id:Its key ID' '--apns-production-team-id:Its team ID, if different from --team-id' '--fcm-key:Firebase service account JSON, for native_push_keys' '--create-fcm-key:Firebase project to make a key in, with gcloud' '--tail:Follow logs' '--lines:Limit logs to the last N lines per pod')
+      flags=('-n:Kubernetes namespace' '--namespace:Kubernetes namespace' '--domain:Domain, for the *_domain targets' '--confirm:Retype the namespace to confirm a destructive target' '--team-id:Apple App ID Prefix, for native_app_links' '--brand:Name only this brand app, for native_app_links' '--apns-key:Apple Push .p8 key file, for native_push_keys' '--apns-key-id:Its key ID, if the file name lacks it' '--apns-sandbox-key:Sandbox-only .p8 key file' '--apns-sandbox-key-id:Its key ID' '--apns-sandbox-team-id:Its team ID, if different from --team-id' '--apns-production-key:Production-only .p8 key file' '--apns-production-key-id:Its key ID' '--apns-production-team-id:Its team ID, if different from --team-id' '--fcm-key:Firebase service account JSON, for native_push_keys' '--create-fcm-key:Firebase project to make a key in, with gcloud' '--connect-key:App Store Connect API .p8 key file, for app_store_connect_key' '--connect-key-id:Its key ID, if the file name lacks it' '--connect-issuer-id:App Store Connect issuer ID, for app_store_connect_key' '--tail:Follow logs' '--lines:Limit logs to the last N lines per pod')
       _describe 'flag' flags
       return
     fi
