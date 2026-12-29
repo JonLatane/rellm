@@ -217,11 +217,18 @@ struct FeatureDraft: Equatable, Sendable {
 
 /// A byte size typed as a number and a unit. "MB"/"GB" are binary (1024-based), as everywhere in the apps.
 enum ByteUnit: String, CaseIterable, Identifiable, Sendable {
+    case kilobytes = "KB"
     case megabytes = "MB"
     case gigabytes = "GB"
     var id: String { rawValue }
 
-    var bytes: UInt64 { self == .megabytes ? 1 << 20 : 1 << 30 }
+    var bytes: UInt64 {
+        switch self {
+        case .kilobytes: return 1 << 10
+        case .megabytes: return 1 << 20
+        case .gigabytes: return 1 << 30
+        }
+    }
 
     /// The bytes for a typed amount (decimals allowed); nil when it isn't a non-negative number.
     func bytes(forText text: String) -> UInt64? {

@@ -413,6 +413,13 @@ fun ProfilePage(ref: ProfileRef) {
                     profile.email?.let { e -> TextButton({ nav.externalLink = "mailto:${e.value}" }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("✉︎ ${e.value}") } }
                     profile.phone?.let { ph -> TextButton({ nav.externalLink = "tel:${ph.value.filter { it.isDigit() || it == '+' }}" }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("☎︎ ${ph.value}") } }
                 }
+                if (ref is ProfileRef.Rellm && profile.userId != null) {
+                    // Who may see what this person holds on the Market: they themself, or an admin of their server.
+                    val adminIds by model.adminAccountIds.collectAsState()
+                    val own = book.ownRellmAccount(host, profile.userId)?.id
+                    val actor = own ?: profile.readAs?.takeIf { it in adminIds }
+                    if (actor != null) ProfileMarketSection(host, profile.userId, actor, isSelf = own != null, isAdmin = actor in adminIds)
+                }
                 error?.let { ErrorLine(it) }
             }
             if (federated != null) FederatedProfilesSection(federated)

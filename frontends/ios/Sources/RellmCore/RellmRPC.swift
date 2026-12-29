@@ -49,14 +49,22 @@ final class RellmRPC: Sendable {
         self.locator = AuthorityCache()
     }
 
-    /// A unary call. `accessToken` goes in the `authorization` header exactly as it is (no `Bearer`).
+    /// A unary call. `accessToken` goes in the `authorization` header exactly as it is (no `Bearer`). `patience` is for a call the
+    /// server itself takes long over (it asks Apple something): it is waited for that long, and sent to one address only, since one
+    /// that is merely slow would otherwise be given up on and the work started again at another port.
     func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(
-        _ method: String, _ request: Request, on endpoint: ServerEndpoint, accessToken: String? = nil, approving: Bool = false
+        _ method: String, _ request: Request, on endpoint: ServerEndpoint, accessToken: String? = nil, approving: Bool = false, patience: TimeInterval? = nil
     ) async throws -> Response {
         let payload: [UInt8] = try request.serializedBytes()
         let body = GrpcWeb.requestBody(message: payload)
-        let route = try await route(to: endpoint, approving: approving)
-        let candidates = route.candidates
+        var route = try await route(to: endpoint, approving: approving)
+        if patience != nil, route.candidates.count > 1 {
+            // A small call finds the port first (a refusal teaches it too: it came from the gRPC server).
+            do { let _: Rellm_GetServiceVersionResponse = try await call("GetServiceVersion", Google_Protobuf_Empty(), on: endpoint, approving: approving) } catch is RPCError {}
+            route = try await self.route(to: endpoint, approving: approving)
+        }
+        let timeout = patience ?? timeout
+        let candidates = patience == nil ? route.candidates : Array(route.candidates.prefix(1))
 
         var lastError: Error = RellmClientError.emptyResponse
         for (index, authority) in candidates.enumerated() {

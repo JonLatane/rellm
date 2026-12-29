@@ -65,6 +65,17 @@ final class ServerSettingsModel: ObservableObject {
     }
 }
 
+extension ServerSettingsModel {
+    /// Lists the apps the server's App Store Connect key can see (no `bundleId`), or connects the server to one, which changes its
+    /// configuration: that is read again, so nothing saved from this page afterwards undoes it.
+    func setUpAppStore(bundleId: String, replacing: Bool) async throws -> Rellm_SetUpAppStoreResponse {
+        guard let data else { throw AccountError.sessionEnded }
+        let response = try await data.setUpAppStore(bundleId: bundleId, replacingNotificationURL: replacing)
+        if !bundleId.isEmpty { await load() }
+        return response
+    }
+}
+
 struct ServerSettingsPage: View {
     let host: String
     @EnvironmentObject private var session: NativeSession
@@ -1245,7 +1256,7 @@ private struct MarketSettingsForm: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(model.current.marketSettings.stripeConfigured ? "Stripe is set up: the web Market can take payments." : "Stripe isn't set up yet, so the web Market can't take payments.")
-                    Text(model.current.marketSettings.appleConfigured ? "The App Store is set up: the iOS app can sell products that have an App Store product ID. Their prices are 18% above the web price." : "The App Store isn't set up yet, so the iOS app can't sell anything.")
+                    Text(model.current.marketSettings.appleConfigured ? "The App Store is set up: the iOS app can sell products that have an App Store product ID (create them on the Market page). Their prices are 18% above the web price." : "The App Store isn't set up yet, so the iOS app can't sell anything.")
                 }
             }
             SettingsSaveSection(model: model, dirty: enabled != saved) {
@@ -1255,12 +1266,7 @@ private struct MarketSettingsForm: View {
             ProviderSection<Rellm_StripeConfig>(model: model, title: "Stripe", enabled: \.stripeEnabled, texts: [
                 ("Secret key", \.stripeSecretKey, true), ("Publishable key", \.stripePublishableKey, false), ("Webhook signing secret", \.stripeWebhookSigningSecret, true),
             ], extra: [], read: { $0.stripeConfig }, write: { $0.stripeConfig = $1 })
-            // No secrets: the server checks purchases against Apple's own root certificate. In App Store Connect, point the
-            // production and sandbox Server Notifications URLs at https://<this server>/webhooks/apple.
-            ProviderSection<Rellm_AppleConfig>(model: model, title: "App Store", enabled: \.appleEnabled, texts: [
-                ("Bundle ID of the iOS app", \.appleBundleID, false),
-            ], extra: [("Accept sandbox (TestFlight) purchases", \.appleAllowSandbox)],
-            read: { $0.marketSettings.appleConfig }, write: { $0.marketSettings.appleConfig = $1 })
+            AppStoreSettingsSection(model: model)
         }
         .barTitle("Market")
         .navigationBarTitleDisplayMode(.inline)

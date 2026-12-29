@@ -142,7 +142,7 @@ data class FeatureDraft(
 
 /** A byte size typed as a number and a unit. "MB"/"GB" are binary (1024-based), as everywhere in the apps. */
 enum class ByteUnit(val label: String, val bytes: Long) {
-    MEGABYTES("MB", 1L shl 20), GIGABYTES("GB", 1L shl 30);
+    KILOBYTES("KB", 1L shl 10), MEGABYTES("MB", 1L shl 20), GIGABYTES("GB", 1L shl 30);
 
     /** The bytes for a typed amount (decimals allowed); null when it isn't a non-negative number. */
     fun bytesForText(text: String): Long? {
@@ -726,29 +726,6 @@ object Providers {
         { b, v ->
             b.stripeConfig = b.stripeConfig.toBuilder().setStripeEnabled(v.switch("enabled")).setStripeSecretKey(v.text("secretKey")).setStripePublishableKey(v.text("publishableKey"))
                 .setStripeWebhookSigningSecret(v.text("webhookSecret")).build()
-        },
-    )
-
-    /** No secrets: the server checks purchases against Apple's own root certificate. */
-    val appStore = ProviderSpec(
-        "App Store",
-        listOf(Text("bundleId", "Bundle ID of the iOS app")),
-        listOf(ProviderSpec.Switch("sandbox", "Accept sandbox (TestFlight) purchases")),
-        { c -> c.marketSettings.appleConfig.let { ProviderValues(mapOf("enabled" to it.appleEnabled, "sandbox" to it.appleAllowSandbox), mapOf("bundleId" to it.appleBundleId)) } },
-        { b, v ->
-            val apple = b.marketSettings.appleConfig.toBuilder().setAppleEnabled(v.switch("enabled")).setAppleBundleId(v.text("bundleId")).setAppleAllowSandbox(v.switch("sandbox")).build()
-            b.marketSettings = b.marketSettings.toBuilder().setAppleConfig(apple).build()
-        },
-    )
-
-    /** The API key `SyncApplePrice` uses to set App Store prices; the private key is write-only (blank keeps the stored one). */
-    val appStoreConnect = ProviderSpec(
-        "App Store Connect",
-        listOf(Text("issuerId", "Issuer ID"), Text("keyId", "Key ID"), Secret("privateKey", "Private key (.p8 contents; blank keeps the saved one)")),
-        emptyList(),
-        { c -> c.appStoreConnectConfig.let { ProviderValues(emptyMap(), mapOf("issuerId" to it.connectIssuerId, "keyId" to it.connectKeyId, "privateKey" to "")) } },
-        { b, v ->
-            b.appStoreConnectConfig = b.appStoreConnectConfig.toBuilder().setConnectIssuerId(v.text("issuerId")).setConnectKeyId(v.text("keyId")).setConnectPrivateKey(v.text("privateKey")).build()
         },
     )
 

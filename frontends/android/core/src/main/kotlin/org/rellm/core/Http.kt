@@ -77,6 +77,8 @@ class OkHttpTransport(private val client: OkHttpClient = defaultClient) : HttpTr
         }
         val call = client.newBuilder()
             .callTimeout(request.timeoutMs, TimeUnit.MILLISECONDS)
+            // A call the server takes long over is silent until it answers: the read timeout mustn't end it first.
+            .readTimeout(maxOf(client.readTimeoutMillis.toLong(), request.timeoutMs), TimeUnit.MILLISECONDS)
             .approving(request, built)
             .build().newCall(built)
         cont.invokeOnCancellation { call.cancel() }

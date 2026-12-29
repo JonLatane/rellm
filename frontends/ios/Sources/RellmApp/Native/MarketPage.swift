@@ -71,7 +71,7 @@ final class MarketModel: ObservableObject {
     func canBuy(_ product: MarketProductItem) -> Bool {
         // Not before the subscriptions are known: buying a product whose canceled subscription is waiting restores that
         // one at *its* terms, and the reader must be shown them first.
-        guard catalogReady, subscriptionsLoaded, status?.enabled ?? true else { return false }
+        guard catalogReady, subscriptionsLoaded, !product.delisted, status?.enabled ?? true else { return false }
         if resumable(product) != nil { return true }
         return product.soldInApp && (status?.appleConfigured ?? true)
     }
@@ -240,7 +240,7 @@ struct MarketPage: View {
 
     var body: some View {
         // The model is held (it needs the session); the content observes it, so what it publishes redraws the page.
-        MarketContent(model: holder.model(session: session))
+        MarketContent(model: holder.model(session: session), admin: holder.adminModel(session: session))
     }
 
     @MainActor
@@ -252,11 +252,22 @@ struct MarketPage: View {
             created = model
             return model
         }
+
+        private var createdAdmin: MarketAdminModel?
+        func adminModel(session: NativeSession) -> MarketAdminModel {
+            if let createdAdmin { return createdAdmin }
+            let model = MarketAdminModel(session: session)
+            createdAdmin = model
+            return model
+        }
     }
 }
 
 private struct MarketContent: View {
     @ObservedObject var model: MarketModel
+    /// What an admin of the server shown can do; empty for anyone else.
+    @ObservedObject var admin: MarketAdminModel
+    @State private var editing: ProductFormRequest?
     @EnvironmentObject private var session: NativeSession
     @State private var checkout: WebLink?
     /// A subscription the reader asked to restore, awaiting their confirmation of its terms.
@@ -282,21 +293,27 @@ private struct MarketContent: View {
                     Text("Your Subscriptions").font(.title3.weight(.bold))
                     ForEach(model.subscriptions) { SubscriptionRow(item: $0) }
                 }
-                Text("Products").font(.title3.weight(.bold))
-                products(model)
+                if admin.actor != nil {
+                    MarketAdminBar(admin: admin) { editing = ProductFormRequest() }
+                    adminProducts
+                } else {
+                    Text("Products").font(.title3.weight(.bold))
+                    products(model)
+                }
             }
             .padding(12)
         }
         .reportsScroll()
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
-        .refreshable { await model.reload() }
-        .onChange(of: session.marketRevision) { _, _ in Task { await model.reload() } }
-        .task { await model.reload() }
+        .refreshable { await reload() }
+        .onChange(of: session.marketRevision) { _, _ in Task { await reload() } }
+        .task { await reload() }
         // Another server picked, or the reader switched accounts on the one shown (not on some other one).
         .onChange(of: [model.host] + session.book.context(for: FeedSource(kind: .rellm, host: model.host))) { _, _ in
-            Task { await model.reload() }
+            Task { await reload() }
         }
+        .sheet(item: $editing) { ProductFormSheet(admin: admin, request: $0) }
         .sheet(item: $checkout, onDismiss: { Task { await model.reload() } }) { SafariView(url: $0.url).ignoresSafeArea() }
         .confirmationDialog(
             "Resume this subscription?", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
@@ -331,23 +348,52 @@ private struct MarketContent: View {
         } else if model.products.isEmpty {
             ContentUnavailableView("Nothing for sale", systemImage: "cart", description: Text("This server has no products listed."))
         } else {
-            ForEach(model.products) { product in
-                ProductCard(
-                    product: product, signedIn: model.account != nil, canBuy: model.canBuy(product), buying: model.buyingId == product.id,
-                    resumable: model.resumable(product), appleSubscription: model.appleSubscription(product),
-                    buy: {
-                        // Restoring a canceled subscription restarts billing at *its* terms: say what they are first.
-                        if let subscription = model.resumable(product) {
-                            guard let account = model.account else { return }
-                            resuming = ResumeRequest(product: product, subscription: subscription, accountId: account.id)
-                            return
-                        }
-                        Task { await model.buy(product) }
-                    },
-                    signIn: { withAnimation(Motion.panel) { session.accountsOpen = true } },
-                    openOnWeb: { if let url = ServerEndpoint(model.host)?.url(path: "/market") { checkout = WebLink(url: url) } })
+            ForEach(model.products) { card($0) }
+        }
+    }
+
+    /// What the page shows, and (for an admin) what they can do with it.
+    private func reload() async {
+        let model = model
+        async let catalog: Void = model.reload()
+        await admin.load(host: model.host, account: model.account)
+        await catalog
+    }
+
+    /// Every kind of product, delisted ones too, each with the admin's controls.
+    private var adminProducts: some View {
+        ForEach(MarketAdmin.sections(admin.products)) { section in
+            HStack {
+                Text(section.title).font(.title3.weight(.bold))
+                Spacer()
+                Button { editing = ProductFormRequest(type: section.type) } label: { Image(systemName: "plus.circle") }
+                    .accessibilityLabel("New \(section.title) product")
+            }
+            if section.products.isEmpty {
+                Text("You have not added any products of this type yet.").font(.subheadline).foregroundStyle(.secondary)
+            }
+            ForEach(section.products, id: \.id) { product in
+                card(MarketAdapter.product(product))
+                MarketAdminControls(admin: admin, product: product) { editing = ProductFormRequest(existing: product) }
             }
         }
+    }
+
+    private func card(_ product: MarketProductItem) -> some View {
+        ProductCard(
+            product: product, signedIn: model.account != nil, canBuy: model.canBuy(product), buying: model.buyingId == product.id,
+            resumable: model.resumable(product), appleSubscription: model.appleSubscription(product),
+            buy: {
+                // Restoring a canceled subscription restarts billing at *its* terms: say what they are first.
+                if let subscription = model.resumable(product) {
+                    guard let account = model.account else { return }
+                    resuming = ResumeRequest(product: product, subscription: subscription, accountId: account.id)
+                    return
+                }
+                Task { await model.buy(product) }
+            },
+            signIn: { withAnimation(Motion.panel) { session.accountsOpen = true } },
+            openOnWeb: { if let url = ServerEndpoint(model.host)?.url(path: "/market") { checkout = WebLink(url: url) } })
     }
 }
 
@@ -417,7 +463,9 @@ struct ProductCard: View {
 
     @ViewBuilder
     private var action: some View {
-        if product.soldOut {
+        if product.delisted {
+            Text("Delisted").font(.subheadline).foregroundStyle(.secondary)
+        } else if product.soldOut {
             Text("Sold out").font(.subheadline).foregroundStyle(.secondary)
         } else if product.needsWebForm {
             Button("Set up on the web", action: openOnWeb).buttonStyle(.bordered)

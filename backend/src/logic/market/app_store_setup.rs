@@ -7,8 +7,8 @@
 //! overwritten. What the API leaves to App Store Connect itself: the App Review screenshot, and submitting the product
 //! with a version of the app.
 //!
-//! Like `app_store_connect`, written from Apple's published API specification (4.6.1), never run against Apple's servers;
-//! `tests/app_store_setup_tests.rs` covers it against a fake API. A refusal names the step it happened at (`at_step`).
+//! Written from Apple's published API specification (4.6.1). `create_product` has made a real subscription, prices in every
+//! territory included; the rest hasn't been seen to run against Apple's servers. `tests/app_store_setup_tests.rs` covers it against a fake API. A refusal names the step it happened at (`at_step`).
 
 use chrono::Utc;
 use std::collections::BTreeSet;
