@@ -688,10 +688,6 @@ pub struct AppleIntent {
     pub created_at: SystemTime,
     /// The App Store product the attempt was made for (what the catalog said then, whatever it says now).
     pub apple_product_id: String,
-    /// The buyer turned auto-renew off before the first transaction was redeemed.
-    pub auto_renew_off: bool,
-    /// When Apple signed the notice `auto_renew_off` came from: an older notice arriving late never overrides a newer one.
-    pub auto_renew_signed_at: Option<SystemTime>,
 }
 
 /// Open attempts older than this are forgotten. Long, because a deferred purchase (Ask to Buy) or an app that was offline

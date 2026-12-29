@@ -103,13 +103,16 @@ impl AppStoreConnectApi for FakeStore {
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Value, ConnectError> {
-        let taken = self.posted(path).len();
+        // Counted and added under one lock: prices are posted from several threads.
+        let mut changes = self.changes.lock().unwrap();
+        let taken = changes.iter().filter(|(posted, _)| posted == path).count();
         if let Some((refused, after, status)) = *self.refuse.lock().unwrap() {
             if refused == path && taken >= after {
                 return Err(ConnectError::Status(status));
             }
         }
-        self.changes.lock().unwrap().push((path.to_string(), body.clone()));
+        changes.push((path.to_string(), body.clone()));
+        drop(changes);
         let mut resource = body["data"].clone();
         let kind = resource["type"].as_str().unwrap().to_string();
         assert_eq!(path.rsplit('/').next().unwrap(), kind, "a resource is posted to its own collection");
@@ -280,6 +283,30 @@ fn a_creation_that_failed_at_any_step_is_finished_by_the_next() {
     let busy = FakeStore::new().refusing("/v1/subscriptionPrices", 2, 429);
     let e = create_product(&busy, "org.rellm.test", &listing(PurchasePeriod::Monthly)).unwrap_err();
     assert_eq!((e.code(), e.message()), (tonic::Code::Unavailable, "app_store_connect_busy"));
+}
+
+#[test]
+fn missing_prices_follow_the_us_price_that_is_there() {
+    let store = FakeStore::new().refusing("/v1/subscriptionPrices", 1, 409);
+    create_product(&store, "org.rellm.test", &listing(PurchasePeriod::Monthly)).unwrap_err();
+    *store.refuse.lock().unwrap() = None;
+    // Since then: a price of old that earlier subscribers keep, one still to come, and a dearer Market price.
+    let id = store.resources.lock().unwrap().iter().find(|r| r["type"] == "subscriptions").unwrap()["id"].clone();
+    for (point, attributes) in [("us-999", json!({"startDate": "2020-01-01", "preserved": true})), ("us-1299", json!({"startDate": "2999-01-01"}))] {
+        store.add(json!({"type": "subscriptionPrices", "id": point, "attributes": attributes, "relationships": {
+            "subscription": {"data": {"id": id}},
+            "territory": {"data": {"id": "USA"}},
+            "subscriptionPricePoint": {"data": {"id": point}},
+        }}));
+    }
+    let dearer = ProductListing { requested_cents: 1250, ..listing(PurchasePeriod::Monthly) };
+    assert_eq!(create_product(&store, "org.rellm.test", &dearer).unwrap().price, None, "the US price is left alone");
+    let posted = store.posted("/v1/subscriptionPrices");
+    assert_eq!(posted.len(), TERRITORIES.len());
+    for price in &posted[1..] {
+        let point = price["relationships"]["subscriptionPricePoint"]["data"]["id"].as_str().unwrap();
+        assert!(point.ends_with("=us-1179"), "{point}");
+    }
 }
 
 #[test]

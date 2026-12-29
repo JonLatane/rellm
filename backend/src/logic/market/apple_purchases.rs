@@ -34,7 +34,7 @@ use crate::marshaling::{
 use crate::models;
 use crate::protos::*;
 use crate::rpcs::get_server_configuration_proto;
-use crate::schema::{apple_purchase_intents, apple_revoked_transactions, market_payments, market_purchases, market_subscriptions};
+use crate::schema::{apple_purchase_intents, apple_renewal_settings, apple_revoked_transactions, market_payments, market_purchases, market_subscriptions};
 
 /// How much dearer a product is in the App Store than on the web, as a percent -- Apple keeps 15% of what the buyer pays
 /// (the Small Business Program rate), so a price `p` nets `0.85 p`; 18% over the web price nets just over the web price
@@ -300,8 +300,13 @@ fn subscription_for(
     conn: &mut PgPooledConnection,
 ) -> Result<Option<models::MarketSubscription>, Status> {
     let holder = models::get_market_subscription_by_apple_original_transaction_id(original_transaction_id, conn)?;
-    let Some(attempt) = app_account_token.map(|token| models::get_apple_intent(token, conn)).transpose()?.flatten() else {
+    let Some(token) = app_account_token else {
         return Ok(holder);
+    };
+    // A token this server doesn't know is not the holder's: attempts that became a subscription are kept for as long as their buyer's
+    // account is. (It can be a deleted account's, whose Apple Account someone else here has since paid with.)
+    let Some(attempt) = models::get_apple_intent(token, conn)? else {
+        return Ok(None);
     };
     if let Some(id) = attempt.subscription_id {
         let linked = models::get_market_subscription(id, conn)?;
@@ -311,6 +316,15 @@ fn subscription_for(
     }
     // The same buyer paying for the same product again takes their old subscription up again.
     Ok(holder.filter(|s| s.buyer_id == attempt.buyer_id && s.product_id == attempt.product_id))
+}
+
+/// The subscription a transaction that may be recorded already is of: the one it was recorded on, whoever holds its original ID by now.
+fn subscription_of(transaction: &AppleTransaction, conn: &mut PgPooledConnection) -> Result<Option<models::MarketSubscription>, Status> {
+    let recorded = models::get_market_purchase_by_apple_transaction_id(&transaction.transaction_id, conn)?.and_then(|p| p.subscription_id);
+    match recorded {
+        Some(id) => models::get_market_subscription(id, conn).map(Some),
+        None => subscription_for(&transaction.original_transaction_id, transaction.app_account_token.as_deref(), conn),
+    }
 }
 
 /// Buying the same product again after a lapse is a new attempt with a new token: once paid it belongs to the subscription it
@@ -537,7 +551,7 @@ fn record_first_purchase(
     }
     models::increment_market_product_sold_count(product.id, conn);
     // The buyer turned auto-renew off before this was redeemed: it starts out canceled (still paid up to the end of its period).
-    if intent.auto_renew_off && intent.subscription_id.is_none() {
+    if turned_off_since(transaction, true, now, conn).map_err(|e| e.0)? {
         models::cancel_market_subscription_and_release_slot(subscription.id, product.id, conn)?;
     }
     fulfill_purchase(purchase_type, intent.buyer_id, &purchase_details, conn)?;
@@ -624,10 +638,12 @@ fn record_renewal(
     // Paying for another period (a renewal, or buying again after canceling/lapsing) brings the subscription back.
     // Only a transaction that extends the paid-for period does so; an older receipt turning up late changes nothing.
     let extended = new_end != current_end;
+    // (If auto-renew was turned off after that payment, it is paid up but stays canceled, holding no slot.)
     if still_paid_for && extended && subscription.canceled_at.is_some() {
+        let stays_canceled = turned_off_since(transaction, false, now, conn).map_err(|e| e.0)?;
         diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
             .set((
-                market_subscriptions::canceled_at.eq(None::<SystemTime>),
+                market_subscriptions::canceled_at.eq(subscription.canceled_at.filter(|_| stays_canceled)),
                 market_subscriptions::service_terminated_at.eq(None::<SystemTime>),
             ))
             .execute(conn)
@@ -636,7 +652,9 @@ fn record_renewal(
                 Status::new(Code::Internal, "db_error")
             })?;
         // Canceling freed the product's slot; coming back takes one again.
-        models::increment_market_product_sold_count(subscription.product_id, conn);
+        if !stays_canceled {
+            models::increment_market_product_sold_count(subscription.product_id, conn);
+        }
     }
     // The entitlement is (re)granted only when this transaction extended the paid-for period: an older receipt arriving late must
     // not reset what the current period's grant has already used.
@@ -669,7 +687,7 @@ fn apply_refund(
     now: SystemTime,
     conn: &mut PgPooledConnection,
 ) -> Result<i64, Status> {
-    let Some(subscription) = subscription_for(&transaction.original_transaction_id, transaction.app_account_token.as_deref(), conn)? else {
+    let Some(subscription) = subscription_of(transaction, conn)? else {
         let intent = transaction
             .app_account_token
             .as_deref()
@@ -793,6 +811,50 @@ pub enum SubscriptionChange {
     Expired,
 }
 
+/// Remembers whether auto-renew is off for Apple's subscription `original_transaction_id`, as of `at`. `false`: something newer is
+/// known already, and nothing changed.
+fn keep_renewal_setting(original_transaction_id: &str, off: bool, at: SystemTime, conn: &mut PgPooledConnection) -> Result<bool, TxError> {
+    let values = (apple_renewal_settings::auto_renew_off.eq(off), apple_renewal_settings::signed_at.eq(at));
+    let upsert = diesel::insert_into(apple_renewal_settings::table)
+        .values((apple_renewal_settings::original_transaction_id.eq(base_original_id(original_transaction_id)), values))
+        .on_conflict(apple_renewal_settings::original_transaction_id)
+        .do_update()
+        .set(values);
+    // (`QueryDsl::filter` is for selects only: an upsert's condition has to be asked for by its own trait.)
+    let kept = diesel::query_dsl::methods::FilterDsl::filter(upsert, apple_renewal_settings::signed_at.le(at)).execute(conn)?;
+    Ok(kept > 0)
+}
+
+/// Whether auto-renew is off for Apple's subscription, and since when that is known.
+fn renewal_setting(original_transaction_id: &str, conn: &mut PgPooledConnection) -> Result<Option<(bool, SystemTime)>, TxError> {
+    Ok(apple_renewal_settings::table
+        .find(base_original_id(original_transaction_id))
+        .select((apple_renewal_settings::auto_renew_off, apple_renewal_settings::signed_at))
+        .first(conn)
+        .optional()?)
+}
+
+/// Whether the buyer turned auto-renew off *after* making the purchase `transaction` is. Buying turns it on, so an older "off" says
+/// nothing about this purchase, and is forgotten here: a notice of it that is still on its way then changes nothing either.
+/// `unknown`: the answer if Apple didn't say when the purchase was made.
+fn turned_off_since(transaction: &AppleTransaction, unknown: bool, now: SystemTime, conn: &mut PgPooledConnection) -> Result<bool, TxError> {
+    let original = &transaction.original_transaction_id;
+    let setting = renewal_setting(original, conn)?;
+    let (off, stamp) = match (transaction.purchased_at, setting) {
+        (Some(purchased), setting) => {
+            // (A renewal can be dated at the start of its period, a little ahead of the charge.)
+            let purchased = purchased.min(now);
+            (setting.is_some_and(|(off, at)| off && at >= purchased), Some(purchased))
+        }
+        (None, Some((off, at))) => (off && unknown, Some(at)),
+        (None, None) => (false, None),
+    };
+    if let (false, Some(stamp)) = (off, stamp) {
+        keep_renewal_setting(original, false, stamp, conn)?;
+    }
+    Ok(off)
+}
+
 /// Applies `change` to the subscription `original_transaction_id` names, if the server has it (a notification for a purchase
 /// made against another server, or not yet redeemed, is simply not ours to act on).
 pub fn apply_change(
@@ -805,54 +867,24 @@ pub fn apply_change(
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
     locked(original_transaction_id, conn, |conn| {
+        let subscription = subscription_for(original_transaction_id, app_account_token, conn)?;
         // Renewal-setting notices can arrive out of order: the one Apple signed last wins, before and after the first redemption
-        // alike (the stamp lives on the purchase attempt, which outlives its redemption). A notice older than one already applied
-        // changes nothing.
+        // alike. (Nothing is kept about a purchase that isn't this server's: other servers can share the app.)
         let setting = match change {
             SubscriptionChange::AutoRenewOff => Some(true),
             SubscriptionChange::AutoRenewOn => Some(false),
             SubscriptionChange::Expired => None,
         };
-        // The attempt is found by the notice's account token or, when it carries none, by the subscription it became -- so the
-        // setting is remembered either way (a later refund reversal reads it from there).
-        let attempt_token: Option<String> = match app_account_token {
-            Some(token) => Some(token.to_ascii_lowercase()),
-            None => match models::get_market_subscription_by_apple_original_transaction_id(original_transaction_id, conn)? {
-                Some(subscription) => apple_purchase_intents::table
-                    .filter(apple_purchase_intents::subscription_id.eq(subscription.id))
-                    .order(apple_purchase_intents::created_at.desc())
-                    .select(apple_purchase_intents::token)
-                    .first::<String>(conn)
-                    .optional()?,
-                None => None,
-            },
-        };
-        if let (Some(off), Some(token)) = (setting, attempt_token.as_deref()) {
-            let stamp = signed_at.unwrap_or(now);
-            // An attempt that became a subscription with another original ID keeps that one's setting, not this one's.
-            let about = subscription_for(original_transaction_id, app_account_token, conn)?.map(|s| s.id);
-            let keeps_setting = models::get_apple_intent(token, conn)?
-                .is_some_and(|attempt| attempt.subscription_id.is_none() || attempt.subscription_id == about);
-            if keeps_setting {
-                let latest = diesel::update(
-                    apple_purchase_intents::table
-                        .filter(apple_purchase_intents::token.eq(token))
-                        .filter(
-                            apple_purchase_intents::auto_renew_signed_at
-                                .is_null()
-                                .or(apple_purchase_intents::auto_renew_signed_at.le(stamp)),
-                        ),
-                )
-                .set((apple_purchase_intents::auto_renew_off.eq(off), apple_purchase_intents::auto_renew_signed_at.eq(stamp)))
-                .execute(conn)?;
-                if latest == 0 {
-                    return Ok(());
-                }
+        if let Some(off) = setting {
+            let ours = subscription.is_some()
+                || app_account_token.map(|token| models::get_apple_intent(token, conn)).transpose()?.flatten().is_some();
+            if !ours || !keep_renewal_setting(original_transaction_id, off, signed_at.unwrap_or(now), conn)? {
+                return Ok(());
             }
         }
-        let Some(subscription) = subscription_for(original_transaction_id, app_account_token, conn)? else {
-            // Not redeemed yet: the setting is kept on the attempt (above) and applied when the purchase is created.
-            // (Expiry of something never created needs nothing.)
+        let Some(subscription) = subscription else {
+            // Not redeemed yet: the setting is kept (above) and applied when the purchase is created. (Expiry of something never
+            // created needs nothing.)
             return Ok(());
         };
         match change {
@@ -1010,7 +1042,7 @@ fn reverse_refund(transaction: &AppleTransaction, now: SystemTime, conn: &mut Pg
     locked(&transaction.original_transaction_id, conn, |conn| {
         diesel::delete(apple_revoked_transactions::table.filter(apple_revoked_transactions::transaction_id.eq(&transaction.transaction_id)))
             .execute(conn)?;
-        let Some(subscription) = subscription_for(&transaction.original_transaction_id, transaction.app_account_token.as_deref(), conn)? else {
+        let Some(subscription) = subscription_of(transaction, conn)? else {
             return Ok(());
         };
         let Some(purchase) = models::get_market_purchase_by_apple_transaction_id(&transaction.transaction_id, conn)? else {
@@ -1034,14 +1066,8 @@ fn reverse_refund(transaction: &AppleTransaction, now: SystemTime, conn: &mut Pg
             return Ok(());
         }
         // A buyer who turned auto-renew off before the refund keeps that: the period is restored, the cancellation (and the
-        // slot it released) is not undone. The latest renewal setting Apple signed is the one kept on the purchase attempt.
-        let renewal_off = apple_purchase_intents::table
-            .filter(apple_purchase_intents::subscription_id.eq(subscription.id))
-            .order(apple_purchase_intents::created_at.desc())
-            .select(apple_purchase_intents::auto_renew_off)
-            .first::<bool>(conn)
-            .optional()?
-            .unwrap_or(false);
+        // slot it released) is not undone.
+        let renewal_off = renewal_setting(&transaction.original_transaction_id, conn)?.is_some_and(|(off, _)| off);
         let canceled_at = if renewal_off { subscription.canceled_at.or(Some(now)) } else { None };
         diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
             .set((

@@ -10,6 +10,7 @@
 //! Like `app_store_connect`, written from Apple's published API specification (4.6.1), never run against Apple's servers;
 //! `tests/app_store_setup_tests.rs` covers it against a fake API. A refusal names the step it happened at (`at_step`).
 
+use chrono::Utc;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -409,19 +410,32 @@ fn create_subscription(
     Ok((already_existed, price))
 }
 
-/// Gives the subscription a price in every territory that has none: the US one, and what Apple equates with it elsewhere.
-/// Answers the US price if it set one.
+/// Gives the subscription a price in every territory that has none: the US one, and what Apple equates with it elsewhere. A US
+/// price that is there already (set by hand, or by an earlier attempt at what the product cost then) is what the rest follows, so
+/// one product is never priced from two. Answers the US price if it set one.
 fn price_everywhere(api: &dyn AppStoreConnectApi, subscription: &str, requested_cents: i64) -> Result<Option<i64>, Status> {
-    let priced: BTreeSet<String> =
-        paged(api, endpoint(&format!("/v1/subscriptions/{subscription}/prices"), &[("include", "territory"), ("limit", "200")]))?
-            .iter()
-            .map(|price| text(price, "/relationships/territory/data/id"))
-            .collect();
-    let points = price_points(
+    let prices = paged(
         api,
-        endpoint(&format!("/v1/subscriptions/{subscription}/pricePoints"), &[("filter[territory]", BASE_TERRITORY), ("limit", "200")]),
+        endpoint(
+            &format!("/v1/subscriptions/{subscription}/prices"),
+            &[("filter[planType]", "UPFRONT"), ("include", "territory,subscriptionPricePoint"), ("limit", "200")],
+        ),
     )?;
-    let (base_point, cents) = cheapest_at_least(&points, requested_cents)?;
+    let priced: BTreeSet<String> = prices.iter().map(|price| text(price, "/relationships/territory/data/id")).collect();
+    if all_territories(api)?.iter().all(|territory| priced.contains(&text(territory, "/id"))) {
+        return Ok(None);
+    }
+    let base_is_new = !priced.contains(BASE_TERRITORY);
+    let (base_point, cents) = if base_is_new {
+        let points = price_points(
+            api,
+            endpoint(&format!("/v1/subscriptions/{subscription}/pricePoints"), &[("filter[territory]", BASE_TERRITORY), ("limit", "200")]),
+        )?;
+        let (point, cents) = cheapest_at_least(&points, requested_cents)?;
+        (point, Some(cents))
+    } else {
+        (current_base_point(&prices, &Utc::now().date_naive().to_string()).ok_or(ConnectError::Unreachable)?, None)
+    };
     let elsewhere: Vec<(String, String)> =
         paged(api, endpoint(&format!("/v1/subscriptionPricePoints/{base_point}/equalizations"), &[("include", "territory"), ("limit", "200")]))?
             .iter()
@@ -445,7 +459,6 @@ fn price_everywhere(api: &dyn AppStoreConnectApi, subscription: &str, requested_
         )
         .map(|_| ())
     };
-    let base_is_new = !priced.contains(BASE_TERRITORY);
     if base_is_new {
         set(BASE_TERRITORY, &base_point)?;
     }
@@ -467,8 +480,24 @@ fn price_everywhere(api: &dyn AppStoreConnectApi, subscription: &str, requested_
     });
     match failure.into_inner().unwrap() {
         Some(e) => Err(e),
-        None => Ok(base_is_new.then_some(cents)),
+        None => Ok(cents),
     }
+}
+
+/// The price point new buyers in the US pay `today` (`YYYY-MM-DD`, as Apple writes a price's start): of the prices that have begun
+/// the latest, else the first to come. One `preserved` for earlier subscribers isn't it.
+fn current_base_point(prices: &[Value], today: &str) -> Option<String> {
+    let mut starts: Vec<(String, String)> = prices
+        .iter()
+        .filter(|price| text(price, "/relationships/territory/data/id") == BASE_TERRITORY)
+        .filter(|price| price.pointer("/attributes/preserved").and_then(Value::as_bool) != Some(true))
+        // (No start date: from the beginning.)
+        .map(|price| (text(price, "/attributes/startDate"), text(price, "/relationships/subscriptionPricePoint/data/id")))
+        .filter(|(_, point)| !point.is_empty())
+        .collect();
+    starts.sort();
+    let begun = starts.iter().rev().find(|(start, _)| start.as_str() <= today);
+    begun.or(starts.first()).map(|(_, point)| point.clone())
 }
 
 fn create_in_app_purchase(api: &dyn AppStoreConnectApi, app: &str, locale: &str, listing: &ProductListing) -> Result<(bool, Option<i64>), Status> {
