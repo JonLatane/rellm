@@ -202,10 +202,12 @@ pub fn listing_of(product: &MarketProduct, default_product_id: &str) -> ProductL
 
 /// The product ID a Market product gets when the admin chose none: the app's bundle ID, this server's host (several servers
 /// can sell through one app) and the product's own ID. Product IDs can never be reused within an app, so it has to be the same
-/// on every try and different for every product. At most 100 characters, as Apple allows.
+/// on every try and different for every product. Apple takes letters, digits, underscores and periods (it refuses hyphens, whatever
+/// its help pages say), at most 100 of them; anything else becomes an underscore.
 pub fn default_product_id(bundle_id: &str, host: &str, market_product_id: &str) -> String {
+    let allowed = |c: char| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' };
     let tail = format!(".{market_product_id}");
-    let head: String = format!("{bundle_id}.{}", host.replace('.', "-")).chars().take(100 - tail.len().min(100)).collect();
+    let head: String = format!("{bundle_id}.{host}").chars().map(allowed).take(100 - tail.len().min(100)).collect();
     format!("{head}{tail}")
 }
 
