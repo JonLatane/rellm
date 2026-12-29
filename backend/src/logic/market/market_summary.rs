@@ -320,6 +320,7 @@ mod tests {
         details: market_product::Details,
     ) -> MarketProduct {
         MarketProduct {
+            relist: false,
             id: "p1".to_string(),
             r#type: purchase_type as i32,
             period: period as i32,

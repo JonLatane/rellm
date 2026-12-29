@@ -127,12 +127,13 @@ class MarketAdminTests {
         )
         val draft = MarketProductDraft.of(original)
         assertNull(draft.problem)
-        assertEquals(original, draft.product(original), "opened and saved untouched, it is the same product")
+        assertEquals(original.toBuilder().clearDelistedAt().build(), draft.product(original), "opened and saved untouched, it is the same product")
         val edited = draft.copy(amountText = " 700 ", slotsText = "").product(original)
         assertEquals(700, edited.amount)
         assertEquals(0, edited.availableCount)
         assertEquals(3, edited.soldCount)
-        assertTrue(edited.hasDelistedAt())
+        assertFalse(edited.hasDelistedAt() || edited.relist, "an edit says nothing about being on sale")
+        assertTrue(MarketAdmin.delisting(original, false).relist)
         assertEquals(PurchasePeriod.PURCHASE_PERIOD_ANNUAL, edited.period)
     }
 

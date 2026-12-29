@@ -597,7 +597,10 @@ fn a_one_time_products_status_has_its_us_price() {
     // One by hand still to come isn't today's price: the one Apple derives is, until then.
     add("inAppPurchasePrices", "us-1299", json!({"startDate": "2999-01-01"}));
     assert_eq!((price(), status().next_price, status().next_price_starts.as_deref()), (Some(999), Some(1299), Some("2999-01-01")));
-    add("inAppPurchasePrices", "us-1179", json!({"startDate": null}));
+    // One by hand for now: then Apple's again, until that later one.
+    add("inAppPurchasePrices", "us-1179", json!({"startDate": "2020-01-01", "endDate": "2998-01-01"}));
+    assert_eq!((price(), status().next_price, status().next_price_starts.as_deref()), (Some(1179), Some(999), Some("2998-01-01")));
+    add("inAppPurchasePrices", "us-1179", json!({"startDate": "2021-01-01"}));
     assert_eq!(price(), Some(1179));
     // A subscription's ID isn't a one-time product's.
     assert_eq!(product_statuses(&store, "org.rellm.test", &[to_check("once", true)]).unwrap()[0].state, "");

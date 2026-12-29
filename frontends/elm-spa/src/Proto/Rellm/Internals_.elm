@@ -14415,6 +14415,7 @@ fieldNumbersProto__Rellm__MarketProduct :
     , delistedAt : Int
     , appleProductId : Int
     , appleAmount : Int
+    , relist : Int
     }
 fieldNumbersProto__Rellm__MarketProduct =
     { id = 1
@@ -14429,6 +14430,7 @@ fieldNumbersProto__Rellm__MarketProduct =
     , delistedAt = 21
     , appleProductId = 22
     , appleAmount = 23
+    , relist = 24
     }
 
 
@@ -14449,6 +14451,7 @@ defaultProto__Rellm__MarketProduct =
     , delistedAt = Nothing
     , appleProductId = ""
     , appleAmount = 0
+    , relist = False
     }
 
 
@@ -14477,6 +14480,7 @@ decodeProto__Rellm__MarketProduct =
             (\a r -> { r | delistedAt = a })
         , Protobuf.Decode.optional 22 Protobuf.Decode.string (\a r -> { r | appleProductId = a })
         , Protobuf.Decode.optional 23 Protobuf.Decode.uint32 (\a r -> { r | appleAmount = a })
+        , Protobuf.Decode.optional 24 Protobuf.Decode.bool (\a r -> { r | relist = a })
         ]
 
 
@@ -14508,6 +14512,7 @@ encodeProto__Rellm__MarketProduct value =
           )
         , ( 22, Protobuf.Encode.string value.appleProductId )
         , ( 23, Protobuf.Encode.uint32 value.appleAmount )
+        , ( 24, Protobuf.Encode.bool value.relist )
         ]
 
 
@@ -14527,6 +14532,7 @@ type alias Proto__Rellm__MarketProduct =
     , delistedAt : Maybe Proto.Google.Protobuf.Internals_.Proto__Google__Protobuf__Timestamp
     , appleProductId : String
     , appleAmount : Int
+    , relist : Bool
     }
 
 

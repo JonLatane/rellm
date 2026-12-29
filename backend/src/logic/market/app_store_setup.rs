@@ -495,22 +495,16 @@ fn current_base_point(prices: &[Value], today: &str) -> Option<String> {
 
 /// `current_base_point` of prices that are all the US's; `relationship` is what a price calls its price point.
 fn current_point(prices: &[&Value], relationship: &str, today: &str) -> Option<String> {
-    let starts = price_starts(prices, relationship);
-    let begun = starts.iter().rev().find(|(start, _)| start.as_str() <= today);
-    begun.or(starts.first()).map(|(_, point)| point.clone())
-}
-
-/// When each of `prices` begins (blank: from the beginning) and its price point, the earliest first, for new buyers: without
-/// those `preserved` for earlier subscribers.
-pub(super) fn price_starts(prices: &[&Value], relationship: &str) -> Vec<(String, String)> {
     let mut starts: Vec<(String, String)> = prices
         .iter()
         .filter(|price| price.pointer("/attributes/preserved").and_then(Value::as_bool) != Some(true))
+        // (No start date: from the beginning.)
         .map(|price| (text(price, "/attributes/startDate"), text(price, &format!("/relationships/{relationship}/data/id"))))
         .filter(|(_, point)| !point.is_empty())
         .collect();
     starts.sort();
-    starts
+    let begun = starts.iter().rev().find(|(start, _)| start.as_str() <= today);
+    begun.or(starts.first()).map(|(_, point)| point.clone())
 }
 
 fn create_in_app_purchase(api: &dyn AppStoreConnectApi, app: &str, locale: &str, listing: &ProductListing) -> Result<(bool, Option<i64>), Status> {

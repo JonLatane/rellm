@@ -157,6 +157,9 @@ message MarketProduct {
   // `GetMarketProductsResponse.market_products`' own doc), but hidden from every other caller and
   // rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server
   // will always set it to the time of the request, not the time sent *by* the request.
+  //
+  // `UpdateMarketProduct` without it leaves the product as it is, delisted or not, so saving an edit from a page
+  // that hasn't heard of a delisting can't undo it: `relist` is what puts a product back on sale.
   optional google.protobuf.Timestamp delisted_at = 21;
 
   // The identifier of this product's in-app purchase in App Store Connect (e.g. `org.rellm.storage_10gb`) -- what the
@@ -171,6 +174,10 @@ message MarketProduct {
   // buyer is always charged what the App Store itself shows (its price points and storefront currencies decide),
   // which is what the purchase is recorded at. Ignored on any request.
   uint32 apple_amount = 23;
+
+  // Request-only, never set in responses: `UpdateMarketProduct` puts the product back on sale (clears `delisted_at`,
+  // whatever the request says there).
+  bool relist = 24;
 }
 
 // Request to get products available for purchase on a Rellm server. *Unauthenticated* --

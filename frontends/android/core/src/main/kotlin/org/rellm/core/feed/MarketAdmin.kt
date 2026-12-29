@@ -68,7 +68,7 @@ object MarketAdmin {
 
     /** The product with its place on the Market changed: off sale, or back on it. (The server keeps its own time.) */
     fun delisting(product: MarketProduct, delisted: Boolean): MarketProduct =
-        product.toBuilder().apply { if (delisted) setDelistedAt(Timestamp.getDefaultInstance()) else clearDelistedAt() }.build()
+        product.toBuilder().apply { if (delisted) setDelistedAt(Timestamp.getDefaultInstance()) else setRelist(true) }.build()
 
     /** What a refused save of a product (or of a subscription, or a subdomain grant) means; null for what isn't about the Market. */
     fun message(error: Throwable): String? {
@@ -164,12 +164,14 @@ data class MarketProductDraft(
     val addablePermissions: List<Permission> get() = PermissionSet.grantable.filter { it !in permissions }
 
     /**
-     * The product to send: [existing] with what the form edits, so everything else about it (its ID, whether it is on sale, a field this app doesn't
+     * The product to send: [existing] with what the form edits, so everything else about it (its ID, a field this app doesn't
      * know) stays. Its type and period are only chosen when it is made. [opened]: the product as the form was opened with it. An App Store product ID
      * nobody changed since stays [existing]'s: Create In App Store may have given it one while the form was open.
      */
     fun product(existing: MarketProduct = MarketProduct.getDefaultInstance(), opened: MarketProduct = existing): MarketProduct {
         val product = existing.toBuilder().setAmount(amount ?: 0).setCurrency(currency).setAvailableCount(slots ?: 0)
+            // (Unset leaves it as it is, on sale or not: another page may have changed that.)
+            .clearDelistedAt()
         if (appleProductId.trim() != opened.appleProductId) product.appleProductId = appleProductId.trim()
         // (A type or period a newer server has can't be set, only kept.)
         if (type != PurchaseType.UNRECOGNIZED) product.type = type

@@ -497,6 +497,9 @@ nonisolated struct Rellm_MarketProduct: @unchecked Sendable {
   /// `GetMarketProductsResponse.market_products`' own doc), but hidden from every other caller and
   /// rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server
   /// will always set it to the time of the request, not the time sent *by* the request.
+  ///
+  /// `UpdateMarketProduct` without it leaves the product as it is, delisted or not, so saving an edit from a page
+  /// that hasn't heard of a delisting can't undo it: `relist` is what puts a product back on sale.
   var delistedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
     get {_storage._delistedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
     set {_uniqueStorage()._delistedAt = newValue}
@@ -524,6 +527,13 @@ nonisolated struct Rellm_MarketProduct: @unchecked Sendable {
   var appleAmount: UInt32 {
     get {_storage._appleAmount}
     set {_uniqueStorage()._appleAmount = newValue}
+  }
+
+  /// Request-only, never set in responses: `UpdateMarketProduct` puts the product back on sale (clears `delisted_at`,
+  /// whatever the request says there).
+  var relist: Bool {
+    get {_storage._relist}
+    set {_uniqueStorage()._relist = newValue}
   }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2034,7 +2044,7 @@ nonisolated extension Rellm_MarketSubscriptionState: SwiftProtobuf._ProtoNamePro
 
 nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MarketProduct"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}type\0\u{1}period\0\u{1}amount\0\u{1}currency\0\u{3}available_count\0\u{3}sold_count\0\u{4}\u{3}media_storage_subscription_details\0\u{3}ai_grant_subscription_details\0\u{3}rellm_hosting_subscription_details\0\u{3}permissions_access_subscription_details\0\u{3}subdomain_subscription_details\0\u{4}\u{6}created_at\0\u{3}delisted_at\0\u{3}apple_product_id\0\u{3}apple_amount\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}type\0\u{1}period\0\u{1}amount\0\u{1}currency\0\u{3}available_count\0\u{3}sold_count\0\u{4}\u{3}media_storage_subscription_details\0\u{3}ai_grant_subscription_details\0\u{3}rellm_hosting_subscription_details\0\u{3}permissions_access_subscription_details\0\u{3}subdomain_subscription_details\0\u{4}\u{6}created_at\0\u{3}delisted_at\0\u{3}apple_product_id\0\u{3}apple_amount\0\u{1}relist\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -2049,6 +2059,7 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
     var _delistedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _appleProductID: String = String()
     var _appleAmount: UInt32 = 0
+    var _relist: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -2071,6 +2082,7 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
       _delistedAt = source._delistedAt
       _appleProductID = source._appleProductID
       _appleAmount = source._appleAmount
+      _relist = source._relist
     }
   }
 
@@ -2165,6 +2177,7 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._delistedAt) }()
         case 22: try { try decoder.decodeSingularStringField(value: &_storage._appleProductID) }()
         case 23: try { try decoder.decodeSingularUInt32Field(value: &_storage._appleAmount) }()
+        case 24: try { try decoder.decodeSingularBoolField(value: &_storage._relist) }()
         default: break
         }
       }
@@ -2233,6 +2246,9 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
       if _storage._appleAmount != 0 {
         try visitor.visitSingularUInt32Field(value: _storage._appleAmount, fieldNumber: 23)
       }
+      if _storage._relist != false {
+        try visitor.visitSingularBoolField(value: _storage._relist, fieldNumber: 24)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2254,6 +2270,7 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
         if _storage._delistedAt != rhs_storage._delistedAt {return false}
         if _storage._appleProductID != rhs_storage._appleProductID {return false}
         if _storage._appleAmount != rhs_storage._appleAmount {return false}
+        if _storage._relist != rhs_storage._relist {return false}
         return true
       }
       if !storagesAreEqual {return false}

@@ -20,6 +20,7 @@ use crate::tests::factories::*;
 
 fn media_storage_product(amount: u32, period: PurchasePeriod) -> MarketProduct {
     MarketProduct {
+        relist: false,
         id: String::new(),
         r#type: PurchaseType::MediaStorage as i32,
         period: period as i32,
@@ -176,9 +177,13 @@ fn admin_can_update_amount_and_delist() {
         assert_eq!(updated.amount, 750);
         assert!(updated.delisted_at.is_some());
 
-        // And back on sale, for everyone.
-        let relisted = update_market_product(MarketProduct { delisted_at: None, ..updated }, &admin, conn).expect("relist should succeed");
-        assert!(relisted.delisted_at.is_none());
+        // An edit from a page that never heard of the delisting changes nothing about it.
+        let edited = update_market_product(MarketProduct { amount: 800, ..created.clone() }, &admin, conn).expect("update should succeed");
+        assert_eq!((edited.amount, edited.delisted_at), (800, updated.delisted_at));
+
+        // Asked for, it is back on sale, for everyone.
+        let relisted = update_market_product(MarketProduct { relist: true, ..edited }, &admin, conn).expect("relist should succeed");
+        assert!(relisted.delisted_at.is_none() && !relisted.relist);
         let on_sale = get_market_products(GetMarketProductsRequest {}, &None, conn).expect("get should succeed").market_products;
         assert!(on_sale.iter().any(|p| p.id == created.id));
 
@@ -349,6 +354,7 @@ fn make_market_purchase_requires_rellm_hosting_details_for_rellm_hosting_product
         let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
         let created = create_market_product(
             MarketProduct {
+                relist: false,
                 id: String::new(),
                 r#type: PurchaseType::RellmHosting as i32,
                 period: PurchasePeriod::Annual as i32,
@@ -691,6 +697,7 @@ fn cancel_market_subscription_decrements_sold_count_only_on_the_actual_transitio
 
 fn rellm_hosting_product() -> MarketProduct {
     MarketProduct {
+        relist: false,
         id: String::new(),
         r#type: PurchaseType::RellmHosting as i32,
         period: PurchasePeriod::Annual as i32,
@@ -1247,6 +1254,7 @@ fn update_market_subscription_rejects_altering_or_removing_existing_notes() {
 
 fn permissions_access_product(permissions: Vec<Permission>) -> MarketProduct {
     MarketProduct {
+        relist: false,
         id: String::new(),
         r#type: PurchaseType::PermissionsAccess as i32,
         period: PurchasePeriod::Monthly as i32,

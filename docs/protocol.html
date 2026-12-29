@@ -13207,20 +13207,14 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td>optional</td>
           <td>If set, the MarketProduct is not purchasable -- still shown to admins (see <code>GetMarketProductsResponse.market_products</code>' own doc), but hidden from every other caller and rejected by <code>MakeMarketPurchase</code>. Note: clients toggle listings by setting this, but the server will always set it to the time of the request, not the time sent <em>by</em> the request.</td>
         </tr>
-        <tr>
-          <td>apple_product_id</td>
-          <td><a href="#string">string</a></td>
-          <td></td>
-          <td>The identifier of this product's in-app purchase in App Store Connect (e.g. <code>org.rellm.storage_10gb</code>) -- what the native app asks StoreKit for. Admin-set; blank means the product is not sold through the App Store (the native app then says so instead of offering a purchase). Unique across a server's products. Create it as a <em>non-consumable</em> for <code>PURCHASE_PERIOD_INDEFINITE</code>, or an <em>auto-renewable subscription</em> of the matching length for <code>PURCHASE_PERIOD_MONTHLY</code>/<code>PURCHASE_PERIOD_ANNUAL</code>.</td>
-        </tr>
-        <tr>
-          <td>apple_amount</td>
-          <td><a href="#uint32">uint32</a></td>
-          <td></td>
-          <td>Read-only, set by the server whenever <code>apple_product_id</code> is: the price (same unit/<code>currency</code> as <code>amount</code>) the App Store product should be set to in App Store Connect -- <code>amount</code> plus 18% (rounded up), which covers Apple's 15% commission (<code>amount / (1 - 0.15)</code> is ~17.6%, rounded up to 18%). It is what an admin should pick there; the buyer is always charged what the App Store itself shows (its price points and storefront currencies decide), which is what the purchase is recorded at. Ignored on any request.</td>
-        </tr>
       </tbody>
     </table>
+    <p>
+      <code>UpdateMarketProduct</code> without it leaves the product as it is, delisted or not, so saving an edit from a page that hasn't heard of a delisting can't undo it: <code>relist</code> is what puts a product back on sale. |
+      | apple_product_id | <a href="#string">string</a> | | The identifier of this product's in-app purchase in App Store Connect (e.g. <code>org.rellm.storage_10gb</code>) -- what the native app asks StoreKit for. Admin-set; blank means the product is not sold through the App Store (the native app then says so instead of offering a purchase). Unique across a server's products. Create it as a <em>non-consumable</em> for <code>PURCHASE_PERIOD_INDEFINITE</code>, or an <em>auto-renewable subscription</em> of the matching length for <code>PURCHASE_PERIOD_MONTHLY</code>/<code>PURCHASE_PERIOD_ANNUAL</code>. |
+      | apple_amount | <a href="#uint32">uint32</a> | | Read-only, set by the server whenever <code>apple_product_id</code> is: the price (same unit/<code>currency</code> as <code>amount</code>) the App Store product should be set to in App Store Connect -- <code>amount</code> plus 18% (rounded up), which covers Apple's 15% commission (<code>amount / (1 - 0.15)</code> is ~17.6%, rounded up to 18%). It is what an admin should pick there; the buyer is always charged what the App Store itself shows (its price points and storefront currencies decide), which is what the purchase is recorded at. Ignored on any request. |
+      | relist | <a href="#bool">bool</a> | | Request-only, never set in responses: <code>UpdateMarketProduct</code> puts the product back on sale (clears <code>delisted_at</code>, whatever the request says there). |
+    </p>
     <p><a name="rellm-MarketPurchase"></a></p>
     <h3 id="marketpurchase"><a class="anchor" aria-hidden="true" tabindex="-1" href="#marketpurchase"><span class="octicon octicon-link"></span></a>MarketPurchase</h3>
     <p>

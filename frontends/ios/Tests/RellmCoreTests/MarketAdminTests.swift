@@ -122,14 +122,17 @@ final class MarketAdminTests: XCTestCase {
         original = MarketAdmin.delisting(original, true)
         var draft = MarketProductDraft(original)
         XCTAssertNil(draft.problem)
-        XCTAssertEqual(draft.product(from: original), original, "opened and saved untouched, it is the same product")
+        var onSaleUnsaid = original
+        onSaleUnsaid.clearDelistedAt()
+        XCTAssertEqual(draft.product(from: original), onSaleUnsaid, "opened and saved untouched, it is the same product")
         draft.amountText = " 700 "
         draft.slotsText = ""
         let edited = draft.product(from: original)
         XCTAssertEqual(edited.amount, 700)
         XCTAssertEqual(edited.availableCount, 0)
         XCTAssertEqual(edited.soldCount, 3)
-        XCTAssertTrue(edited.hasDelistedAt)
+        XCTAssertFalse(edited.hasDelistedAt || edited.relist, "an edit says nothing about being on sale")
+        XCTAssertTrue(MarketAdmin.delisting(original, false).relist)
         XCTAssertEqual(edited.period, .annual)
     }
 

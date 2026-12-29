@@ -704,6 +704,7 @@ updateInner shared msg model =
 
                             else
                                 Nothing
+                        , relist = product.delistedAt /= Nothing
                     }
             in
             ( model
@@ -921,9 +922,9 @@ replaceProduct product products =
             other
 
 
-{-| Builds the `MarketProduct` to actually submit -- `existing` supplies `id`/`createdAt`/
-`delistedAt` (never edited by this form itself; delisting has its own dedicated toggle,
-`RowDelistToggleClicked`), `form` supplies everything else. An App Store product ID nobody changed in the form stays
+{-| Builds the `MarketProduct` to actually submit -- `existing` supplies `id`/`createdAt`, `form` supplies everything
+else. `delistedAt` is left out, which leaves the product as it is, on sale or not: another page may have changed that
+(`RowDelistToggleClicked` is what does it here). An App Store product ID nobody changed in the form stays
 `existing`'s: Create In App Store may have given it one while the form was open.
 -}
 productFromForm : MarketProduct -> ProductForm -> MarketProduct
@@ -941,6 +942,7 @@ productFromForm existing form =
             else
                 String.trim form.appleProductIdText
         , details = detailsFromForm form
+        , delistedAt = Nothing
     }
 
 

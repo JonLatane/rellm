@@ -40,6 +40,13 @@ pub fn update_market_product(
     validate_details_match_type(purchase_type, &request.details)?;
     let apple_product_id = validated_apple_product_id(&request.apple_product_id, Some(existing.id), conn)?;
 
+    // Per `MarketProduct.delisted_at`'s own doc: presence, not the client-supplied timestamp, is what matters -- delisting
+    // always stamps the server's own current time -- and only `relist` puts a product back on sale.
+    let delisted_at = match (request.relist, request.delisted_at) {
+        (true, _) => None,
+        (false, Some(_)) => Some(SystemTime::now()),
+        (false, None) => existing.delisted_at,
+    };
     // Column by column: a changeset struct skips a `None`, which would leave a relisted product delisted. `sold_count` is
     // server-managed only (see its own doc on `models::MarketProduct`) -- silently ignored here, same treatment
     // `type`/`period` already get above.
@@ -49,9 +56,7 @@ pub fn update_market_product(
             market_products::currency.eq(request.currency as i32),
             market_products::details.eq(product_details_to_json(&request.details)),
             market_products::available_count.eq(request.available_count as i32),
-            // Per `MarketProduct.delisted_at`'s own doc: presence, not the client-supplied timestamp, is
-            // what matters -- listing/delisting always stamps the server's own current time.
-            market_products::delisted_at.eq(request.delisted_at.map(|_| SystemTime::now())),
+            market_products::delisted_at.eq(delisted_at),
             market_products::apple_product_id.eq(apple_product_id),
         ))
         .get_result::<models::MarketProduct>(conn)

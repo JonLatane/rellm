@@ -227,7 +227,7 @@ createMarketProduct accountsPanelModel maybeAccountServer product =
 
 
 {-| `type_`/`period` are never actually changeable (see `MarketProduct`'s own proto doc) --
-callers should only ever vary `amount`/`currency`/`details`/`delistedAt` between fetch and submit.
+callers should only ever vary `amount`/`currency`/`details`/`delistedAt`/`relist` between fetch and submit.
 -}
 updateMarketProduct :
     AccountsPanel.Model

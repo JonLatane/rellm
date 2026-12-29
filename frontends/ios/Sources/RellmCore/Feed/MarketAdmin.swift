@@ -66,7 +66,7 @@ enum MarketAdmin {
     /// The product with its place on the Market changed: off sale, or back on it. (The server keeps its own time.)
     static func delisting(_ product: Rellm_MarketProduct, _ delisted: Bool) -> Rellm_MarketProduct {
         var changed = product
-        if delisted { changed.delistedAt = .init(date: Date(timeIntervalSince1970: 0)) } else { changed.clearDelistedAt() }
+        if delisted { changed.delistedAt = .init(date: Date(timeIntervalSince1970: 0)) } else { changed.relist = true }
         return changed
     }
 
@@ -196,12 +196,14 @@ struct MarketProductDraft: Equatable, Sendable {
 
     var addablePermissions: [Rellm_Permission] { Rellm_Permission.grantable.filter { !permissions.contains($0) } }
 
-    /// The product to send: `existing` with what the form edits, so everything else about it (its ID, whether it is on sale, a
+    /// The product to send: `existing` with what the form edits, so everything else about it (its ID, a
     /// field this app doesn't know) stays. Its type and period are only chosen when it is made. `opened`: the product as the form
     /// was opened with it. An App Store product ID nobody changed since stays `existing`'s: Create In App Store may have given it
     /// one while the form was open.
     func product(from existing: Rellm_MarketProduct = Rellm_MarketProduct(), opened: Rellm_MarketProduct? = nil) -> Rellm_MarketProduct {
         var product = existing
+        // (Unset leaves it as it is, on sale or not: another page may have changed that.)
+        product.clearDelistedAt()
         product.type = type
         product.period = period
         product.amount = amount ?? 0

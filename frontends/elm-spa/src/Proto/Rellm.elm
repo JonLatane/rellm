@@ -11802,6 +11802,7 @@ fieldNumbersMarketProduct :
     , delistedAt : Int
     , appleProductId : Int
     , appleAmount : Int
+    , relist : Int
     }
 fieldNumbersMarketProduct =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__MarketProduct
@@ -11908,6 +11909,12 @@ encodeMarketProduct =
  15% commission (`amount / (1 - 0.15)` is ~17.6%, rounded up to 18%). It is what an admin should pick there; the
  buyer is always charged what the App Store itself shows (its price points and storefront currencies decide),
  which is what the purchase is recorded at. Ignored on any request.
+
+
+### relist
+
+ Request-only, never set in responses: `UpdateMarketProduct` puts the product back on sale (clears `delisted_at`,
+ whatever the request says there).
 
 
 -}
