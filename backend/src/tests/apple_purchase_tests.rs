@@ -1683,6 +1683,26 @@ fn a_late_notice_from_before_a_repurchase_does_not_cancel_it() {
 }
 
 #[test]
+fn a_late_notice_from_before_a_payment_does_not_cancel_a_subscription_still_active_when_it_was_made() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_late_off_active");
+        let (product, attempt, subscription) = subscribe(conn, &buyer, "9825", in_days(1));
+        let old = transaction_payload("9825", "9825", STORAGE, &attempt.app_account_token, Some(in_days(1)));
+        let payment = purchased(transaction_payload("9826", "9825", STORAGE, &attempt.app_account_token, Some(in_days(31))), minutes_ago(30));
+        redeem(conn, &buyer, &payment)?;
+        // The first this server hears of the earlier "off".
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &old, minutes_ago(40));
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1, "and it keeps its slot");
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &payment, minutes_ago(5));
+        assert!(row(conn, &subscription.id).canceled_at.is_some());
+        Ok(())
+    });
+}
+
+#[test]
 fn a_payment_reported_after_auto_renew_was_turned_off_is_paid_up_but_stays_canceled() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {

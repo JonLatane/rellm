@@ -638,9 +638,10 @@ fn record_renewal(
     // Paying for another period (a renewal, or buying again after canceling/lapsing) brings the subscription back.
     // Only a transaction that extends the paid-for period does so; an older receipt turning up late changes nothing.
     let extended = new_end != current_end;
-    // (If auto-renew was turned off after that payment, it is paid up but stays canceled, holding no slot.)
+    // (If auto-renew was turned off after that payment, it is paid up but stays canceled, holding no slot. Asked of an active one too:
+    // that is what remembers the payment, so an "off" from before it that is still on its way doesn't cancel what it paid for.)
+    let stays_canceled = extended && turned_off_since(transaction, false, now, conn).map_err(|e| e.0)?;
     if still_paid_for && extended && subscription.canceled_at.is_some() {
-        let stays_canceled = turned_off_since(transaction, false, now, conn).map_err(|e| e.0)?;
         diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
             .set((
                 market_subscriptions::canceled_at.eq(subscription.canceled_at.filter(|_| stays_canceled)),
