@@ -199,32 +199,18 @@ struct EventsCalendarView: View {
 }
 
 /// Where a view is on the window, asked for only when needed -- a chip when it is tapped -- rather than tracked while the calendar pans
-/// and scrolls (a frame preference on every chip would re-run on every frame of a pan).
-final class ViewFrameBox {
-    weak var view: UIView?
-    var windowFrame: CGRect? {
-        guard let view, view.window != nil else { return nil }
-        return view.convert(view.bounds, to: nil)
-    }
-}
-
-private struct ViewFrameMarker: UIViewRepresentable {
-    let box: ViewFrameBox
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        view.backgroundColor = .clear
-        box.view = view
-        return view
-    }
-    func updateUIView(_ uiView: UIView, context: Context) { box.view = uiView }
+/// and scrolls (a frame preference on every chip would re-run on every frame of a pan). SwiftUI's own proxy, not a `UIView` per chip: on
+/// the Mac every scroll event is also a hover, for which SwiftUI looks through the page for what is under the pointer, and each
+/// platform view in it made that search so much longer that the calendar scrolled at a few frames a second.
+private final class FrameBox {
+    var proxy: GeometryProxy?
 }
 
 /// A `Button` whose action is handed where the button is on the window at the moment it is tapped.
 struct FrameCapturingButton<Label: View>: View {
     let action: (CGRect?) -> Void
     let label: () -> Label
-    @State private var box = ViewFrameBox()
+    @State private var box = FrameBox()
 
     init(action: @escaping (CGRect?) -> Void, @ViewBuilder label: @escaping () -> Label) {
         self.action = action
@@ -232,7 +218,13 @@ struct FrameCapturingButton<Label: View>: View {
     }
 
     var body: some View {
-        Button { action(box.windowFrame) } label: { label().background(ViewFrameMarker(box: box)) }
+        Button { action(box.proxy?.frame(in: .global)) } label: {
+            label().background(
+                GeometryReader { proxy in
+                    let _ = { box.proxy = proxy }()
+                    Color.clear
+                })
+        }
     }
 }
 
@@ -654,22 +646,43 @@ private struct TimeGridSection: View {
         }
     }
 
-    /// One day's column. `interactive` is false for the days only drawn to slide in: their blocks are plain shapes (no buttons,
+    /// Where a block is in its day's column, `width` wide. Never wider than its lane, so a crowded day can't spill over into the next one.
+    private func frame(of item: TimeGridItem, width: CGFloat) -> CGRect {
+        let lane = width / CGFloat(item.lanes)
+        return CGRect(
+            x: CGFloat(item.lane) * lane + 1, y: CGFloat(item.startMinute / 60) * hourHeight,
+            width: max(1, lane - 2), height: max(16, CGFloat((item.endMinute - item.startMinute) / 60) * hourHeight - 1))
+    }
+
+    /// One day's column. `interactive` is false for the days only drawn to slide in: their blocks are plain shapes (no taps,
     /// no accessibility elements) and they have no clock line, so the week either side costs little until it arrives.
+    ///
+    /// The blocks are never buttons: the column takes the taps and finds the block by where it is. On the Mac every scroll event is
+    /// also a hover, which looks through everything that could be under the pointer: with a button per block the hours scrolled at
+    /// a few frames a second.
     private func column(_ grid: TimeGridDay, now: Date, interactive: Bool) -> some View {
         let calendar = model.calendar.calendar
         // The line for now lives in today's column; the days next to it get one too, for the turn of midnight.
         let nearToday = abs(calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: grid.date).day ?? 99) <= 1
         return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                ForEach(grid.timed) { item in
-                    let lane = geo.size.width / CGFloat(item.lanes)
-                    let height = max(16, CGFloat((item.endMinute - item.startMinute) / 60) * hourHeight - 1)
-                    // Never wider than its lane, so a crowded day can't spill over into the next one.
-                    block(item, height: height, interactive: interactive)
-                        .frame(width: max(1, lane - 2), height: height)
-                        .offset(x: CGFloat(item.lane) * lane + 1, y: CGFloat(item.startMinute / 60) * hourHeight)
+                if interactive {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(coordinateSpace: .local) { point in
+                            // (The last one drawn is on top.)
+                            guard let item = grid.timed.last(where: { frame(of: $0, width: geo.size.width).contains(point) }) else { return }
+                            tapped(item, in: geo)
+                        }
+                        .accessibilityHidden(true)
                 }
+                ForEach(grid.timed) { item in
+                    let place = frame(of: item, width: geo.size.width)
+                    block(item, height: place.height, action: interactive ? { tapped(item, in: geo) } : nil)
+                        .frame(width: place.width, height: place.height)
+                        .offset(x: place.minX, y: place.minY)
+                }
+                .allowsHitTesting(false)
                 // Its own timeline, so the line moves with the clock (and into the next day's column at midnight) without
                 // rebuilding the day's blocks.
                 if nearToday {
@@ -680,6 +693,7 @@ private struct TimeGridSection: View {
                                 .accessibilityHidden(true)
                         }
                     }
+                    .allowsHitTesting(false)
                 }
             }
         }
@@ -688,24 +702,27 @@ private struct TimeGridSection: View {
         .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5) }
     }
 
+    private func tapped(_ item: TimeGridItem, in column: GeometryProxy) {
+        let day = column.frame(in: .global)
+        let origin = frame(of: item, width: column.size.width).offsetBy(dx: day.minX, dy: day.minY)
+        if item.isStack { openGroup(item.stack, nil, origin) } else { open(item.event, origin) }
+    }
+
+    /// `action`: what activating it does for VoiceOver (nil: it is only drawn).
     @ViewBuilder
-    private func block(_ item: TimeGridItem, height: CGFloat, interactive: Bool) -> some View {
-        if interactive {
-            if item.isStack {
-                FrameCapturingButton(action: { openGroup(item.stack, nil, $0) }) { stackLabel(item) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(stackAccessibilityLabel(item))
-                    .accessibilityHint("Opens them")
-            } else {
-                FrameCapturingButton(action: { open(item.event, $0) }) { eventLabel(item, height: height) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(item.event.title), \(model.calendar.timeRange(item.event))")
-                    .accessibilityHint("Opens the event")
-            }
-        } else if item.isStack {
-            stackLabel(item)
+    private func block(_ item: TimeGridItem, height: CGFloat, action: (() -> Void)?) -> some View {
+        let label = Group {
+            if item.isStack { stackLabel(item) } else { eventLabel(item, height: height) }
+        }
+        if let action {
+            label
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(item.isStack ? stackAccessibilityLabel(item) : "\(item.event.title), \(model.calendar.timeRange(item.event))")
+                .accessibilityHint(item.isStack ? "Opens them" : "Opens the event")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, action)
         } else {
-            eventLabel(item, height: height)
+            label
         }
     }
 
