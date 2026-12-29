@@ -177,7 +177,7 @@ private struct PostDetailContent: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTheme) private var theme
     @State private var editing: EditablePost?
-    @State private var deleting: String?
+    @State private var confirmsDelete = false
     @State private var tagging: PostThread?
 
     var body: some View {
@@ -219,7 +219,7 @@ private struct PostDetailContent: View {
                     Button { reply(to: thread) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                         .buttonStyle(.bordered)
                 }
-                ForEach(thread.replies) { ReplyNode(thread: $0, model: model, depth: 1, edit: { editing = $0 }, remove: { deleting = $0 }) }
+                ForEach(thread.replies) { ReplyNode(thread: $0, model: model, depth: 1, edit: { editing = $0 }, remove: delete) }
             }
             .padding(12)
         }
@@ -230,22 +230,6 @@ private struct PostDetailContent: View {
         }
         .sheet(item: $tagging) { thread in
             TagEditorSheet(thread: thread, model: model)
-        }
-        .confirmationDialog(
-            "Delete this?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) {
-                guard let id = deleting else { return }
-                deleting = nil
-                Task {
-                    if await model.delete(id) {
-                        if id == model.postId { dismiss() } else { await model.load(force: true) }
-                    }
-                }
-            }
-            Button("Cancel", role: .cancel) { deleting = nil }
-        } message: {
-            Text("This can't be undone.")
         }
     }
 
@@ -266,10 +250,11 @@ private struct PostDetailContent: View {
                             }
                         }
                     }
-                    Button(role: .destructive) { deleting = thread.editable.id } label: { Label("Delete", systemImage: "trash") }
+                    Button(role: .destructive) { confirmsDelete = true } label: { Label("Delete", systemImage: "trash") }
                 } label: {
                     Label("Manage", systemImage: "ellipsis.circle")
                 }
+                .deleteConfirmation(isPresented: $confirmsDelete) { delete(thread.editable.id) }
             }
             Spacer()
             if model.busy { ProgressView() }
@@ -278,8 +263,29 @@ private struct PostDetailContent: View {
         .buttonStyle(.bordered)
     }
 
+    private func delete(_ id: String) {
+        Task {
+            if await model.delete(id) {
+                if id == model.postId { dismiss() } else { await model.load(force: true) }
+            }
+        }
+    }
+
     private func reply(to thread: PostThread) {
         session.composer = .post(host: model.host, replyTo: thread.editable.id)
+    }
+}
+
+private extension View {
+    /// Asks before a post or reply is deleted. For the button (or menu) that asks, not the page: the system points the
+    /// confirmation at the view it is attached to.
+    func deleteConfirmation(isPresented: Binding<Bool>, delete: @escaping () -> Void) -> some View {
+        confirmationDialog("Delete this?", isPresented: isPresented, titleVisibility: .visible) {
+            Button("Delete", role: .destructive, action: delete)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This can't be undone.")
+        }
     }
 }
 
@@ -289,7 +295,9 @@ private struct ReplyNode: View {
     @ObservedObject var model: PostDetailModel
     let depth: Int
     let edit: (EditablePost) -> Void
+    /// Deletes a reply (its own button has asked first).
     let remove: (String) -> Void
+    @State private var confirmsDelete = false
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
 
@@ -306,7 +314,8 @@ private struct ReplyNode: View {
                     }
                     if model.canEdit(thread.editable) {
                         Button { edit(thread.editable) } label: { Label("Edit", systemImage: "pencil") }
-                        Button(role: .destructive) { remove(thread.editable.id) } label: { Label("Delete", systemImage: "trash") }
+                        Button(role: .destructive) { confirmsDelete = true } label: { Label("Delete", systemImage: "trash") }
+                            .deleteConfirmation(isPresented: $confirmsDelete) { remove(thread.editable.id) }
                     }
                     Spacer()
                 }

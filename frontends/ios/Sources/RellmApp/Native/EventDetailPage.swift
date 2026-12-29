@@ -316,18 +316,6 @@ private struct EventDetailContent: View {
         }
         .sheet(isPresented: $editingRsvpSettings) { RsvpSettingsSheet(model: model, detail: detail) }
         .sheet(isPresented: $addingOccasions) { AddOccasionsSheet(model: model) }
-        .confirmationDialog("Delete this event?", isPresented: $confirmDeleteEvent, titleVisibility: .visible) {
-            Button("Delete Event", role: .destructive) { Task { if await model.deleteEvent() { dismiss() } } }
-        } message: {
-            Text("All of its occasions and RSVPs go too. This can't be undone.")
-        }
-        .confirmationDialog("Delete this occasion?", isPresented: $confirmDeleteOccasion, titleVisibility: .visible) {
-            Button("Delete Occasion", role: .destructive) {
-                if let id = model.occasion?.id { Task { await model.deleteOccasion(id) } }
-            }
-        } message: {
-            Text("The event's other occasions stay.")
-        }
     }
 
     private func header(_ detail: EventDetail) -> some View {
@@ -417,11 +405,24 @@ private struct EventDetailContent: View {
                 Button { editingRsvpSettings = true } label: { Label("RSVP Settings", systemImage: "person.badge.clock") }
                 Button { addingOccasions = true } label: { Label("Add More", systemImage: "calendar.badge.plus") }
             }
+            // (Each confirmation is on its own button: the system points it at the view it is attached to.)
             HStack {
                 if detail.occasions.count > 1 {
                     Button(role: .destructive) { confirmDeleteOccasion = true } label: { Label("Delete Occasion", systemImage: "calendar.badge.minus") }
+                        .confirmationDialog("Delete this occasion?", isPresented: $confirmDeleteOccasion, titleVisibility: .visible) {
+                            Button("Delete Occasion", role: .destructive) {
+                                if let id = model.occasion?.id { Task { await model.deleteOccasion(id) } }
+                            }
+                        } message: {
+                            Text("The event's other occasions stay.")
+                        }
                 }
                 Button(role: .destructive) { confirmDeleteEvent = true } label: { Label("Delete Event", systemImage: "trash") }
+                    .confirmationDialog("Delete this event?", isPresented: $confirmDeleteEvent, titleVisibility: .visible) {
+                        Button("Delete Event", role: .destructive) { Task { if await model.deleteEvent() { dismiss() } } }
+                    } message: {
+                        Text("All of its occasions and RSVPs go too. This can't be undone.")
+                    }
             }
             if model.busy { ProgressView() }
         }
