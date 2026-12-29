@@ -131,7 +131,9 @@ struct TabSwipeRecognizer: UIViewRepresentable {
             let translation = pan.translation(in: window)
             // Mostly sideways only (a scroll is not a tab swipe), and never from the very edge (the back gesture's).
             guard abs(translation.x) > abs(translation.y) * 1.5 else { return false }
-            let start = CGPoint(x: pan.location(in: window).x - translation.x, y: pan.location(in: window).y - translation.y)
+            // A finger has moved from where it came down; a trackpad's scroll (no touches) leaves the pointer where it is.
+            let location = pan.location(in: window)
+            let start = pan.numberOfTouches == 0 ? location : CGPoint(x: location.x - translation.x, y: location.y - translation.y)
             guard parent.coversPages || (rightToLeft ? window.bounds.width - start.x : start.x) > 24 else { return false }
             // Only what begins on the pages, and only while nothing is presented over them.
             guard window.rootViewController?.presentedViewController == nil else { return false }

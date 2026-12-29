@@ -708,7 +708,7 @@ private struct TimeGridSection: View {
         if item.isStack { openGroup(item.stack, nil, origin) } else { open(item.event, origin) }
     }
 
-    /// `action`: what activating it does for VoiceOver (nil: it is only drawn).
+    /// `action`: what activating it does from the keyboard or VoiceOver (nil: it is only drawn).
     @ViewBuilder
     private func block(_ item: TimeGridItem, height: CGFloat, action: (() -> Void)?) -> some View {
         let label = Group {
@@ -716,6 +716,12 @@ private struct TimeGridSection: View {
         }
         if let action {
             label
+                // A Tab stop that Return or Space opens, as a button is with the Mac's keyboard navigation on.
+                .focusable(interactions: .activate)
+                .onKeyPress(keys: [.return, .space], phases: .down) { _ in
+                    action()
+                    return .handled
+                }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(item.isStack ? stackAccessibilityLabel(item) : "\(item.event.title), \(model.calendar.timeRange(item.event))")
                 .accessibilityHint(item.isStack ? "Opens them" : "Opens the event")
