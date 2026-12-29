@@ -61,16 +61,16 @@ private struct MainTabs: View {
     /// The last server tab shown, to go to when something is opened from the browser that belongs on a tab.
     @State private var lastTab = "home"
 
-    /// The Messages screen exists: from when something opens it until just after the reader has gone elsewhere (so it is still there to
-    /// slide out).
-    @State private var messagesOpen = false
+    /// The screens (Messages, Starred) that exist: each from when something opens it until just after the reader has gone elsewhere
+    /// (so it is still there to slide out).
+    @State private var openScreens: Set<AppScreen> = []
 
-    /// The pages side by side: the server's tabs, then the in-app browser while it is on, then Messages while it is open.
-    private var pageItems: [AppTabItem] { model.tabItems + extraItems(messages: messagesOpen) }
-    /// The bars' icons for the pages that aren't server tabs. Messages has one only while it is the page shown.
-    private var barExtras: [AppTabItem] { extraItems(messages: selection == AppTabItem.messagesID) }
-    private func extraItems(messages: Bool) -> [AppTabItem] {
-        (preferences.inAppBrowser ? [AppTabItem.browser] : []) + (messages ? [AppTabItem.messages] : [])
+    /// The pages side by side: the server's tabs, then the in-app browser while it is on, then Messages and Starred while open.
+    private var pageItems: [AppTabItem] { model.tabItems + extraItems(screens: openScreens) }
+    /// The bars' icons for the pages that aren't server tabs. Messages and Starred have one only while they are the page shown.
+    private var barExtras: [AppTabItem] { extraItems(screens: AppTabItem.screen(id: selection).map { [$0] } ?? []) }
+    private func extraItems(screens: Set<AppScreen>) -> [AppTabItem] {
+        (preferences.inAppBrowser ? [AppTabItem.browser] : []) + AppScreen.allCases.filter(screens.contains).map { AppTabItem.screen($0) }
     }
 
     /// The audio queue and player, shared by every tab.
@@ -257,9 +257,9 @@ private struct MainTabs: View {
         }
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
-            if !ids.contains(selection) && selection != AppTabItem.browserID && selection != AppTabItem.messagesID { selection = "home" }
+            if !ids.contains(selection) && selection != AppTabItem.browserID && AppTabItem.screen(id: selection) == nil { selection = "home" }
             // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
-            pushedTabs.formIntersection(ids + [AppTabItem.messagesID])
+            pushedTabs.formIntersection(ids + AppScreen.allCases.map(AppTabItem.screenID))
         }
         // The App Store screenshot job opens the app on the tab it wants (`ScreenshotMode`); nothing else sets this.
         .onChange(of: model.tabItems.map(\.id), initial: true) { _, _ in
@@ -281,18 +281,20 @@ private struct MainTabs: View {
         .onChange(of: preferences.inAppBrowser) { _, on in
             if !on && selection == AppTabItem.browserID { selection = "home" }
         }
-        // Messages and its conversations have a screen of their own. Anything else to push on a tab (a popover's maximize, say) while the
-        // browser is shown: go back to a tab, which takes it. (`initial`: a notification that launched the app may be waiting already.)
+        // Messages (its conversations too) and Starred have screens of their own. Anything else to push on a tab (a post tapped in a
+        // popover, say) while the browser is shown: go back to a tab, which takes it. (`initial`: a notification that launched the
+        // app may be waiting already.)
         .onChange(of: session.pendingRoute, initial: true) { _, route in
             guard let route else { return }
-            if route.messagesStack != nil {
-                openMessages()
+            if let screen = route.screen {
+                openScreen(screen)
             } else if selection == AppTabItem.browserID { withAnimation(.smooth) { choose(lastTab) } }
         }
         .onChange(of: selection) { _, new in
             session.noteNavigation()
-            if new != AppTabItem.browserID && new != AppTabItem.messagesID { lastTab = new }
-            if new != AppTabItem.messagesID && messagesOpen { closeMessagesSoon() }
+            let shownScreen = AppTabItem.screen(id: new)
+            if new != AppTabItem.browserID && shownScreen == nil { lastTab = new }
+            for screen in openScreens where screen != shownScreen { closeScreenSoon(screen) }
             visited.insert(new)
             pendingChoice = nil
             session.accountsOpen = false
@@ -360,25 +362,32 @@ private struct MainTabs: View {
         }
     }
 
-    /// Shows the Messages screen (its page takes the route that asked for it, `TabPage.consumePendingRoute`).
-    private func openMessages() {
+    /// Shows the Messages or Starred screen (its page takes the route that asked for it, `TabPage.consumePendingRoute`).
+    private func openScreen(_ screen: AppScreen) {
         // (A calendar preview tapped through on the way isn't covered by a page of its tab: it goes with the tab, like any other.)
         session.eventPreviews.stayed()
         var quiet = Transaction()
         quiet.disablesAnimations = true
-        withTransaction(quiet) { messagesOpen = true }
-        choose(AppTabItem.messagesID)
+        _ = withTransaction(quiet) { openScreens.insert(screen) }
+        choose(AppTabItem.screenID(screen))
     }
 
-    /// Takes the Messages screen away once it has slid out, unless the reader is back on it by then.
-    private func closeMessagesSoon() {
+    /// Takes a screen away once it has slid out, unless the reader is back on it by then. Never under a finger that is moving the
+    /// pages: a scrub or a swipe lands on one of the pages it began with, which may be this one (and the others would jump).
+    private func closeScreenSoon(_ screen: AppScreen) {
+        let id = AppTabItem.screenID(screen)
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(500))
-            guard selection != AppTabItem.messagesID, pendingChoice != AppTabItem.messagesID else { return }
-            messagesOpen = false
-            visited.remove(AppTabItem.messagesID)
-            pushedTabs.remove(AppTabItem.messagesID)
-            session.eventPreviews.reset(tab: AppTabItem.messagesID)
+            // Half a second since it was left, or since the last scrub or swipe ended (the slide that follows one included).
+            var still = 0
+            while still < 5 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard selection != id, pendingChoice != id else { return }
+                still = scrub.isScrubbing || TabSwipeGuard.swallowsTap ? 0 : still + 1
+            }
+            openScreens.remove(screen)
+            visited.remove(id)
+            pushedTabs.remove(id)
+            session.eventPreviews.reset(tab: id)
         }
     }
 
@@ -678,7 +687,8 @@ private struct MainTabs: View {
                     @MainActor func land() {
                         withAnimation(Motion.smooth(duration: 0.34)) {
                             drag.set(0)
-                            selection = id
+                            // (A page taken away since the scrub began -- a navigation refresh -- can't be landed on.)
+                            if pageItems.contains(where: { $0.id == id }) { selection = id }
                         }
                         // (The bar's highlight, held on the target until now, follows the selection from here.)
                         landed()
@@ -755,7 +765,7 @@ private struct MainTabs: View {
                     let target = max(0, min(items.count - 1, selected + step))
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
                         drag.set(0)
-                        selection = items[target].id
+                        if pageItems.contains(where: { $0.id == items[target].id }) { selection = items[target].id }
                     }
                 },
                 cancelled: {
@@ -795,8 +805,9 @@ private struct TabPage: View {
     @StateObject private var router = TabRouter()
     /// The tab's first page has been scrolled under its top bar.
     @State private var scrolled = false
-    /// The Messages screen rather than a server tab: its first page is the Messages list, whose own button (New message) is in the bar.
-    private var isMessages: Bool { item.id == AppTabItem.messagesID }
+    /// The Messages or Starred screen rather than a server tab: its first page is that list, whose own buttons (New message) are in
+    /// the bar in place of the one that opens the popover.
+    private var screen: AppScreen? { AppTabItem.screen(id: item.id) }
     @State private var actions: AnyView?
     /// What the tab's first page has put in its top bar under the title row (its Countabilibar).
     @State private var accessory: TopBarAccessory?
@@ -811,10 +822,11 @@ private struct TabPage: View {
     /// What a popover's "maximize" (or a tap inside one, or a link that opened the app) asked for: the selected tab shows it.
     private func consumePendingRoute() {
         guard let route = session.pendingRoute else { return }
-        // Messages and its conversations are the Messages screen's alone, whichever page is selected (it may still be on its way in,
+        // Messages, its conversations and Starred are their own screens' alone, whichever page is selected (it may still be on its way in,
         // when it opens already on the conversation instead of pushing it).
-        if let stack = route.messagesStack {
-            guard isMessages else { return }
+        if let wanted = route.screen {
+            guard screen == wanted else { return }
+            let stack = route.screenStack
             session.pendingRoute = nil
             guard router.path != stack else { return }
             var transaction = Transaction()
@@ -834,11 +846,11 @@ private struct TabPage: View {
         router.path.append(route)
     }
 
-    /// Pushes a page over this tab's -- or, for Messages and its conversations, has their own screen show it.
+    /// Pushes a page over this tab's -- or, for Messages, its conversations and Starred, has their own screen show it.
     private func push(_ route: AppRoute) {
-        guard let stack = route.messagesStack else { return router.path.append(route) }
+        guard let wanted = route.screen else { return router.path.append(route) }
         // (On that screen a link to Messages goes back to its list: never a second list over a conversation.)
-        if isMessages { router.path = stack } else { session.pendingRoute = route }
+        if screen == wanted { router.path = route.screenStack } else { session.pendingRoute = route }
     }
 
     var body: some View {
@@ -860,7 +872,7 @@ private struct TabPage: View {
                 .onPreferenceChange(PageBarActionsKey.self) { actions = $0?.view }
                 .safeAreaInset(edge: .top, spacing: 0) {
                     NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty,
-                        actions: isMessages ? actions : nil, showsMessages: !isMessages)
+                        actions: screen != nil ? actions : nil, showsMessages: screen != .messages, showsStarred: screen != .starred)
                 }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
@@ -907,7 +919,8 @@ private struct TabPage: View {
     @ViewBuilder
     private var page: some View {
         switch item.target {
-        case nil where isMessages: MessagesPage()
+        case nil where screen == .messages: MessagesPage()
+        case nil where screen == .starred: StarredPage()
         case nil: HomePage()
         case .page(.home)?: HomePage()
         case .page(.events)?: EventsPage()

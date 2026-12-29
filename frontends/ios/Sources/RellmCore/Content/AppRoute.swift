@@ -84,15 +84,28 @@ enum AppRoute: Hashable, Sendable {
     }
 }
 
+/// The full-page forms of the top bar's popovers: each a page of its own beside the server's tabs, there only while it is shown.
+/// In the order they sit after the tabs.
+enum AppScreen: String, CaseIterable, Hashable, Sendable {
+    case messages, starred
+}
+
 extension AppRoute {
-    /// The stack that shows this route on the Messages screen (a page of its own beside the server's tabs), for the routes that
-    /// belong there: the list is the screen's first page, so it has nothing under it, and a conversation is one page over it --
-    /// back always leads to the list. Nil for a page any tab can show.
-    var messagesStack: [AppRoute]? {
+    /// The screen this route belongs on, whatever is shown when it is opened. Nil for a page any tab can show.
+    var screen: AppScreen? {
         switch self {
-        case .messages: return []
-        case .messageThread, .fulfillmentThread: return [self]
+        case .messages, .messageThread, .fulfillmentThread: return .messages
+        case .starred: return .starred
         default: return nil
+        }
+    }
+
+    /// The stack that shows this route on its `screen`: the list is the screen's first page, so it has nothing under it, and a
+    /// conversation is one page over it -- back always leads to the list.
+    var screenStack: [AppRoute] {
+        switch self {
+        case .messages, .starred: return []
+        default: return [self]
         }
     }
 }

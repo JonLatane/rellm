@@ -14,7 +14,7 @@ enum NavBarMetrics {
     /// The Accounts button in the control strip is just the avatars (no label), so it is shorter than a row; as wide as ever, to
     /// stay an easy target.
     static let stripAccountsHeight: CGFloat = 44
-    /// The browser's and Messages' buttons in the control strip, stacked right on it.
+    /// The browser's, Messages' and Starred's buttons in the control strip, stacked right on it.
     static let stripExtraHeight: CGFloat = 36
     /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
@@ -214,7 +214,7 @@ struct NativeNavigationBar: View {
     let accountsOpen: Bool
     let signedIn: Bool
     let toggleAccounts: () -> Void
-    /// The pages that aren't server tabs -- the in-app browser while it is on, Messages while it is shown: an icon each, between the
+    /// The pages that aren't server tabs -- the in-app browser while it is on, Messages or Starred while shown: an icon each, between the
     /// tabs and Accounts.
     var extras: [AppTabItem] = []
     /// Dragging along the bar scrubs between tabs (`TabScrub`).
@@ -235,7 +235,7 @@ struct NativeNavigationBar: View {
                     open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette,
                     width: NavBarMetrics.barAccountsWidth, height: NavBarMetrics.rowHeight, maxShown: 2, growsToFit: true)
             }
-            // (The tabs make room as Messages' button comes, and take it back as it goes.)
+            // (The tabs make room as Messages' or Starred's button comes, and take it back as it goes.)
             .animation(Motion.smooth, value: extras.map(\.id))
         }
         .padding(.horizontal, NavBarMetrics.horizontalPadding)
@@ -264,7 +264,7 @@ struct NativeSideNavigationBar: View {
     /// False while something modal is over the app (the Accounts card): the tabs then neither take touches nor show to VoiceOver,
     /// and only the Accounts button, which closes the card, stays live.
     var tabsEnabled = true
-    /// The in-app browser while it is on, Messages while it is shown: an icon each, just above Accounts.
+    /// The in-app browser while it is on, Messages or Starred while shown: an icon each, just above Accounts.
     var extras: [AppTabItem] = []
     /// Pages pushed over the selected tab (`StripBack`): while there are any, a round back button sits above the tabs, which
     /// shift down to make room for it.
@@ -609,7 +609,7 @@ private struct ExtraPageButton: View {
     }
 }
 
-/// The Accounts, browser and Messages buttons' bubble: a flat, faint highlight (no Liquid Glass) behind them only while pressed or hovered
+/// The Accounts, browser, Messages and Starred buttons' bubble: a flat, faint highlight (no Liquid Glass) behind them only while pressed or hovered
 /// over, fading in and out.
 private struct BubbleOnPressStyle: ButtonStyle {
     let shown: Bool
@@ -729,7 +729,7 @@ struct NativeSidebar: View {
     let accountsOpen: Bool
     let signedIn: Bool
     let toggleAccounts: () -> Void
-    /// The in-app browser while it is on, Messages while it is shown: a row each, between the tabs and Accounts.
+    /// The in-app browser while it is on, Messages or Starred while shown: a row each, between the tabs and Accounts.
     var extras: [AppTabItem] = []
     /// Names beside the icons, or the icons alone.
     let expanded: Bool
@@ -799,7 +799,7 @@ struct NativeSidebar: View {
             }
     }
 
-    /// `isExtra`: the browser or Messages, closer together than the tabs and selected by the color of its glyph and name alone.
+    /// `isExtra`: the browser, Messages or Starred, closer together than the tabs and selected by the color of its glyph and name alone.
     private func row(_ item: AppTabItem, index: Int, isExtra: Bool = false) -> some View {
         let selected = item.id == selection
         let button = Button {
