@@ -6014,7 +6014,9 @@ How a product stands in App Store Connect right now.
 | apple_product_id | [string](#string) |  | The App Store product that was looked up. |
 | state | [string](#string) |  | Apple&#39;s own name for where the product is on its way through App Review: `MISSING_METADATA`, `READY_TO_SUBMIT`, `WAITING_FOR_REVIEW`, `IN_REVIEW`, `DEVELOPER_ACTION_NEEDED`, `PENDING_BINARY_APPROVAL`, `APPROVED`, `DEVELOPER_REMOVED_FROM_SALE`, `REMOVED_FROM_SALE`, `REJECTED`, or one Apple has added since. Blank when App Store Connect has no product of this kind (subscription or one-time) with this ID. |
 | has_review_screenshot | [bool](#bool) | optional | Whether the screenshot App Review wants is there. Only looked up, and set, while the state is `MISSING_METADATA`. |
-| price | [int64](#int64) | optional | What new buyers in the US pay, in US cents. Unset when no US price has been set. |
+| price | [int64](#int64) | optional | What new buyers in the US pay today, in US cents. Unset when no US price has begun. |
+| next_price | [int64](#int64) | optional | The next US price that is scheduled, in US cents, and the day it begins (`YYYY-MM-DD`). Both unset when none is. |
+| next_price_starts | [string](#string) | optional |  |
 
 
 

@@ -176,6 +176,12 @@ fn admin_can_update_amount_and_delist() {
         assert_eq!(updated.amount, 750);
         assert!(updated.delisted_at.is_some());
 
+        // And back on sale, for everyone.
+        let relisted = update_market_product(MarketProduct { delisted_at: None, ..updated }, &admin, conn).expect("relist should succeed");
+        assert!(relisted.delisted_at.is_none());
+        let on_sale = get_market_products(GetMarketProductsRequest {}, &None, conn).expect("get should succeed").market_products;
+        assert!(on_sale.iter().any(|p| p.id == created.id));
+
         Ok(())
     });
 }

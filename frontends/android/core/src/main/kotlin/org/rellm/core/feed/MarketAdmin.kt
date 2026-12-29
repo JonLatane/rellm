@@ -165,10 +165,12 @@ data class MarketProductDraft(
 
     /**
      * The product to send: [existing] with what the form edits, so everything else about it (its ID, whether it is on sale, a field this app doesn't
-     * know) stays. Its type and period are only chosen when it is made.
+     * know) stays. Its type and period are only chosen when it is made. [opened]: the product as the form was opened with it. An App Store product ID
+     * nobody changed since stays [existing]'s: Create In App Store may have given it one while the form was open.
      */
-    fun product(existing: MarketProduct = MarketProduct.getDefaultInstance()): MarketProduct {
-        val product = existing.toBuilder().setAmount(amount ?: 0).setCurrency(currency).setAvailableCount(slots ?: 0).setAppleProductId(appleProductId.trim())
+    fun product(existing: MarketProduct = MarketProduct.getDefaultInstance(), opened: MarketProduct = existing): MarketProduct {
+        val product = existing.toBuilder().setAmount(amount ?: 0).setCurrency(currency).setAvailableCount(slots ?: 0)
+        if (appleProductId.trim() != opened.appleProductId) product.appleProductId = appleProductId.trim()
         // (A type or period a newer server has can't be set, only kept.)
         if (type != PurchaseType.UNRECOGNIZED) product.type = type
         if (period != PurchasePeriod.UNRECOGNIZED) product.period = period
@@ -245,13 +247,18 @@ data class ProfileSubscription(
                 title = "${MarketAdmin.label(subscription.type)} · ${MarketAdmin.label(subscription.period)} · ${Money.format(subscription.amount, subscription.currency)}",
                 canceledAt = if (subscription.hasCanceledAt()) subscription.canceledAt.toInstant() else null,
                 endedAt = if (subscription.hasServiceTerminatedAt()) subscription.serviceTerminatedAt.toInstant() else null,
-                billing = subscription.billingHistoryList.mapNotNull { purchase ->
-                    val paid = purchase.marketPaymentsList.firstOrNull()
-                    val refund = purchase.marketRefundsList.firstOrNull()
-                    when {
-                        paid != null -> Billing(purchase.createdAt.toInstant(), line(paid.amount, paid.currency, if (paid.hasMethod()) paid.method.let { card(it.cardBrand, it.cardLast4, it.viaAppStore) } else null))
-                        refund != null -> Billing(purchase.createdAt.toInstant(), "Refund " + line(refund.amount, refund.currency, if (refund.hasMethod()) refund.method.let { card(it.cardBrand, it.cardLast4, it.viaAppStore) } else null))
-                        else -> null
+                // A refund is kept with the purchase it is for. (Newest first, as the purchases are.)
+                billing = subscription.billingHistoryList.flatMap { purchase ->
+                    purchase.marketRefundsList.map { refund ->
+                        Billing(
+                            (if (refund.hasCreatedAt()) refund.createdAt else purchase.createdAt).toInstant(),
+                            "Refund " + line(refund.amount, refund.currency, if (refund.hasMethod()) refund.method.let { card(it.cardBrand, it.cardLast4, it.viaAppStore) } else null),
+                        )
+                    } + purchase.marketPaymentsList.map { paid ->
+                        Billing(
+                            (if (paid.hasCreatedAt()) paid.createdAt else purchase.createdAt).toInstant(),
+                            line(paid.amount, paid.currency, if (paid.hasMethod()) paid.method.let { card(it.cardBrand, it.cardLast4, it.viaAppStore) } else null),
+                        )
                     }
                 },
             )

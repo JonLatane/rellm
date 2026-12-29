@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use tonic::{Code, Status};
 
 use super::app_store_connect::{AppStoreConnectApi, BASE_TERRITORY, cents_of, endpoint, find_app, find_subscription, paged, whole_pages};
-use super::app_store_setup::{current_point, related_id, text};
+use super::app_store_setup::{price_starts, related_id, text};
 use crate::protos::AppleProductStatus;
 
 /// How many products are looked up at a time.
@@ -60,7 +60,9 @@ pub fn product_statuses(api: &dyn AppStoreConnectApi, bundle_id: &str, products:
         if status.state == "MISSING_METADATA" {
             status.has_review_screenshot = Some(related_id(api, &format!("{path}/appStoreReviewScreenshot"))?.is_some());
         }
-        status.price = if product.is_subscription { subscription_price(api, &path, &today)? } else { purchase_price(api, &path, &today)? };
+        let prices = if product.is_subscription { subscription_prices(api, &path, &today)? } else { purchase_prices(api, &path, &today)? };
+        status.price = prices.now;
+        (status.next_price_starts, status.next_price) = prices.next.unzip();
         Ok(status)
     };
     let mut statuses = vec![];
@@ -94,38 +96,52 @@ fn included(answer: &Value) -> Vec<Value> {
     answer.get("included").and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
-fn subscription_price(api: &dyn AppStoreConnectApi, path: &str, today: &str) -> Result<Option<i64>, Status> {
+/// The US price in cents today, and the next one scheduled with the day it begins.
+#[derive(Default)]
+struct UsPrices {
+    now: Option<i64>,
+    next: Option<(String, i64)>,
+}
+
+fn subscription_prices(api: &dyn AppStoreConnectApi, path: &str, today: &str) -> Result<UsPrices, Status> {
     let url = endpoint(
         &format!("{path}/prices"),
         &[("filter[planType]", "UPFRONT"), ("filter[territory]", BASE_TERRITORY), ("include", "subscriptionPricePoint"), ("limit", "200")],
     );
-    Ok(current_price(&whole_pages(api, url)?, "subscriptionPricePoint", today))
+    Ok(us_prices(&whole_pages(api, url)?, "subscriptionPricePoint", today))
 }
 
-fn purchase_price(api: &dyn AppStoreConnectApi, path: &str, today: &str) -> Result<Option<i64>, Status> {
-    let Some(schedule) = related_id(api, &format!("{path}/iapPriceSchedule"))? else { return Ok(None) };
-    // A price of its own for the US goes before the one Apple derives from another base territory.
-    for kind in ["manualPrices", "automaticPrices"] {
+fn purchase_prices(api: &dyn AppStoreConnectApi, path: &str, today: &str) -> Result<UsPrices, Status> {
+    let Some(schedule) = related_id(api, &format!("{path}/iapPriceSchedule"))? else { return Ok(UsPrices::default()) };
+    let prices = |kind: &str| -> Result<UsPrices, Status> {
         let url = endpoint(
             &format!("/v1/inAppPurchasePriceSchedules/{schedule}/{kind}"),
             &[("filter[territory]", BASE_TERRITORY), ("include", "inAppPurchasePricePoint"), ("limit", "200")],
         );
-        if let Some(price) = current_price(&whole_pages(api, url)?, "inAppPurchasePricePoint", today) {
-            return Ok(Some(price));
-        }
+        Ok(us_prices(&whole_pages(api, url)?, "inAppPurchasePricePoint", today))
+    };
+    // A price of its own for the US goes before the one Apple derives from another base territory.
+    let manual = prices("manualPrices")?;
+    if manual.now.is_some() {
+        return Ok(manual);
     }
-    Ok(None)
+    let automatic = prices("automaticPrices")?;
+    Ok(UsPrices { now: automatic.now, next: [manual.next, automatic.next].into_iter().flatten().min() })
 }
 
-/// What new buyers pay `today`, in cents, by a list of US prices and the price points that came with it.
-fn current_price(pages: &[Value], relationship: &str, today: &str) -> Option<i64> {
+/// What new buyers pay, by a list of US prices and the price points that came with it.
+fn us_prices(pages: &[Value], relationship: &str, today: &str) -> UsPrices {
     let ended = |price: &&Value| {
         let end = text(price, "/attributes/endDate");
         !end.is_empty() && end.as_str() <= today
     };
     let prices: Vec<&Value> =
         pages.iter().filter_map(|page| page.get("data").and_then(Value::as_array)).flatten().filter(|price| !ended(price)).collect();
-    let point = current_point(&prices, relationship, today)?;
     let points: Vec<Value> = pages.iter().flat_map(included).collect();
-    points.iter().find(|p| text(p, "/id") == point).and_then(|p| cents_of(&text(p, "/attributes/customerPrice")))
+    let cents = |point: &str| points.iter().find(|p| text(p, "/id") == point).and_then(|p| cents_of(&text(p, "/attributes/customerPrice")));
+    let (begun, coming): (Vec<_>, Vec<_>) = price_starts(&prices, relationship).into_iter().partition(|(start, _)| start.as_str() <= today);
+    UsPrices {
+        now: begun.last().and_then(|(_, point)| cents(point)),
+        next: coming.into_iter().next().and_then(|(start, point)| Some((start, cents(&point)?))),
+    }
 }

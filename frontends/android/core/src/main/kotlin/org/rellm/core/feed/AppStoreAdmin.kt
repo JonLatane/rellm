@@ -78,7 +78,7 @@ object AppStoreAdmin {
         if (product.currency != USD) return false
         if (product.appleProductId.isEmpty()) return true
         val status = statusOf(product, statuses) ?: return false
-        return status.state.isEmpty() || !status.hasPrice()
+        return status.state.isEmpty() || (!status.hasPrice() && !status.hasNextPrice())
     }
 
     /** The products "Create All" is for: the ones on sale here that [canCreate]. */
@@ -114,14 +114,16 @@ object AppStoreAdmin {
 
     /**
      * The US price, and what the Market price comes to there when that is something else: Apple only sells at certain prices, so one a little above it
-     * is as close as it gets, and one below it means the Market price has gone up since.
+     * is as close as it gets, and one below it means the Market price has gone up since. A price that is scheduled is the one compared.
      */
     private fun statusPrice(product: MarketProduct, status: AppleProductStatus): String {
-        if (!status.hasPrice()) return "No US price set"
-        val shown = "${money(status.price, USD)} in the US"
+        if (!status.hasPrice() && !status.hasNextPrice()) return "No US price set"
+        val shown = (if (status.hasPrice()) "${money(status.price, USD)} in the US" else "No US price yet") +
+            (if (status.hasNextPrice()) ", ${money(status.nextPrice, USD)} from ${status.nextPriceStarts}" else "")
+        val price = if (status.hasNextPrice()) status.nextPrice else status.price
         val wanted = product.appleAmount.toLong() and 0xFFFFFFFFL
-        if (product.currency != USD || wanted == 0L || status.price == wanted) return shown
-        return if (status.price < wanted) "$shown, below the Market price plus 18% (${money(wanted, USD)}): set the App Store price again"
+        if (product.currency != USD || wanted == 0L || price == wanted) return shown
+        return if (price < wanted) "$shown, below the Market price plus 18% (${money(wanted, USD)}): set the App Store price again"
         else "$shown (the Market price plus 18% is ${money(wanted, USD)})"
     }
 

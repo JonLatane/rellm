@@ -80,7 +80,7 @@ pub(super) fn validated_apple_product_id(
 }
 
 /// Writes `apple_product_id` (an explicit `UPDATE`: a derived changeset would skip a `None`, so a blank id could never clear it).
-pub(super) fn set_apple_product_id(
+fn set_apple_product_id(
     product: models::MarketProduct,
     apple_product_id: Option<String>,
     conn: &mut PgPooledConnection,

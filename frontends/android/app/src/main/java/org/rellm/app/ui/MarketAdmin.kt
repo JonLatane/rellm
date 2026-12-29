@@ -203,7 +203,7 @@ class MarketAdminModel(private val app: AppModel, val actor: RellmAccount) {
     suspend fun save(draft: MarketProductDraft, existing: MarketProduct?) {
         // Edited from the product as the page has it now (an App Store product ID may have come in while the form was open).
         val base = existing?.let { e -> products.orEmpty().firstOrNull { it.id == e.id } ?: e }
-        val saved = if (base != null) data.updateProduct(draft.product(base)) else data.createProduct(draft.product())
+        val saved = if (base != null) data.updateProduct(draft.product(base, opened = existing)) else data.createProduct(draft.product())
         replace(saved)
         prices = prices - saved.id
         creations = creations - saved.id

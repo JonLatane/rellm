@@ -7,6 +7,7 @@ module Components.Market exposing
     , amountInputLabel
     , appleTargetAmount
     , appStoreSubscriptionsUrl
+    , billingEntries
     , cancelMarketSubscription
     , isBilledByApple
     , createMarketProduct
@@ -14,6 +15,7 @@ module Components.Market exposing
     , effectiveState
     , defaultHostingForm
     , formatAmount
+    , formatCardMethod
     , getMarketProducts
     , getMarketSubscriptionsForFulfillment
     , hostingDetailsFromForm
@@ -59,6 +61,7 @@ Also holds the small bits `Components.Pages.MarketPage`/`Components.Pages.Produc
 -}
 
 import Grpc
+import Proto.Google.Protobuf exposing (Timestamp)
 import Proto.Rellm
     exposing
         ( GetMarketProductsResponse
@@ -66,6 +69,7 @@ import Proto.Rellm
         , MakeMarketPurchaseRequest
         , MakeMarketPurchaseResponse
         , MarketProduct
+        , MarketPurchase
         , MarketSubscription
         , RellmHostingPurchaseDetails
         , defaultGetMarketProductsRequest
@@ -699,6 +703,40 @@ formatAmount amount currency =
 
         _ ->
             formatted ++ " (currency " ++ String.fromInt currency ++ ")"
+
+
+{-| A purchase's payments and refunds, each a row of its own with its own date: the server keeps a refund with the purchase it
+is for. (The refunds go first: newest first, as `billingHistory` itself is.)
+-}
+billingEntries : MarketPurchase -> List { at : Maybe Timestamp, text : String }
+billingEntries purchase =
+    let
+        entry : String -> { a | amount : Int, currency : Int, createdAt : Maybe Timestamp } -> Maybe String -> { at : Maybe Timestamp, text : String }
+        entry prefix { amount, currency, createdAt } card =
+            { at =
+                if createdAt == Nothing then
+                    purchase.createdAt
+
+                else
+                    createdAt
+            , text = prefix ++ formatAmount amount currency ++ (card |> Maybe.map (\c -> " · " ++ c) |> Maybe.withDefault "")
+            }
+    in
+    List.map (\refund -> entry "Refund " refund (Maybe.map formatCardMethod refund.method)) purchase.marketRefunds
+        ++ List.map (\payment -> entry "" payment (Maybe.map formatCardMethod payment.method)) purchase.marketPayments
+
+
+{-| E.g. "Visa •••• 4242" -- works for both `MarketPaymentMethod` and `MarketRefundMethod` (same
+`cardBrand`/`cardLast4` fields, structurally, just distinct generated types -- see `market.proto`'s
+own doc on why they're kept separate).
+-}
+formatCardMethod : { a | cardBrand : String, cardLast4 : String, viaAppStore : Bool } -> String
+formatCardMethod method =
+    if method.viaAppStore then
+        "App Store"
+
+    else
+        String.toUpper (String.left 1 method.cardBrand) ++ String.dropLeft 1 method.cardBrand ++ " •••• " ++ method.cardLast4
 
 
 formatAmountWithCommas : Int -> Int -> String

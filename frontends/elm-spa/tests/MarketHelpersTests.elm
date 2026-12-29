@@ -9,13 +9,16 @@ lookup.
 
 import Components.Market as Market
 import Expect
-import Proto.Rellm exposing (MarketProduct, defaultMarketProduct, defaultPermissionsAccessSubscriptionDetails)
+import Proto.Google.Protobuf exposing (Timestamp)
+import Proto.Rellm exposing (MarketProduct, defaultMarketPayment, defaultMarketPaymentMethod, defaultMarketProduct, defaultMarketPurchase, defaultMarketRefund, defaultMarketRefundMethod, defaultPermissionsAccessSubscriptionDetails)
 import Proto.Rellm.MarketProduct exposing (Details)
 import Proto.Rellm.MarketProduct.Details as ProductDetails
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.PurchasePeriod exposing (PurchasePeriod(..))
 import Proto.Rellm.PurchaseType exposing (PurchaseType(..))
+import Shared.Conversions as Conversions
 import Test exposing (Test, describe, test)
+import Time
 
 
 suite : Test
@@ -33,6 +36,7 @@ suite =
         , isSoldOutSuite
         , permissionsForProductSuite
         , aiModelDisplayNameSuite
+        , billingEntriesSuite
         ]
 
 
@@ -221,4 +225,26 @@ aiModelDisplayNameSuite =
             \_ -> Market.aiModelDisplayName "gemini-2.5-flash-image" |> Expect.equal "Nano Banana"
         , test "an unrecognized model name passes through unchanged" <|
             \_ -> Market.aiModelDisplayName "some-future-model" |> Expect.equal "some-future-model"
+        ]
+
+
+billingEntriesSuite : Test
+billingEntriesSuite =
+    describe "billingEntries"
+        [ test "a refund kept with the purchase it is for is a row beside the charge, each with its own date" <|
+            \_ ->
+                let
+                    at : Int -> Maybe Timestamp
+                    at seconds =
+                        Just (Conversions.posixToTimestamp (Time.millisToPosix (seconds * 1000)))
+                in
+                { defaultMarketPurchase
+                    | createdAt = at 100
+                    , marketPayments = [ { defaultMarketPayment | amount = 550, currency = 840, method = Just { defaultMarketPaymentMethod | cardBrand = "visa", cardLast4 = "4242" } } ]
+                    , marketRefunds = [ { defaultMarketRefund | amount = 550, currency = 840, createdAt = at 200, method = Just { defaultMarketRefundMethod | viaAppStore = True } } ]
+                }
+                    |> Market.billingEntries
+                    |> Expect.equal [ { at = at 200, text = "Refund $5.50 · App Store" }, { at = at 100, text = "$5.50 · Visa •••• 4242" } ]
+        , test "a purchase nothing was paid for has no rows" <|
+            \_ -> Market.billingEntries defaultMarketPurchase |> Expect.equal []
         ]

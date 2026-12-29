@@ -362,8 +362,11 @@ message AppleProductStatus {
   string state = 3;
   // Whether the screenshot App Review wants is there. Only looked up, and set, while the state is `MISSING_METADATA`.
   optional bool has_review_screenshot = 4;
-  // What new buyers in the US pay, in US cents. Unset when no US price has been set.
+  // What new buyers in the US pay today, in US cents. Unset when no US price has begun.
   optional int64 price = 5;
+  // The next US price that is scheduled, in US cents, and the day it begins (`YYYY-MM-DD`). Both unset when none is.
+  optional int64 next_price = 6;
+  optional string next_price_starts = 7;
 }
 
 // A pending Stripe Checkout Session, ready to redirect the buyer's browser to.

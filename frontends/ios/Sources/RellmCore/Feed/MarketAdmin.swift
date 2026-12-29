@@ -197,15 +197,18 @@ struct MarketProductDraft: Equatable, Sendable {
     var addablePermissions: [Rellm_Permission] { Rellm_Permission.grantable.filter { !permissions.contains($0) } }
 
     /// The product to send: `existing` with what the form edits, so everything else about it (its ID, whether it is on sale, a
-    /// field this app doesn't know) stays. Its type and period are only chosen when it is made.
-    func product(from existing: Rellm_MarketProduct = Rellm_MarketProduct()) -> Rellm_MarketProduct {
+    /// field this app doesn't know) stays. Its type and period are only chosen when it is made. `opened`: the product as the form
+    /// was opened with it. An App Store product ID nobody changed since stays `existing`'s: Create In App Store may have given it
+    /// one while the form was open.
+    func product(from existing: Rellm_MarketProduct = Rellm_MarketProduct(), opened: Rellm_MarketProduct? = nil) -> Rellm_MarketProduct {
         var product = existing
         product.type = type
         product.period = period
         product.amount = amount ?? 0
         product.currency = currency
         product.availableCount = slots ?? 0
-        product.appleProductID = appleProductId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let appleId = appleProductId.trimmingCharacters(in: .whitespacesAndNewlines)
+        if appleId != (opened ?? existing).appleProductID { product.appleProductID = appleId }
         switch type {
         case .mediaStorage: product.mediaStorageSubscriptionDetails.allocationBytes = storage.bytes ?? 0
         case .aiGrants:
@@ -259,22 +262,24 @@ struct ProfileSubscription: Identifiable, Equatable, Sendable {
         title = "\(MarketAdmin.label(subscription.type)) · \(MarketAdmin.label(subscription.period)) · \(Money.format(amount: subscription.amount, currency: subscription.currency))"
         canceledAt = subscription.hasCanceledAt ? subscription.canceledAt.date : nil
         endedAt = subscription.hasServiceTerminatedAt ? subscription.serviceTerminatedAt.date : nil
-        billing = subscription.billingHistory.compactMap { purchase in
+        billing = subscription.billingHistory.flatMap { purchase -> [Billing] in
+            // A refund is kept with the purchase it is for. (Newest first, as the purchases are.)
             func line(_ amount: UInt32, _ currency: UInt32, card: String?) -> String {
                 Money.format(amount: amount, currency: currency) + (card.map { " · \($0)" } ?? "")
             }
             func card(_ brand: String, _ last4: String, _ viaAppStore: Bool) -> String {
                 viaAppStore ? "App Store" : "\(brand.prefix(1).uppercased())\(brand.dropFirst()) •••• \(last4)"
             }
-            if let paid = purchase.marketPayments.first {
-                let method = paid.hasMethod ? card(paid.method.cardBrand, paid.method.cardLast4, paid.method.viaAppStore) : nil
-                return Billing(date: purchase.createdAt.date, text: line(paid.amount, paid.currency, card: method))
-            }
-            if let refund = purchase.marketRefunds.first {
+            let refunds = purchase.marketRefunds.map { refund -> Billing in
                 let method = refund.hasMethod ? card(refund.method.cardBrand, refund.method.cardLast4, refund.method.viaAppStore) : nil
-                return Billing(date: purchase.createdAt.date, text: "Refund " + line(refund.amount, refund.currency, card: method))
+                return Billing(date: (refund.hasCreatedAt ? refund.createdAt : purchase.createdAt).date,
+                               text: "Refund " + line(refund.amount, refund.currency, card: method))
             }
-            return nil
+            let payments = purchase.marketPayments.map { paid -> Billing in
+                let method = paid.hasMethod ? card(paid.method.cardBrand, paid.method.cardLast4, paid.method.viaAppStore) : nil
+                return Billing(date: (paid.hasCreatedAt ? paid.createdAt : purchase.createdAt).date, text: line(paid.amount, paid.currency, card: method))
+            }
+            return refunds + payments
         }
     }
 }

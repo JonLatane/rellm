@@ -51,6 +51,14 @@ final class MarketAdminTests: XCTestCase {
         XCTAssertEqual(price(nil), "No US price set")
         XCTAssertEqual(price(599), "$5.99 in the US (the Market price plus 18% is $5.90)")
         XCTAssertEqual(price(499), "$4.99 in the US, below the Market price plus 18% ($5.90): set the App Store price again")
+        // One that is scheduled is on its way.
+        var scheduled = status("APPROVED", price: 499)
+        scheduled.nextPrice = 590
+        scheduled.nextPriceStarts = "2027-02-01"
+        XCTAssertEqual(AppStoreAdmin.productStatus(product(), scheduled).price, "$4.99 in the US, $5.90 from 2027-02-01")
+        scheduled.clearPrice()
+        XCTAssertEqual(AppStoreAdmin.productStatus(product(), scheduled).price, "No US price yet, $5.90 from 2027-02-01")
+        XCTAssertFalse(AppStoreAdmin.canCreate(product(), statuses: [scheduled]))
     }
 
     func testOnlyAProductThatIsMissingOrUnpricedCanBeCreated() {
@@ -247,19 +255,36 @@ final class MarketAdminTests: XCTestCase {
         refund.amount = 500
         refund.currency = 840
         refund.method.viaAppStore = true
-        var paid = Rellm_MarketPurchase(), refunded = Rellm_MarketPurchase()
+        refund.createdAt = .init(date: Date(timeIntervalSince1970: 200))
+        // The server keeps a refund with the purchase it is for.
+        var paid = Rellm_MarketPurchase()
+        paid.createdAt = .init(date: Date(timeIntervalSince1970: 100))
         paid.marketPayments = [payment]
-        refunded.marketRefunds = [refund]
-        subscription.billingHistory = [paid, refunded, Rellm_MarketPurchase()]
+        paid.marketRefunds = [refund]
+        subscription.billingHistory = [paid, Rellm_MarketPurchase()]
         let shown = ProfileSubscription(subscription)
         XCTAssertEqual(shown.title, "Media Storage · Monthly · $5.00")
-        XCTAssertEqual(shown.billing.map(\.text), ["$5.00 · Visa •••• 4242", "Refund $5.00 · App Store"])
+        XCTAssertEqual(shown.billing.map(\.text), ["Refund $5.00 · App Store", "$5.00 · Visa •••• 4242"])
+        XCTAssertEqual(shown.billing.map(\.date.timeIntervalSince1970), [200, 100])
         XCTAssertTrue(shown.canCancel)
         subscription.billedBy = .apple
         XCTAssertFalse(ProfileSubscription(subscription).canCancel)
         XCTAssertTrue(ProfileSubscription(subscription).managedByApple)
         subscription.state = .subscriptionCanceled
         XCTAssertFalse(ProfileSubscription(subscription).managedByApple)
+    }
+
+    func testAnAppStoreIDGivenWhileTheFormWasOpenStays() {
+        let opened = product(apple: ""), created = product(apple: "org.rellm.app.new")
+        var draft = MarketProductDraft(opened)
+        draft.amountText = "700"
+        XCTAssertEqual(draft.product(from: created, opened: opened).appleProductID, "org.rellm.app.new")
+        XCTAssertEqual(draft.product(from: created, opened: opened).amount, 700)
+        draft.appleProductId = " org.rellm.app.typed "
+        XCTAssertEqual(draft.product(from: created, opened: opened).appleProductID, "org.rellm.app.typed")
+        var cleared = MarketProductDraft(created)
+        cleared.appleProductId = ""
+        XCTAssertEqual(cleared.product(from: created, opened: created).appleProductID, "", "it can still be taken off")
     }
 
     func testASubdomainSaysWhyItIsOn() {

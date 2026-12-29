@@ -168,7 +168,7 @@ final class MarketAdminModel: ObservableObject {
             // Edited from the product as the page has it now (an App Store product ID may have come in while the form was open).
             let base = existing.flatMap { product in products.first { $0.id == product.id } } ?? existing
             let saved: Rellm_MarketProduct
-            if let base { saved = try await data.updateProduct(draft.product(from: base)) } else { saved = try await data.createProduct(draft.product()) }
+            if let base { saved = try await data.updateProduct(draft.product(from: base, opened: existing)) } else { saved = try await data.createProduct(draft.product()) }
             guard gen == generation else { return nil }
             replace(saved)
             prices[saved.id] = nil

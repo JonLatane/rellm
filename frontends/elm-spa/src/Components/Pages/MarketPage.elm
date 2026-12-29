@@ -158,6 +158,9 @@ type alias ProductForm =
     , currency : Int
     , availableCountText : String
     , appleProductIdText : String
+
+    -- The product's App Store ID when the form was opened: see `productFromForm`.
+    , appleProductIdOpened : String
     , mediaAllocationText : String
     , mediaAllocationUnit : ByteFormat.ByteUnit
     , aiProviderId : String
@@ -184,6 +187,7 @@ defaultProductForm =
     , currency = Market.usdCurrencyCode
     , availableCountText = ""
     , appleProductIdText = ""
+    , appleProductIdOpened = ""
     , mediaAllocationText = ""
     , mediaAllocationUnit = ByteFormat.GB
     , aiProviderId = ""
@@ -216,6 +220,7 @@ productFormFromProduct product =
                 , amountText = String.fromInt product.amount
                 , currency = product.currency
                 , appleProductIdText = product.appleProductId
+                , appleProductIdOpened = product.appleProductId
                 , availableCountText =
                     if product.availableCount == 0 then
                         ""
@@ -918,7 +923,8 @@ replaceProduct product products =
 
 {-| Builds the `MarketProduct` to actually submit -- `existing` supplies `id`/`createdAt`/
 `delistedAt` (never edited by this form itself; delisting has its own dedicated toggle,
-`RowDelistToggleClicked`), `form` supplies everything else.
+`RowDelistToggleClicked`), `form` supplies everything else. An App Store product ID nobody changed in the form stays
+`existing`'s: Create In App Store may have given it one while the form was open.
 -}
 productFromForm : MarketProduct -> ProductForm -> MarketProduct
 productFromForm existing form =
@@ -928,7 +934,12 @@ productFromForm existing form =
         , amount = Maybe.withDefault 0 (String.toInt form.amountText)
         , currency = form.currency
         , availableCount = Maybe.withDefault 0 (String.toInt form.availableCountText)
-        , appleProductId = String.trim form.appleProductIdText
+        , appleProductId =
+            if String.trim form.appleProductIdText == form.appleProductIdOpened then
+                existing.appleProductId
+
+            else
+                String.trim form.appleProductIdText
         , details = detailsFromForm form
     }
 

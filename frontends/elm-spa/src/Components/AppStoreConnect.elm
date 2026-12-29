@@ -139,7 +139,7 @@ canCreate statuses product =
         == Market.usdCurrencyCode
         && (String.isEmpty product.appleProductId
                 || (statusOf statuses product
-                        |> Maybe.map (\status -> status.state == "" || status.price == Nothing)
+                        |> Maybe.map (\status -> status.state == "" || (status.price == Nothing && status.nextPrice == Nothing))
                         |> Maybe.withDefault False
                    )
            )
@@ -230,17 +230,39 @@ sentence state =
 
 
 {-| The US price, and what the Market price comes to there when that is something else: Apple only sells at certain prices, so
-one a little above it is as close as it gets, and one below it means the Market price has gone up since.
+one a little above it is as close as it gets, and one below it means the Market price has gone up since. A price that is
+scheduled is the one compared.
 -}
 statusPrice : MarketProduct -> AppleProductStatus -> String
 statusPrice product status =
-    case Maybe.map Conversions.int64ToInt status.price of
+    let
+        dollars : Int -> String
+        dollars cents =
+            Market.formatAmount cents Market.usdCurrencyCode
+
+        now : Maybe Int
+        now =
+            Maybe.map Conversions.int64ToInt status.price
+
+        next : Maybe Int
+        next =
+            Maybe.map Conversions.int64ToInt status.nextPrice
+    in
+    case List.head (List.filterMap identity [ next, now ]) of
         Nothing ->
             "No US price set"
 
         Just price ->
-            Market.formatAmount price Market.usdCurrencyCode
-                ++ " in the US"
+            let
+                shown : String
+                shown =
+                    (now |> Maybe.map (\cents -> dollars cents ++ " in the US") |> Maybe.withDefault "No US price yet")
+                        ++ (next
+                                |> Maybe.map (\cents -> ", " ++ dollars cents ++ " from " ++ Maybe.withDefault "" status.nextPriceStarts)
+                                |> Maybe.withDefault ""
+                           )
+            in
+            shown
                 ++ (if product.currency /= Market.usdCurrencyCode || product.appleAmount == 0 || price == product.appleAmount then
                         ""
 

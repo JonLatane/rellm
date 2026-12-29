@@ -102,6 +102,30 @@ suite =
                         , [ Just "In review", Nothing, Just "$4.90 in the US, below the Market price plus 18% ($5.90): set the App Store price again" ]
                         , [ Just "Something new", Nothing, Just "$5.90 in the US" ]
                         ]
+        , test "a scheduled price is told apart from today's, and is the one compared" <|
+            \_ ->
+                let
+                    product : Proto.Rellm.MarketProduct
+                    product =
+                        { defaultMarketProduct | id = "a", appleProductId = "org.rellm.a", currency = 840, appleAmount = 590 }
+
+                    scheduled : Maybe Int -> Proto.Rellm.AppleProductStatus
+                    scheduled now =
+                        { defaultAppleProductStatus
+                            | marketProductId = "a"
+                            , appleProductId = "org.rellm.a"
+                            , state = "APPROVED"
+                            , price = Maybe.map Conversions.int64FromInt now
+                            , nextPrice = Just (Conversions.int64FromInt 590)
+                            , nextPriceStarts = Just "2027-02-01"
+                        }
+                in
+                [ Just 499, Nothing ]
+                    |> List.map (\now -> ( (AppStoreConnect.productStatus product (scheduled now)).price, AppStoreConnect.canCreate [ scheduled now ] product ))
+                    |> Expect.equal
+                        [ ( Just "$4.99 in the US, $5.90 from 2027-02-01", False )
+                        , ( Just "No US price yet, $5.90 from 2027-02-01", False )
+                        ]
         , test "a refusal by Apple says where it happened" <|
             \_ ->
                 AppStoreConnect.errorText "app_store_connect_rejected:subscription_price:409"

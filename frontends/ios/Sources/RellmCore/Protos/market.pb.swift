@@ -899,7 +899,7 @@ nonisolated struct Rellm_AppleProductStatus: Sendable {
   /// Clears the value of `hasReviewScreenshot_p`. Subsequent reads from it will return its default value.
   mutating func clearHasReviewScreenshot_p() {self._hasReviewScreenshot_p = nil}
 
-  /// What new buyers in the US pay, in US cents. Unset when no US price has been set.
+  /// What new buyers in the US pay today, in US cents. Unset when no US price has begun.
   var price: Int64 {
     get {_price ?? 0}
     set {_price = newValue}
@@ -909,12 +909,33 @@ nonisolated struct Rellm_AppleProductStatus: Sendable {
   /// Clears the value of `price`. Subsequent reads from it will return its default value.
   mutating func clearPrice() {self._price = nil}
 
+  /// The next US price that is scheduled, in US cents, and the day it begins (`YYYY-MM-DD`). Both unset when none is.
+  var nextPrice: Int64 {
+    get {_nextPrice ?? 0}
+    set {_nextPrice = newValue}
+  }
+  /// Returns true if `nextPrice` has been explicitly set.
+  var hasNextPrice: Bool {self._nextPrice != nil}
+  /// Clears the value of `nextPrice`. Subsequent reads from it will return its default value.
+  mutating func clearNextPrice() {self._nextPrice = nil}
+
+  var nextPriceStarts: String {
+    get {_nextPriceStarts ?? String()}
+    set {_nextPriceStarts = newValue}
+  }
+  /// Returns true if `nextPriceStarts` has been explicitly set.
+  var hasNextPriceStarts: Bool {self._nextPriceStarts != nil}
+  /// Clears the value of `nextPriceStarts`. Subsequent reads from it will return its default value.
+  mutating func clearNextPriceStarts() {self._nextPriceStarts = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
   fileprivate var _hasReviewScreenshot_p: Bool? = nil
   fileprivate var _price: Int64? = nil
+  fileprivate var _nextPrice: Int64? = nil
+  fileprivate var _nextPriceStarts: String? = nil
 }
 
 /// A pending Stripe Checkout Session, ready to redirect the buyer's browser to.
@@ -2810,7 +2831,7 @@ nonisolated extension Rellm_GetAppleProductStatusesResponse: SwiftProtobuf.Messa
 
 nonisolated extension Rellm_AppleProductStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".AppleProductStatus"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}market_product_id\0\u{3}apple_product_id\0\u{1}state\0\u{3}has_review_screenshot\0\u{1}price\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}market_product_id\0\u{3}apple_product_id\0\u{1}state\0\u{3}has_review_screenshot\0\u{1}price\0\u{3}next_price\0\u{3}next_price_starts\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2823,6 +2844,8 @@ nonisolated extension Rellm_AppleProductStatus: SwiftProtobuf.Message, SwiftProt
       case 3: try { try decoder.decodeSingularStringField(value: &self.state) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self._hasReviewScreenshot_p) }()
       case 5: try { try decoder.decodeSingularInt64Field(value: &self._price) }()
+      case 6: try { try decoder.decodeSingularInt64Field(value: &self._nextPrice) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self._nextPriceStarts) }()
       default: break
       }
     }
@@ -2848,6 +2871,12 @@ nonisolated extension Rellm_AppleProductStatus: SwiftProtobuf.Message, SwiftProt
     try { if let v = self._price {
       try visitor.visitSingularInt64Field(value: v, fieldNumber: 5)
     } }()
+    try { if let v = self._nextPrice {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._nextPriceStarts {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 7)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -2857,6 +2886,8 @@ nonisolated extension Rellm_AppleProductStatus: SwiftProtobuf.Message, SwiftProt
     if lhs.state != rhs.state {return false}
     if lhs._hasReviewScreenshot_p != rhs._hasReviewScreenshot_p {return false}
     if lhs._price != rhs._price {return false}
+    if lhs._nextPrice != rhs._nextPrice {return false}
+    if lhs._nextPriceStarts != rhs._nextPriceStarts {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

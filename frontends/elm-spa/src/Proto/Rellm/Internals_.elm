@@ -13518,9 +13518,23 @@ type alias Proto__Rellm__MakeMarketPurchaseResponse =
 
 -}
 fieldNumbersProto__Rellm__AppleProductStatus :
-    { marketProductId : Int, appleProductId : Int, state : Int, hasReviewScreenshot : Int, price : Int }
+    { marketProductId : Int
+    , appleProductId : Int
+    , state : Int
+    , hasReviewScreenshot : Int
+    , price : Int
+    , nextPrice : Int
+    , nextPriceStarts : Int
+    }
 fieldNumbersProto__Rellm__AppleProductStatus =
-    { marketProductId = 1, appleProductId = 2, state = 3, hasReviewScreenshot = 4, price = 5 }
+    { marketProductId = 1
+    , appleProductId = 2
+    , state = 3
+    , hasReviewScreenshot = 4
+    , price = 5
+    , nextPrice = 6
+    , nextPriceStarts = 7
+    }
 
 
 {-| Default for Proto__Rellm__AppleProductStatus. Should only be used for 'required' decoders as an initial value.
@@ -13528,7 +13542,14 @@ fieldNumbersProto__Rellm__AppleProductStatus =
 -}
 defaultProto__Rellm__AppleProductStatus : Proto__Rellm__AppleProductStatus
 defaultProto__Rellm__AppleProductStatus =
-    { marketProductId = "", appleProductId = "", state = "", hasReviewScreenshot = Nothing, price = Nothing }
+    { marketProductId = ""
+    , appleProductId = ""
+    , state = ""
+    , hasReviewScreenshot = Nothing
+    , price = Nothing
+    , nextPrice = Nothing
+    , nextPriceStarts = Nothing
+    }
 
 
 {-| Declares how to decode a `Proto__Rellm__AppleProductStatus` from Bytes. To actually perform the conversion from Bytes, you need to use Protobuf.Decode.decode from eriktim/elm-protocol-buffers.
@@ -13546,6 +13567,11 @@ decodeProto__Rellm__AppleProductStatus =
             (Protobuf.Decode.map Just Protobuf.Decode.bool)
             (\a r -> { r | hasReviewScreenshot = a })
         , Protobuf.Decode.optional 5 (Protobuf.Decode.map Just Protobuf.Decode.int64) (\a r -> { r | price = a })
+        , Protobuf.Decode.optional 6 (Protobuf.Decode.map Just Protobuf.Decode.int64) (\a r -> { r | nextPrice = a })
+        , Protobuf.Decode.optional
+            7
+            (Protobuf.Decode.map Just Protobuf.Decode.string)
+            (\a r -> { r | nextPriceStarts = a })
         ]
 
 
@@ -13560,6 +13586,8 @@ encodeProto__Rellm__AppleProductStatus value =
         , ( 3, Protobuf.Encode.string value.state )
         , ( 4, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.hasReviewScreenshot )
         , ( 5, (Maybe.map Protobuf.Encode.int64 >> Maybe.withDefault Protobuf.Encode.none) value.price )
+        , ( 6, (Maybe.map Protobuf.Encode.int64 >> Maybe.withDefault Protobuf.Encode.none) value.nextPrice )
+        , ( 7, (Maybe.map Protobuf.Encode.string >> Maybe.withDefault Protobuf.Encode.none) value.nextPriceStarts )
         ]
 
 
@@ -13572,6 +13600,8 @@ type alias Proto__Rellm__AppleProductStatus =
     , state : String
     , hasReviewScreenshot : Maybe Bool
     , price : Maybe Protobuf.Types.Int64.Int64
+    , nextPrice : Maybe Protobuf.Types.Int64.Int64
+    , nextPriceStarts : Maybe String
     }
 
 

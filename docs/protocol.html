@@ -12641,7 +12641,19 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td>price</td>
           <td><a href="#int64">int64</a></td>
           <td>optional</td>
-          <td>What new buyers in the US pay, in US cents. Unset when no US price has been set.</td>
+          <td>What new buyers in the US pay today, in US cents. Unset when no US price has begun.</td>
+        </tr>
+        <tr>
+          <td>next_price</td>
+          <td><a href="#int64">int64</a></td>
+          <td>optional</td>
+          <td>The next US price that is scheduled, in US cents, and the day it begins (<code>YYYY-MM-DD</code>). Both unset when none is.</td>
+        </tr>
+        <tr>
+          <td>next_price_starts</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td></td>
         </tr>
       </tbody>
     </table>

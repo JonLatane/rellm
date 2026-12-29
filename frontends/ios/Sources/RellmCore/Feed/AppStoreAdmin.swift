@@ -82,7 +82,7 @@ enum AppStoreAdmin {
         guard product.currency == usd else { return false }
         if product.appleProductID.isEmpty { return true }
         guard let status = status(of: product, in: statuses) else { return false }
-        return status.state.isEmpty || !status.hasPrice
+        return status.state.isEmpty || (!status.hasPrice && !status.hasNextPrice)
     }
 
     /// The products "Create All" is for: the ones on sale here that `canCreate`.
@@ -135,13 +135,16 @@ enum AppStoreAdmin {
     }
 
     /// The US price, and what the Market price comes to there when that is something else: Apple only sells at certain prices, so
-    /// one a little above it is as close as it gets, and one below it means the Market price has gone up since.
+    /// one a little above it is as close as it gets, and one below it means the Market price has gone up since. A price that is
+    /// scheduled is the one compared.
     private static func statusPrice(_ product: Rellm_MarketProduct, _ status: Rellm_AppleProductStatus) -> String {
-        guard status.hasPrice else { return "No US price set" }
-        let shown = "\(money(status.price, usd)) in the US"
+        guard status.hasPrice || status.hasNextPrice else { return "No US price set" }
+        let shown = (status.hasPrice ? "\(money(status.price, usd)) in the US" : "No US price yet")
+            + (status.hasNextPrice ? ", \(money(status.nextPrice, usd)) from \(status.nextPriceStarts)" : "")
+        let price = status.hasNextPrice ? status.nextPrice : status.price
         let wanted = Int64(product.appleAmount)
-        if product.currency != usd || wanted == 0 || status.price == wanted { return shown }
-        return status.price < wanted
+        if product.currency != usd || wanted == 0 || price == wanted { return shown }
+        return price < wanted
             ? "\(shown), below the Market price plus 18% (\(money(wanted, usd))): set the App Store price again"
             : "\(shown) (the Market price plus 18% is \(money(wanted, usd)))"
     }

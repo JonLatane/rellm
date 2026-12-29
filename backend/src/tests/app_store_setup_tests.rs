@@ -565,7 +565,8 @@ fn a_subscriptions_status_says_what_it_lacks_and_costs() {
     };
     price("kept", "us-999", json!({"startDate": "2021-01-01", "preserved": true}));
     price("coming", "us-999", json!({"startDate": "2999-01-01"}));
-    assert_eq!(check()[1].price, Some(1179));
+    let status = check().remove(1);
+    assert_eq!((status.price, status.next_price, status.next_price_starts.as_deref()), (Some(1179), Some(999), Some("2999-01-01")));
     price("begun", "us-1299", json!({"startDate": "2020-01-01"}));
     // Found all the same when its group's list left it out.
     subscription(&|s| {
@@ -581,7 +582,8 @@ fn a_one_time_products_status_has_its_us_price() {
     let store = FakeStore::new();
     let attributes = json!({"productId": "once", "inAppPurchaseType": "NON_CONSUMABLE", "state": "READY_TO_SUBMIT"});
     child(&store, "inAppPurchases", "iap", "1", attributes, json!({}));
-    let price = || product_statuses(&store, "org.rellm.test", &[to_check("once", false)]).unwrap()[0].price;
+    let status = || product_statuses(&store, "org.rellm.test", &[to_check("once", false)]).unwrap().remove(0);
+    let price = || status().price;
     assert_eq!(price(), None);
     child(&store, "inAppPurchasePriceSchedules", "schedule", "iap", json!({}), json!({}));
     let add = |kind: &str, point: &str, attributes: Value| {
@@ -592,6 +594,9 @@ fn a_one_time_products_status_has_its_us_price() {
     assert_eq!(price(), Some(999));
     add("inAppPurchasePrices", "us-1299", json!({"startDate": "2020-01-01", "endDate": "2021-01-01"}));
     assert_eq!(price(), Some(999));
+    // One by hand still to come isn't today's price: the one Apple derives is, until then.
+    add("inAppPurchasePrices", "us-1299", json!({"startDate": "2999-01-01"}));
+    assert_eq!((price(), status().next_price, status().next_price_starts.as_deref()), (Some(999), Some(1299), Some("2999-01-01")));
     add("inAppPurchasePrices", "us-1179", json!({"startDate": null}));
     assert_eq!(price(), Some(1179));
     // A subscription's ID isn't a one-time product's.

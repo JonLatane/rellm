@@ -60,6 +60,12 @@ class MarketAdminTests {
         assertEquals("No US price set", price(null))
         assertEquals("$5.99 in the US (the Market price plus 18% is $5.90)", price(599))
         assertEquals("$4.99 in the US, below the Market price plus 18% ($5.90): set the App Store price again", price(499))
+        // One that is scheduled is on its way.
+        val scheduled = status("APPROVED", 499).toBuilder().setNextPrice(590).setNextPriceStarts("2027-02-01")
+        assertEquals("$4.99 in the US, $5.90 from 2027-02-01", AppStoreAdmin.productStatus(product(), scheduled.build()).price)
+        scheduled.clearPrice()
+        assertEquals("No US price yet, $5.90 from 2027-02-01", AppStoreAdmin.productStatus(product(), scheduled.build()).price)
+        assertFalse(AppStoreAdmin.canCreate(product(), listOf(scheduled.build())))
     }
 
     @Test fun onlyAProductThatIsMissingOrUnpricedCanBeCreated() {
@@ -217,20 +223,33 @@ class MarketAdminTests {
     // A person's subscriptions
 
     @Test fun aProfilesSubscriptionsSayWhatWasBilledAndWhatCanBeCanceled() {
+        fun at(seconds: Long) = com.google.protobuf.Timestamp.newBuilder().setSeconds(seconds).build()
         val payment = MarketPayment.newBuilder().setAmount(500).setCurrency(840).setMethod(MarketPaymentMethod.newBuilder().setCardBrand("visa").setCardLast4("4242"))
-        val refund = MarketRefund.newBuilder().setAmount(500).setCurrency(840).setMethod(MarketRefundMethod.newBuilder().setViaAppStore(true))
+        val refund = MarketRefund.newBuilder().setAmount(500).setCurrency(840).setMethod(MarketRefundMethod.newBuilder().setViaAppStore(true)).setCreatedAt(at(200))
         val subscription = MarketSubscription.newBuilder().setId("s1").setType(PurchaseType.PURCHASE_TYPE_MEDIA_STORAGE).setPeriod(PurchasePeriod.PURCHASE_PERIOD_MONTHLY)
             .setAmount(500).setCurrency(840).setState(MarketSubscriptionState.SUBSCRIPTION_ACTIVE)
-            .addBillingHistory(MarketPurchase.newBuilder().addMarketPayments(payment)).addBillingHistory(MarketPurchase.newBuilder().addMarketRefunds(refund))
+            // The server keeps a refund with the purchase it is for.
+            .addBillingHistory(MarketPurchase.newBuilder().setCreatedAt(at(100)).addMarketPayments(payment).addMarketRefunds(refund))
             .addBillingHistory(MarketPurchase.getDefaultInstance()).build()
         val shown = ProfileSubscription.of(subscription)
         assertEquals("Media Storage · Monthly · $5.00", shown.title)
-        assertEquals(listOf("$5.00 · Visa •••• 4242", "Refund $5.00 · App Store"), shown.billing.map { it.text })
+        assertEquals(listOf("Refund $5.00 · App Store", "$5.00 · Visa •••• 4242"), shown.billing.map { it.text })
+        assertEquals(listOf(200L, 100L), shown.billing.map { it.date.epochSecond })
         assertTrue(shown.canCancel)
         val apple = subscription.toBuilder().setBilledBy(PaymentProvider.PAYMENT_PROVIDER_APPLE).build()
         assertFalse(ProfileSubscription.of(apple).canCancel)
         assertTrue(ProfileSubscription.of(apple).managedByApple)
         assertFalse(ProfileSubscription.of(apple.toBuilder().setState(MarketSubscriptionState.SUBSCRIPTION_CANCELED).build()).managedByApple)
+    }
+
+    @Test fun anAppStoreIdGivenWhileTheFormWasOpenStays() {
+        val opened = product(apple = "")
+        val created = product(apple = "org.rellm.app.new")
+        val draft = MarketProductDraft.of(opened).copy(amountText = "700")
+        assertEquals("org.rellm.app.new", draft.product(created, opened).appleProductId)
+        assertEquals(700, draft.product(created, opened).amount)
+        assertEquals("org.rellm.app.typed", draft.copy(appleProductId = " org.rellm.app.typed ").product(created, opened).appleProductId)
+        assertEquals("", MarketProductDraft.of(created).copy(appleProductId = "").product(created, created).appleProductId, "it can still be taken off")
     }
 
     @Test fun aSubdomainSaysWhyItIsOn() {

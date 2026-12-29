@@ -10897,7 +10897,14 @@ type alias MakeMarketPurchaseResponse =
 
 -}
 fieldNumbersAppleProductStatus :
-    { marketProductId : Int, appleProductId : Int, state : Int, hasReviewScreenshot : Int, price : Int }
+    { marketProductId : Int
+    , appleProductId : Int
+    , state : Int
+    , hasReviewScreenshot : Int
+    , price : Int
+    , nextPrice : Int
+    , nextPriceStarts : Int
+    }
 fieldNumbersAppleProductStatus =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__AppleProductStatus
 
