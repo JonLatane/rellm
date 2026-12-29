@@ -9,6 +9,9 @@ struct EventsCalendarView: View {
     @ObservedObject var model: EventsModel
     var strip = false
     @EnvironmentObject private var session: NativeSession
+    /// The coordinate space of the whole content of the page the calendar is on, which the page names (`coordinateSpace(name:)`): how far
+    /// down it the calendar starts says how much of the page is left for it.
+    nonisolated static let pageSpace = "eventsPageContent"
 
     var body: some View {
         Content(model: model, strip: strip, brandings: session.serverBrandings, preferences: session.preferences)
@@ -253,12 +256,16 @@ private struct MonthGrid: View {
     @State private var width: CGFloat = 0
     @State private var panIsSideways: Bool?
 
-    private var chipLimit: Int { strip ? 2 : 3 }
-    private var cellHeight: CGFloat { strip ? 74 : 96 }
+    /// The height the page shows at once, and where in the page's content the weeks start (`CalendarFill`).
+    @State private var room: CGFloat = 0
+    @State private var top: CGFloat?
+
+    private func cellHeight(_ weeks: Int) -> CGFloat { CalendarFill.monthCell(weeks: weeks, room: room, top: top, strip: strip) }
     private var pageWidth: CGFloat { width > 0 ? width : 320 }
 
     var body: some View {
         let pages = model.monthPages
+        let cells = pages.map { cellHeight($0.count) }
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(Array(model.calendar.weekdaySymbols(short: false).enumerated()), id: \.offset) { _, symbol in
@@ -273,7 +280,7 @@ private struct MonthGrid: View {
                     VStack(spacing: 0) {
                         ForEach(Array(pages[index].enumerated()), id: \.offset) { _, week in
                             HStack(spacing: 0) {
-                                ForEach(week) { day in cell(day) }
+                                ForEach(week) { day in cell(day, height: cells[index]) }
                             }
                         }
                     }
@@ -282,7 +289,18 @@ private struct MonthGrid: View {
                     .accessibilityHidden(index != 1)
                 }
             }
-            .modifier(MonthSlide(offset: pager.offset, pageWidth: pageWidth, weeks: (pages[0].count, pages[1].count, pages[2].count), cellHeight: cellHeight))
+            .modifier(MonthSlide(offset: pager.offset, pageWidth: pageWidth, heights: pages.indices.map { cells[$0] * CGFloat(pages[$0].count) }))
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(EventsCalendarView.pageSpace)).minY } action: { new in
+                top = top.map { SettledMeasurement.settled($0, measured: new) } ?? new
+            }
+        }
+        // (Behind the month, so its height is nobody's: only read.)
+        .background(alignment: .top) {
+            Color.clear
+                .containerRelativeFrame(.vertical)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = SettledMeasurement.settled(room, measured: $0) }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         // The width the parent offers (see `offeredWidth`): the pages' own width is fixed from this very number.
         .offeredWidth($width)
@@ -292,7 +310,7 @@ private struct MonthGrid: View {
         .modifier(PanWeek(enabled: true, changed: panChanged, ended: panEnded, cancelled: panCancelled))
     }
 
-    private func panChanged(_ drag: DragGesture.Value) {
+    private func panChanged(_ drag: CalendarPan) {
         pager.dragMoved()
         guard !pager.busy, model.jump == nil else { return }
         if panIsSideways == nil { panIsSideways = abs(drag.translation.width) > abs(drag.translation.height) }
@@ -308,20 +326,23 @@ private struct MonthGrid: View {
     }
 
     /// Lets go on the month it is nearest -- or, flicked, the next one in that direction.
-    private func panEnded(_ drag: DragGesture.Value) {
+    private func panEnded(_ drag: CalendarPan) {
         pager.dragEnded()
         defer { panIsSideways = nil }
         guard panIsSideways == true, !pager.busy, model.jump == nil else { return }
-        let momentum = drag.predictedEndTranslation.width - drag.translation.width
+        let momentum = drag.momentum
         var direction = 0
-        if abs(pager.pan) > pageWidth * 0.4 || abs(momentum) > pageWidth * 0.6 {
+        if let velocity = drag.trackpadVelocity {
+            direction = TrackpadSwipe.page(translation: pager.pan, velocity: velocity, width: pageWidth)
+        } else if abs(pager.pan) > pageWidth * 0.4 || abs(momentum) > pageWidth * 0.6 {
             direction = (abs(momentum) > pageWidth * 0.6 ? momentum : pager.pan) < 0 ? 1 : -1
         }
         pager.settle(toward: direction) { if direction != 0 { model.shift(by: direction) } }
     }
 
-    private func cell(_ day: CalendarDay) -> some View {
-        VStack(spacing: 2) {
+    private func cell(_ day: CalendarDay, height: CGFloat) -> some View {
+        let chipLimit = CalendarFill.chips(cellHeight: height)
+        return VStack(spacing: 2) {
             Button { if pager.tapsAllowed { model.showDay(day.date) } } label: {
                 Text("\(model.calendar.calendar.component(.day, from: day.date))")
                     .font(.caption.weight(day.isToday ? .bold : .regular))
@@ -342,7 +363,7 @@ private struct MonthGrid: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 1)
-        .frame(maxWidth: .infinity, minHeight: cellHeight, maxHeight: cellHeight, alignment: .top)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .top)
         .background(day.isToday ? theme.anchor.opacity(0.08) : Color.clear)
         .overlay(Rectangle().strokeBorder(Color.secondary.opacity(0.25), lineWidth: 0.5))
         .opacity(day.inMonth ? 1 : 0.65)
@@ -372,15 +393,14 @@ private struct MonthSlide: ViewModifier {
     @ObservedObject var offset: FollowingOffset
     /// One page's width, for how far through a slide the drag is (the pages' own width comes from the layout, not from this).
     let pageWidth: CGFloat
-    /// How many weeks the month before, this month and the month after have.
-    let weeks: (previous: Int, current: Int, next: Int)
-    let cellHeight: CGFloat
+    /// How tall the month before, this month and the month after are.
+    let heights: [CGFloat]
 
     func body(content: Content) -> some View {
         let pan = offset.value
         let progress = min(1, abs(pan) / pageWidth)
-        let neighbor = pan < 0 ? weeks.next : weeks.previous
-        let height = (CGFloat(weeks.current) + (CGFloat(neighbor) - CGFloat(weeks.current)) * progress) * cellHeight
+        let neighbor = pan < 0 ? heights[2] : heights[0]
+        let height = heights[1] + (neighbor - heights[1]) * progress
         content
             .offset(x: pan)
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
@@ -421,13 +441,9 @@ private struct TimeGridSection: View {
     private let gutter: CGFloat = 40
     private let hourHeight: CGFloat = 48
     private static let bottomRoom: CGFloat = 20
-    /// How tall the hours' own scroll view is: at most 460 (300 in a Home strip) and at most 55% of the room the page has -- on a
-    /// phone on its side it is already a scrolling thing inside a page that is barely taller than it -- but never under 180, the
-    /// least that is usable (so on a page shorter than about 330 it is a little over that share).
-    private func viewportHeight(room: CGFloat) -> CGFloat {
-        let most: CGFloat = strip ? 300 : 460
-        return max(180, min(most, room * 0.55))
-    }
+    /// Where in the page's content the hours start: they take the rest of the page (`CalendarFill`).
+    @State private var hoursTop: CGFloat?
+    private var dayHeight: CGFloat { hourHeight * 24 + Self.bottomRoom }
     /// One day's width -- for what a drag and an arrow move by; the columns themselves are laid out by `ColumnStrip`.
     private var columnWidth: CGFloat { max((width > 0 ? width : 320) - gutter, 1) / CGFloat(visibleCount) }
     /// The most a drag can move: a week (what is loaded and drawn beyond the visible days).
@@ -468,7 +484,7 @@ private struct TimeGridSection: View {
 
     // MARK: Panning
 
-    private func panChanged(_ drag: DragGesture.Value) {
+    private func panChanged(_ drag: CalendarPan) {
         pager.dragMoved()
         guard !pager.busy, model.jump == nil else { return }
         if panIsSideways == nil { panIsSideways = abs(drag.translation.width) > abs(drag.translation.height) }
@@ -485,14 +501,16 @@ private struct TimeGridSection: View {
 
     /// Lets go on the nearest day -- or, flicked, a week away -- and then (once it has slid there) moves the calendar to it,
     /// with the strip back at rest, so nothing visibly changes.
-    private func panEnded(_ drag: DragGesture.Value) {
+    private func panEnded(_ drag: CalendarPan) {
         pager.dragEnded()
         defer { panIsSideways = nil }
         guard panIsSideways == true, !pager.busy, model.jump == nil else { return }
         let travelled = pager.pan
-        let momentum = drag.predictedEndTranslation.width - drag.translation.width
+        let momentum = drag.momentum
         let days: Int
-        if abs(momentum) > columnWidth * 2.5 {
+        if let velocity = drag.trackpadVelocity, visibleCount == 1 {
+            days = TrackpadSwipe.page(translation: travelled, velocity: velocity, width: columnWidth)
+        } else if abs(momentum) > columnWidth * 2.5 {
             days = momentum < 0 ? visibleStart : -visibleStart
         } else {
             days = max(-visibleStart, min(visibleStart, Int((-travelled / columnWidth).rounded())))
@@ -618,11 +636,16 @@ private struct TimeGridSection: View {
                     }
                 }
                 // A little room under midnight, for a block that starts just before it.
-                .frame(height: hourHeight * 24 + Self.bottomRoom)
+                .frame(height: dayHeight)
                 // At the top or bottom of the hours, a drag carries on into the page the calendar is in.
                 .background(ScrollChaining())
             }
-            .containerRelativeFrame(.vertical, alignment: .top) { room, _ in viewportHeight(room: room) }
+            .containerRelativeFrame(.vertical, alignment: .top) { room, _ in
+                CalendarFill.hours(room: room, top: hoursTop, strip: strip, content: dayHeight)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(EventsCalendarView.pageSpace)).minY } action: { new in
+                hoursTop = hoursTop.map { SettledMeasurement.settled($0, measured: new) } ?? new
+            }
             .onAppear { reader.scrollTo(startHour, anchor: .top) }
             // (A swiped calendar keeps the hours where the reader has them.)
             // Events that arrive after the range opened (a slow server) bring the grid to the first of them -- once, so a
@@ -661,7 +684,7 @@ private struct TimeGridSection: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: hourHeight * 24 + Self.bottomRoom)
+        .frame(height: dayHeight)
         .overlay(alignment: .leading) { Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 0.5) }
     }
 
@@ -754,12 +777,32 @@ private struct TimeGridSection: View {
     }
 }
 
+/// A sideways drag of the calendar's pages, by a finger or a click-drag (`DragGesture`) or by two fingers on a trackpad (`TrackpadPan`).
+private struct CalendarPan {
+    let translation: CGSize
+    /// How much further it would have gone by itself.
+    let momentum: CGFloat
+    /// The horizontal velocity of a trackpad's swipe; nil for a drag.
+    var trackpadVelocity: CGFloat?
+
+    init(_ drag: DragGesture.Value) {
+        translation = drag.translation
+        momentum = drag.predictedEndTranslation.width - drag.translation.width
+    }
+
+    init(trackpad translation: CGSize, velocity: CGFloat) {
+        self.translation = translation
+        momentum = velocity * 0.25
+        trackpadVelocity = velocity
+    }
+}
+
 /// A sideways drag on the week, alongside the vertical scroll of the hours. It also keeps the drag from switching tabs
 /// (`blocksTabSwipe()`): on the week, a swipe moves the days.
 private struct PanWeek: ViewModifier {
     let enabled: Bool
-    let changed: (DragGesture.Value) -> Void
-    let ended: (DragGesture.Value) -> Void
+    let changed: (CalendarPan) -> Void
+    let ended: (CalendarPan) -> Void
     /// The system took the drag away (a call, a gesture that won): there is no `ended`, so the view puts itself back.
     let cancelled: () -> Void
     @GestureState private var active = false
@@ -769,10 +812,15 @@ private struct PanWeek: ViewModifier {
         if enabled {
             content
                 .blocksTabSwipe()
+                .background(
+                    TrackpadPan(
+                        changed: { changed(CalendarPan(trackpad: $0, velocity: 0)) },
+                        ended: { ended(CalendarPan(trackpad: $0, velocity: $1)) },
+                        cancelled: cancelled))
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 12)
                         .updating($active) { _, state, _ in state = true }
-                        .onChanged(changed).onEnded(ended))
+                        .onChanged { changed(CalendarPan($0)) }.onEnded { ended(CalendarPan($0)) })
                 // (After a normal end `ended` has already put things back and this finds nothing to do.)
                 .onChange(of: active) { _, now in if !now { cancelled() } }
         } else {

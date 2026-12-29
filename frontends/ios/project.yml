@@ -87,5 +87,7 @@ targets:
           - audio
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        # Trackpads and mice as what they are, not as made-up touches: what sideways two-finger swipes on an iPad need.
+        UIApplicationSupportsIndirectInputEvents: true
         # The app only talks HTTPS (App Transport Security stays on); this is standard TLS, so exempt from export paperwork.
         ITSAppUsesNonExemptEncryption: false

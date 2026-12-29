@@ -25,8 +25,8 @@ struct TabSwipeRecognizer: UIViewRepresentable {
     var coversPages = false
     var began: () -> Void
     var changed: (CGFloat) -> Void
-    /// The horizontal translation and velocity when the finger lifted.
-    var ended: (CGFloat, CGFloat) -> Void
+    /// The horizontal translation and velocity when the finger lifted, and whether it was a two-finger swipe on a trackpad.
+    var ended: (CGFloat, CGFloat, Bool) -> Void
     var cancelled: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -72,6 +72,8 @@ struct TabSwipeRecognizer: UIViewRepresentable {
         var rightToLeft = false
         private let pan = UIPanGestureRecognizer()
         private weak var window: UIWindow?
+        /// The swipe in progress is a scroll on a trackpad, which has no touches.
+        private var isTrackpad = false
         weak var anchor: UIView?
 
         init(_ parent: TabSwipeRecognizer) {
@@ -83,6 +85,8 @@ struct TabSwipeRecognizer: UIViewRepresentable {
             // The touches that became a swipe are taken away from what is under them, so a card the pages were dragged by
             // doesn't also count the lift of the finger as a tap.
             pan.cancelsTouchesInView = true
+            // Two fingers on a trackpad (the Mac, an iPad's keyboard) swipe like one on the screen.
+            pan.allowedScrollTypesMask = .continuous
         }
 
         func attach(to window: UIWindow) {
@@ -101,6 +105,7 @@ struct TabSwipeRecognizer: UIViewRepresentable {
             let translation = pan.translation(in: window).x
             switch pan.state {
             case .began:
+                isTrackpad = pan.numberOfTouches == 0
                 TabSwipeGuard.swallowUntil = .distantFuture
                 parent.began()
                 parent.changed(translation)
@@ -108,7 +113,7 @@ struct TabSwipeRecognizer: UIViewRepresentable {
                 parent.changed(translation)
             case .ended:
                 TabSwipeGuard.swallowUntil = Date().addingTimeInterval(TabSwipeGuard.afterDelay)
-                parent.ended(translation, pan.velocity(in: window).x)
+                parent.ended(translation, pan.velocity(in: window).x, isTrackpad)
             case .cancelled, .failed:
                 TabSwipeGuard.swallowUntil = Date().addingTimeInterval(TabSwipeGuard.afterDelay)
                 parent.cancelled()
