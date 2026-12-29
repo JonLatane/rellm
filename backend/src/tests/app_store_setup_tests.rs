@@ -379,7 +379,9 @@ fn listings_fit_what_apple_takes() {
     assert_eq!(named("🎉"), "Market Product");
     assert_eq!(named(&"x".repeat(50)).len(), 30);
 
-    assert_eq!(default_product_id("org.rellm.oakcity", "oakcity.social", "Ab3"), "org.rellm.oakcity.oakcity-social.Ab3");
+    assert_eq!(default_product_id("org.rellm.oakcity", "oakcity.social", "Ab3"), "org.rellm.oakcity.oakcity.social.Ab3");
+    // Apple refuses hyphens (`ENTITY_ERROR.ATTRIBUTE.INVALID`), which bundle IDs and hosts may have.
+    assert_eq!(default_product_id("org.my-app", "my-site.example:8000", "Ab3"), "org.my_app.my_site.example_8000.Ab3");
     let long = default_product_id(&"b".repeat(90), "rellm.org", "Ab3");
     assert!(long.len() == 100 && long.ends_with(".Ab3"));
 }
@@ -480,7 +482,7 @@ fn an_admin_creates_a_products_in_app_purchase() {
         let plan = plan_apple_product(&asking(&dollars), host, &admin, conn)?;
         let created = apply_apple_product_plan(&plan, &store)?;
         let response = finish_apple_product(&plan, created.clone(), conn)?;
-        let id = format!("org.rellm.test.example-org.{}", dollars.id.to_proto_id());
+        let id = format!("org.rellm.test.example.org.{}", dollars.id.to_proto_id());
         let saved = response.market_product.unwrap();
         assert_eq!((saved.apple_product_id.as_str(), saved.apple_amount), (id.as_str(), 1179));
         assert_eq!((response.app_id.as_str(), response.price, response.requested_price), ("1", 1179, 1179));
