@@ -19,6 +19,9 @@ pub use create_apple_product::{
     AppleProductPlan, apply_apple_product_plan, finish_apple_product, plan_apple_product, run_apple_product_plan,
 };
 
+mod get_apple_product_statuses;
+pub use get_apple_product_statuses::{AppleStatusPlan, apply_apple_status_plan, plan_apple_statuses, run_apple_status_plan};
+
 mod update_market_product;
 pub use update_market_product::update_market_product;
 

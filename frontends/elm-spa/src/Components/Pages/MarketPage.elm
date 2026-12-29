@@ -91,6 +91,14 @@ type alias Model =
     -- the one that is ("Create All In App Store" does them one at a time: each is many requests to Apple).
     , appleCreations : Dict String AppleCreation
     , appleCreationQueue : List MarketProduct
+
+    -- Admin: how the products stand in App Store Connect, as last read. `appleStatusesAsked`: read once for this account and
+    -- list of products (after that only when something changed, or the admin asks); `appleStatusRequest` numbers the
+    -- requests, so only the newest one's answer counts.
+    , appleStatuses : List Proto.Rellm.AppleProductStatus
+    , appleStatusFetch : AppleStatusFetch
+    , appleStatusesAsked : Bool
+    , appleStatusRequest : Int
     , purchases : Dict String Market.PurchaseState
     , hostingForms : Dict String Market.HostingForm
     , aiProviders : AiProvidersState
@@ -110,6 +118,12 @@ type AppleCreation
     = CreatingAppleProduct
     | CreatedAppleProduct Proto.Rellm.CreateAppleProductResponse
     | CreateAppleProductFailed String
+
+
+type AppleStatusFetch
+    = AppleStatusesIdle
+    | FetchingAppleStatuses
+    | AppleStatusesFailed String
 
 
 type ProductsState
@@ -326,6 +340,10 @@ init shared host =
             , applePriceSyncs = Dict.empty
             , appleCreations = Dict.empty
             , appleCreationQueue = []
+            , appleStatuses = []
+            , appleStatusFetch = AppleStatusesIdle
+            , appleStatusesAsked = False
+            , appleStatusRequest = 0
             , purchases = Dict.empty
             , hostingForms = Dict.empty
             , aiProviders =
@@ -386,8 +404,46 @@ attemptFetches shared model =
 
             else
                 ( model1, Effect.none )
+
+        ( model3, appleStatusesEffect ) =
+            if serverReady && not model2.appleStatusesAsked then
+                fetchAppleStatuses shared model2
+
+            else
+                ( model2, Effect.none )
     in
-    ( model2, Effect.batch [ productsEffect, aiProvidersEffect ] )
+    ( model3, Effect.batch [ productsEffect, aiProvidersEffect, appleStatusesEffect ] )
+
+
+{-| Asks how the products stand in App Store Connect -- for an Admin of a server that sells there, once a product has an App
+Store product ID; otherwise there is nothing to ask. What was read before stays on screen meanwhile.
+-}
+fetchAppleStatuses : Shared.Model -> Model -> ( Model, Effect Msg )
+fetchAppleStatuses shared model =
+    let
+        anyInAppStore : Bool
+        anyInAppStore =
+            case model.products of
+                ProductsLoaded products ->
+                    List.any (\product -> product.appleProductId /= "") products
+
+                _ ->
+                    False
+    in
+    if isAdminOn shared model.host && appleConfig shared model.host /= Nothing && anyInAppStore then
+        let
+            request : Int
+            request =
+                model.appleStatusRequest + 1
+        in
+        ( { model | appleStatusFetch = FetchingAppleStatuses, appleStatusesAsked = True, appleStatusRequest = request }
+        , Market.getAppleProductStatuses shared.accounts (maybeAccountServer shared model.host)
+            |> Task.attempt (GotAppleStatuses request)
+            |> Effect.fromCmd
+        )
+
+    else
+        ( model, Effect.none )
 
 
 fetchProducts : Shared.Model -> String -> Effect Msg
@@ -445,6 +501,12 @@ resetForActingAccountChange shared model =
             , applePriceSyncs = Dict.empty
             , appleCreations = Dict.empty
             , appleCreationQueue = []
+            , appleStatuses = []
+            , appleStatusFetch = AppleStatusesIdle
+            , appleStatusesAsked = False
+
+            -- (Whatever the previous account asked for is no longer the newest request.)
+            , appleStatusRequest = model.appleStatusRequest + 1
             , purchases = Dict.empty
         }
 
@@ -479,6 +541,8 @@ type Msg
     | CreateAppleProductsClicked (List MarketProduct)
     | GotCreatedAppleProduct String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.CreateAppleProductResponse ))
     | GotRowEditResult String (Result Grpc.Error ( Maybe AccountsPanel.Msg, MarketProduct ))
+    | RefreshAppleStatusesClicked
+    | GotAppleStatuses Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetAppleProductStatusesResponse ))
       -- Buying
     | HostingFieldChanged String (Market.HostingForm -> String -> Market.HostingForm) String
     | BuyClicked MarketProduct
@@ -533,15 +597,15 @@ updateInner : Shared.Model -> Msg -> Model -> ( Model, Effect Msg )
 updateInner shared msg model =
     case msg of
         GotProductsResult _ (Ok ( maybeAccountsPanelMsg, response )) ->
-            ( { model | products = ProductsLoaded response.marketProducts }
-            , accountsPanelEffect maybeAccountsPanelMsg
-            )
+            -- (`attemptFetches`: an Admin's App Store statuses can be asked for now.)
+            attemptFetches shared { model | products = ProductsLoaded response.marketProducts }
+                |> withEffect (accountsPanelEffect maybeAccountsPanelMsg)
 
         GotProductsResult _ (Err err) ->
             ( { model | products = ProductsErrored (AccountsPanel.grpcErrorToString err) }, Effect.none )
 
         RefreshClicked ->
-            attemptFetches shared { model | products = ProductsLoading, productsFetchStarted = False }
+            attemptFetches shared { model | products = ProductsLoading, productsFetchStarted = False, appleStatusesAsked = False }
 
         GotAIProvidersResult _ (Ok ( maybeAccountsPanelMsg, response )) ->
             ( { model | aiProviders = AiProvidersLoaded response.providers response.aiModels }
@@ -588,12 +652,12 @@ updateInner shared msg model =
                     ( model, Effect.none )
 
         GotAddProductResult (Ok ( maybeAccountsPanelMsg, product )) ->
-            ( { model
+            { model
                 | addForm = Nothing
                 , products = prependProduct product model.products
-              }
-            , accountsPanelEffect maybeAccountsPanelMsg
-            )
+            }
+                |> refetchAppleStatusesIf (product.appleProductId /= "") shared
+                |> withEffect (accountsPanelEffect maybeAccountsPanelMsg)
 
         GotAddProductResult (Err err) ->
             ( { model | addForm = model.addForm |> Maybe.map (\f -> { f | status = AccountsPanel.Errored (AccountsPanel.grpcErrorToString err) }) }
@@ -651,9 +715,8 @@ updateInner shared msg model =
             )
 
         GotApplePriceSync productId (Ok ( maybeAccountsPanelMsg, response )) ->
-            ( { model | applePriceSyncs = Dict.insert productId (SyncedApplePrice response) model.applePriceSyncs }
-            , accountsPanelEffect maybeAccountsPanelMsg
-            )
+            fetchAppleStatuses shared { model | applePriceSyncs = Dict.insert productId (SyncedApplePrice response) model.applePriceSyncs }
+                |> withEffect (accountsPanelEffect maybeAccountsPanelMsg)
 
         GotApplePriceSync productId (Err err) ->
             ( { model | applePriceSyncs = Dict.insert productId (SyncApplePriceFailed (AccountsPanel.grpcErrorToString err)) model.applePriceSyncs }
@@ -684,20 +747,37 @@ updateInner shared msg model =
 
         GotCreatedAppleProduct productId (Err err) ->
             -- What stopped one (the key, Apple's request limit) would most likely stop the rest as well.
-            ( { model
-                | appleCreations = Dict.insert productId (CreateAppleProductFailed (AccountsPanel.grpcErrorToString err)) model.appleCreations
-                , appleCreationQueue = []
-              }
-            , Effect.none
-            )
+            -- (It may have got part of the way, so its status is read again.)
+            fetchAppleStatuses shared
+                { model
+                    | appleCreations = Dict.insert productId (CreateAppleProductFailed (AccountsPanel.grpcErrorToString err)) model.appleCreations
+                    , appleCreationQueue = []
+                }
+
+        RefreshAppleStatusesClicked ->
+            fetchAppleStatuses shared model
+
+        GotAppleStatuses request result ->
+            if request /= model.appleStatusRequest then
+                ( model, accountsPanelEffect (AccountsPanel.tokenRefreshOf result) )
+
+            else
+                case result of
+                    Ok ( maybeAccountsPanelMsg, response ) ->
+                        ( { model | appleStatuses = response.statuses, appleStatusFetch = AppleStatusesIdle }
+                        , accountsPanelEffect maybeAccountsPanelMsg
+                        )
+
+                    Err err ->
+                        ( { model | appleStatusFetch = AppleStatusesFailed (AccountsPanel.grpcErrorToString err) }, Effect.none )
 
         GotRowEditResult productId (Ok ( maybeAccountsPanelMsg, product )) ->
-            ( { model
+            { model
                 | rowEdits = Dict.remove productId model.rowEdits
                 , products = replaceProduct product model.products
-              }
-            , accountsPanelEffect maybeAccountsPanelMsg
-            )
+            }
+                |> refetchAppleStatusesIf (product.appleProductId /= "" && AppStoreConnect.statusOf model.appleStatuses product == Nothing) shared
+                |> withEffect (accountsPanelEffect maybeAccountsPanelMsg)
 
         GotRowEditResult productId (Err err) ->
             ( { model | rowEdits = Dict.update productId (Maybe.map (\f -> { f | status = AccountsPanel.Errored (AccountsPanel.grpcErrorToString err) })) model.rowEdits }
@@ -766,7 +846,22 @@ isCreatingAppleProduct model =
     List.member CreatingAppleProduct (Dict.values model.appleCreations)
 
 
-{-| Asks for the first of `appleCreationQueue` to be created in the App Store. -}
+withEffect : Effect Msg -> ( Model, Effect Msg ) -> ( Model, Effect Msg )
+withEffect effect ( model, other ) =
+    ( model, Effect.batch [ effect, other ] )
+
+
+{-| Reads the App Store statuses again after a change that may have added a product to look up. -}
+refetchAppleStatusesIf : Bool -> Shared.Model -> Model -> ( Model, Effect Msg )
+refetchAppleStatusesIf changed shared model =
+    if changed then
+        fetchAppleStatuses shared model
+
+    else
+        ( model, Effect.none )
+
+
+{-| Asks for the first of `appleCreationQueue` to be created in the App Store; once none is left, reads how they all stand. -}
 createNextAppleProduct : Shared.Model -> Model -> ( Model, Effect Msg )
 createNextAppleProduct shared model =
     case model.appleCreationQueue of
@@ -781,7 +876,7 @@ createNextAppleProduct shared model =
             )
 
         [] ->
-            ( model, Effect.none )
+            fetchAppleStatuses shared model
 
 
 accountsPanelEffect : Maybe AccountsPanel.Msg -> Effect msg
@@ -1007,7 +1102,10 @@ view shared embeddedPage model =
                                 List.filter (visibleProduct isAdmin) products
                         in
                         [ if isAdmin then
-                            createAllAppleProductsView (appleConfig shared model.host) model products
+                            div [ class "market-apple-status-bar" ]
+                                [ createAllAppleProductsView (appleConfig shared model.host) model products
+                                , appleStatusesBarView model
+                                ]
 
                           else
                             text ""
@@ -1248,12 +1346,74 @@ appleConfig shared host =
             )
 
 
+{-| Reading the App Store statuses again, and what went wrong with the last read (said once here, not on every product). -}
+appleStatusesBarView : Model -> Html Msg
+appleStatusesBarView model =
+    if not model.appleStatusesAsked then
+        text ""
+
+    else
+        div [ class "market-apple-price-sync" ]
+            [ button
+                [ onClick RefreshAppleStatusesClicked, disabled (model.appleStatusFetch == FetchingAppleStatuses) ]
+                [ text
+                    (if model.appleStatusFetch == FetchingAppleStatuses then
+                        "Asking App Store Connect…"
+
+                     else
+                        "Refresh App Store Status"
+                    )
+                ]
+            , case model.appleStatusFetch of
+                AppleStatusesFailed err ->
+                    small [ class "market-apple-price-hint market-apple-price-error" ]
+                        [ text ("Couldn't read the App Store status. " ++ AppStoreConnect.errorText err) ]
+
+                _ ->
+                    text ""
+            ]
+
+
+{-| How a product stands in the App Store, as last read there. -}
+appleStatusView : Model -> MarketProduct -> Html Msg
+appleStatusView model product =
+    case AppStoreConnect.statusOf model.appleStatuses product of
+        Nothing ->
+            text ""
+
+        Just status ->
+            let
+                { state, next, price, needsSubmitting } =
+                    AppStoreConnect.productStatus product status
+            in
+            div [ class "market-apple-status" ]
+                [ span [ class "market-apple-status-state" ] [ text ("App Store: " ++ state) ]
+                , optionalHint price
+                , optionalHint next
+                , if needsSubmitting then
+                    AppStoreConnect.linksView [ AppStoreConnect.reviewHelpLink ]
+
+                  else
+                    text ""
+                ]
+
+
+optionalHint : Maybe String -> Html msg
+optionalHint maybeText =
+    case maybeText of
+        Just hint ->
+            small [ class "market-apple-price-hint" ] [ text hint ]
+
+        Nothing ->
+            text ""
+
+
 {-| One button to create every product that isn't in the App Store yet, once the App Store is set up on the server's Market
 tab. (Each product also has a button of its own.)
 -}
 createAllAppleProductsView : Maybe Proto.Rellm.AppleConfig -> Model -> List MarketProduct -> Html Msg
 createAllAppleProductsView maybeAppleConfig model products =
-    case ( maybeAppleConfig, AppStoreConnect.creatableProducts products ) of
+    case ( maybeAppleConfig, AppStoreConnect.creatableProducts model.appleStatuses products ) of
         ( Just _, (_ :: _ :: _) as creatable ) ->
             div [ class "market-apple-price-sync" ]
                 [ button
@@ -1299,7 +1459,8 @@ appleProductView maybeAppleConfig model product =
                             False
             in
             div [ class "market-apple-price-sync" ]
-                [ if (String.isEmpty product.appleProductId || isMissing) && product.currency == 840 then
+                [ appleStatusView model product
+                , if AppStoreConnect.canCreate model.appleStatuses product || (isMissing && product.currency == Market.usdCurrencyCode) then
                     button
                         [ onClick (CreateAppleProductsClicked [ product ])
                         , disabled (isCreatingAppleProduct model)
@@ -1316,7 +1477,7 @@ appleProductView maybeAppleConfig model product =
 
                   else
                     text ""
-                , appleCreationResultView product creation
+                , appleCreationResultView creation
                 , applePriceSyncView model product
                 , if String.isEmpty product.appleProductId then
                     text ""
@@ -1334,29 +1495,18 @@ appleProductView maybeAppleConfig model product =
                 ]
 
 
-appleCreationResultView : MarketProduct -> Maybe AppleCreation -> Html Msg
-appleCreationResultView product creation =
+appleCreationResultView : Maybe AppleCreation -> Html Msg
+appleCreationResultView creation =
     case creation of
         Just (CreatedAppleProduct response) ->
-            div []
-                [ small [ class "market-apple-price-hint" ]
-                    [ text
-                        ((if response.alreadyExisted then
-                            "It was in the App Store already; anything missing was added"
+            small [ class "market-apple-price-hint" ]
+                [ text
+                    (if response.alreadyExisted then
+                        "It was in the App Store already; anything missing was added."
 
-                          else
-                            "Created in the App Store"
-                         )
-                            ++ (if Conversions.int64ToInt response.price > 0 then
-                                    ", at " ++ Market.formatAmount (Conversions.int64ToInt response.price) product.currency ++ " in the US"
-
-                                else
-                                    ""
-                               )
-                            ++ ". Two things are left to do by hand in App Store Connect: give it a screenshot for App Review, and submit it (the first one goes with a new version of the app)."
-                        )
-                    ]
-                , AppStoreConnect.linksView [ AppStoreConnect.reviewHelpLink ]
+                     else
+                        "Created in the App Store."
+                    )
                 ]
 
         Just (CreateAppleProductFailed err) ->

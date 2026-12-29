@@ -1501,6 +1501,11 @@ service Rellm {
   // `app_store_product_mismatch` (a product with that ID and another period or type exists),
   // `app_store_connect_busy` (Apple's request limit; try again later), and `SyncApplePrice`'s.
   rpc CreateAppleProduct(CreateAppleProductRequest) returns (CreateAppleProductResponse) {}
+  // How this server's products stand in App Store Connect right now: each one's App Review state and US price. *Admin only*.
+  // Asks Apple every time (several requests, out of the API key's hourly limit), so call it when an admin looks, not on a timer.
+  // Changes nothing. Errors: `apple_not_configured`, `app_store_app_not_found`, `app_store_connect_busy`, and
+  // `SyncApplePrice`'s.
+  rpc GetAppleProductStatuses(GetAppleProductStatusesRequest) returns (GetAppleProductStatusesResponse) {}
   // Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota,
   // granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the
   // `renew_market_subscriptions` background job is what actually revokes it and sets

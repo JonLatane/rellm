@@ -741,6 +741,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-AppStoreApp">AppStoreApp</a></p>
           </li>
           <li>
+            <p><a href="#rellm-AppleProductStatus">AppleProductStatus</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-ApplePurchase">ApplePurchase</a></p>
           </li>
           <li>
@@ -751,6 +754,12 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
           <li>
             <p><a href="#rellm-FulfillmentNote">FulfillmentNote</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-GetAppleProductStatusesRequest">GetAppleProductStatusesRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-GetAppleProductStatusesResponse">GetAppleProductStatusesResponse</a></p>
           </li>
           <li>
             <p><a href="#rellm-GetMarketProductsRequest">GetMarketProductsRequest</a></p>
@@ -2843,6 +2852,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-CreateAppleProductRequest">CreateAppleProductRequest</a></td>
           <td><a href="#rellm-CreateAppleProductResponse">CreateAppleProductResponse</a></td>
           <td>Creates a product's in-app purchase in App Store Connect and saves its ID as <code>MarketProduct.apple_product_id</code>. <em>Admin only</em>. A monthly or annual product becomes an auto-renewable subscription in a subscription group of its own, a one-time product a non-consumable; each gets a name and description, and is offered in every territory at the prices Apple equates with <code>apple_amount</code>. A product that has an <code>apple_product_id</code> is created under it. Safe to repeat: what already exists is kept and only what is missing is added, so a call that failed halfway is finished by another. App Review's screenshot and the submission itself are left to App Store Connect. Errors: <code>apple_not_configured</code>, <code>app_store_product_mismatch</code> (a product with that ID and another period or type exists), <code>app_store_connect_busy</code> (Apple's request limit; try again later), and <code>SyncApplePrice</code>'s.</td>
+        </tr>
+        <tr>
+          <td>GetAppleProductStatuses</td>
+          <td><a href="#rellm-GetAppleProductStatusesRequest">GetAppleProductStatusesRequest</a></td>
+          <td><a href="#rellm-GetAppleProductStatusesResponse">GetAppleProductStatusesResponse</a></td>
+          <td>How this server's products stand in App Store Connect right now: each one's App Review state and US price. <em>Admin only</em>. Asks Apple every time (several requests, out of the API key's hourly limit), so call it when an admin looks, not on a timer. Changes nothing. Errors: <code>apple_not_configured</code>, <code>app_store_app_not_found</code>, <code>app_store_connect_busy</code>, and <code>SyncApplePrice</code>'s.</td>
         </tr>
         <tr>
           <td>CancelMarketSubscription</td>
@@ -12585,6 +12600,51 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-AppleProductStatus"></a></p>
+    <h3 id="appleproductstatus"><a class="anchor" aria-hidden="true" tabindex="-1" href="#appleproductstatus"><span class="octicon octicon-link"></span></a>AppleProductStatus</h3>
+    <p>How a product stands in App Store Connect right now.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>market_product_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>apple_product_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The App Store product that was looked up.</td>
+        </tr>
+        <tr>
+          <td>state</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>Apple's own name for where the product is on its way through App Review: <code>MISSING_METADATA</code>, <code>READY_TO_SUBMIT</code>, <code>WAITING_FOR_REVIEW</code>, <code>IN_REVIEW</code>, <code>DEVELOPER_ACTION_NEEDED</code>, <code>PENDING_BINARY_APPROVAL</code>, <code>APPROVED</code>, <code>DEVELOPER_REMOVED_FROM_SALE</code>, <code>REMOVED_FROM_SALE</code>, <code>REJECTED</code>, or one Apple has added since. Blank when App Store Connect has no product of this kind (subscription or one-time) with this ID.</td>
+        </tr>
+        <tr>
+          <td>has_review_screenshot</td>
+          <td><a href="#bool">bool</a></td>
+          <td>optional</td>
+          <td>Whether the screenshot App Review wants is there. Only looked up, and set, while the state is <code>MISSING_METADATA</code>.</td>
+        </tr>
+        <tr>
+          <td>price</td>
+          <td><a href="#int64">int64</a></td>
+          <td>optional</td>
+          <td>What new buyers in the US pay, in US cents. Unset when no US price has been set.</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-ApplePurchase"></a></p>
     <h3 id="applepurchase"><a class="anchor" aria-hidden="true" tabindex="-1" href="#applepurchase"><span class="octicon octicon-link"></span></a>ApplePurchase</h3>
     <p>What a native app needs to buy a product from the App Store, returned in place of a checkout page.</p>
@@ -12723,6 +12783,29 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td></td>
           <td>When this note was added. Server-stamped -- <code>UpdateMarketSubscription</code> always ignores whatever timestamp the client sends for a newly-appended entry.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-GetAppleProductStatusesRequest"></a></p>
+    <h3 id="getappleproductstatusesrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#getappleproductstatusesrequest"><span class="octicon octicon-link"></span></a>GetAppleProductStatusesRequest</h3>
+    <p>Admin only. Asks App Store Connect how this server's products stand there. See <code>GetAppleProductStatuses</code>.</p>
+    <p><a name="rellm-GetAppleProductStatusesResponse"></a></p>
+    <h3 id="getappleproductstatusesresponse"><a class="anchor" aria-hidden="true" tabindex="-1" href="#getappleproductstatusesresponse"><span class="octicon octicon-link"></span></a>GetAppleProductStatusesResponse</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>statuses</td>
+          <td><a href="#rellm-AppleProductStatus">AppleProductStatus</a></td>
+          <td>repeated</td>
+          <td>One for every product that has an <code>apple_product_id</code>, delisted ones included.</td>
         </tr>
       </tbody>
     </table>

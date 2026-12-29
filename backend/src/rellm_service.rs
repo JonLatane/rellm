@@ -966,6 +966,28 @@ impl Rellm for RellmService {
         result.map(Response::new)
     }
 
+    async fn get_apple_product_statuses(
+        &self,
+        request: Request<GetAppleProductStatusesRequest>,
+    ) -> Result<Response<GetAppleProductStatusesResponse>, Status> {
+        // Like `sync_apple_price`: Apple is called holding no connection.
+        let (user, planned) = {
+            let mut conn = get_connection(&self.pool)?;
+            let user = auth::get_auth_user(&request, &mut conn)?
+                .ok_or(Status::new(Code::Unauthenticated, "authentication_required"))?;
+            let planned = rpcs::plan_apple_statuses(&user, &mut conn);
+            (user, planned)
+        };
+        let result = match planned {
+            Ok(plan) => tokio::task::spawn_blocking(move || rpcs::run_apple_status_plan(&plan))
+                .await
+                .unwrap_or_else(|_| Err(Status::new(Code::Internal, "app_store_status_failed"))),
+            Err(status) => Err(status),
+        };
+        log::info!("Authenticated RPC: get_apple_product_statuses user_id={} {}", user.id, rpc_outcome(&result));
+        result.map(Response::new)
+    }
+
     async fn upsert_rsvp(
         &self,
         request: Request<Rsvp>,

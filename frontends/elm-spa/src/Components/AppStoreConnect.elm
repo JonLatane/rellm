@@ -4,17 +4,21 @@ module Components.AppStoreConnect exposing
     , apiKeysLink
     , appPage
     , appStoreAppStatus
+    , canCreate
     , creatableProducts
     , errorText
     , linksView
     , needsReplacing
     , notificationsHelpLink
+    , productStatus
     , productsLink
     , reviewHelpLink
+    , statusOf
     )
 
 {-| What the Market's admin pages (`ServerInformationPage.MarketTab`, `MarketPage`) share about setting products up in App
-Store Connect: links to the pages of it that matter, and what the server's refusals mean.
+Store Connect: links to the pages of it that matter, how a product stands there, and what the server's refusals mean.
+(The native apps say the same in `RellmCore/Feed/AppStoreAdmin.swift` and `core/.../feed/AppStoreAdmin.kt`: keep them in step.)
 
 The addresses under an app (`appPage`) are the ones App Store Connect itself uses today; Apple documents none of them, so if
 one moves, an admin lands on App Store Connect's own "not found" page. Every link to one stands beside, or falls back to,
@@ -22,9 +26,11 @@ the plain list of apps.
 
 -}
 
+import Components.Market as Market
 import Html exposing (Html, a, li, text, ul)
 import Html.Attributes exposing (class, href, rel, target)
-import Proto.Rellm exposing (AppStoreApp, MarketProduct)
+import Proto.Rellm exposing (AppStoreApp, AppleProductStatus, MarketProduct)
+import Shared.Conversions as Conversions
 import UI.Glyph as Glyph
 import Url
 
@@ -116,10 +122,134 @@ appStoreAppStatus notificationUrl app =
         "Its notifications come to this server"
 
 
-{-| The products an admin can have created in the App Store: on sale, priced in US dollars, and not there yet. -}
-creatableProducts : List MarketProduct -> List MarketProduct
-creatableProducts =
-    List.filter (\product -> String.isEmpty product.appleProductId && product.currency == 840 && product.delistedAt == Nothing)
+{-| What the server last read about `product` in App Store Connect, unless it was about another App Store product ID. -}
+statusOf : List AppleProductStatus -> MarketProduct -> Maybe AppleProductStatus
+statusOf statuses product =
+    statuses
+        |> List.filter (\status -> status.marketProductId == product.id && status.appleProductId == product.appleProductId)
+        |> List.head
+
+
+{-| Whether "Create In App Store" has something to do for a product: it isn't there, or was left without a price. (Only a price
+in US dollars can be turned into Apple's.)
+-}
+canCreate : List AppleProductStatus -> MarketProduct -> Bool
+canCreate statuses product =
+    product.currency
+        == Market.usdCurrencyCode
+        && (String.isEmpty product.appleProductId
+                || (statusOf statuses product
+                        |> Maybe.map (\status -> status.state == "" || status.price == Nothing)
+                        |> Maybe.withDefault False
+                   )
+           )
+
+
+{-| The products "Create All" is for: the ones on sale here that `canCreate`. -}
+creatableProducts : List AppleProductStatus -> List MarketProduct -> List MarketProduct
+creatableProducts statuses =
+    List.filter (\product -> product.delistedAt == Nothing && canCreate statuses product)
+
+
+{-| How a product stands in App Store Connect, for its admin: where it is on its way through App Review, what there is to do
+about it (if anything), and its US price (nothing to say of a product that isn't there). `needsSubmitting`: Apple's page about
+submitting helps.
+-}
+productStatus : MarketProduct -> AppleProductStatus -> { state : String, next : Maybe String, price : Maybe String, needsSubmitting : Bool }
+productStatus product status =
+    let
+        say : String -> Maybe String -> { state : String, next : Maybe String, price : Maybe String, needsSubmitting : Bool }
+        say state next =
+            { state = state
+            , next = next
+            , price =
+                if status.state == "" then
+                    Nothing
+
+                else
+                    Just (statusPrice product status)
+            , needsSubmitting = List.member status.state [ "MISSING_METADATA", "READY_TO_SUBMIT" ]
+            }
+    in
+    case status.state of
+        "" ->
+            say "Not in App Store Connect" Nothing
+
+        "MISSING_METADATA" ->
+            say "Missing information"
+                (Just
+                    (if status.hasReviewScreenshot == Just False then
+                        "Add a screenshot for App Review in App Store Connect, then submit it."
+
+                     else
+                        "Open it in App Store Connect to see what App Review still needs."
+                    )
+                )
+
+        "READY_TO_SUBMIT" ->
+            say "Ready to submit" (Just "Submit it for review in App Store Connect (an app's first one goes with a new version of the app).")
+
+        "WAITING_FOR_REVIEW" ->
+            say "Waiting for review" Nothing
+
+        "IN_REVIEW" ->
+            say "In review" Nothing
+
+        "DEVELOPER_ACTION_NEEDED" ->
+            say "Needs a change" (Just "App Review asked for something: see App Store Connect.")
+
+        "PENDING_BINARY_APPROVAL" ->
+            say "Waiting for the app's own approval" Nothing
+
+        "APPROVED" ->
+            say "Approved" Nothing
+
+        "DEVELOPER_REMOVED_FROM_SALE" ->
+            say "Removed from sale" (Just "It was taken off sale in App Store Connect.")
+
+        "REMOVED_FROM_SALE" ->
+            say "Removed from sale by Apple" (Just "See App Store Connect for the reason.")
+
+        "REJECTED" ->
+            say "Rejected" (Just "See App Store Connect for the reason.")
+
+        other ->
+            -- One Apple has added since, in its own words.
+            say (sentence other) Nothing
+
+
+{-| `SOME_STATE` as "Some state". -}
+sentence : String -> String
+sentence state =
+    let
+        words : String
+        words =
+            state |> String.toLower |> String.replace "_" " "
+    in
+    String.toUpper (String.left 1 words) ++ String.dropLeft 1 words
+
+
+{-| The US price, and what the Market price comes to there when that is something else: Apple only sells at certain prices, so
+one a little above it is as close as it gets, and one below it means the Market price has gone up since.
+-}
+statusPrice : MarketProduct -> AppleProductStatus -> String
+statusPrice product status =
+    case Maybe.map Conversions.int64ToInt status.price of
+        Nothing ->
+            "No US price set"
+
+        Just price ->
+            Market.formatAmount price Market.usdCurrencyCode
+                ++ " in the US"
+                ++ (if product.currency /= Market.usdCurrencyCode || product.appleAmount == 0 || price == product.appleAmount then
+                        ""
+
+                    else if price < product.appleAmount then
+                        ", below the Market price plus 18% (" ++ Market.formatAmount product.appleAmount product.currency ++ "): set the App Store price again"
+
+                    else
+                        " (the Market price plus 18% is " ++ Market.formatAmount product.appleAmount product.currency ++ ")"
+                   )
 
 
 {-| What a refusal of `SetUpAppStore`, `CreateAppleProduct` or `SyncApplePrice` means. -}

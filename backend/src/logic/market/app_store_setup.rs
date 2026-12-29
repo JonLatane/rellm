@@ -38,7 +38,7 @@ fn at_step<T>(step: &str, result: Result<T, ConnectError>) -> Result<T, Status> 
     })
 }
 
-fn text(value: &Value, pointer: &str) -> String {
+pub(super) fn text(value: &Value, pointer: &str) -> String {
     value.pointer(pointer).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
@@ -318,7 +318,7 @@ fn all_territories(api: &dyn AppStoreConnectApi) -> Result<Vec<Value>, Status> {
 }
 
 /// Whether a one-to-one related resource exists: Apple answers `404`, or a null `data`, for one that doesn't.
-fn related_id(api: &dyn AppStoreConnectApi, path: &str) -> Result<Option<String>, Status> {
+pub(super) fn related_id(api: &dyn AppStoreConnectApi, path: &str) -> Result<Option<String>, Status> {
     match api.get(&endpoint(path, &[])) {
         Ok(answer) => Ok(Some(text(&answer, "/data/id")).filter(|id| !id.is_empty())),
         Err(ConnectError::Status(404, _)) => Ok(None),
@@ -489,12 +489,17 @@ fn price_everywhere(api: &dyn AppStoreConnectApi, subscription: &str, requested_
 /// The price point new buyers in the US pay `today` (`YYYY-MM-DD`, as Apple writes a price's start): of the prices that have begun
 /// the latest, else the first to come. One `preserved` for earlier subscribers isn't it.
 fn current_base_point(prices: &[Value], today: &str) -> Option<String> {
+    let base: Vec<&Value> = prices.iter().filter(|price| text(price, "/relationships/territory/data/id") == BASE_TERRITORY).collect();
+    current_point(&base, "subscriptionPricePoint", today)
+}
+
+/// `current_base_point` of prices that are all the US's; `relationship` is what a price calls its price point.
+pub(super) fn current_point(prices: &[&Value], relationship: &str, today: &str) -> Option<String> {
     let mut starts: Vec<(String, String)> = prices
         .iter()
-        .filter(|price| text(price, "/relationships/territory/data/id") == BASE_TERRITORY)
         .filter(|price| price.pointer("/attributes/preserved").and_then(Value::as_bool) != Some(true))
         // (No start date: from the beginning.)
-        .map(|price| (text(price, "/attributes/startDate"), text(price, "/relationships/subscriptionPricePoint/data/id")))
+        .map(|price| (text(price, "/attributes/startDate"), text(price, &format!("/relationships/{relationship}/data/id"))))
         .filter(|(_, point)| !point.is_empty())
         .collect();
     starts.sort();

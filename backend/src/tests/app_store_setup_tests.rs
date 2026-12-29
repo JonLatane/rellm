@@ -10,13 +10,14 @@ use diesel::*;
 use serde_json::{json, Value};
 
 use crate::logic::app_store_connect::{save_connect_credentials, AppStoreConnectApi, ConnectError, BASE_URL};
+use crate::logic::app_store_status::{product_statuses, ProductToCheck};
 use crate::logic::app_store_setup::{self, create_product, default_product_id, listing_of, ProductListing};
 use crate::marshaling::{ToProtoId, ToStringPurchasePeriod, ToStringPurchaseType};
 use crate::models;
 use crate::protos::*;
 use crate::rpcs::{
     apply_app_store_plan, apply_apple_product_plan, configure_server, finish_app_store_setup, finish_apple_product, get_server_configuration,
-    plan_app_store_setup, plan_apple_product,
+    apply_apple_status_plan, plan_app_store_setup, plan_apple_product, plan_apple_statuses,
 };
 use crate::schema::market_products;
 use crate::tests::factories::*;
@@ -91,15 +92,39 @@ impl AppStoreConnectApi for FakeStore {
             ["subscriptionGroupVersions", id, "localizations"] => of_type("subscriptionGroupLocalizations", id),
             ["subscriptionVersions", id, "localizations"] => of_type("subscriptionLocalizations", id),
             ["inAppPurchaseVersions", id, "localizations"] => of_type("inAppPurchaseLocalizations", id),
-            ["inAppPurchases", id, one @ ("inAppPurchaseAvailability" | "iapPriceSchedule")] => {
-                let kind = if *one == "iapPriceSchedule" { "inAppPurchasePriceSchedules" } else { "inAppPurchaseAvailabilities" };
+            [_, id, one @ ("inAppPurchaseAvailability" | "iapPriceSchedule" | "appStoreReviewScreenshot")] => {
+                let kind = match *one {
+                    "iapPriceSchedule" => "inAppPurchasePriceSchedules",
+                    "inAppPurchaseAvailability" => "inAppPurchaseAvailabilities",
+                    _ => "appStoreReviewScreenshots",
+                };
                 let found = of_type(kind, id).first().cloned();
                 return found.map(|r| json!({"data": r})).ok_or(ConnectError::Status(404, String::new()));
             }
-            ["inAppPurchasePriceSchedules", _, "manualPrices"] => vec![json!({"id": "price"})],
+            ["inAppPurchasePriceSchedules", id, "manualPrices"] => {
+                // What was posted has its prices in `included`, which the fake doesn't keep: a price added by itself stands in.
+                let own = of_type("inAppPurchasePrices", id);
+                if own.is_empty() { vec![json!({"id": "price"})] } else { own }
+            }
+            ["inAppPurchasePriceSchedules", id, "automaticPrices"] => of_type("automaticPrices", id),
             other => panic!("unexpected GET {other:?}"),
         };
-        Ok(json!({"data": list}))
+        let included = match url.split_once('?').map(|(_, query)| query).unwrap_or_default() {
+            query if query.contains("include=subscriptions") => {
+                self.resources.lock().unwrap().iter().filter(|r| r["type"] == "subscriptions" && r["hidden"].is_null()).cloned().collect()
+            }
+            query if query.contains("PricePoint") => {
+                vec![point("us-1299", "12.99", "USA"), point("us-1179", "11.79", "USA"), point("us-999", "9.99", "USA")]
+            }
+            _ => vec![],
+        };
+        // `filter[territory]`, as the prices are asked for.
+        let list: Vec<Value> = if url.contains("territory%5D=USA") && !url.contains("pricePoints") {
+            list.into_iter().filter(|r| r["relationships"]["territory"]["data"]["id"] == "USA").collect()
+        } else {
+            list
+        };
+        Ok(json!({"data": list, "included": included}))
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Value, ConnectError> {
@@ -495,6 +520,110 @@ fn an_admin_creates_a_products_in_app_purchase() {
         assert_eq!((again.already_existed, again.price), (true, 0));
         // The first plan is out of date by now: an ID given meanwhile isn't overwritten.
         assert_eq!(finish_apple_product(&plan, created, conn).unwrap_err().message(), "apple_product_id_changed");
+        Ok(())
+    });
+}
+
+fn to_check(id: &str, is_subscription: bool) -> ProductToCheck {
+    ProductToCheck { market_product_id: format!("m-{id}"), apple_product_id: id.into(), is_subscription }
+}
+
+/// Adds a resource of `kind` belonging to `parent`.
+fn child(store: &FakeStore, kind: &str, id: &str, parent: &str, attributes: Value, others: Value) {
+    let mut relationships = json!({"parent": {"data": {"id": parent}}});
+    for (name, other) in others.as_object().unwrap() {
+        relationships[name] = json!({"data": {"id": other}});
+    }
+    store.add(json!({"type": kind, "id": id, "attributes": attributes, "relationships": relationships}));
+}
+
+#[test]
+fn a_subscriptions_status_says_what_it_lacks_and_costs() {
+    let store = FakeStore::new();
+    create_product(&store, "org.rellm.test", &listing(PurchasePeriod::Monthly)).unwrap();
+    let subscription = |change: &dyn Fn(&mut Value)| -> String {
+        let mut resources = store.resources.lock().unwrap();
+        let found = resources.iter_mut().find(|r| r["type"] == "subscriptions").unwrap();
+        change(found);
+        found["id"].as_str().unwrap().to_string()
+    };
+    let id = subscription(&|s| s["attributes"]["state"] = json!("MISSING_METADATA"));
+    let changes = store.changes.lock().unwrap().len();
+    let check = || product_statuses(&store, "org.rellm.test", &[to_check("org.rellm.test.none", true), to_check("org.rellm.test.site.7", true)]).unwrap();
+    let statuses = check();
+    assert_eq!((statuses[0].state.as_str(), statuses[0].price), ("", None), "one Apple doesn't have");
+    assert_eq!(statuses[1].market_product_id, "m-org.rellm.test.site.7");
+    assert_eq!((statuses[1].state.as_str(), statuses[1].has_review_screenshot, statuses[1].price), ("MISSING_METADATA", Some(false), Some(1179)));
+    assert_eq!(store.changes.lock().unwrap().len(), changes, "looking changes nothing");
+
+    child(&store, "appStoreReviewScreenshots", "shot", &id, json!({}), json!({}));
+    assert_eq!(check()[1].has_review_screenshot, Some(true));
+
+    // Neither what earlier subscribers keep paying nor a price still to come is today's; a later one that has begun is.
+    let price = |name: &str, point: &str, attributes: Value| {
+        child(&store, "subscriptionPrices", name, &id, attributes, json!({"territory": "USA", "subscriptionPricePoint": point}));
+    };
+    price("kept", "us-999", json!({"startDate": "2021-01-01", "preserved": true}));
+    price("coming", "us-999", json!({"startDate": "2999-01-01"}));
+    assert_eq!(check()[1].price, Some(1179));
+    price("begun", "us-1299", json!({"startDate": "2020-01-01"}));
+    // Found all the same when its group's list left it out.
+    subscription(&|s| {
+        s["attributes"]["state"] = json!("APPROVED");
+        s["hidden"] = json!(true);
+    });
+    let status = check().remove(1);
+    assert_eq!((status.state.as_str(), status.has_review_screenshot, status.price), ("APPROVED", None, Some(1299)));
+}
+
+#[test]
+fn a_one_time_products_status_has_its_us_price() {
+    let store = FakeStore::new();
+    let attributes = json!({"productId": "once", "inAppPurchaseType": "NON_CONSUMABLE", "state": "READY_TO_SUBMIT"});
+    child(&store, "inAppPurchases", "iap", "1", attributes, json!({}));
+    let price = || product_statuses(&store, "org.rellm.test", &[to_check("once", false)]).unwrap()[0].price;
+    assert_eq!(price(), None);
+    child(&store, "inAppPurchasePriceSchedules", "schedule", "iap", json!({}), json!({}));
+    let add = |kind: &str, point: &str, attributes: Value| {
+        child(&store, kind, point, "schedule", attributes, json!({"territory": "USA", "inAppPurchasePricePoint": point}));
+    };
+    // Priced from another country, then for a while by hand, then by hand for good.
+    add("automaticPrices", "us-999", json!({}));
+    assert_eq!(price(), Some(999));
+    add("inAppPurchasePrices", "us-1299", json!({"startDate": "2020-01-01", "endDate": "2021-01-01"}));
+    assert_eq!(price(), Some(999));
+    add("inAppPurchasePrices", "us-1179", json!({"startDate": null}));
+    assert_eq!(price(), Some(1179));
+    // A subscription's ID isn't a one-time product's.
+    assert_eq!(product_statuses(&store, "org.rellm.test", &[to_check("once", true)]).unwrap()[0].state, "");
+    assert_eq!(product_statuses(&store, "org.rellm.none", &[to_check("once", false)]).unwrap_err().message(), "app_store_app_not_found");
+}
+
+#[test]
+fn only_an_admin_sees_app_store_statuses() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        without_saved_connect_credentials(conn);
+        configure_market(conn, true);
+        let (admin, user) = (admin(conn, "app_status_admin"), create_user(conn, "app_status_user"));
+        let refused = |r: Result<_, tonic::Status>| r.map(|_: crate::rpcs::AppleStatusPlan| ()).unwrap_err().message().to_string();
+        assert_eq!(refused(plan_apple_statuses(&user, conn)), "permission_ADMIN_required");
+        assert_eq!(refused(plan_apple_statuses(&admin, conn)), "apple_not_configured");
+        configure_apple(conn, "org.rellm.test", false);
+        assert_eq!(refused(plan_apple_statuses(&admin, conn)), "app_store_connect_not_configured");
+        save_key(conn);
+        diesel::update(market_products::table).set(market_products::apple_product_id.eq(None::<String>)).execute(conn).unwrap();
+        // None is in the App Store: nothing to ask Apple.
+        product(conn, 840);
+        let sold = product(conn, 840);
+        assert!(apply_apple_status_plan(&plan_apple_statuses(&admin, conn)?, &FakeStore::new())?.statuses.is_empty());
+        diesel::update(market_products::table.find(sold.id))
+            .set((market_products::apple_product_id.eq("org.rellm.test.sold"), market_products::delisted_at.eq(diesel::dsl::now)))
+            .execute(conn)
+            .unwrap();
+        let statuses = apply_apple_status_plan(&plan_apple_statuses(&admin, conn)?, &FakeStore::new())?.statuses;
+        assert_eq!(statuses.len(), 1);
+        assert_eq!((statuses[0].market_product_id.clone(), statuses[0].state.as_str()), (sold.id.to_proto_id(), ""));
         Ok(())
     });
 }

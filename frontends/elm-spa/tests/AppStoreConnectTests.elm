@@ -2,7 +2,7 @@ module AppStoreConnectTests exposing (suite)
 
 import Components.AppStoreConnect as AppStoreConnect exposing (ProductKind(..))
 import Expect
-import Proto.Rellm exposing (defaultAppStoreApp, defaultMarketProduct, defaultMediaStorageSubscriptionDetails)
+import Proto.Rellm exposing (defaultAppStoreApp, defaultAppleProductStatus, defaultMarketProduct, defaultMediaStorageSubscriptionDetails)
 import Proto.Rellm.MarketProduct.Details as Details
 import Shared.Conversions as Conversions
 import Test exposing (Test, describe, test)
@@ -52,9 +52,56 @@ suite =
                 , { product | id = "c", appleProductId = "org.rellm.c" }
                 , { product | id = "d", delistedAt = Just (Conversions.posixToTimestamp (Time.millisToPosix 0)) }
                 ]
-                    |> AppStoreConnect.creatableProducts
+                    |> AppStoreConnect.creatableProducts []
                     |> List.map .id
                     |> Expect.equal [ "a" ]
+        , test "a product that isn't there, or has no price, can be created (again); what is known of another ID says nothing" <|
+            \_ ->
+                let
+                    product : Proto.Rellm.MarketProduct
+                    product =
+                        { defaultMarketProduct | id = "a", currency = 840, appleProductId = "org.rellm.a" }
+
+                    status : Proto.Rellm.AppleProductStatus
+                    status =
+                        { defaultAppleProductStatus | marketProductId = "a", appleProductId = "org.rellm.a" }
+                in
+                [ []
+                , [ status ]
+                , [ { status | state = "MISSING_METADATA" } ]
+                , [ { status | state = "APPROVED", price = Just (Conversions.int64FromInt 590) } ]
+                , [ { status | appleProductId = "org.rellm.b" } ]
+                ]
+                    |> List.map (\statuses -> AppStoreConnect.canCreate statuses product)
+                    |> Expect.equal [ False, True, True, False, False ]
+        , test "a product's status says where it is, what to do, and its price beside the Market's" <|
+            \_ ->
+                let
+                    product : Proto.Rellm.MarketProduct
+                    product =
+                        { defaultMarketProduct | currency = 840, appleAmount = 590 }
+
+                    described : String -> Maybe Bool -> Maybe Int -> List (Maybe String)
+                    described state screenshot price =
+                        AppStoreConnect.productStatus product
+                            { defaultAppleProductStatus | state = state, hasReviewScreenshot = screenshot, price = Maybe.map Conversions.int64FromInt price }
+                            |> (\status -> [ Just status.state, status.next, status.price ])
+                in
+                [ described "" Nothing Nothing
+                , described "MISSING_METADATA" (Just False) (Just 590)
+                , described "MISSING_METADATA" (Just True) Nothing
+                , described "APPROVED" Nothing (Just 599)
+                , described "IN_REVIEW" Nothing (Just 490)
+                , described "SOMETHING_NEW" Nothing (Just 590)
+                ]
+                    |> Expect.equal
+                        [ [ Just "Not in App Store Connect", Nothing, Nothing ]
+                        , [ Just "Missing information", Just "Add a screenshot for App Review in App Store Connect, then submit it.", Just "$5.90 in the US" ]
+                        , [ Just "Missing information", Just "Open it in App Store Connect to see what App Review still needs.", Just "No US price set" ]
+                        , [ Just "Approved", Nothing, Just "$5.99 in the US (the Market price plus 18% is $5.90)" ]
+                        , [ Just "In review", Nothing, Just "$4.90 in the US, below the Market price plus 18% ($5.90): set the App Store price again" ]
+                        , [ Just "Something new", Nothing, Just "$5.90 in the US" ]
+                        ]
         , test "a refusal by Apple says where it happened" <|
             \_ ->
                 AppStoreConnect.errorText "app_store_connect_rejected:subscription_price:409"

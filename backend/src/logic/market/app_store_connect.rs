@@ -403,6 +403,18 @@ pub(super) fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<V
     Ok(found)
 }
 
+/// Every page of the list at `first_url` as Apple answered it, for what a page carries beside its `data` (`included`).
+pub(super) fn whole_pages(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, Status> {
+    let mut pages = vec![];
+    let mut next = Some(first_url);
+    while let Some(url) = next.take().filter(|_| pages.len() < MAX_PAGES) {
+        let page = api.get(&url)?;
+        next = page.pointer("/links/next").and_then(Value::as_str).map(str::to_string);
+        pages.push(page);
+    }
+    Ok(pages)
+}
+
 /// Every price point of `first_url` (following `links.next`), as `(id, cents)`.
 pub(super) fn price_points(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<(String, i64)>, Status> {
     Ok(paged(api, first_url)?

@@ -29,6 +29,7 @@ module Components.Market exposing
     , setUserSubdomain
     , syncApplePrice
     , createAppleProduct
+    , getAppleProductStatuses
     , setUpAppStore
     , purchasePeriodLabel
     , purchaseTypeDescription
@@ -275,6 +276,25 @@ createAppleProduct accountsPanelModel maybeAccountServer marketProductId =
         maybeAccountServer
         (\server token ->
             Grpc.new Rellm.createAppleProduct { marketProductId = marketProductId }
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> withAccessToken (Just token)
+                |> Grpc.toTask
+        )
+
+
+{-| *Admin only.* How the server's products stand in App Store Connect: review state and US price. The server asks Apple anew
+each time, and Apple limits requests per hour, so ask when an admin looks, never on a timer. See `GetAppleProductStatuses`.
+-}
+getAppleProductStatuses :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.GetAppleProductStatusesResponse )
+getAppleProductStatuses accountsPanelModel maybeAccountServer =
+    AccountsPanel.performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            Grpc.new Rellm.getAppleProductStatuses {}
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask
