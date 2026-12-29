@@ -693,7 +693,28 @@ private struct EditProfileForm: View {
                 NavigationLink { SessionsPage(account: model.account).pageBar() } label: { Label("Signed-In Devices", systemImage: "iphone.and.arrow.forward") }
             }
             Section {
-                Button(role: .destructive) { confirmingDelete = true } label: { Label("Delete Account", systemImage: "trash") }
+                Button(role: .destructive) { confirmingDelete = true } label: {
+                    // A form gives a label's icon the page's tint, whatever the button's role, so the icon says red itself.
+                    Label { Text("Delete Account") } icon: { Image(systemName: "trash").foregroundStyle(.red) }
+                }
+                // On the button, not the form: the system points the confirmation at the view it is attached to.
+                .confirmationDialog("Delete your account?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                    Button("Delete Account", role: .destructive) {
+                        Task {
+                            guard let data = session.dataSource(host: model.account.host, account: model.account.id) else { return }
+                            do {
+                                try await data.deleteAccount(userId: model.account.userId)
+                                await session.accounts.remove(accountId: model.account.id)
+                                await session.reload()
+                                dismiss()
+                            } catch {
+                                model.error = WriteFailure.message(for: error)
+                            }
+                        }
+                    }
+                } message: {
+                    Text("This can't be undone.")
+                }
             } footer: {
                 Text("Deleting your account removes your posts, events and media from \(model.account.host). This can't be undone.")
             }
@@ -704,23 +725,6 @@ private struct EditProfileForm: View {
             MediaChooserSheet(account: model.account, choice: .avatar, currentMediaId: model.currentAvatarMediaId) { model.avatar = .picked($0) }
         }
         .sheet(isPresented: $changingPassword) { PasswordSheet(account: model.account, hasPassword: model.original?.hasPassword ?? true) }
-        .confirmationDialog("Delete your account?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete Account", role: .destructive) {
-                Task {
-                    guard let data = session.dataSource(host: model.account.host, account: model.account.id) else { return }
-                    do {
-                        try await data.deleteAccount(userId: model.account.userId)
-                        await session.accounts.remove(accountId: model.account.id)
-                        await session.reload()
-                        dismiss()
-                    } catch {
-                        model.error = WriteFailure.message(for: error)
-                    }
-                }
-            }
-        } message: {
-            Text("This can't be undone.")
-        }
     }
 
     @ViewBuilder
