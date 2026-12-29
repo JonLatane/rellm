@@ -278,7 +278,7 @@ struct EventsPage: View {
     var body: some View {
         let model = holder.model(session: session, span: app.branding.calendarSpan, hidesStarted: app.branding.hidesStartedOrLongEventsByDefault)
         ScrollView {
-            EventsContent(model: model, showsBar: false).padding(.top, 8)
+            EventsContent(model: model, showsBar: false).padding(.top, 8).coordinateSpace(name: EventsCalendarView.pageSpace)
         }
         .reportsScroll()
         // The Countabilibar is part of the top bar.

@@ -777,7 +777,7 @@ struct NativeSidebar: View {
                 isEnabled: swipes, coversPages: true,
                 began: { state.beginDrag() },
                 changed: { state.followDrag(SidebarDrag.towardsOpen($0, rightToLeft: rightToLeft)) },
-                ended: { _, velocity in state.settleDrag(velocity: SidebarDrag.towardsOpen(velocity, rightToLeft: rightToLeft)) },
+                ended: { _, velocity, _ in state.settleDrag(velocity: SidebarDrag.towardsOpen(velocity, rightToLeft: rightToLeft)) },
                 cancelled: { state.settleDrag(velocity: 0) }))
         .onDisappear { state.abandonDrag() }
     }

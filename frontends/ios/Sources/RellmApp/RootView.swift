@@ -755,13 +755,14 @@ private struct MainTabs: View {
                     let atEdge = (x > 0 && selected == 0) || (x < 0 && selected == items.count - 1)
                     drag.set(atEdge ? rubberBand(x, limit: size.width) : x)
                 },
-                ended: { translation, velocity in
+                ended: { translation, velocity, isTrackpad in
                     // Where the pages would come to rest: the nearest tab to where they are, a decisive flick counting for
                     // more than where the finger happened to be.
                     let width = max(size.width, 1)
                     let projected = translation + velocity * 0.09
                     var step = Int((-projected / width).rounded())
                     step = max(-1, min(1, step))
+                    if isTrackpad { step = TrackpadSwipe.page(translation: translation, velocity: velocity, width: width) }
                     let target = max(0, min(items.count - 1, selected + step))
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
                         drag.set(0)

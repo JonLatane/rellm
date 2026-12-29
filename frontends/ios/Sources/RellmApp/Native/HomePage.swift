@@ -52,6 +52,7 @@ struct HomePage: View {
                 }
             }
             .padding(.top, 8)
+            .coordinateSpace(name: EventsCalendarView.pageSpace)
         }
         .reportsScroll()
         // One Countabilibar for everything Home shows (the events strip and the posts), in the top bar, as the web app's.
