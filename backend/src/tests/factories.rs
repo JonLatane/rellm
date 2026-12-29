@@ -42,6 +42,19 @@ pub fn test_pool() -> Arc<PgPool> {
     TEST_POOL.clone()
 }
 
+/// Gives the planner statistics that include the rows this test has just inserted. Call it after inserting
+/// hundreds of rows and before running a many-way join over them.
+///
+/// Nobody else sees a test's uncommitted rows, so if autovacuum happens to analyze these tables mid-test it
+/// records them as (nearly) empty, and Postgres then picks nested loops over sequential scans: a query that
+/// takes milliseconds runs for the better part of an hour. An `ANALYZE` in the test's own transaction does
+/// count its rows, and its lock keeps autovacuum off the tables until the transaction ends.
+pub fn analyze_listing_tables(conn: &mut PgPooledConnection) {
+    sql_query("ANALYZE users, posts, events, occasions")
+        .execute(conn)
+        .expect("failed to analyze the listing tables");
+}
+
 pub fn create_user(conn: &mut PgPooledConnection, username: &str) -> models::User {
     create_user_with(
         conn,
