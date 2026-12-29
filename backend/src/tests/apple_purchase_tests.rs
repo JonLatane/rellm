@@ -15,14 +15,14 @@ use serde_json::{json, Value};
 use crate::logic::apple_jws::{AppleJwsError, AppleVerifier};
 use crate::logic::apple_purchases::{self, apple_price};
 use crate::logic::renew_subscriptions_of_type;
-use crate::marshaling::{ToProtoId, ToStringPurchasePeriod, ToStringPurchaseType};
+use crate::marshaling::{build_subscriptions_for_buyers, ToProtoId, ToStringPurchasePeriod, ToStringPurchaseType};
 use crate::models;
 use crate::protos::*;
 use crate::rpcs::{
     cancel_market_subscription, create_market_product, make_market_purchase, redeem_apple_transaction_with,
     update_market_product,
 };
-use crate::schema::{market_payments, market_products, market_purchases, market_subscriptions};
+use crate::schema::{apple_purchase_intents, market_payments, market_products, market_purchases, market_subscriptions};
 use crate::tests::factories::*;
 
 const ROOT: &[u8] = include_bytes!("fixtures/apple/root.der");
@@ -1320,6 +1320,467 @@ fn a_label_someone_is_paying_for_through_the_app_store_is_held_for_them() {
         crate::logic::subdomains::check_label_for(&buyer, conn)?;
         let refused = crate::logic::subdomains::check_label_for(&rival, conn).unwrap_err();
         assert_eq!(refused.message(), "subdomain_taken");
+        Ok(())
+    });
+}
+
+// --- one Apple Account, several Rellm accounts or products ---------------------------------------------------------
+
+/// Apple keeps one original transaction ID per Apple Account and subscription group, so a second Rellm account paying from the
+/// same phone after the first one's subscription ended arrives under the first one's ID, with its own token.
+#[test]
+fn another_account_buying_with_the_same_apple_account_gets_its_own_subscription() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let first = create_user(conn, "apple_household_1");
+        let second = create_user(conn, "apple_household_2");
+        let period_end = in_days(30);
+        let (product, first_attempt, old) = subscribe(conn, &first, "9100", period_end);
+        let expired = transaction_payload("9100", "9100", "org.rellm.test.storage", &first_attempt.app_account_token, Some(period_end));
+        deliver(conn, &notification("EXPIRED", "VOLUNTARY", Some(&expired)))?;
+
+        let attempt = start(conn, &second, &product);
+        // Before the purchase is reported, a notice with the new token touches nobody else's subscription.
+        let payload = transaction_payload("9101", "9100", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(60)));
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED", Some(&payload)))?;
+        assert!(row(conn, &old.id).canceled_at.is_some());
+        // The first account can't redeem it, and trying changes nothing.
+        assert_eq!(redeem(conn, &first, &payload).unwrap_err().message(), "apple_transaction_not_yours");
+        assert_eq!(row(conn, &old.id).apple_original_transaction_id.as_deref(), Some("9100"));
+
+        // Apple's notification and the app both report it, as usual.
+        deliver(conn, &notification("SUBSCRIBED", "RESUBSCRIBE", Some(&payload)))?;
+        let new = redeem(conn, &second, &payload)?;
+        assert_ne!(new.id, old.id);
+        assert_eq!(models::get_user(second.id, conn)?.media_storage_limit_bytes, Some(5_368_709_120));
+        assert!(row(conn, &old.id).canceled_at.is_some(), "the first account's stays ended");
+        assert_eq!(old.billing_history.len(), 1);
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1);
+
+        // Renewals and cancellation follow the new one; a late notice of the old one doesn't touch it.
+        let renewal = transaction_payload("9102", "9100", "org.rellm.test.storage", &attempt.app_account_token, Some(in_days(90)));
+        deliver(conn, &notification("DID_RENEW", "", Some(&renewal)))?;
+        assert_eq!(redeem(conn, &second, &renewal)?.billing_history.len(), 2);
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&expired)))?;
+        deliver(conn, &notification("EXPIRED", "VOLUNTARY", Some(&expired)))?;
+        assert!(row(conn, &new.id).canceled_at.is_none());
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&renewal)))?;
+        assert!(row(conn, &new.id).canceled_at.is_some());
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+
+        // The replaced one is still Apple's: neither canceled nor resumed here, and its entitlement ended with the takeover.
+        let shown = build_subscriptions_for_buyers(&[first.id], conn)?.remove(&first.id).unwrap_or_default();
+        assert_eq!(shown[0].billed_by, PaymentProvider::Apple as i32);
+        assert!(row(conn, &old.id).service_terminated_at.is_some());
+        assert_ne!(models::get_user(first.id, conn)?.media_storage_limit_bytes, Some(5_368_709_120));
+        assert_eq!(models::get_user(second.id, conn)?.media_storage_limit_bytes, Some(5_368_709_120));
+        Ok(())
+    });
+}
+
+#[test]
+fn a_late_receipt_never_takes_the_subscription_from_whoever_pays_now() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let first = create_user(conn, "apple_late_1");
+        let second = create_user(conn, "apple_late_2");
+        let (product, _, current) = subscribe(conn, &first, "9200", in_days(30));
+        let attempt = start(conn, &second, &product);
+        let over = SystemTime::now() - Duration::from_secs(60);
+        let late = transaction_payload("9201", "9200", "org.rellm.test.storage", &attempt.app_account_token, Some(over));
+        assert_eq!(redeem(conn, &second, &late).unwrap_err().message(), "apple_transaction_expired");
+        let kept = row(conn, &current.id);
+        assert!(kept.canceled_at.is_none());
+        assert_eq!(kept.apple_original_transaction_id.as_deref(), Some("9200"));
+        Ok(())
+    });
+}
+
+/// Two products in one subscription group: Apple swaps one for the other instead of selling both.
+#[test]
+fn moving_up_to_another_product_of_the_group_replaces_the_subscription() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_upgrade");
+        let (small, _, old) = subscribe(conn, &buyer, "9300", in_days(30));
+        let big = a_product(conn, Some("org.rellm.test.big"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &big);
+        let upgrade = transaction_payload("9301", "9300", "org.rellm.test.big", &attempt.app_account_token, Some(in_days(31)));
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_PREF", "UPGRADE", Some(&upgrade)))?;
+
+        let new = redeem(conn, &buyer, &upgrade)?;
+        assert_ne!(new.id, old.id);
+        assert_eq!(row(conn, &new.id).product_id, big.id);
+        let replaced = row(conn, &old.id);
+        assert!(replaced.canceled_at.is_some() && replaced.renews_at.unwrap() <= SystemTime::now());
+        assert_eq!(models::get_market_product(small.id, conn)?.sold_count, 0);
+        assert_eq!(models::get_market_product(big.id, conn)?.sold_count, 1);
+        Ok(())
+    });
+}
+
+/// Subscribing again after a lapse is a new attempt; once paid it no longer counts as an open one, and what Apple says about it
+/// is what counts.
+#[test]
+fn subscribing_again_links_the_new_attempt_to_the_subscription_it_brought_back() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_again");
+        let period_end = in_days(30);
+        let (product, first, subscription) = subscribe(conn, &buyer, "9400", period_end);
+        let old = transaction_payload("9400", "9400", "org.rellm.test.storage", &first.app_account_token, Some(period_end));
+        deliver(conn, &notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&old)))?;
+        deliver(conn, &notification("EXPIRED", "VOLUNTARY", Some(&old)))?;
+
+        let again = start(conn, &buyer, &product);
+        assert_ne!(again.app_account_token, first.app_account_token);
+        assert_eq!(models::count_open_apple_intents(product.id, 0, conn)?, 1);
+        let payload = transaction_payload("9401", "9400", "org.rellm.test.storage", &again.app_account_token, Some(in_days(60)));
+        assert_eq!(redeem(conn, &buyer, &payload)?.id, subscription.id);
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        assert_eq!(models::count_open_apple_intents(product.id, 0, conn)?, 0);
+
+        // A refund and its reversal bring it back renewing: the first attempt's "off" is history. (Everything here has the
+        // spec transaction's `NOW()`, so the first attempt is moved back to when it would have been made.)
+        diesel::update(apple_purchase_intents::table.filter(apple_purchase_intents::token.eq(&first.app_account_token)))
+            .set(apple_purchase_intents::created_at.eq(SystemTime::now() - Duration::from_secs(30 * 24 * 60 * 60)))
+            .execute(conn)
+            .unwrap();
+        deliver(conn, &notification("REFUND", "", Some(&payload)))?;
+        assert!(row(conn, &subscription.id).canceled_at.is_some());
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&payload)))?;
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        Ok(())
+    });
+}
+
+fn purchased(mut payload: Value, at: SystemTime) -> Value {
+    payload["purchaseDate"] = json!(millis(at));
+    payload
+}
+
+fn minutes_ago(minutes: u64) -> SystemTime {
+    SystemTime::now() - Duration::from_secs(minutes * 60)
+}
+
+/// The replaced subscription's entitlement is taken back before the new one's is granted, so the termination job has nothing left
+/// to undo.
+#[test]
+fn an_upgrade_keeps_its_entitlement_when_the_termination_job_runs() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_upgrade_kept");
+        let (_, _, old) = subscribe(conn, &buyer, "9500", in_days(30));
+        let big = a_product(conn, Some("org.rellm.test.big"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &big);
+        let upgrade = transaction_payload("9501", "9500", "org.rellm.test.big", &attempt.app_account_token, Some(in_days(31)));
+        redeem(conn, &buyer, &upgrade)?;
+        assert!(row(conn, &old.id).service_terminated_at.is_some());
+        assert_eq!(models::get_user(buyer.id, conn)?.media_storage_limit_bytes, Some(5_368_709_120));
+
+        backdate_end(conn, &old.id);
+        crate::logic::terminate_subscriptions_of_type(PurchaseType::MediaStorage, conn)?;
+        assert_eq!(models::get_user(buyer.id, conn)?.media_storage_limit_bytes, Some(5_368_709_120));
+        Ok(())
+    });
+}
+
+/// Someone who renamed themself since keeps the label their subdomain was claimed under.
+#[test]
+fn moving_between_subdomain_products_keeps_the_label() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "applelabel");
+        let mut products = vec![];
+        for id in ["org.rellm.test.sub.small", "org.rellm.test.sub.big"] {
+            let product = a_product(conn, Some(id), PurchasePeriod::Monthly);
+            products.push(
+                diesel::update(market_products::table.filter(market_products::id.eq(product.id)))
+                    .set(market_products::product_type.eq(PurchaseType::Subdomain.to_string_purchase_type()))
+                    .get_result::<models::MarketProduct>(conn)
+                    .unwrap(),
+            );
+        }
+        let first = start(conn, &buyer, &products[0]);
+        redeem(conn, &buyer, &transaction_payload("9510", "9510", "org.rellm.test.sub.small", &first.app_account_token, Some(in_days(30))))?;
+        let label = models::get_subdomain_summary(buyer.id, conn)?.subdomain;
+        assert_eq!(label.as_deref(), Some("applelabel"));
+        diesel::update(crate::schema::users::table.filter(crate::schema::users::id.eq(buyer.id)))
+            .set(crate::schema::users::username.eq("applelabelrenamed"))
+            .execute(conn)
+            .unwrap();
+
+        // The app won't start a second one, but an attempt from before the first was paid for can still be paid.
+        let token = models::insert_apple_intent(buyer.id, products[1].id, "org.rellm.test.sub.big", None, conn)?.token;
+        let renamed = models::get_user(buyer.id, conn)?;
+        redeem(conn, &renamed, &transaction_payload("9511", "9510", "org.rellm.test.sub.big", &token, Some(in_days(31))))?;
+        assert_eq!(models::get_subdomain_summary(buyer.id, conn)?.subdomain, label);
+        Ok(())
+    });
+}
+
+/// Whatever Apple still had to say about a subscription another one has replaced is recorded, and brings nothing back.
+#[test]
+fn late_notices_never_bring_a_replaced_subscription_back() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_replaced");
+        let (small, first, old) = subscribe(conn, &buyer, "9520", in_days(30));
+        let paid = transaction_payload("9520", "9520", "org.rellm.test.storage", &first.app_account_token, Some(in_days(30)));
+        deliver(conn, &notification("REFUND", "", Some(&paid)))?;
+        let big = a_product(conn, Some("org.rellm.test.big"), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &big);
+        let upgrade = transaction_payload("9522", "9520", "org.rellm.test.big", &attempt.app_account_token, Some(in_days(61)));
+        let new = redeem(conn, &buyer, &upgrade)?;
+
+        let renewal = transaction_payload("9521", "9520", "org.rellm.test.storage", &first.app_account_token, Some(in_days(60)));
+        for late in [
+            notification("DID_RENEW", "", Some(&renewal)),
+            notification("REFUND_REVERSED", "", Some(&paid)),
+            notification("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED", Some(&renewal)),
+        ] {
+            deliver(conn, &late)?;
+            let replaced = row(conn, &old.id);
+            assert!(replaced.canceled_at.is_some() && replaced.service_terminated_at.is_some());
+            assert!(replaced.renews_at.unwrap() <= SystemTime::now());
+            assert!(row(conn, &new.id).canceled_at.is_none());
+        }
+        assert!(models::get_market_purchase_by_apple_transaction_id("9521", conn)?.is_some(), "the charge is in the history");
+        assert_eq!(models::get_market_product(small.id, conn)?.sold_count, 0);
+        assert_eq!(models::get_market_product(big.id, conn)?.sold_count, 1);
+        Ok(())
+    });
+}
+
+/// Two purchases in quick succession, the first reported last: its period would nominally still run, but Apple has moved on.
+#[test]
+fn a_superseded_purchase_reported_late_does_not_take_the_newer_ones_place() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_superseded");
+        let small = a_product(conn, Some("org.rellm.test.storage"), PurchasePeriod::Monthly);
+        let big = a_product(conn, Some("org.rellm.test.big"), PurchasePeriod::Monthly);
+        let for_small = start(conn, &buyer, &small);
+        let for_big = start(conn, &buyer, &big);
+        let first = transaction_payload("9530", "9530", "org.rellm.test.storage", &for_small.app_account_token, Some(in_days(30)));
+        let first = purchased(first, minutes_ago(10));
+        let second = transaction_payload("9531", "9530", "org.rellm.test.big", &for_big.app_account_token, Some(in_days(30)));
+        let second = purchased(second, minutes_ago(5));
+
+        let current = redeem(conn, &buyer, &second)?;
+        assert_eq!(redeem(conn, &buyer, &first).unwrap_err().message(), "apple_transaction_expired");
+        let kept = row(conn, &current.id);
+        assert!(kept.canceled_at.is_none());
+        assert_eq!(kept.apple_original_transaction_id.as_deref(), Some("9530"));
+
+        // One made after it does take over.
+        let again = transaction_payload("9532", "9530", "org.rellm.test.storage", &for_small.app_account_token, Some(in_days(30)));
+        let back = redeem(conn, &buyer, &purchased(again, minutes_ago(1)))?;
+        assert_ne!(back.id, current.id);
+        assert!(row(conn, &current.id).canceled_at.is_some());
+        Ok(())
+    });
+}
+
+/// An open attempt is shared by a buyer's devices; paid for from two Apple Accounts it is two subscriptions, each with its own fate.
+#[test]
+fn one_attempt_paid_for_by_two_apple_accounts_is_two_subscriptions() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_two_accounts");
+        let (product, attempt, one) = subscribe(conn, &buyer, "9540", in_days(30));
+        let token = &attempt.app_account_token;
+        let other = transaction_payload("9550", "9550", "org.rellm.test.storage", token, Some(in_days(30)));
+        let two = redeem(conn, &buyer, &other)?;
+        assert_ne!(one.id, two.id);
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 2);
+
+        let renewal = transaction_payload("9551", "9550", "org.rellm.test.storage", token, Some(in_days(60)));
+        deliver(conn, &notification("DID_RENEW", "", Some(&renewal)))?;
+        assert_eq!(redeem(conn, &buyer, &renewal)?.id, two.id);
+
+        // A setting of one, signed later, doesn't hide an earlier-signed one of the other.
+        let first = transaction_payload("9540", "9540", "org.rellm.test.storage", token, Some(in_days(30)));
+        let now = millis(SystemTime::now());
+        deliver(conn, &notification_signed_at("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_ENABLED", Some(&renewal), now))?;
+        deliver(conn, &notification_signed_at("DID_CHANGE_RENEWAL_STATUS", "AUTO_RENEW_DISABLED", Some(&first), now - 1000))?;
+        assert!(row(conn, &one.id).canceled_at.is_some());
+        assert!(row(conn, &two.id).canceled_at.is_none());
+
+        // Refunding the second ends only the second, and a refund of one never recorded is remembered.
+        let refunded = transaction_payload("9560", "9560", "org.rellm.test.storage", token, Some(in_days(30)));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        assert_eq!(redeem(conn, &buyer, &refunded).unwrap_err().message(), "apple_transaction_revoked");
+        deliver(conn, &notification("REFUND", "", Some(&renewal)))?;
+        assert!(row(conn, &two.id).canceled_at.is_some());
+        assert!(row(conn, &one.id).renews_at.unwrap() > in_days(29));
+        Ok(())
+    });
+}
+
+const STORAGE: &str = "org.rellm.test.storage";
+
+fn renewal_notice(conn: &mut crate::db_connection::PgPooledConnection, subtype: &str, transaction: &Value, at: SystemTime) {
+    deliver(conn, &notification_signed_at("DID_CHANGE_RENEWAL_STATUS", subtype, Some(transaction), millis(at))).unwrap();
+}
+
+#[test]
+fn renewal_settings_are_kept_apart_for_two_apple_accounts_on_one_attempt() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_two_settings");
+        let product = a_product(conn, Some(STORAGE), PurchasePeriod::Monthly);
+        let attempt = start(conn, &buyer, &product);
+        let pay = |id: &str| purchased(transaction_payload(id, id, STORAGE, &attempt.app_account_token, Some(in_days(30))), minutes_ago(60));
+        let first = redeem(conn, &buyer, &pay("9800"))?;
+        let second = redeem(conn, &buyer, &pay("9810"))?;
+        assert_ne!(first.id, second.id);
+
+        // The second one's "off" arrives after the "on" that followed it.
+        renewal_notice(conn, "AUTO_RENEW_ENABLED", &pay("9810"), minutes_ago(10));
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &pay("9810"), minutes_ago(20));
+        assert!(row(conn, &second.id).canceled_at.is_none(), "the notice signed last wins");
+        // The first one's setting is its own.
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &pay("9800"), minutes_ago(15));
+        assert!(row(conn, &first.id).canceled_at.is_some());
+        assert!(row(conn, &second.id).canceled_at.is_none());
+        Ok(())
+    });
+}
+
+#[test]
+fn a_late_notice_from_before_a_repurchase_does_not_cancel_it() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_late_off");
+        let (product, attempt, subscription) = subscribe(conn, &buyer, "9820", in_days(30));
+        let old = transaction_payload("9820", "9820", STORAGE, &attempt.app_account_token, Some(in_days(30)));
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &old, minutes_ago(50));
+        assert!(row(conn, &subscription.id).canceled_at.is_some());
+
+        let again = start(conn, &buyer, &product);
+        let payment = purchased(transaction_payload("9821", "9820", STORAGE, &again.app_account_token, Some(in_days(60))), minutes_ago(30));
+        assert_eq!(redeem(conn, &buyer, &payment)?.id, subscription.id);
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        // Signed before the new payment, delivered after it, with the old attempt's token.
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &old, minutes_ago(40));
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &payment, minutes_ago(5));
+        assert!(row(conn, &subscription.id).canceled_at.is_some());
+        Ok(())
+    });
+}
+
+#[test]
+fn a_late_notice_from_before_a_payment_does_not_cancel_a_subscription_still_active_when_it_was_made() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_late_off_active");
+        let (product, attempt, subscription) = subscribe(conn, &buyer, "9825", in_days(1));
+        let old = transaction_payload("9825", "9825", STORAGE, &attempt.app_account_token, Some(in_days(1)));
+        let payment = purchased(transaction_payload("9826", "9825", STORAGE, &attempt.app_account_token, Some(in_days(31))), minutes_ago(30));
+        redeem(conn, &buyer, &payment)?;
+        // The first this server hears of the earlier "off".
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &old, minutes_ago(40));
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 1, "and it keeps its slot");
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &payment, minutes_ago(5));
+        assert!(row(conn, &subscription.id).canceled_at.is_some());
+        Ok(())
+    });
+}
+
+#[test]
+fn a_payment_reported_after_auto_renew_was_turned_off_is_paid_up_but_stays_canceled() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_off_after_renewal");
+        let (product, attempt, subscription) = subscribe(conn, &buyer, "9830", in_days(1));
+        let renewal = purchased(transaction_payload("9831", "9830", STORAGE, &attempt.app_account_token, Some(in_days(31))), minutes_ago(30));
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &renewal, minutes_ago(10));
+        redeem(conn, &buyer, &renewal)?;
+        let after = row(conn, &subscription.id);
+        assert!(after.canceled_at.is_some());
+        assert!(after.renews_at.is_some_and(|end| end > in_days(30)));
+        assert_eq!(models::get_market_product(product.id, conn)?.sold_count, 0);
+        Ok(())
+    });
+}
+
+#[test]
+fn an_earlier_accounts_cancellation_does_not_start_the_next_accounts_subscription_canceled() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let first = create_user(conn, "apple_earlier");
+        let (product, attempt, old) = subscribe(conn, &first, "9840", in_days(30));
+        let payment = transaction_payload("9840", "9840", STORAGE, &attempt.app_account_token, Some(in_days(30)));
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &payment, minutes_ago(50));
+        backdate_end(conn, &old.id);
+
+        let second = create_user(conn, "apple_next");
+        let next = start(conn, &second, &product);
+        let payment = purchased(transaction_payload("9841", "9840", STORAGE, &next.app_account_token, Some(in_days(60))), minutes_ago(30));
+        let subscription = redeem(conn, &second, &payment)?;
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        Ok(())
+    });
+}
+
+#[test]
+fn a_refund_of_a_deleted_accounts_purchase_leaves_the_next_accounts_subscription_alone() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let buyer = create_user(conn, "apple_after_deleted");
+        let (_, _, subscription) = subscribe(conn, &buyer, "9850", in_days(30));
+        // The account that paid with this Apple Account before is gone, and its attempts with it.
+        let gone = uuid::Uuid::new_v4().to_string();
+        let mut refunded = transaction_payload("9849", "9850", STORAGE, &gone, Some(in_days(300)));
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        deliver(conn, &notification("REFUND", "", Some(&refunded)))?;
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        deliver(conn, &notification("REFUND_REVERSED", "", Some(&refunded)))?;
+        renewal_notice(conn, "AUTO_RENEW_DISABLED", &refunded, SystemTime::now());
+        assert!(row(conn, &subscription.id).canceled_at.is_none());
+        Ok(())
+    });
+}
+
+#[test]
+fn a_refund_goes_to_the_subscription_its_payment_was_recorded_on() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        setup(conn);
+        let first = create_user(conn, "apple_refund_owner");
+        let (product, _, old) = subscribe(conn, &first, "9860", in_days(300));
+        let second = create_user(conn, "apple_refund_next");
+        let next = start(conn, &second, &product);
+        let payment = purchased(transaction_payload("9861", "9860", STORAGE, &next.app_account_token, Some(in_days(30))), SystemTime::now());
+        let current = redeem(conn, &second, &payment)?;
+        assert_ne!(current.id, old.id);
+
+        // Without a token, only the recorded payment says whose it was.
+        let mut refunded = transaction_payload("9860", "9860", STORAGE, "", Some(in_days(300)));
+        refunded["revocationDate"] = json!(millis(SystemTime::now()));
+        for kind in ["REFUND", "REFUND_REVERSED"] {
+            deliver(conn, &notification(kind, "", Some(&refunded)))?;
+            assert!(row(conn, &current.id).canceled_at.is_none(), "{kind}");
+            assert!(row(conn, &old.id).canceled_at.is_some(), "{kind}");
+        }
         Ok(())
     });
 }

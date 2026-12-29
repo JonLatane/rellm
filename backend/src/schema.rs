@@ -68,6 +68,14 @@ diesel::table! {
 }
 
 diesel::table! {
+    apple_renewal_settings (original_transaction_id) {
+        original_transaction_id -> Varchar,
+        auto_renew_off -> Bool,
+        signed_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     apple_revoked_transactions (transaction_id) {
         transaction_id -> Varchar,
         original_transaction_id -> Varchar,
@@ -84,8 +92,6 @@ diesel::table! {
         subscription_id -> Nullable<Int8>,
         created_at -> Timestamp,
         apple_product_id -> Varchar,
-        auto_renew_off -> Bool,
-        auto_renew_signed_at -> Nullable<Timestamp>,
     }
 }
 
@@ -352,6 +358,7 @@ diesel::table! {
         stripe_checkout_session_id -> Nullable<Varchar>,
         stripe_payment_intent_id -> Nullable<Varchar>,
         apple_transaction_id -> Nullable<Varchar>,
+        apple_purchased_at -> Nullable<Timestamp>,
     }
 }
 
@@ -850,6 +857,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     apns_devices,
     app_store_connect_credentials,
     apple_purchase_intents,
+    apple_renewal_settings,
     apple_revoked_transactions,
     rsvps,
     occasion_sync_destinations,

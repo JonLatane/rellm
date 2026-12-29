@@ -977,7 +977,8 @@ nonisolated struct Rellm_ServerConfiguration: @unchecked Sendable {
   mutating func clearMailgunConfig() {_uniqueStorage()._mailgunConfig = nil}
 
   /// App Store Connect API credentials, used to set a Market product's App Store price from this server
-  /// (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users.
+  /// (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users. (With none
+  /// saved, the server's `APP_STORE_CONNECT_*` environment variables are used instead.)
   var appStoreConnectConfig: Rellm_AppStoreConnectConfig {
     get {_storage._appStoreConnectConfig ?? Rellm_AppStoreConnectConfig()}
     set {_uniqueStorage()._appStoreConnectConfig = newValue}
@@ -2723,9 +2724,9 @@ nonisolated struct Rellm_StripeConfig: Sendable {
 
 /// What the server needs to accept App Store purchases for the Marketplace (`market.proto`). No secrets: transactions and
 /// server notifications are signed by Apple, and are checked against Apple's own root certificate (built into the
-/// server), so nothing here has to be kept private. Create the products in App Store Connect and name them on each
-/// `MarketProduct.apple_product_id`; point *App Store Server Notifications (version 2)* at `/webhooks/apple` on this
-/// server's backend host so renewals, cancellations and refunds reach it.
+/// server), so nothing here has to be kept private. `SetUpAppStore` fills this in and points the app's *App Store Server
+/// Notifications (version 2)* at `/webhooks/apple` on this server, so renewals, cancellations and refunds reach it, and
+/// `CreateAppleProduct` creates each product; both can be done by hand in App Store Connect instead.
 nonisolated struct Rellm_AppleConfig: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -2741,16 +2742,23 @@ nonisolated struct Rellm_AppleConfig: Sendable {
   /// on while testing.
   var appleAllowSandbox: Bool = false
 
+  /// Apple's numeric ID of that app, for links into App Store Connect. Set by `SetUpAppStore`; not a secret (it is in the
+  /// app's App Store address). Dropped when `apple_bundle_id` changes without it.
+  var appleAppID: String = String()
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 }
 
 /// Credentials for the App Store Connect API (https://developer.apple.com/documentation/appstoreconnectapi), which lets
-/// this server set a product's App Store price itself (`SyncApplePrice`) instead of the admin entering it by hand in App
-/// Store Connect. Create a *Team Key* under App Store Connect > Users and Access > Integrations > App Store Connect API
+/// this server connect itself to its app, create its products there and price them (`SetUpAppStore`, `CreateAppleProduct`,
+/// `SyncApplePrice`) instead of the admin doing so by hand in App Store Connect. Create a *Team Key* under App Store Connect > Users and Access > Integrations > App Store Connect API
 /// (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
 /// ever used except to call that API, and all three are needed.
+///
+/// A key saved here replaces the server's `APP_STORE_CONNECT_*` environment variables entirely (they are the fallback while
+/// nothing is saved; `rellm deploy app_store_connect_key` sets them).
 nonisolated struct Rellm_AppStoreConnectConfig: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -2768,6 +2776,11 @@ nonisolated struct Rellm_AppStoreConnectConfig: Sendable {
 
   /// Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
   var connectPrivateKeySet: Bool = false
+
+  /// Output only: nothing is saved here and the server's own `APP_STORE_CONNECT_*` environment variables are in use (the
+  /// other fields are then blank), so a client can say so. A configuration echoed back to `ConfigureServer` like this,
+  /// with every other field blank, changes nothing.
+  var usingEnvironment: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -5141,7 +5154,7 @@ nonisolated extension Rellm_StripeConfig: SwiftProtobuf.Message, SwiftProtobuf._
 
 nonisolated extension Rellm_AppleConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".AppleConfig"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}apple_enabled\0\u{3}apple_bundle_id\0\u{3}apple_allow_sandbox\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}apple_enabled\0\u{3}apple_bundle_id\0\u{3}apple_allow_sandbox\0\u{3}apple_app_id\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5152,6 +5165,7 @@ nonisolated extension Rellm_AppleConfig: SwiftProtobuf.Message, SwiftProtobuf._M
       case 1: try { try decoder.decodeSingularBoolField(value: &self.appleEnabled) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.appleBundleID) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.appleAllowSandbox) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.appleAppID) }()
       default: break
       }
     }
@@ -5167,6 +5181,9 @@ nonisolated extension Rellm_AppleConfig: SwiftProtobuf.Message, SwiftProtobuf._M
     if self.appleAllowSandbox != false {
       try visitor.visitSingularBoolField(value: self.appleAllowSandbox, fieldNumber: 3)
     }
+    if !self.appleAppID.isEmpty {
+      try visitor.visitSingularStringField(value: self.appleAppID, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5174,6 +5191,7 @@ nonisolated extension Rellm_AppleConfig: SwiftProtobuf.Message, SwiftProtobuf._M
     if lhs.appleEnabled != rhs.appleEnabled {return false}
     if lhs.appleBundleID != rhs.appleBundleID {return false}
     if lhs.appleAllowSandbox != rhs.appleAllowSandbox {return false}
+    if lhs.appleAppID != rhs.appleAppID {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5181,7 +5199,7 @@ nonisolated extension Rellm_AppleConfig: SwiftProtobuf.Message, SwiftProtobuf._M
 
 nonisolated extension Rellm_AppStoreConnectConfig: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".AppStoreConnectConfig"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}connect_issuer_id\0\u{3}connect_key_id\0\u{3}connect_private_key\0\u{3}connect_private_key_set\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}connect_issuer_id\0\u{3}connect_key_id\0\u{3}connect_private_key\0\u{3}connect_private_key_set\0\u{3}using_environment\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5193,6 +5211,7 @@ nonisolated extension Rellm_AppStoreConnectConfig: SwiftProtobuf.Message, SwiftP
       case 2: try { try decoder.decodeSingularStringField(value: &self.connectKeyID) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.connectPrivateKey) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.connectPrivateKeySet) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.usingEnvironment) }()
       default: break
       }
     }
@@ -5211,6 +5230,9 @@ nonisolated extension Rellm_AppStoreConnectConfig: SwiftProtobuf.Message, SwiftP
     if self.connectPrivateKeySet != false {
       try visitor.visitSingularBoolField(value: self.connectPrivateKeySet, fieldNumber: 4)
     }
+    if self.usingEnvironment != false {
+      try visitor.visitSingularBoolField(value: self.usingEnvironment, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5219,6 +5241,7 @@ nonisolated extension Rellm_AppStoreConnectConfig: SwiftProtobuf.Message, SwiftP
     if lhs.connectKeyID != rhs.connectKeyID {return false}
     if lhs.connectPrivateKey != rhs.connectPrivateKey {return false}
     if lhs.connectPrivateKeySet != rhs.connectPrivateKeySet {return false}
+    if lhs.usingEnvironment != rhs.usingEnvironment {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

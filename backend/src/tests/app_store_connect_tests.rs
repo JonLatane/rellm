@@ -3,7 +3,7 @@
 //! reachable from specs, so the API is a fake that answers by URL and records what was posted; the request shapes are as
 //! documented by Apple but have never met the real service.
 
-use std::cell::RefCell;
+use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -40,8 +40,8 @@ fn credentials() -> ConnectCredentials {
 #[derive(Default)]
 struct FakeApi {
     answers: Vec<(String, Result<Value, ConnectError>)>,
-    gets: RefCell<Vec<String>>,
-    posts: RefCell<Vec<(String, Value)>>,
+    gets: Mutex<Vec<String>>,
+    posts: Mutex<Vec<(String, Value)>>,
 }
 
 impl FakeApi {
@@ -57,12 +57,15 @@ impl FakeApi {
 
 impl AppStoreConnectApi for FakeApi {
     fn get(&self, url: &str) -> Result<Value, ConnectError> {
-        self.gets.borrow_mut().push(url.to_string());
+        self.gets.lock().unwrap().push(url.to_string());
         self.answers.iter().find(|(pattern, _)| url.contains(pattern)).map(|(_, r)| r.clone()).unwrap_or(Ok(json!({"data": []})))
     }
     fn post(&self, path: &str, body: &Value) -> Result<Value, ConnectError> {
-        self.posts.borrow_mut().push((path.to_string(), body.clone()));
+        self.posts.lock().unwrap().push((path.to_string(), body.clone()));
         Ok(json!({}))
+    }
+    fn patch(&self, _path: &str, _body: &Value) -> Result<Value, ConnectError> {
+        unreachable!("setting a price patches nothing")
     }
 }
 
@@ -137,10 +140,10 @@ fn a_subscription_gets_the_cheapest_price_point_at_or_above_the_request() {
     let set = app_store_connect::set_price(&api, "org.rellm.test", "org.rellm.monthly", true, 1179).unwrap();
     assert_eq!((set.price, set.is_subscription), (1179, true));
     // Territory and bundle are filtered server-side, and the other subscription isn't touched.
-    let gets = api.gets.borrow();
+    let gets = api.gets.lock().unwrap();
     assert!(gets[0].contains("filter%5BbundleId%5D=org.rellm.test"), "{}", gets[0]);
     assert!(gets.iter().any(|u| u.contains("pricePoints") && u.contains("filter%5Bterritory%5D=USA")));
-    let posts = api.posts.borrow();
+    let posts = api.posts.lock().unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, "/v1/subscriptionPrices");
     let data = &posts[0].1["data"];
@@ -161,7 +164,7 @@ fn a_request_between_price_points_rounds_up_and_one_above_them_all_is_refused() 
     let api = make();
     let refused = app_store_connect::set_price(&api, "b", "org.rellm.monthly", true, 1500).unwrap_err();
     assert_eq!((refused.code(), refused.message()), (Code::FailedPrecondition, "app_store_price_unavailable"));
-    assert!(api.posts.borrow().is_empty(), "nothing is posted when no price point fits");
+    assert!(api.posts.lock().unwrap().is_empty(), "nothing is posted when no price point fits");
 }
 
 #[test]
@@ -183,7 +186,7 @@ fn a_one_time_purchase_gets_a_price_schedule_in_the_base_territory() {
         .answer("/v2/inAppPurchases/iap1/pricePoints", points(&[("p1", "0.99"), ("p2", "1.99")]));
     let set = app_store_connect::set_price(&api, "b", "org.rellm.once", false, 150).unwrap();
     assert_eq!((set.price, set.is_subscription), (199, false));
-    let posts = api.posts.borrow();
+    let posts = api.posts.lock().unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, "/v1/inAppPurchasePriceSchedules");
     let body = &posts[0].1;
@@ -191,6 +194,7 @@ fn a_one_time_purchase_gets_a_price_schedule_in_the_base_territory() {
     assert_eq!(body["data"]["relationships"]["baseTerritory"]["data"]["id"], "USA");
     let included = &body["included"][0];
     assert_eq!(included["relationships"]["inAppPurchasePricePoint"]["data"]["id"], "p2");
+    assert_eq!(included["relationships"]["inAppPurchaseV2"]["data"]["id"], "iap1");
     // The schedule's manual price points at the included price by its local id.
     assert_eq!(body["data"]["relationships"]["manualPrices"]["data"][0]["id"], included["id"]);
 }
@@ -234,9 +238,9 @@ fn a_subscription_in_a_later_group_or_page_is_found_with_only_page_sizes_apple_a
         .answer("/v1/subscriptions/sub9/pricePoints", points(&[("p1", "49.99")]));
     let set = app_store_connect::set_price(&api, "b", "org.rellm.annual", true, 4000).unwrap();
     assert_eq!(set.price, 4999);
-    assert_eq!(api.posts.borrow()[0].1["data"]["relationships"]["subscription"]["data"]["id"], "sub9");
+    assert_eq!(api.posts.lock().unwrap()[0].1["data"]["relationships"]["subscription"]["data"]["id"], "sub9");
     // Apple refuses page sizes over 200 (and over 50 for an included resource): none is ever asked for.
-    for url in api.gets.borrow().iter() {
+    for url in api.gets.lock().unwrap().iter() {
         assert!(!url.contains("limit%5B"), "{url}");
         let limit = url.split("limit=").nth(1).and_then(|l| l.split('&').next()).and_then(|l| l.parse::<u32>().ok());
         assert!(limit.is_none_or(|l| l <= 200), "{url}");
@@ -258,7 +262,7 @@ fn a_subscription_found_on_an_early_page_does_not_need_the_later_pages() {
         .answer("/v1/subscriptions/sub1/pricePoints", points(&[("p1", "9.99")]));
     let set = app_store_connect::set_price(&api, "b", "org.rellm.monthly", true, 900).unwrap();
     assert_eq!(set.price, 999);
-    assert!(!api.gets.borrow().iter().any(|url| url.contains("cursor=s2")));
+    assert!(!api.gets.lock().unwrap().iter().any(|url| url.contains("cursor=s2")));
 }
 
 #[test]
@@ -342,7 +346,7 @@ fn only_admins_see_the_credentials_in_the_server_configuration_and_saving_it_kee
             connect_issuer_id: "issuer".into(),
             connect_key_id: "KEY0000001".into(),
             connect_private_key: pem(),
-            connect_private_key_set: false,
+            ..Default::default()
         });
         let saved = configure_server(config.clone(), &admin, conn)?;
         let shown = saved.app_store_connect_config.expect("the saving admin sees it");
@@ -363,6 +367,51 @@ fn only_admins_see_the_credentials_in_the_server_configuration_and_saving_it_kee
         config.app_store_connect_config = None;
         configure_server(config, &admin, conn)?;
         assert_eq!(server_connect_credentials(conn).unwrap().key_id, "KEY0000009");
+        Ok(())
+    });
+}
+
+#[test]
+fn the_environments_key_needs_all_three_variables_and_takes_escaped_line_breaks() {
+    let of = |vars: &[(&str, &str)]| {
+        let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (format!("APP_STORE_CONNECT_{k}"), v.to_string())).collect();
+        ConnectCredentials::from_vars(&move |name| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()))
+    };
+    let one_line = pem().trim().replace('\n', "\\n");
+    let key = of(&[("ISSUER_ID", " issuer \n"), ("KEY_ID", "KEY0000001"), ("PRIVATE_KEY", &one_line)]).expect("all three are set");
+    assert_eq!((key.issuer_id.as_str(), key.key_id.as_str()), ("issuer", "KEY0000001"));
+    assert_eq!(key.private_key, pem().trim());
+    assert!(bearer_token(&key, UNIX_EPOCH + Duration::from_secs(1_700_000_000)).is_ok());
+    assert!(of(&[]).is_none());
+    assert!(of(&[("ISSUER_ID", "issuer"), ("KEY_ID", "KEY0000001")]).is_none());
+    assert!(of(&[("ISSUER_ID", "issuer"), ("KEY_ID", " "), ("PRIVATE_KEY", &one_line)]).is_none());
+}
+
+#[test]
+fn a_saved_key_replaces_the_environments_which_is_only_reported_as_in_use() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        let used = |conn: &mut _| app_store_connect::connect_credentials_or(Some(credentials()), conn);
+        assert_eq!(used(conn), Some(credentials()));
+        let shown = app_store_connect::connect_config_proto_or(Some(credentials()), conn).unwrap();
+        assert_eq!(shown, AppStoreConnectConfig { using_environment: true, ..Default::default() });
+        // Echoing that back asks for nothing.
+        app_store_connect::save_connect_config(&shown, conn)?;
+        assert_eq!(used(conn), Some(credentials()));
+        // IDs alone can't be saved over it: the environment's key is never paired with other IDs.
+        let ids = AppStoreConnectConfig { connect_issuer_id: "i".into(), connect_key_id: "k".into(), ..shown.clone() };
+        assert_eq!(app_store_connect::save_connect_config(&ids, conn).unwrap_err().message(), "app_store_connect_key_required");
+
+        save_connect_credentials("saved", "KEY0000002", &pem(), conn)?;
+        assert_eq!(used(conn).unwrap().issuer_id, "saved");
+        let now = app_store_connect::connect_config_proto_or(Some(credentials()), conn).unwrap();
+        assert_eq!((now.connect_issuer_id.as_str(), now.using_environment), ("saved", false));
+        // A stale echo, from before that key was saved, doesn't clear it; blank fields without the flag do.
+        app_store_connect::save_connect_config(&shown, conn)?;
+        assert_eq!(used(conn).unwrap().issuer_id, "saved");
+        app_store_connect::save_connect_config(&AppStoreConnectConfig::default(), conn)?;
+        assert_eq!(used(conn), Some(credentials()));
         Ok(())
     });
 }

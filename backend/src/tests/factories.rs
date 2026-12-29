@@ -1055,6 +1055,7 @@ pub fn configure_apple(conn: &mut PgPooledConnection, bundle_id: &str, allow_san
         apple_enabled: true,
         apple_bundle_id: bundle_id.to_string(),
         apple_allow_sandbox: allow_sandbox,
+        apple_app_id: String::new(),
     });
     diesel::update(server_configurations::table.filter(server_configurations::id.eq(existing.id)))
         .set(server_configurations::market_settings.eq(serde_json::to_value(market).unwrap()))

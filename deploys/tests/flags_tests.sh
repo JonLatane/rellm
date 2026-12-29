@@ -50,6 +50,8 @@ for SHELL_UNDER_TEST in bash /bin/bash; do
   check_args "--fcm-key <file>" "native_push_keys PUSH_FCM_KEY=/k/f.json" native_push_keys --fcm-key /k/f.json
   check_args "--create-fcm-key <project>" "native_push_keys PUSH_CREATE_FCM_KEY=my-proj" native_push_keys --create-fcm-key my-proj
   check_args "--create-fcm-key=<project>" "native_push_keys PUSH_CREATE_FCM_KEY=my-proj" native_push_keys --create-fcm-key=my-proj
+  check_args "--connect-key <file> and the issuer" "app_store_connect_key_plan CONNECT_KEY=/k/A.p8 CONNECT_ISSUER_ID=u-1" app_store_connect_key_plan --connect-key /k/A.p8 --connect-issuer-id u-1
+  check_args "--connect-key=<file>, relative, and its ID" "app_store_connect_key_plan CONNECT_KEY=$PWD/A.p8 CONNECT_KEY_ID=ABCDE12345" app_store_connect_key_plan --connect-key=A.p8 --connect-key-id=ABCDE12345
   check_args "--tail" "view_job_logs NAMESPACE=x LOG_TAIL=1" view_job_logs -n x --tail
   check_args "--lines <n>" "view_job_logs NAMESPACE=x LOG_LINES=20" view_job_logs -n x --lines 20
   check_args "--lines=<n>" "view_job_logs NAMESPACE=x LOG_LINES=20" view_job_logs -n x --lines=20
@@ -59,7 +61,7 @@ for SHELL_UNDER_TEST in bash /bin/bash; do
   check_args "make's own long flags (--dry-run) are untouched" "--dry-run NAMESPACE=x get_backend_all" --dry-run -n x get_backend_all
   check_args "no arguments at all (empty array under set -u)" ""
 
-  for flag in -n --namespace --lines --domain --confirm --team-id --brand --apns-key --apns-key-id --fcm-key; do
+  for flag in -n --namespace --lines --domain --confirm --team-id --brand --apns-key --apns-key-id --fcm-key --connect-key --connect-issuer-id; do
     deploy_args view_server_logs "$flag" > /dev/null
     check_nonzero "$flag without a value fails" "$STATUS_SAVED"
     check_contains "$flag without a value says so" "$OUT" "needs a value"

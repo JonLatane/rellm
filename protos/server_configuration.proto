@@ -188,7 +188,8 @@ message ServerConfiguration {
   optional MailgunConfig mailgun_config = 133;
 
   // App Store Connect API credentials, used to set a Market product's App Store price from this server
-  // (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users.
+  // (`SyncApplePrice`). See [`AppStoreConnectConfig`](#rellm-AppStoreConnectConfig). Only serialized for admin users. (With none
+  // saved, the server's `APP_STORE_CONNECT_*` environment variables are used instead.)
   optional AppStoreConnectConfig app_store_connect_config = 134;
 
   // Apple Push Notification service keys, used to push Messages and fulfillment notes to the native app's devices. See
@@ -1238,9 +1239,9 @@ message StripeConfig {
 
 // What the server needs to accept App Store purchases for the Marketplace (`market.proto`). No secrets: transactions and
 // server notifications are signed by Apple, and are checked against Apple's own root certificate (built into the
-// server), so nothing here has to be kept private. Create the products in App Store Connect and name them on each
-// `MarketProduct.apple_product_id`; point *App Store Server Notifications (version 2)* at `/webhooks/apple` on this
-// server's backend host so renewals, cancellations and refunds reach it.
+// server), so nothing here has to be kept private. `SetUpAppStore` fills this in and points the app's *App Store Server
+// Notifications (version 2)* at `/webhooks/apple` on this server, so renewals, cancellations and refunds reach it, and
+// `CreateAppleProduct` creates each product; both can be done by hand in App Store Connect instead.
 message AppleConfig {
   bool apple_enabled = 1;
   // The native app's bundle identifier (e.g. `org.rellm.app`). A signed transaction for any other app is refused.
@@ -1249,13 +1250,19 @@ message AppleConfig {
   // accepted too. Off by default: anyone can make free sandbox purchases, so on a production server this must only be
   // on while testing.
   bool apple_allow_sandbox = 3;
+  // Apple's numeric ID of that app, for links into App Store Connect. Set by `SetUpAppStore`; not a secret (it is in the
+  // app's App Store address). Dropped when `apple_bundle_id` changes without it.
+  string apple_app_id = 4;
 }
 
 // Credentials for the App Store Connect API (https://developer.apple.com/documentation/appstoreconnectapi), which lets
-// this server set a product's App Store price itself (`SyncApplePrice`) instead of the admin entering it by hand in App
-// Store Connect. Create a *Team Key* under App Store Connect > Users and Access > Integrations > App Store Connect API
+// this server connect itself to its app, create its products there and price them (`SetUpAppStore`, `CreateAppleProduct`,
+// `SyncApplePrice`) instead of the admin doing so by hand in App Store Connect. Create a *Team Key* under App Store Connect > Users and Access > Integrations > App Store Connect API
 // (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
 // ever used except to call that API, and all three are needed.
+//
+// A key saved here replaces the server's `APP_STORE_CONNECT_*` environment variables entirely (they are the fallback while
+// nothing is saved; `rellm deploy app_store_connect_key` sets them).
 message AppStoreConnectConfig {
   // The team's Issuer ID (a UUID shown above the keys list).
   string connect_issuer_id = 1;
@@ -1266,6 +1273,10 @@ message AppStoreConnectConfig {
   string connect_private_key = 3;
   // Output only: a private key is stored (ignored by `ConfigureServer`), so a client can show "saved" without the key.
   bool connect_private_key_set = 4;
+  // Output only: nothing is saved here and the server's own `APP_STORE_CONNECT_*` environment variables are in use (the
+  // other fields are then blank), so a client can say so. A configuration echoed back to `ConfigureServer` like this,
+  // with every other field blank, changes nothing.
+  bool using_environment = 5;
 }
 
 // The Apple Push Notification service (APNs) provider keys this server pushes to the native iOS/macOS app with. Create a

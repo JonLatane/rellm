@@ -1,7 +1,8 @@
 //! Setting a Market product's App Store price through the App Store Connect API
 //! (<https://developer.apple.com/documentation/appstoreconnectapi>), so the admin doesn't enter `MarketProduct.apple_amount`
 //! by hand in App Store Connect. Used by `rpcs::market::sync_apple_price`; the credentials (`AppStoreConnectConfig`: an
-//! API key's issuer ID, key ID and `.p8` private key) live in `app_store_connect_credentials`.
+//! API key's issuer ID, key ID and `.p8` private key) live in `app_store_connect_credentials`, or, while none are saved
+//! there, in the `APP_STORE_CONNECT_*` environment variables.
 //!
 //! Apple only sells fixed *price points*, so the price set is the lowest one at or above what was asked for, in the US
 //! base territory (`USA`). A one-time in-app purchase then has its other territories derived by Apple from that base; a
@@ -43,27 +44,86 @@ pub struct ConnectCredentials {
     pub private_key: String,
 }
 
-/// This server's stored credentials, if any.
-pub fn server_connect_credentials(conn: &mut PgPooledConnection) -> Option<ConnectCredentials> {
+impl ConnectCredentials {
+    /// The key the process environment holds (`APP_STORE_CONNECT_ISSUER_ID`, `_KEY_ID` and `_PRIVATE_KEY`; in Kubernetes, the
+    /// `rellm-app-store-connect` secret `rellm deploy app_store_connect_key` makes).
+    fn from_env() -> Option<Self> {
+        Self::from_vars(&|name| std::env::var(name).ok())
+    }
+
+    /// `from_env` over any source of variables (so specs need not touch the process environment). All three, or none.
+    pub fn from_vars(get: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
+        let var = |suffix: &str| {
+            get(&format!("APP_STORE_CONNECT_{suffix}")).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+        };
+        match (var("ISSUER_ID"), var("KEY_ID"), var("PRIVATE_KEY")) {
+            (Some(issuer_id), Some(key_id), Some(private_key)) => {
+                // (An `.env` file holds the key on one line, with `\n` for the line breaks.)
+                Some(Self { issuer_id, key_id, private_key: private_key.replace("\\n", "\n") })
+            }
+            (None, None, None) => None,
+            _ => {
+                log::warn!(
+                    "App Store Connect is not configured: APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_ID and APP_STORE_CONNECT_PRIVATE_KEY must all be set"
+                );
+                None
+            }
+        }
+    }
+}
+
+/// The credentials an admin saved, if any.
+fn saved_connect_credentials(conn: &mut PgPooledConnection) -> Result<Option<ConnectCredentials>, diesel::result::Error> {
     app_store_connect_credentials::table
         .select(ConnectCredentials::as_select())
         .first(conn)
         .optional()
-        .unwrap_or_else(|e| {
-            log::error!("Failed to read App Store Connect credentials: {:?}", crate::logic::log_redaction::safe_error(&e));
-            None
-        })
+        .inspect_err(|e| log::error!("Failed to read App Store Connect credentials: {:?}", crate::logic::log_redaction::safe_error(e)))
+}
+
+/// The credentials this server uses: the saved ones, else the process environment's.
+pub fn server_connect_credentials(conn: &mut PgPooledConnection) -> Option<ConnectCredentials> {
+    connect_credentials_or(ConnectCredentials::from_env(), conn)
+}
+
+/// The saved credentials, else `environment`'s. (A failed read is `None`: a saved key that can't be read is never quietly
+/// swapped for another one.)
+pub fn connect_credentials_or(environment: Option<ConnectCredentials>, conn: &mut PgPooledConnection) -> Option<ConnectCredentials> {
+    saved_connect_credentials(conn).ok()?.or(environment)
 }
 
 /// The credentials as an admin sees them: IDs shown, the private key never (only whether one is stored). `None` when
-/// nothing is saved.
+/// nothing is saved and the process environment holds no key either.
 pub fn connect_config_proto(conn: &mut PgPooledConnection) -> Option<crate::protos::AppStoreConnectConfig> {
-    server_connect_credentials(conn).map(|c| crate::protos::AppStoreConnectConfig {
-        connect_issuer_id: c.issuer_id,
-        connect_key_id: c.key_id,
-        connect_private_key: String::new(),
-        connect_private_key_set: !c.private_key.is_empty(),
-    })
+    connect_config_proto_or(ConnectCredentials::from_env(), conn)
+}
+
+/// `connect_config_proto` with the environment's credentials given. Theirs are reported as `using_environment` alone, with no
+/// IDs: a client that echoes the configuration back must not ask to save IDs without their key.
+pub fn connect_config_proto_or(
+    environment: Option<ConnectCredentials>,
+    conn: &mut PgPooledConnection,
+) -> Option<crate::protos::AppStoreConnectConfig> {
+    match saved_connect_credentials(conn).ok()? {
+        Some(c) => Some(crate::protos::AppStoreConnectConfig {
+            connect_issuer_id: c.issuer_id,
+            connect_key_id: c.key_id,
+            connect_private_key: String::new(),
+            connect_private_key_set: !c.private_key.is_empty(),
+            using_environment: false,
+        }),
+        None => environment.map(|_| crate::protos::AppStoreConnectConfig { using_environment: true, ..Default::default() }),
+    }
+}
+
+/// Applies a `ConfigureServer`'s App Store Connect settings (`save_connect_credentials`), unless they are only the echo of
+/// "the environment's key is in use": that asks for nothing, and must not clear a key another admin saved meanwhile.
+pub fn save_connect_config(config: &crate::protos::AppStoreConnectConfig, conn: &mut PgPooledConnection) -> Result<(), Status> {
+    let blank = [&config.connect_issuer_id, &config.connect_key_id, &config.connect_private_key].iter().all(|v| v.trim().is_empty());
+    if config.using_environment && blank {
+        return Ok(());
+    }
+    save_connect_credentials(&config.connect_issuer_id, &config.connect_key_id, &config.connect_private_key, conn)
 }
 
 /// Stores the credentials (the one row). A blank `private_key` keeps the stored one (it is write-only), and the call is
@@ -75,7 +135,8 @@ pub fn save_connect_credentials(
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
     let (issuer_id, key_id, private_key) = (issuer_id.trim(), key_id.trim(), private_key.trim());
-    let stored = server_connect_credentials(conn);
+    // Only a saved key counts here: the environment's is never copied into the database.
+    let stored = saved_connect_credentials(conn).map_err(|_| Status::new(Code::Internal, "failed_to_save_app_store_connect"))?;
     if issuer_id.is_empty() && key_id.is_empty() && private_key.is_empty() {
         diesel::delete(app_store_connect_credentials::table).execute(conn).map_err(|e| {
             log::error!("Failed to clear App Store Connect credentials: {:?}", crate::logic::log_redaction::safe_error(&e));
@@ -166,18 +227,22 @@ pub enum ConnectError {
 impl From<ConnectError> for Status {
     fn from(error: ConnectError) -> Self {
         match error {
+            // Too many requests this hour: nothing is wrong with this one.
+            ConnectError::Status(429) => Status::new(Code::Unavailable, "app_store_connect_busy"),
             ConnectError::Status(_) => Status::new(Code::FailedPrecondition, "app_store_connect_rejected"),
             ConnectError::Unreachable => Status::new(Code::Unavailable, "app_store_connect_unreachable"),
         }
     }
 }
 
-/// The App Store Connect API as this module uses it; specs fake it.
-pub trait AppStoreConnectApi {
+/// The App Store Connect API as this module and `app_store_setup` use it; specs fake it.
+pub trait AppStoreConnectApi: Sync {
     /// `GET`s `url` (a full URL: `BASE_URL` plus a path and query, or a `links.next` Apple gave back).
     fn get(&self, url: &str) -> Result<Value, ConnectError>;
     /// `POST`s `body` as JSON to `path` (relative to `BASE_URL`).
     fn post(&self, path: &str, body: &Value) -> Result<Value, ConnectError>;
+    /// `PATCH`es `path` (relative to `BASE_URL`) with `body` as JSON.
+    fn patch(&self, path: &str, body: &Value) -> Result<Value, ConnectError>;
 }
 
 /// Whether `url` really is on App Store Connect's API origin: HTTPS, exactly its host and the default port. Compared as a
@@ -213,6 +278,13 @@ impl AppStoreConnectApi for HttpApi {
         let body = body.clone();
         send(move |client| client.post(&url).bearer_auth(&token).json(&body))
     }
+
+    fn patch(&self, path: &str, body: &Value) -> Result<Value, ConnectError> {
+        let token = self.token.clone();
+        let url = format!("{BASE_URL}{path}");
+        let body = body.clone();
+        send(move |client| client.patch(&url).bearer_auth(&token).json(&body))
+    }
 }
 
 fn send(build: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder + Send) -> Result<Value, ConnectError> {
@@ -227,7 +299,7 @@ fn send(build: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::Req
     }
 }
 
-fn endpoint(path: &str, params: &[(&str, &str)]) -> String {
+pub(super) fn endpoint(path: &str, params: &[(&str, &str)]) -> String {
     reqwest::Url::parse_with_params(&format!("{BASE_URL}{path}"), params).map(|u| u.to_string()).unwrap_or_default()
 }
 
@@ -273,7 +345,7 @@ fn find_paged<T>(
 }
 
 /// Every `data` item of the list at `first_url`, following `links.next` (at most `MAX_PAGES` pages).
-fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, Status> {
+pub(super) fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, Status> {
     let mut found = vec![];
     find_paged::<()>(api, first_url, |item| {
         found.push(item.clone());
@@ -283,7 +355,7 @@ fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, 
 }
 
 /// Every price point of `first_url` (following `links.next`), as `(id, cents)`.
-fn price_points(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<(String, i64)>, Status> {
+pub(super) fn price_points(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<(String, i64)>, Status> {
     Ok(paged(api, first_url)?
         .iter()
         .filter_map(|point| {
@@ -295,7 +367,7 @@ fn price_points(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<(
 }
 
 /// The cheapest of `points` that costs at least `requested`.
-fn cheapest_at_least(points: &[(String, i64)], requested: i64) -> Result<(String, i64), Status> {
+pub(super) fn cheapest_at_least(points: &[(String, i64)], requested: i64) -> Result<(String, i64), Status> {
     points
         .iter()
         .filter(|(_, cents)| *cents >= requested)
@@ -304,7 +376,7 @@ fn cheapest_at_least(points: &[(String, i64)], requested: i64) -> Result<(String
         .ok_or_else(|| Status::new(Code::FailedPrecondition, "app_store_price_unavailable"))
 }
 
-fn first_id(response: &Value) -> Option<String> {
+pub(super) fn first_id(response: &Value) -> Option<String> {
     response.pointer("/data/0/id").and_then(Value::as_str).map(str::to_string)
 }
 
@@ -321,26 +393,50 @@ pub fn set_price(
     is_subscription: bool,
     requested_cents: i64,
 ) -> Result<PriceSet, Status> {
-    let app = first_id(&api.get(&endpoint("/v1/apps", &[("filter[bundleId]", bundle_id), ("limit", "1")]))?).ok_or_else(not_found)?;
+    let app = find_app(api, bundle_id)?.as_ref().and_then(id_of).ok_or_else(not_found)?;
     if is_subscription {
         set_subscription_price(api, &app, apple_product_id, requested_cents)
     } else {
-        set_in_app_purchase_price(api, &app, apple_product_id, requested_cents)
+        let purchase = find_in_app_purchase(api, &app, apple_product_id)?.as_ref().and_then(id_of).ok_or_else(not_found)?;
+        set_in_app_purchase_price(api, &purchase, requested_cents)
     }
 }
 
-fn set_subscription_price(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str, requested_cents: i64) -> Result<PriceSet, Status> {
-    // A subscription lives in a group; its product ID is an attribute of the subscription. Groups, then each group's
-    // subscriptions, are listed page by page (Apple caps the page sizes, so nothing is asked for in one go).
-    let subscription = find_paged(api, endpoint(&format!("/v1/apps/{app}/subscriptionGroups"), &[("limit", "200")]), |group| {
-        let Some(group) = group.get("id").and_then(Value::as_str) else { return Ok(None) };
+fn id_of(resource: &Value) -> Option<String> {
+    resource.get("id").and_then(Value::as_str).map(str::to_string)
+}
+
+/// The app `bundle_id`. (Apple's filter may match more than the exact ID, `org.rellm.app` and `org.rellm.app.beta` say, so an
+/// answer that names another app is passed over.)
+pub(super) fn find_app(api: &dyn AppStoreConnectApi, bundle_id: &str) -> Result<Option<Value>, Status> {
+    find_paged(api, endpoint("/v1/apps", &[("filter[bundleId]", bundle_id), ("limit", "200")]), |app| {
+        let named = app.pointer("/attributes/bundleId").and_then(Value::as_str);
+        Ok(named.is_none_or(|b| b == bundle_id).then(|| app.clone()))
+    })
+}
+
+/// The one-time in-app purchase `apple_product_id` of `app`.
+pub(super) fn find_in_app_purchase(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str) -> Result<Option<Value>, Status> {
+    find_paged(api, endpoint(&format!("/v1/apps/{app}/inAppPurchasesV2"), &[("filter[productId]", apple_product_id), ("limit", "200")]), |item| {
+        let named = item.pointer("/attributes/productId").and_then(Value::as_str);
+        Ok(named.is_none_or(|p| p == apple_product_id).then(|| item.clone()))
+    })
+}
+
+/// The subscription `apple_product_id` of `app`, with its group's ID. A subscription lives in a group; its product ID is an
+/// attribute of the subscription. Groups, then each group's subscriptions, are listed page by page (Apple caps the page sizes,
+/// so nothing is asked for in one go).
+pub(super) fn find_subscription(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str) -> Result<Option<(String, Value)>, Status> {
+    find_paged(api, endpoint(&format!("/v1/apps/{app}/subscriptionGroups"), &[("limit", "200")]), |group| {
+        let Some(group) = id_of(group) else { return Ok(None) };
         find_paged(api, endpoint(&format!("/v1/subscriptionGroups/{group}/subscriptions"), &[("limit", "200")]), |item| {
-            Ok((item.pointer("/attributes/productId").and_then(Value::as_str) == Some(apple_product_id))
-                .then(|| item.get("id").and_then(Value::as_str).map(str::to_string))
-                .flatten())
+            Ok((item.pointer("/attributes/productId").and_then(Value::as_str) == Some(apple_product_id)).then(|| (group.clone(), item.clone())))
         })
-    })?;
-    let subscription = subscription.ok_or_else(not_found)?;
+    })
+}
+
+fn set_subscription_price(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str, requested_cents: i64) -> Result<PriceSet, Status> {
+    let subscription = find_subscription(api, app, apple_product_id)?.and_then(|(_, s)| id_of(&s)).ok_or_else(not_found)?;
 
     let points = price_points(
         api,
@@ -365,9 +461,7 @@ fn set_subscription_price(api: &dyn AppStoreConnectApi, app: &str, apple_product
 
 /// Note: the schedule written here is the product's *whole* manual schedule (one immediate US price), so regional overrides
 /// and scheduled changes made in App Store Connect are replaced. The Elm button and Market tab say so.
-fn set_in_app_purchase_price(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str, requested_cents: i64) -> Result<PriceSet, Status> {
-    let purchase = first_id(&api.get(&endpoint(&format!("/v1/apps/{app}/inAppPurchasesV2"), &[("filter[productId]", apple_product_id), ("limit", "1")]))?)
-        .ok_or_else(not_found)?;
+pub(super) fn set_in_app_purchase_price(api: &dyn AppStoreConnectApi, purchase: &str, requested_cents: i64) -> Result<PriceSet, Status> {
     let points = price_points(
         api,
         endpoint(&format!("/v2/inAppPurchases/{purchase}/pricePoints"), &[("filter[territory]", BASE_TERRITORY), ("limit", "200")]),
@@ -389,7 +483,10 @@ fn set_in_app_purchase_price(api: &dyn AppStoreConnectApi, app: &str, apple_prod
                 "type": "inAppPurchasePrices",
                 "id": "${price}",
                 "attributes": {"startDate": null},
-                "relationships": {"inAppPurchasePricePoint": {"data": {"type": "inAppPurchasePricePoints", "id": point}}},
+                "relationships": {
+                    "inAppPurchaseV2": {"data": {"type": "inAppPurchases", "id": purchase}},
+                    "inAppPurchasePricePoint": {"data": {"type": "inAppPurchasePricePoints", "id": point}},
+                },
             }],
         }),
     )?;

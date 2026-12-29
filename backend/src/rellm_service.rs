@@ -919,6 +919,53 @@ impl Rellm for RellmService {
         result.map(Response::new)
     }
 
+    async fn set_up_app_store(
+        &self,
+        request: Request<SetUpAppStoreRequest>,
+    ) -> Result<Response<SetUpAppStoreResponse>, Status> {
+        // Three parts, like `sync_apple_price`'s two: read (one connection), call Apple (none), save (another).
+        let request_host = request.extensions().get::<crate::logic::subdomains::RequestHost>().map(|h| h.0.clone());
+        let (user, planned) = {
+            let mut conn = get_connection(&self.pool)?;
+            let user = auth::get_auth_user(&request, &mut conn)?
+                .ok_or(Status::new(Code::Unauthenticated, "authentication_required"))?;
+            let planned = rpcs::plan_app_store_setup(request.get_ref(), request_host.as_deref(), &user, &mut conn);
+            (user, planned)
+        };
+        let applied = match planned {
+            Ok(plan) => tokio::task::spawn_blocking(move || rpcs::run_app_store_plan(&plan))
+                .await
+                .unwrap_or_else(|_| Err(Status::new(Code::Internal, "app_store_setup_failed"))),
+            Err(status) => Err(status),
+        };
+        let result = applied.and_then(|response| rpcs::finish_app_store_setup(response, &user, &mut get_connection(&self.pool)?));
+        log::info!("Authenticated RPC: set_up_app_store user_id={} {}", user.id, rpc_outcome(&result));
+        result.map(Response::new)
+    }
+
+    async fn create_apple_product(
+        &self,
+        request: Request<CreateAppleProductRequest>,
+    ) -> Result<Response<CreateAppleProductResponse>, Status> {
+        let request_host = request.extensions().get::<crate::logic::subdomains::RequestHost>().map(|h| h.0.clone());
+        let (user, planned) = {
+            let mut conn = get_connection(&self.pool)?;
+            let user = auth::get_auth_user(&request, &mut conn)?
+                .ok_or(Status::new(Code::Unauthenticated, "authentication_required"))?;
+            let planned = rpcs::plan_apple_product(request.get_ref(), request_host.as_deref(), &user, &mut conn);
+            (user, planned)
+        };
+        let applied = match planned {
+            Ok(plan) => tokio::task::spawn_blocking(move || rpcs::run_apple_product_plan(&plan).map(|created| (plan, created)))
+                .await
+                .unwrap_or_else(|_| Err(Status::new(Code::Internal, "app_store_product_failed"))),
+            Err(status) => Err(status),
+        };
+        let result = applied.and_then(|(plan, created)| rpcs::finish_apple_product(&plan, created, &mut get_connection(&self.pool)?));
+        log::info!("Authenticated RPC: create_apple_product user_id={} {}", user.id, rpc_outcome(&result));
+        result.map(Response::new)
+    }
+
     async fn upsert_rsvp(
         &self,
         request: Request<Rsvp>,

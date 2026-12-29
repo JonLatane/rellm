@@ -43,13 +43,15 @@ at actual purchase time, not here).
 
 -}
 
+import Components.AppStoreConnect as AppStoreConnect
+import Components.Market as Market
 import Components.Pages.ServerInformationPage.Common as Common
 import Effect exposing (Effect)
 import Grpc
-import Html exposing (Html, button, div, h3, input, span, text, textarea)
+import Html exposing (Html, button, div, h3, input, p, span, text, textarea)
 import Html.Attributes exposing (class, disabled, placeholder, rows, type_, value)
 import Html.Events exposing (onClick, onInput)
-import Proto.Rellm exposing (AppStoreConnectConfig, AppleConfig, MarketSettings, ServerConfiguration, StripeConfig, defaultAppStoreConnectConfig, defaultAppleConfig, defaultMarketSettings, defaultStripeConfig)
+import Proto.Rellm exposing (AppStoreApp, AppStoreConnectConfig, AppleConfig, MarketSettings, ServerConfiguration, SetUpAppStoreRequest, SetUpAppStoreResponse, StripeConfig, defaultAppStoreConnectConfig, defaultAppleConfig, defaultMarketSettings, defaultStripeConfig)
 import Proto.Rellm.Rellm as Rellm
 import Shared
 import Shared.AccountsPanel as AccountsPanel
@@ -66,8 +68,20 @@ type alias Model =
     { stripeConfigEdit : Maybe StripeConfigEdit
     , marketSettingsEdit : Maybe MarketSettingsEdit
     , appleConfigEdit : Maybe AppleConfigEdit
+    , appStoreSetup : AppStoreSetup
     , adminMarket : AdminMarketStatus
     }
+
+
+{-| Connecting the server to its app through the App Store Connect API key (`SetUpAppStore`): the apps are listed first, then
+one of them is chosen.
+-}
+type AppStoreSetup
+    = AppStoreSetupIdle
+    | AppStoreSetupRunning (Maybe SetUpAppStoreResponse)
+    | AppStoreSetupListed SetUpAppStoreResponse
+    | AppStoreSetupDone SetUpAppStoreResponse
+    | AppStoreSetupFailed (Maybe SetUpAppStoreResponse) String
 
 
 {-| The result of this tab's own authenticated `GetServerConfiguration` fetch -- see this module's
@@ -106,6 +120,8 @@ type Msg
     | AppleCancelClicked
     | AppleSaveClicked
     | GotAppleSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
+    | AppStoreSetupClicked SetUpAppStoreRequest
+    | GotAppStoreSetup (Result Grpc.Error ( Maybe AccountsPanel.Msg, SetUpAppStoreResponse ))
     | MarketTabActivated
     | GotAuthenticatedServerConfiguration (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ))
 
@@ -158,6 +174,7 @@ init =
     { stripeConfigEdit = Nothing
     , marketSettingsEdit = Nothing
     , appleConfigEdit = Nothing
+    , appStoreSetup = AppStoreSetupIdle
     , adminMarket = AdminMarketNotFetched
     }
 
@@ -388,16 +405,49 @@ update shared targetHost msg model =
             , Effect.none
             )
 
+        AppStoreSetupClicked request ->
+            case Common.adminAccountFor shared targetHost of
+                Just account ->
+                    ( { model | appStoreSetup = AppStoreSetupRunning (listedApps model.appStoreSetup) }
+                    , Market.setUpAppStore shared.accounts ( Just account.userId, targetHost ) request
+                        |> Task.attempt GotAppStoreSetup
+                        |> Effect.fromCmd
+                    )
+
+                Nothing ->
+                    ( model, Effect.none )
+
+        GotAppStoreSetup (Ok ( maybeAccountsPanelMsg, response )) ->
+            if String.isEmpty response.configuredBundleId then
+                ( { model | appStoreSetup = AppStoreSetupListed response }, Common.accountsPanelEffect maybeAccountsPanelMsg )
+
+            else
+                -- The server saved the App Store settings itself: read them back, as after a save made here.
+                ( { model | appStoreSetup = AppStoreSetupDone response }
+                , Effect.batch
+                    [ Common.accountsPanelEffect maybeAccountsPanelMsg
+                    , case Common.adminAccountFor shared targetHost of
+                        Just account ->
+                            fetchAuthenticatedServerConfiguration GotAppleSaveResult shared targetHost account
+
+                        Nothing ->
+                            Effect.none
+                    ]
+                )
+
+        GotAppStoreSetup (Err err) ->
+            ( { model | appStoreSetup = AppStoreSetupFailed (listedApps model.appStoreSetup) (AccountsPanel.grpcErrorToString err) }, Effect.none )
+
         MarketTabActivated ->
             case ( model.adminMarket, Common.adminAccountFor shared targetHost ) of
                 ( AdminMarketNotFetched, Just account ) ->
                     ( { model | adminMarket = FetchingAdminMarket }
-                    , fetchAuthenticatedServerConfiguration shared targetHost account
+                    , fetchAuthenticatedServerConfiguration GotAuthenticatedServerConfiguration shared targetHost account
                     )
 
                 ( AdminMarketFetchFailed _, Just account ) ->
                     ( { model | adminMarket = FetchingAdminMarket }
-                    , fetchAuthenticatedServerConfiguration shared targetHost account
+                    , fetchAuthenticatedServerConfiguration GotAuthenticatedServerConfiguration shared targetHost account
                     )
 
                 _ ->
@@ -416,10 +466,10 @@ update shared targetHost msg model =
 other tab reads via `RellmServers.configurationOf` are, respectively, stripped and public (see
 module doc) -- this fetches both fresh, authenticated as `account`, the same way
 `AccountsPanel.updateServerConfig` does before writing. Mirrors
-`ClusterTab.fetchAuthenticatedServerConfiguration` exactly.
+`ClusterTab.fetchAuthenticatedServerConfiguration`, but answers with `toMsg`.
 -}
-fetchAuthenticatedServerConfiguration : Shared.Model -> String -> RellmAccount -> Effect Msg
-fetchAuthenticatedServerConfiguration shared targetHost account =
+fetchAuthenticatedServerConfiguration : (Result Grpc.Error ( Maybe AccountsPanel.Msg, ServerConfiguration ) -> Msg) -> Shared.Model -> String -> RellmAccount -> Effect Msg
+fetchAuthenticatedServerConfiguration toMsg shared targetHost account =
     AccountsPanel.performWithAccountServer shared.accounts
         ( Just account.userId, targetHost )
         (\server token ->
@@ -428,7 +478,7 @@ fetchAuthenticatedServerConfiguration shared targetHost account =
                 |> RellmServers.withAccessToken (Just token)
                 |> Grpc.toTask
         )
-        |> Task.attempt GotAuthenticatedServerConfiguration
+        |> Task.attempt toMsg
         |> Effect.fromCmd
 
 
@@ -571,6 +621,7 @@ view maybeAdminAccount model =
                             appleDisplayView maybeAdminAccount
                                 (adminMarketSettings model |> Maybe.andThen .appleConfig)
                                 (adminConnectConfig model)
+                                model.appStoreSetup
                     )
                 ]
         )
@@ -670,8 +721,8 @@ stripeEditView edit =
     ]
 
 
-appleDisplayView : Maybe RellmAccount -> Maybe AppleConfig -> Maybe AppStoreConnectConfig -> List (Html Msg)
-appleDisplayView maybeAdminAccount appleConfig connectConfig =
+appleDisplayView : Maybe RellmAccount -> Maybe AppleConfig -> Maybe AppStoreConnectConfig -> AppStoreSetup -> List (Html Msg)
+appleDisplayView maybeAdminAccount appleConfig connectConfig appStoreSetup =
     [ h3 [ class "section-title" ] [ text "App Store" ]
     , Common.settingsRow "App Store Enabled" (Common.switchDisplay (appleConfig |> Maybe.map .appleEnabled |> Maybe.withDefault False))
     , Common.settingsRow "App Bundle ID" (span [ class "server-details-feature-settings-value" ] [ text (appleConfig |> Maybe.map .appleBundleId |> Maybe.andThen emptyToNothing |> Maybe.withDefault "—") ])
@@ -681,13 +732,17 @@ appleDisplayView maybeAdminAccount appleConfig connectConfig =
             [ text
                 (case connectConfig of
                     Just connect ->
-                        connect.connectKeyId
-                            ++ (if connect.connectPrivateKeySet then
-                                    " (private key saved)"
+                        if connect.usingEnvironment then
+                            "In use from the server's environment (rellm deploy app_store_connect_key)"
 
-                                else
-                                    " (no private key)"
-                               )
+                        else
+                            connect.connectKeyId
+                                ++ (if connect.connectPrivateKeySet then
+                                        " (private key saved)"
+
+                                    else
+                                        " (no private key)"
+                                   )
 
                     Nothing ->
                         "—"
@@ -695,13 +750,145 @@ appleDisplayView maybeAdminAccount appleConfig connectConfig =
             ]
         )
     , appleSetupNote
+    , AppStoreConnect.linksView
+        [ AppStoreConnect.apiKeysLink
+        , ( "This app in App Store Connect (App Information has its server notification URLs)", AppStoreConnect.appPage (appleConfig |> Maybe.map .appleAppId |> Maybe.withDefault "") "info" )
+        , AppStoreConnect.notificationsHelpLink
+        , AppStoreConnect.reviewHelpLink
+        ]
     , case maybeAdminAccount of
         Just _ ->
-            button [ class "server-details-rename-button", onClick AppleEditClicked ] [ text "Edit App Store Settings" ]
+            div []
+                [ if connectConfig |> Maybe.map (\c -> c.usingEnvironment || c.connectPrivateKeySet) |> Maybe.withDefault False then
+                    appStoreSetupView appStoreSetup
+
+                  else
+                    text ""
+                , button [ class "server-details-rename-button", onClick AppleEditClicked ] [ text "Edit App Store Settings" ]
+                ]
 
         Nothing ->
             text ""
     ]
+
+
+{-| The apps the last listing named, kept on screen while one is being set up. -}
+listedApps : AppStoreSetup -> Maybe SetUpAppStoreResponse
+listedApps setup =
+    case setup of
+        AppStoreSetupIdle ->
+            Nothing
+
+        AppStoreSetupRunning listed ->
+            listed
+
+        AppStoreSetupListed listed ->
+            Just listed
+
+        AppStoreSetupDone listed ->
+            Just listed
+
+        AppStoreSetupFailed listed _ ->
+            listed
+
+
+{-| "Connect to App Store Connect": lists the apps the API key can see, and sets the server up with the one chosen -- its bundle
+ID here, and this server's notification address there.
+-}
+appStoreSetupView : AppStoreSetup -> Html Msg
+appStoreSetupView setup =
+    let
+        running : Bool
+        running =
+            case setup of
+                AppStoreSetupRunning _ ->
+                    True
+
+                _ ->
+                    False
+    in
+    div []
+        ((case setup of
+            AppStoreSetupDone done ->
+                Common.settingsNote
+                    ("Connected to "
+                        ++ done.configuredBundleId
+                        ++ ". The App Store is on here, and the app's notifications come to "
+                        ++ done.notificationUrl
+                        ++ ". Next: \"Create In App Store\" on the products of the Market page."
+                    )
+
+            _ ->
+                button
+                    [ class "server-details-rename-button"
+                    , onClick (AppStoreSetupClicked { bundleId = "", replaceNotificationUrl = False })
+                    , disabled running
+                    ]
+                    [ text
+                        (if running then
+                            "Asking App Store Connect…"
+
+                         else
+                            "Connect to App Store Connect"
+                        )
+                    ]
+         )
+            :: (case setup of
+                    AppStoreSetupDone _ ->
+                        []
+
+                    _ ->
+                        appChoicesView running (listedApps setup)
+               )
+            ++ [ case setup of
+                    AppStoreSetupFailed _ err ->
+                        p [ class "market-apple-price-error" ] [ text (AppStoreConnect.errorText err) ]
+
+                    _ ->
+                        text ""
+               ]
+        )
+
+
+appChoicesView : Bool -> Maybe SetUpAppStoreResponse -> List (Html Msg)
+appChoicesView running maybeListed =
+    case maybeListed of
+        Just listed ->
+            if List.isEmpty listed.apps then
+                [ Common.settingsNote "The API key's team has no apps in App Store Connect." ]
+
+            else
+                List.map (appChoiceView running listed.notificationUrl) listed.apps
+
+        Nothing ->
+            []
+
+
+appChoiceView : Bool -> String -> AppStoreApp -> Html Msg
+appChoiceView running notificationUrl app =
+    let
+        replaces : Bool
+        replaces =
+            AppStoreConnect.needsReplacing notificationUrl app
+    in
+    div []
+        [ Common.settingsRow (app.name ++ " (" ++ app.bundleId ++ ")")
+            (button
+                [ class "server-details-rename-button"
+                , onClick (AppStoreSetupClicked { bundleId = app.bundleId, replaceNotificationUrl = replaces })
+                , disabled running
+                ]
+                [ text
+                    (if replaces then
+                        "Use This App, Moving Its Notifications Here"
+
+                     else
+                        "Use This App"
+                    )
+                ]
+            )
+        , Common.settingsNote (AppStoreConnect.appStoreAppStatus notificationUrl app ++ ".")
+        ]
 
 
 appleEditView : Bool -> AppleConfigEdit -> List (Html Msg)
@@ -757,7 +944,7 @@ appleEditView privateKeySaved edit =
             ]
             []
         )
-    , Common.settingsNote "Optional. An App Store Connect API key (Users and Access, Integrations, App Store Connect API; role App Manager or Admin) lets this server set each product's App Store price for you (the product's \"Set App Store Price\" button on the Market page). The private key is never shown again once saved; leave it blank to keep the one saved. Clear all three fields to remove the key. Note that for a one-time product the button replaces the product's whole manual price schedule in App Store Connect with the one US price: regional price overrides and scheduled price changes made there are removed (subscriptions keep their other territories and existing subscribers' prices)."
+    , Common.settingsNote "Optional. An App Store Connect API key (Users and Access, Integrations, App Store Connect API; role App Manager or Admin) lets this server connect itself to its app, create its products in the App Store and set their prices. The private key is never shown again once saved; leave it blank to keep the one saved. Clear all three fields to remove the key. Whoever runs the server can set the key up with \"rellm deploy app_store_connect_key\" instead; a key saved here is used in its place. Note that for a one-time product the \"Set App Store Price\" button replaces the product's whole manual price schedule in App Store Connect with the one US price: regional price overrides and scheduled price changes made there are removed (subscriptions keep their other territories and existing subscribers' prices)."
     , div [ class "server-details-feature-settings-actions" ]
         [ Common.editSaveButton AppleSaveClicked edit.status
         , Common.editCancelButton AppleCancelClicked edit.status
@@ -771,7 +958,7 @@ appleEditView privateKeySaved edit =
 appleSetupNote : Html Msg
 appleSetupNote =
     Common.settingsNote
-        "The native iOS/macOS app sells Market products through the App Store. Create each product's in-app purchase in App Store Connect (one-time products as non-consumable, monthly/annual ones as auto-renewable subscriptions), enter its identifier on the product here, and point App Store Server Notifications (version 2) at /webhooks/apple on this server's backend host. App Store prices should be the web price plus 18%, which covers Apple's 15% commission: with an App Store Connect API key saved below, each product's \"Set App Store Price\" button on the Market page sets it for you; otherwise the page shows the exact figure to enter by hand."
+        "The native iOS/macOS app sells Market products through the App Store. With an App Store Connect API key set up, \"Connect to App Store Connect\" here turns the App Store on for the app you pick and points its server notifications (how the server learns of cancellations and refunds) at this server; then \"Create In App Store\" on each product of the Market page makes its in-app purchase, at the web price plus 18%, which covers Apple's 15% commission. What stays by hand in App Store Connect: a screenshot of each product for App Review, and submitting them with a version of the app (App Review buys in the sandbox: keep Accept Sandbox Purchases on until they are approved). Without a key, do all of it there: one-time products as non-consumable, monthly/annual ones as auto-renewable subscriptions each in a subscription group of its own (a person can hold only one per group), notifications as version 2 for production and sandbox at /webhooks/apple on this server's backend host, and each product's identifier entered on the product here."
 
 
 emptyToNothing : String -> Maybe String

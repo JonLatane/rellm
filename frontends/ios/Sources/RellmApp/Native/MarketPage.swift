@@ -194,6 +194,8 @@ final class MarketModel: ObservableObject {
                 message = "Your purchase went through with the App Store. It will show up here as soon as the server can be reached."
             case .paidServerRejected:
                 message = "The App Store charged you, but the server couldn't apply this purchase. Ask Apple for a refund (reportaproblem.apple.com) or contact the server's admin."
+            case .alreadySubscribed:
+                message = "Your Apple Account already has this product, from an earlier purchase or another Rellm account. Nothing new was charged."
             case .cancelled:
                 break
             case .pending:

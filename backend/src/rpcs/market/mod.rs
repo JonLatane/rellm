@@ -11,6 +11,14 @@ pub use create_market_product::create_market_product;
 mod sync_apple_price;
 pub use sync_apple_price::{PricePlan, apply_price_plan, plan_apple_price, run_price_plan};
 
+mod set_up_app_store;
+pub use set_up_app_store::{AppStorePlan, apply_app_store_plan, finish_app_store_setup, plan_app_store_setup, run_app_store_plan};
+
+mod create_apple_product;
+pub use create_apple_product::{
+    AppleProductPlan, apply_apple_product_plan, finish_apple_product, plan_apple_product, run_apple_product_plan,
+};
+
 mod update_market_product;
 pub use update_market_product::update_market_product;
 

@@ -736,6 +736,118 @@ nonisolated struct Rellm_SyncApplePriceResponse: Sendable {
   init() {}
 }
 
+/// Admin only. Connects this server's Market to an app in App Store Connect. See `SetUpAppStore`.
+nonisolated struct Rellm_SetUpAppStoreRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The bundle ID of the app to use. Blank changes nothing: the response just lists the apps the API key can see.
+  var bundleID: String = String()
+
+  /// An app has one App Store Server Notifications URL per environment. If the app's already goes somewhere other than this
+  /// server, the request is refused (`app_store_notification_url_in_use`) unless this is set, since the server it goes to
+  /// would stop hearing of its renewals and refunds.
+  var replaceNotificationURL: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// An app of the App Store Connect team the API key belongs to.
+nonisolated struct Rellm_AppStoreApp: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Apple's numeric ID of the app (part of its App Store Connect addresses).
+  var appID: String = String()
+
+  var name: String = String()
+
+  var bundleID: String = String()
+
+  /// Where the app's App Store Server Notifications go now (blank = nowhere).
+  var notificationURL: String = String()
+
+  var sandboxNotificationURL: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Rellm_SetUpAppStoreResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The apps the API key can see, as they are after this request.
+  var apps: [Rellm_AppStoreApp] = []
+
+  /// The address this server takes App Store Server Notifications at.
+  var notificationURL: String = String()
+
+  /// The bundle ID this request set the server up with. Blank when it only listed the apps.
+  var configuredBundleID: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Admin only. Creates a product's in-app purchase in App Store Connect. See `CreateAppleProduct`.
+nonisolated struct Rellm_CreateAppleProductRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var marketProductID: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Rellm_CreateAppleProductResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The product, now with its `apple_product_id`.
+  var marketProduct: Rellm_MarketProduct {
+    get {_marketProduct ?? Rellm_MarketProduct()}
+    set {_marketProduct = newValue}
+  }
+  /// Returns true if `marketProduct` has been explicitly set.
+  var hasMarketProduct: Bool {self._marketProduct != nil}
+  /// Clears the value of `marketProduct`. Subsequent reads from it will return its default value.
+  mutating func clearMarketProduct() {self._marketProduct = nil}
+
+  /// Apple's numeric ID of the app it was created in.
+  var appID: String = String()
+
+  /// App Store Connect already had a product with this ID: only what it was missing was added.
+  var alreadyExisted: Bool = false
+
+  /// The US price set, in US cents (the lowest App Store price point at or above `apple_amount`). 0 when the product
+  /// already had one, which is left alone (`SyncApplePrice` changes it).
+  var price: Int64 = 0
+
+  /// What the product's `apple_amount` asked for, in US cents.
+  var requestedPrice: Int64 = 0
+
+  /// An auto-renewable subscription (true) or a one-time, non-consumable in-app purchase.
+  var isSubscription: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _marketProduct: Rellm_MarketProduct? = nil
+}
+
 /// A pending Stripe Checkout Session, ready to redirect the buyer's browser to.
 nonisolated struct Rellm_MakeMarketPurchaseResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -2359,6 +2471,220 @@ nonisolated extension Rellm_SyncApplePriceResponse: SwiftProtobuf.Message, Swift
     if lhs.territory != rhs.territory {return false}
     if lhs.isSubscription != rhs.isSubscription {return false}
     if lhs.existingSubscribersKeepPrice != rhs.existingSubscribersKeepPrice {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_SetUpAppStoreRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SetUpAppStoreRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}bundle_id\0\u{3}replace_notification_url\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.bundleID) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.replaceNotificationURL) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.bundleID.isEmpty {
+      try visitor.visitSingularStringField(value: self.bundleID, fieldNumber: 1)
+    }
+    if self.replaceNotificationURL != false {
+      try visitor.visitSingularBoolField(value: self.replaceNotificationURL, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_SetUpAppStoreRequest, rhs: Rellm_SetUpAppStoreRequest) -> Bool {
+    if lhs.bundleID != rhs.bundleID {return false}
+    if lhs.replaceNotificationURL != rhs.replaceNotificationURL {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_AppStoreApp: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".AppStoreApp"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}app_id\0\u{1}name\0\u{3}bundle_id\0\u{3}notification_url\0\u{3}sandbox_notification_url\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.appID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.bundleID) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.notificationURL) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.sandboxNotificationURL) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.appID.isEmpty {
+      try visitor.visitSingularStringField(value: self.appID, fieldNumber: 1)
+    }
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 2)
+    }
+    if !self.bundleID.isEmpty {
+      try visitor.visitSingularStringField(value: self.bundleID, fieldNumber: 3)
+    }
+    if !self.notificationURL.isEmpty {
+      try visitor.visitSingularStringField(value: self.notificationURL, fieldNumber: 4)
+    }
+    if !self.sandboxNotificationURL.isEmpty {
+      try visitor.visitSingularStringField(value: self.sandboxNotificationURL, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_AppStoreApp, rhs: Rellm_AppStoreApp) -> Bool {
+    if lhs.appID != rhs.appID {return false}
+    if lhs.name != rhs.name {return false}
+    if lhs.bundleID != rhs.bundleID {return false}
+    if lhs.notificationURL != rhs.notificationURL {return false}
+    if lhs.sandboxNotificationURL != rhs.sandboxNotificationURL {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_SetUpAppStoreResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SetUpAppStoreResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}apps\0\u{3}notification_url\0\u{3}configured_bundle_id\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.apps) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.notificationURL) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.configuredBundleID) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.apps.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.apps, fieldNumber: 1)
+    }
+    if !self.notificationURL.isEmpty {
+      try visitor.visitSingularStringField(value: self.notificationURL, fieldNumber: 2)
+    }
+    if !self.configuredBundleID.isEmpty {
+      try visitor.visitSingularStringField(value: self.configuredBundleID, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_SetUpAppStoreResponse, rhs: Rellm_SetUpAppStoreResponse) -> Bool {
+    if lhs.apps != rhs.apps {return false}
+    if lhs.notificationURL != rhs.notificationURL {return false}
+    if lhs.configuredBundleID != rhs.configuredBundleID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_CreateAppleProductRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".CreateAppleProductRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}market_product_id\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.marketProductID) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.marketProductID.isEmpty {
+      try visitor.visitSingularStringField(value: self.marketProductID, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_CreateAppleProductRequest, rhs: Rellm_CreateAppleProductRequest) -> Bool {
+    if lhs.marketProductID != rhs.marketProductID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_CreateAppleProductResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".CreateAppleProductResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}market_product\0\u{3}app_id\0\u{3}already_existed\0\u{1}price\0\u{3}requested_price\0\u{3}is_subscription\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._marketProduct) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.appID) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.alreadyExisted) }()
+      case 4: try { try decoder.decodeSingularInt64Field(value: &self.price) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self.requestedPrice) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.isSubscription) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._marketProduct {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if !self.appID.isEmpty {
+      try visitor.visitSingularStringField(value: self.appID, fieldNumber: 2)
+    }
+    if self.alreadyExisted != false {
+      try visitor.visitSingularBoolField(value: self.alreadyExisted, fieldNumber: 3)
+    }
+    if self.price != 0 {
+      try visitor.visitSingularInt64Field(value: self.price, fieldNumber: 4)
+    }
+    if self.requestedPrice != 0 {
+      try visitor.visitSingularInt64Field(value: self.requestedPrice, fieldNumber: 5)
+    }
+    if self.isSubscription != false {
+      try visitor.visitSingularBoolField(value: self.isSubscription, fieldNumber: 6)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_CreateAppleProductResponse, rhs: Rellm_CreateAppleProductResponse) -> Bool {
+    if lhs._marketProduct != rhs._marketProduct {return false}
+    if lhs.appID != rhs.appID {return false}
+    if lhs.alreadyExisted != rhs.alreadyExisted {return false}
+    if lhs.price != rhs.price {return false}
+    if lhs.requestedPrice != rhs.requestedPrice {return false}
+    if lhs.isSubscription != rhs.isSubscription {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

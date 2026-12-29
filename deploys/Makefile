@@ -12,7 +12,7 @@
 # single NAMESPACE, so they're carved out of this guard. (This is what lets `rellm deploy
 # create_ingress` etc. work without `-n`.)
 NAMESPACE_FREE_TARGETS := copy_server_configuration copy_server_cluster_configuration copy_server_vapid_configuration get_all_storage_credentials \
-	generate_vapid_push_key_pair native_app_links_plan native_push_keys_plan \
+	generate_vapid_push_key_pair native_app_links_plan native_push_keys_plan app_store_connect_key_plan \
 	create_ingress update_ingress delete_retired_ingress_routes remove_ingress deploy_ingress_ensure_namespace deploy_ingress_crds deploy_ingress_controller_create deploy_ingress_controller_update deploy_ingress_controller_delete deploy_ingress_monitor_rollout deploy_ingress_restart get_ingress_external_ip list_ingress_domains \
 	create_email update_email restart_email remove_email create_email_admin_secret deploy_email_get_ip deploy_email_restart deploy_email_monitor_rollout deploy_email_admin_port_forward deploy_email_admin_stop_port_forwarding list_email_domains \
 	create_central_storage update_central_storage delete_central_storage restart_central_storage get_central_storage_all wait_central_postgres_ready wait_central_object_storage_ready get_central_postgres_pvc_size get_central_object_storage_pvc_size resize_central_postgres_pvc resize_central_object_storage_pvc \
@@ -199,6 +199,18 @@ native_push_keys:
 
 native_push_keys_plan:
 	bash ./native_push_keys.sh
+
+# Gives the server the App Store Connect API key it sets Market products' App Store prices with (the `rellm-app-store-connect`
+# secret), then restarts it (app_store_connect_key.sh has the details). CONNECT_KEY=<.p8> and CONNECT_ISSUER_ID=<UUID>
+# (--connect-key / --connect-issuer-id through `rellm deploy`; an absolute path here) are saved in KEYS_DIR for the next
+# server. CONNECT_KEY_ID if the file isn't named AuthKey_<key ID>.p8. Not the Apple Push key.
+# app_store_connect_key_plan only prints what app_store_connect_key would do.
+export CONNECT_KEY CONNECT_KEY_ID CONNECT_ISSUER_ID
+app_store_connect_key:
+	NAMESPACE='$(NAMESPACE)' bash ./app_store_connect_key.sh --apply
+
+app_store_connect_key_plan:
+	bash ./app_store_connect_key.sh
 
 # Scales the app to 0 so it can't write to Postgres during maintenance (e.g. upgrade_backend_postgres).
 stop_backend:

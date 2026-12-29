@@ -28,6 +28,7 @@ and never paged.
 
 import Browser.Navigation
 import Components.AIProviders as AIProviders
+import Components.AppStoreConnect as AppStoreConnect
 import Components.Market as Market
 import Components.Users as Users
 import Dict exposing (Dict)
@@ -85,6 +86,11 @@ type alias Model =
 
     -- Admin: the "Set App Store Price" button's outcome per product ID (`Market.syncApplePrice`).
     , applePriceSyncs : Dict String ApplePriceSync
+
+    -- Admin: what came of creating a product in the App Store, per product ID, and the products still to be created after
+    -- the one that is ("Create All In App Store" does them one at a time: each is many requests to Apple).
+    , appleCreations : Dict String AppleCreation
+    , appleCreationQueue : List MarketProduct
     , purchases : Dict String Market.PurchaseState
     , hostingForms : Dict String Market.HostingForm
     , aiProviders : AiProvidersState
@@ -97,6 +103,13 @@ type ApplePriceSync
     = SyncingApplePrice
     | SyncedApplePrice Proto.Rellm.SyncApplePriceResponse
     | SyncApplePriceFailed String
+
+
+{-| What happened the last time the admin asked the server to create a product in the App Store. -}
+type AppleCreation
+    = CreatingAppleProduct
+    | CreatedAppleProduct Proto.Rellm.CreateAppleProductResponse
+    | CreateAppleProductFailed String
 
 
 type ProductsState
@@ -311,6 +324,8 @@ init shared host =
             , addForm = Nothing
             , rowEdits = Dict.empty
             , applePriceSyncs = Dict.empty
+            , appleCreations = Dict.empty
+            , appleCreationQueue = []
             , purchases = Dict.empty
             , hostingForms = Dict.empty
             , aiProviders =
@@ -428,6 +443,8 @@ resetForActingAccountChange shared model =
             , addForm = Nothing
             , rowEdits = Dict.empty
             , applePriceSyncs = Dict.empty
+            , appleCreations = Dict.empty
+            , appleCreationQueue = []
             , purchases = Dict.empty
         }
 
@@ -459,6 +476,8 @@ type Msg
     | RowDelistToggleClicked MarketProduct
     | SyncApplePriceClicked MarketProduct
     | GotApplePriceSync String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.SyncApplePriceResponse ))
+    | CreateAppleProductsClicked (List MarketProduct)
+    | GotCreatedAppleProduct String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.CreateAppleProductResponse ))
     | GotRowEditResult String (Result Grpc.Error ( Maybe AccountsPanel.Msg, MarketProduct ))
       -- Buying
     | HostingFieldChanged String (Market.HostingForm -> String -> Market.HostingForm) String
@@ -641,6 +660,37 @@ updateInner shared msg model =
             , Effect.none
             )
 
+        CreateAppleProductsClicked products ->
+            if isCreatingAppleProduct model then
+                ( model, Effect.none )
+
+            else
+                createNextAppleProduct shared { model | appleCreationQueue = products }
+
+        GotCreatedAppleProduct productId (Ok ( maybeAccountsPanelMsg, response )) ->
+            let
+                ( nextModel, nextEffect ) =
+                    createNextAppleProduct shared
+                        { model
+                            | appleCreations = Dict.insert productId (CreatedAppleProduct response) model.appleCreations
+                            , applePriceSyncs = Dict.remove productId model.applePriceSyncs
+                            , products =
+                                response.marketProduct
+                                    |> Maybe.map (\product -> replaceProduct product model.products)
+                                    |> Maybe.withDefault model.products
+                        }
+            in
+            ( nextModel, Effect.batch [ accountsPanelEffect maybeAccountsPanelMsg, nextEffect ] )
+
+        GotCreatedAppleProduct productId (Err err) ->
+            -- What stopped one (the key, Apple's request limit) would most likely stop the rest as well.
+            ( { model
+                | appleCreations = Dict.insert productId (CreateAppleProductFailed (AccountsPanel.grpcErrorToString err)) model.appleCreations
+                , appleCreationQueue = []
+              }
+            , Effect.none
+            )
+
         GotRowEditResult productId (Ok ( maybeAccountsPanelMsg, product )) ->
             ( { model
                 | rowEdits = Dict.remove productId model.rowEdits
@@ -709,6 +759,29 @@ updateInner shared msg model =
                     attemptFetches shared (resetForActingAccountChange shared model)
             in
             ( retriedModel, Effect.batch [ Effect.fromShared subMsg, retryEffect ] )
+
+
+isCreatingAppleProduct : Model -> Bool
+isCreatingAppleProduct model =
+    List.member CreatingAppleProduct (Dict.values model.appleCreations)
+
+
+{-| Asks for the first of `appleCreationQueue` to be created in the App Store. -}
+createNextAppleProduct : Shared.Model -> Model -> ( Model, Effect Msg )
+createNextAppleProduct shared model =
+    case model.appleCreationQueue of
+        product :: rest ->
+            ( { model
+                | appleCreations = Dict.insert product.id CreatingAppleProduct model.appleCreations
+                , appleCreationQueue = rest
+              }
+            , Market.createAppleProduct shared.accounts (maybeAccountServer shared model.host) product.id
+                |> Task.attempt (GotCreatedAppleProduct product.id)
+                |> Effect.fromCmd
+            )
+
+        [] ->
+            ( model, Effect.none )
 
 
 accountsPanelEffect : Maybe AccountsPanel.Msg -> Effect msg
@@ -933,7 +1006,12 @@ view shared embeddedPage model =
                             visible =
                                 List.filter (visibleProduct isAdmin) products
                         in
-                        [ div [ class "market-sections" ]
+                        [ if isAdmin then
+                            createAllAppleProductsView (appleConfig shared model.host) model products
+
+                          else
+                            text ""
+                        , div [ class "market-sections" ]
                             (Market.allPurchaseTypes |> List.map (sectionView shared isPrimary isAdmin model visible))
                         ]
                )
@@ -1143,7 +1221,7 @@ tierCardView shared isPrimary isAdmin model product =
                                 )
                             ]
                         ]
-                        , applePriceSyncView model product
+                        , appleProductView (appleConfig shared model.host) model product
                         ]
 
                   else if Market.isSoldOut product then
@@ -1152,6 +1230,140 @@ tierCardView shared isPrimary isAdmin model product =
                   else
                     buyView shared model product
                 ]
+
+
+{-| `host`'s App Store settings, if it sells there. -}
+appleConfig : Shared.Model -> String -> Maybe Proto.Rellm.AppleConfig
+appleConfig shared host =
+    RellmServers.knownConnectedRellmServer shared.accounts.servers host
+        |> Maybe.andThen (\server -> (RellmServers.configurationOf server).marketSettings)
+        |> Maybe.andThen .appleConfig
+        |> Maybe.andThen
+            (\config ->
+                if config.appleEnabled then
+                    Just config
+
+                else
+                    Nothing
+            )
+
+
+{-| One button to create every product that isn't in the App Store yet, once the App Store is set up on the server's Market
+tab. (Each product also has a button of its own.)
+-}
+createAllAppleProductsView : Maybe Proto.Rellm.AppleConfig -> Model -> List MarketProduct -> Html Msg
+createAllAppleProductsView maybeAppleConfig model products =
+    case ( maybeAppleConfig, AppStoreConnect.creatableProducts products ) of
+        ( Just _, (_ :: _ :: _) as creatable ) ->
+            div [ class "market-apple-price-sync" ]
+                [ button
+                    [ onClick (CreateAppleProductsClicked creatable), disabled (isCreatingAppleProduct model) ]
+                    [ text
+                        (if isCreatingAppleProduct model then
+                            "Creating In App Store… (" ++ String.fromInt (List.length model.appleCreationQueue + 1) ++ " to go)"
+
+                         else
+                            "Create All " ++ String.fromInt (List.length creatable) ++ " In App Store"
+                        )
+                    ]
+                ]
+
+        _ ->
+            text ""
+
+
+{-| What an admin can do about a product in the App Store: have it created there, or, once it is, set its price. -}
+appleProductView : Maybe Proto.Rellm.AppleConfig -> Model -> MarketProduct -> Html Msg
+appleProductView maybeAppleConfig model product =
+    case maybeAppleConfig of
+        Nothing ->
+            applePriceSyncView model product
+
+        Just config ->
+            let
+                creation : Maybe AppleCreation
+                creation =
+                    Dict.get product.id model.appleCreations
+
+                -- An ID typed in by hand may name nothing yet (the price button finds that out), or something half made.
+                isMissing : Bool
+                isMissing =
+                    case ( creation, Dict.get product.id model.applePriceSyncs ) of
+                        ( Just (CreateAppleProductFailed _), _ ) ->
+                            True
+
+                        ( _, Just (SyncApplePriceFailed err) ) ->
+                            String.contains "app_store_product_not_found" err
+
+                        _ ->
+                            False
+            in
+            div [ class "market-apple-price-sync" ]
+                [ if (String.isEmpty product.appleProductId || isMissing) && product.currency == 840 then
+                    button
+                        [ onClick (CreateAppleProductsClicked [ product ])
+                        , disabled (isCreatingAppleProduct model)
+                        , title "Creates this product in App Store Connect, with its name, countries and prices (the web price plus 18%)."
+                        ]
+                        [ text
+                            (if creation == Just CreatingAppleProduct then
+                                "Creating In App Store…"
+
+                             else
+                                "Create In App Store"
+                            )
+                        ]
+
+                  else
+                    text ""
+                , appleCreationResultView product creation
+                , applePriceSyncView model product
+                , if String.isEmpty product.appleProductId then
+                    text ""
+
+                  else
+                    AppStoreConnect.linksView
+                        [ AppStoreConnect.productsLink config.appleAppId
+                            (if product.period == PURCHASEPERIODINDEFINITE then
+                                AppStoreConnect.InAppPurchase
+
+                             else
+                                AppStoreConnect.Subscription
+                            )
+                        ]
+                ]
+
+
+appleCreationResultView : MarketProduct -> Maybe AppleCreation -> Html Msg
+appleCreationResultView product creation =
+    case creation of
+        Just (CreatedAppleProduct response) ->
+            div []
+                [ small [ class "market-apple-price-hint" ]
+                    [ text
+                        ((if response.alreadyExisted then
+                            "It was in the App Store already; anything missing was added"
+
+                          else
+                            "Created in the App Store"
+                         )
+                            ++ (if Conversions.int64ToInt response.price > 0 then
+                                    ", at " ++ Market.formatAmount (Conversions.int64ToInt response.price) product.currency ++ " in the US"
+
+                                else
+                                    ""
+                               )
+                            ++ ". Two things are left to do by hand in App Store Connect: give it a screenshot for App Review, and submit it (the first one goes with a new version of the app)."
+                        )
+                    ]
+                , AppStoreConnect.linksView [ AppStoreConnect.reviewHelpLink ]
+                ]
+
+        Just (CreateAppleProductFailed err) ->
+            small [ class "market-apple-price-hint market-apple-price-error" ] [ text (AppStoreConnect.errorText err) ]
+
+        _ ->
+            text ""
 
 
 {-| An admin's "Set App Store Price" button for a product sold in the iOS app, and what came of the last try. The server sets
@@ -1206,38 +1418,11 @@ applePriceSyncView model product =
                         ]
 
                 Just (SyncApplePriceFailed err) ->
-                    small [ class "market-apple-price-hint market-apple-price-error" ] [ text (applePriceSyncErrorText err) ]
+                    small [ class "market-apple-price-hint market-apple-price-error" ] [ text (AppStoreConnect.errorText err) ]
 
                 _ ->
                     text ""
             ]
-
-
-applePriceSyncErrorText : String -> String
-applePriceSyncErrorText err =
-    if String.contains "app_store_connect_not_configured" err then
-        "Add the App Store Connect API key on the server's Market tab first."
-
-    else if String.contains "apple_not_configured" err then
-        "Turn on the App Store (with the app's bundle ID) on the server's Market tab first."
-
-    else if String.contains "apple_price_needs_usd" err then
-        "App Store prices are set from a US-dollar price: this product is priced in another currency."
-
-    else if String.contains "app_store_product_not_found" err then
-        "App Store Connect has no app or product with these identifiers: create the in-app purchase there first."
-
-    else if String.contains "app_store_price_unavailable" err then
-        "Apple sells no price point at or above that price."
-
-    else if String.contains "app_store_connect_rejected" err then
-        "App Store Connect refused the request: check the API key's role (App Manager or Admin) and the product's state."
-
-    else if String.contains "app_store_connect_unreachable" err then
-        "App Store Connect couldn't be reached. Try again in a moment."
-
-    else
-        err
 
 
 {-| The extra `Permission`s a tier grants, as the same read-only badge chips
@@ -1410,7 +1595,8 @@ typeAndPeriodSelectors form =
 expects the App Store listing to have: Apple keeps 15% of what it charges, so the target is 18%
 above the regular price (`Market.appleTargetAmount`, mirroring the server's `apple_price`). The
 server can set it for the admin ("Set App Store Price" on the product, with an App Store Connect API key saved on
-the server's Market tab) or the admin picks the matching tier in App Store Connect by hand.
+the server's Market tab) or the admin picks the matching tier in App Store Connect by hand. Left blank, "Create In App Store" on the product
+makes the in-app purchase and fills the ID in.
 -}
 appleProductIdField : ((ProductForm -> String -> ProductForm) -> String -> msg) -> ProductForm -> List (Html msg)
 appleProductIdField change form =
@@ -1420,7 +1606,7 @@ appleProductIdField change form =
             Maybe.withDefault 0 (String.toInt form.amountText)
     in
     [ input
-        [ placeholder "App Store product ID (blank = not sold in the iOS app)"
+        [ placeholder "App Store product ID (blank = not sold there yet)"
         , value form.appleProductIdText
         , onInput (change (\f text -> { f | appleProductIdText = text }))
         ]
