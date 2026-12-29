@@ -426,6 +426,8 @@ jobs:
     # service) on. Downstream jobs `needs:` this id, so they wait for both.
     name: Test Rust Binaries (${{ matrix.name }})
     runs-on: ubuntu-26.04
+    # Legs take 4-5 min with a warm cache; cap a hung test well short of the 6 h default.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

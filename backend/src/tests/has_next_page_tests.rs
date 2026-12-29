@@ -178,6 +178,8 @@ fn get_events_pages_cover_every_occasion_and_report_the_next_page() {
             );
             all.push(occasion.post_id.to_proto_id());
         }
+        // Without this the listing query can hang, if autovacuum analyzes the tables while the rows are uncommitted.
+        analyze_listing_tables(conn);
         let page = |conn: &mut crate::db_connection::PgPooledConnection, page: u32| {
             get_events(GetEventsRequest { page, ..Default::default() }, &Some(&author), conn).unwrap()
         };
