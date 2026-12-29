@@ -29,9 +29,11 @@ struct EventsCalendarView: View {
         @Environment(\.colorScheme) private var scheme
         @Environment(\.unverifiedAuthors) private var unverifiedAuthors
         @StateObject private var pager = CalendarPager()
+        @ObservedObject private var repro = Repro.shared
 
         var body: some View {
             let palette = makePalette()
+            let _ = { Repro.shared.title = title }()
             VStack(spacing: 8) {
                 toolbar
                 // Every span is three pages side by side, of which a swipe (or an arrow, or "Today") slides to the one before or
@@ -57,6 +59,7 @@ struct EventsCalendarView: View {
                 }
             }
             .animation(Motion.smooth(duration: 0.3), value: model.span)
+            .onAppear { if Repro.isOn { model.setSpan(Repro.span == "month" ? .month : .week) } }
         }
 
         // MARK: Toolbar
@@ -219,7 +222,7 @@ struct FrameCapturingButton<Label: View>: View {
 
     var body: some View {
         Button { action(box.proxy?.frame(in: .global)) } label: {
-            label().background(
+            label().reproIf(!Repro.shared.on("old")) { $0.background(ReproMarker()) }.background(
                 GeometryReader { proxy in
                     let _ = { box.proxy = proxy }()
                     Color.clear
@@ -427,6 +430,7 @@ private struct TimeGridSection: View {
     /// finger, and settles on a day -- or, flicked, a page (a week, a day) on.
     @State private var panIsSideways: Bool?
     @State private var width: CGFloat = 0
+    @ObservedObject private var repro = Repro.shared
 
     /// How many all-day events a day's strip lists before "+N more" (with grouping on).
     private static let allDayLimit = 3
@@ -676,13 +680,13 @@ private struct TimeGridSection: View {
                         }
                         .accessibilityHidden(true)
                 }
-                ForEach(grid.timed) { item in
+                ForEach(repro.on("empty") ? grid.timed : []) { item in
                     let place = frame(of: item, width: geo.size.width)
                     block(item, height: place.height, action: interactive ? { tapped(item, in: geo) } : nil)
                         .frame(width: place.width, height: place.height)
                         .offset(x: place.minX, y: place.minY)
                 }
-                .allowsHitTesting(false)
+                .allowsHitTesting(!repro.on("old"))
                 // Its own timeline, so the line moves with the clock (and into the next day's column at midnight) without
                 // rebuilding the day's blocks.
                 if nearToday {
@@ -714,7 +718,9 @@ private struct TimeGridSection: View {
         let label = Group {
             if item.isStack { stackLabel(item) } else { eventLabel(item, height: height) }
         }
-        if let action {
+        if let action, !repro.on("old") {
+            Button(action: action) { label.background(ReproMarker()) }.buttonStyle(.plain)
+        } else if let action {
             label
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(item.isStack ? stackAccessibilityLabel(item) : "\(item.event.title), \(model.calendar.timeRange(item.event))")

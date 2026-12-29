@@ -32,7 +32,7 @@ struct RootView: View {
             .frame(minWidth: 420, minHeight: 560)
         #endif
         .task { await model.start() }
-        .onAppear { ScreenshotMode.sizeWindow() }
+        .onAppear { ScreenshotMode.sizeWindow(); Repro.shared.start() }
         .onChange(of: scenePhase) { _, phase in
             model.session.inbox.isActive = phase == .active
             if phase == .active {
@@ -657,6 +657,7 @@ private struct MainTabs: View {
     private func pages(size: CGSize, barInset: CGFloat, column: CGFloat) -> some View {
         let items = pageItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
+        let _ = { Repro.shared.page = selection; Repro.shared.preview = session.eventPreviews.isShowing }()
         // Something laid over the whole app: the page under it is still mounted (and selected), but nobody is reading it.
         let covered = session.panel != nil || session.accountsOpen || session.eventPreviews.isShowing
         // What a scrub along a tab bar moves (nil, so the bars only take taps, while Debug's "Drag Between Tabs" is off or something
