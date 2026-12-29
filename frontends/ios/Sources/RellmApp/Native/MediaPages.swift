@@ -246,6 +246,7 @@ struct MediaListContent: View {
 
 /// What My Media can do with an item (besides what every list offers: `MediaActions`).
 struct MediaManagement {
+    /// Deletes it, without asking: the row whose menu offers it asks first (`MediaActions.askToDelete`).
     var delete: () -> Void
 }
 
@@ -254,10 +255,13 @@ struct MediaActions: View {
     let item: MediaItem
     var accountId: String?
     var edit: (() -> Void)?
+    /// Deletes the item, without asking.
     var delete: (() -> Void)?
+    /// Asks whether to delete it. Set by the cell that shows the question; without it the menu has no "Delete".
+    var askToDelete: (() -> Void)?
     @Environment(\.openRoute) private var openRoute
 
-    var isEmpty: Bool { !PlaybackQueue.accepts(item) && item.postRoute == nil && profile == nil && edit == nil && delete == nil }
+    var isEmpty: Bool { !PlaybackQueue.accepts(item) && item.postRoute == nil && profile == nil && edit == nil && askToDelete == nil }
 
     /// (Not in My Media, where everything is the reader's own.)
     private var profile: ProfileRef? { accountId == nil ? item.author?.profile : nil }
@@ -267,7 +271,7 @@ struct MediaActions: View {
         if let route = item.postRoute { Button("View Post", systemImage: "text.bubble") { openRoute(route) } }
         if let profile { Button("View Profile", systemImage: "person.crop.circle") { openRoute(.profile(profile)) } }
         if let edit { Button("Edit Details", systemImage: "pencil", action: edit) }
-        if let delete { Button("Delete", systemImage: "trash", role: .destructive, action: delete) }
+        if let askToDelete { Button("Delete", systemImage: "trash", role: .destructive, action: askToDelete) }
     }
 }
 
@@ -432,6 +436,7 @@ struct MediaRow: View {
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.appTheme) private var theme
     @Environment(\.mediaAuthorizer) private var authorizer
+    @State private var confirmsDelete = false
     @State private var downloading = false
     @State private var downloadFailed = false
     @State private var exported: ExportedFile?
@@ -463,12 +468,25 @@ struct MediaRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu { actions }
+            .contextMenu { menu }
             if downloading { ProgressView() }
-            MoreMenu(actions: actions)
+            MoreMenu(actions: menu)
+                // (On this row's menu, not the page: the system points the confirmation at the view it is attached to.)
+                .confirmationDialog("Delete this?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+                    Button("Delete \"\(item.title)\"", role: .destructive) { actions.delete?() }
+                } message: {
+                    Text("It's removed from your storage and from anything that shows it. This can't be undone.")
+                }
         }
         .sheet(item: $exported, onDismiss: removeExport) { file in ShareSheet(url: file.url) }
         .alert("Couldn't open the file", isPresented: $downloadFailed) { Button("OK", role: .cancel) {} }
+    }
+
+    /// The row's actions, "Delete" (where it is offered) asking first.
+    private var menu: MediaActions {
+        var menu = actions
+        if actions.delete != nil { menu.askToDelete = { confirmsDelete = true } }
+        return menu
     }
 
     /// "Audio · 4 MB", or for a file from a post, whose size nobody says, "Audio · Mar 3, 2026"; then where it is from.

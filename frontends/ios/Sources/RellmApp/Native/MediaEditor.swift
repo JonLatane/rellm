@@ -246,23 +246,11 @@ struct MediaEditorSheet: View {
             }
             storedVersions(draft.wrappedValue)
         }
-        // (On the form, not their sections: a modifier on a section is put on every one of its rows.)
+        // (On the form, not its section: a modifier on a section is put on every one of its rows.)
         .sheet(isPresented: $choosingCover) {
             MediaChooserSheet(account: target.account, choice: .coverArt, currentMediaId: draft.wrappedValue.coverArtMediaId) {
                 draft.wrappedValue.coverArtMediaId = $0.mediaId
             }
-        }
-        .confirmationDialog(
-            "Delete this version?", isPresented: Binding(get: { deletingVersion != nil }, set: { if !$0 { deletingVersion = nil } }),
-            titleVisibility: .visible, presenting: deletingVersion
-        ) { version in
-            Button("Delete \(version.label) (\(ByteFormat.string(version.bytes)))", role: .destructive) {
-                Task { if let item = await model.delete(version, target, session: session) { changed(item) } }
-            }
-        } message: { version in
-            Text(version.conversion == .original
-                ? "This is the file as it was uploaded. Only the smaller copies will be left. This can't be undone."
-                : "It's deleted from the server right away. This can't be undone.")
         }
     }
 
@@ -398,6 +386,21 @@ struct MediaEditorSheet: View {
                                     .labelStyle(.iconOnly).buttonStyle(.borderless).frame(width: 30)
                                     // (The server keeps the last copy: deleting that is deleting the item.)
                                     .disabled(versions.count < 2 || model.isBusy)
+                                    // (On the button, not the form: the system points the confirmation at the view it is attached to.)
+                                    .confirmationDialog(
+                                        "Delete this version?",
+                                        isPresented: Binding(get: { deletingVersion?.id == version.id }, set: { if !$0 { deletingVersion = nil } }),
+                                        titleVisibility: .visible
+                                    ) {
+                                        Button("Delete \(version.label) (\(ByteFormat.string(version.bytes)))", role: .destructive) {
+                                            deletingVersion = nil
+                                            Task { if let item = await model.delete(version, target, session: session) { changed(item) } }
+                                        }
+                                    } message: {
+                                        Text(version.conversion == .original
+                                            ? "This is the file as it was uploaded. Only the smaller copies will be left. This can't be undone."
+                                            : "It's deleted from the server right away. This can't be undone.")
+                                    }
                             }
                         }
                         .accessibilityElement(children: .contain)

@@ -144,7 +144,6 @@ struct MyMediaView: View {
     @State private var accountId: String?
     @State private var picks: [PhotosPickerItem] = []
     @State private var importing = false
-    @State private var deleting: MediaItem?
     @State private var deleteFailed = false
     /// How many of the photos/videos just picked couldn't be copied out of the picker (and so aren't in the batch).
     @State private var skippedPicks = 0
@@ -193,7 +192,11 @@ struct MyMediaView: View {
                 .padding(.horizontal, 12)
                 // Keyed by account: switching accounts swaps the model, and the new list has to load on its own.
                 MediaListContent(model: model, onEdited: { Task { await details.load(account) } }) { item in
-                    MediaManagement(delete: { deleting = item })
+                    MediaManagement(delete: {
+                        Task {
+                            if await model.delete(item) { await details.load(account) } else { deleteFailed = true }
+                        }
+                    })
                 }
                 .id(account.id)
             }
@@ -214,18 +217,6 @@ struct MyMediaView: View {
             // Held until the account changes or the page goes away (the sleep is cancelled), then released.
             try? await Task.sleep(for: .seconds(60 * 60 * 24 * 365))
             session.unpinMediaAccount(account.id)
-        }
-        .confirmationDialog(
-            "Delete this?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible,
-            presenting: deleting
-        ) { item in
-            Button("Delete \"\(item.title)\"", role: .destructive) {
-                Task {
-                    if await model.delete(item) { await details.load(account) } else { deleteFailed = true }
-                }
-            }
-        } message: { _ in
-            Text("It's removed from your storage and from anything that shows it. This can't be undone.")
         }
         .alert(
             skippedPicks == 1 ? "1 item couldn't be added" : "\(skippedPicks) items couldn't be added",
