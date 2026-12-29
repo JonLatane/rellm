@@ -497,7 +497,6 @@ nonisolated struct Rellm_MarketProduct: @unchecked Sendable {
   /// `GetMarketProductsResponse.market_products`' own doc), but hidden from every other caller and
   /// rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server
   /// will always set it to the time of the request, not the time sent *by* the request.
-  ///
   /// `UpdateMarketProduct` without it leaves the product as it is, delisted or not, so saving an edit from a page
   /// that hasn't heard of a delisting can't undo it: `relist` is what puts a product back on sale.
   var delistedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
