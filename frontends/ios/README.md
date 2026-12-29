@@ -97,7 +97,7 @@ server's short name and, in the primary color's contrasting text color, **Messag
 corners: unread messages, tags to approve, unread notes on your subscriptions and, for admins, on any subscription),
 **Starred** (star, with how many you've starred) and a **+** menu (new post, event or message). Messages and Starred drop
 down from their buttons as **popovers** over the app (`TopPanelCard`), each with a button that opens the same thing as a
-full page. The Messages page has Messages, Tags and -- when you have subscriptions / are an admin with orders --
+full page: a screen of its own after the tabs, with a button beside Accounts only while it is shown. The Messages page has Messages, Tags and -- when you have subscriptions / are an admin with orders --
 **Subscriptions** and **Fulfillment** tabs (a subscription's chat with the host admins; admins add notes and move hosting
 orders along, as on the web). The reply box stays above the bottom bar, the mini player and the keyboard. Markdown renders
 HTML tables, GFM pipe tables and inline `<a>`/`<b>`/`<i>`/`<code>`/`<br>`/`<img>` like the web app. Tapping a post or event opens its page (replies, edit/delete, moderation,

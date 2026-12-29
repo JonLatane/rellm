@@ -16,11 +16,17 @@ final class AppRouteTests: XCTestCase {
         let thread = AppRoute.messageThread(accountId: "a", threadId: "t")
         let chat = AppRoute.fulfillmentThread(accountId: "a", threadId: "s", admin: true)
         // The list is the screen's first page: nothing to go back to.
-        XCTAssertEqual(AppRoute.messages.messagesStack, [])
-        XCTAssertEqual(thread.messagesStack, [thread])
-        XCTAssertEqual(chat.messagesStack, [chat])
-        XCTAssertNil(AppRoute.starred.messagesStack)
-        XCTAssertNil(AppRoute.post(host: "rellm.org", id: "p").messagesStack)
+        XCTAssertEqual(AppRoute.messages.screenStack, [])
+        XCTAssertEqual(thread.screenStack, [thread])
+        XCTAssertEqual(chat.screenStack, [chat])
+        for route in [.messages, thread, chat] { XCTAssertEqual(route.screen, .messages) }
+    }
+
+    func testStarredIsAScreenOfItsOwnAndOtherPagesAreAnyTabs() {
+        XCTAssertEqual(AppRoute.starred.screen, .starred)
+        XCTAssertEqual(AppRoute.starred.screenStack, [])
+        XCTAssertNil(AppRoute.post(host: "rellm.org", id: "p").screen)
+        XCTAssertNil(AppRoute.sessions.screen)
     }
 
     func testOnlyThePageOnTopCanBeLeft() {

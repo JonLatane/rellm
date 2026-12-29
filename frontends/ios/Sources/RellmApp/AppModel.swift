@@ -25,11 +25,19 @@ struct AppTabItem: Identifiable {
         AppTabItem(id: browserID, title: "Browser", target: nil, path: "", systemImage: "globe", image: nil, darkImage: nil)
     }
 
-    /// The Messages screen's place, after the browser: a page like the browser's, there only while it is being shown.
-    static let messagesID = "rellm.messages"
-    static var messages: AppTabItem {
-        AppTabItem(id: messagesID, title: "Messages", target: nil, path: "/messages", systemImage: "envelope", image: nil, darkImage: nil)
+    /// The Messages and Starred screens' places, after the browser: pages like the browser's, there only while being shown.
+    static func screenID(_ screen: AppScreen) -> String { "rellm.\(screen.rawValue)" }
+    static func screen(_ screen: AppScreen) -> AppTabItem {
+        switch screen {
+        case .messages:
+            AppTabItem(id: screenID(screen), title: "Messages", target: nil, path: "/messages", systemImage: "envelope", image: nil, darkImage: nil)
+        case .starred:
+            AppTabItem(id: screenID(screen), title: "Starred", target: nil, path: "/", systemImage: "star", image: nil, darkImage: nil)
+        }
     }
+
+    /// The screen whose page has this ID (nil: a server tab's, or the browser's).
+    static func screen(id: String) -> AppScreen? { AppScreen.allCases.first { screenID($0) == id } }
 }
 
 /// App-wide state: which server this is, and what that server says it looks like.

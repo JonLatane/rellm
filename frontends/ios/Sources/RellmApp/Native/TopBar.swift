@@ -305,9 +305,10 @@ struct NativeTopBar: View {
     var accessory: TopBarAccessory?
     /// A page is pushed over the tab's first one, which has its own bar: this one is out of sight.
     var covered = false
-    /// The page's own buttons, before the bar's, and whether the Messages button is among those (not on the Messages screen).
+    /// The page's own buttons, before the bar's, and whether the Messages and Starred buttons are among those (not on their own screens).
     var actions: AnyView?
     var showsMessages = true
+    var showsStarred = true
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
@@ -348,7 +349,7 @@ struct NativeTopBar: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if let actions { actions.foregroundStyle(theme.onBar) }
-            TopBarActionButtons(showsMessages: showsMessages)
+            TopBarActionButtons(showsMessages: showsMessages, showsStarred: showsStarred)
         }
         .padding(.horizontal, TopBarMetrics.rowPadding)
         .frame(height: TopBarMetrics.height)
@@ -383,13 +384,16 @@ struct SidebarBarButton: View {
 /// signed-in, switched-on Rellm account; Create any such account (events and messages only a Rellm one).
 struct TopBarActionButtons: View {
     var showsMessages = true
+    var showsStarred = true
     @EnvironmentObject private var session: NativeSession
 
     var body: some View {
         if showsMessages && !session.rellmAccounts.isEmpty {
             MessagesBarButton(inbox: session.inbox, open: session.panel == .messages) { toggle(.messages) }
         }
-        StarredBarButton(count: session.starred.entries.count, server: session.starredModel, open: session.panel == .starred) { toggle(.starred) }
+        if showsStarred {
+            StarredBarButton(count: session.starred.entries.count, server: session.starredModel, open: session.panel == .starred) { toggle(.starred) }
+        }
         if session.isLoggedIn {
             Menu {
                 Button { session.composer = .post(host: nil, replyTo: nil) } label: { Label("New Post", systemImage: "square.and.pencil") }
