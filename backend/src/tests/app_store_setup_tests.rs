@@ -18,7 +18,7 @@ use crate::rpcs::{
     apply_app_store_plan, apply_apple_product_plan, configure_server, finish_app_store_setup, finish_apple_product, get_server_configuration,
     plan_app_store_setup, plan_apple_product,
 };
-use crate::schema::{app_store_connect_credentials, market_products};
+use crate::schema::market_products;
 use crate::tests::factories::*;
 
 /// An App Store Connect holding two apps and whatever was created in it.
@@ -398,7 +398,7 @@ fn save_key(conn: &mut crate::db_connection::PgPooledConnection) {
 fn an_admin_connects_the_server_to_its_app() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
-        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        without_saved_connect_credentials(conn);
         configure_market(conn, true);
         let (admin, user) = (admin(conn, "app_setup_admin"), create_user(conn, "app_setup_user"));
         let choose = |bundle: &str| SetUpAppStoreRequest { bundle_id: bundle.into(), replace_notification_url: false };
@@ -459,7 +459,7 @@ fn product(conn: &mut crate::db_connection::PgPooledConnection, currency: i32) -
 fn an_admin_creates_a_products_in_app_purchase() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
-        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        without_saved_connect_credentials(conn);
         configure_market(conn, true);
         let (admin, user) = (admin(conn, "app_product_admin"), create_user(conn, "app_product_user"));
         let (dollars, euros) = (product(conn, 840), product(conn, 978));

@@ -290,6 +290,20 @@ impl AppStoreConnectApi for HttpApi {
 /// `ENTITY_ERROR.ATTRIBUTE.INVALID (/data/attributes/name): The name is already in use.` At most the first three errors and 600
 /// characters, on one line. For the admin who made the request: the words can quote what was sent (`loggable_reason` is for logs).
 pub fn refusal_reason(answer: &Value) -> String {
+    cut(&whole_reason(answer))
+}
+
+fn cut(reason: &str) -> String {
+    reason.chars().take(600).collect()
+}
+
+/// `text` on one line, every run of whitespace a single space.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `refusal_reason` before it is cut to length.
+fn whole_reason(answer: &Value) -> String {
     let field = |error: &Value, pointer: &str| error.pointer(pointer).and_then(Value::as_str).unwrap_or_default().to_string();
     let errors = answer.get("errors").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let reasons: Vec<String> = errors
@@ -302,21 +316,21 @@ pub fn refusal_reason(answer: &Value) -> String {
             format!("{}{place}: {words}", field(error, "/code"))
         })
         .collect();
-    let line = reasons.join("; ").split_whitespace().collect::<Vec<_>>().join(" ");
-    line.trim_matches([':', ' ']).chars().take(600).collect()
+    one_line(&reasons.join("; ")).trim_matches([':', ' ']).to_string()
 }
 
-/// `reason` as it may be logged: without the texts that were `sent` (a product's name, its description...), addresses or long numbers.
-pub fn loggable_reason(reason: &str, sent: &Value) -> crate::logic::log_redaction::Safe {
-    let mut texts: Vec<&str> = sent
+/// `refusal_reason` as it may be logged: without the texts that were `sent` (a product's name, its description...), addresses or
+/// long numbers. The texts are put on one line as the reason is, and taken out before it is cut, so each is found whole.
+pub fn loggable_reason(answer: &Value, sent: &Value) -> crate::logic::log_redaction::Safe {
+    let mut texts: Vec<String> = sent
         .pointer("/data/attributes")
         .and_then(Value::as_object)
-        .map(|attributes| attributes.values().filter_map(Value::as_str).filter(|text| !text.is_empty()).collect())
+        .map(|attributes| attributes.values().filter_map(Value::as_str).map(one_line).filter(|text| !text.is_empty()).collect())
         .unwrap_or_default();
     // The longest first: one text can be part of another.
     texts.sort_by_key(|text| std::cmp::Reverse(text.len()));
-    let masked = texts.iter().fold(reason.to_string(), |reason, text| reason.replace(text, "<sent>"));
-    crate::logic::log_redaction::scrub_text(&masked)
+    let masked = texts.iter().fold(whole_reason(answer), |reason, text| reason.replace(text.as_str(), "<sent>"));
+    crate::logic::log_redaction::scrub_text(&cut(&masked))
 }
 
 /// Makes a request with `sent` as its body (null: none).
@@ -327,9 +341,8 @@ fn send(
     match crate::logic::http_client::blocking_json_request(build, "app_store_connect_unreachable") {
         Ok((status, body)) if status.is_success() => Ok(body),
         Ok((status, body)) => {
-            let reason = refusal_reason(&body);
-            log::warn!("App Store Connect answered {} {}", status.as_u16(), loggable_reason(&reason, sent));
-            Err(ConnectError::Status(status.as_u16(), reason))
+            log::warn!("App Store Connect answered {} {}", status.as_u16(), loggable_reason(&body, sent));
+            Err(ConnectError::Status(status.as_u16(), refusal_reason(&body)))
         }
         Err(_) => Err(ConnectError::Unreachable),
     }
