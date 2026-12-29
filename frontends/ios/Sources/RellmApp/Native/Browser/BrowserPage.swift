@@ -171,6 +171,8 @@ private struct BrowserTopBar: View {
                 ShareLink(item: url)
             }
         }
+        // (The menu's icons go with its text, not with the bar's tint; the chip names its own color.)
+        .tint(.primary)
         .draggable(tab.id)
         .dropDestination(for: String.self) { items, _ in
             guard let dragged = items.first else { return false }

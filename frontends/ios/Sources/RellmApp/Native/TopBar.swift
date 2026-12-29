@@ -400,6 +400,9 @@ struct TopBarActionButtons: View {
             } label: {
                 BarGlyph(systemName: "plus")
             }
+            // The menu's icons take the tint, and the bar's is its contrast with the server's color: the menu is on the system's
+            // own background, so they go with its text. (The plus names its own color.)
+            .tint(.primary)
             .accessibilityLabel("Create")
         }
     }
