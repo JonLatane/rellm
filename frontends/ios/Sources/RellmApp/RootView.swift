@@ -372,12 +372,18 @@ private struct MainTabs: View {
         choose(AppTabItem.screenID(screen))
     }
 
-    /// Takes a screen away once it has slid out, unless the reader is back on it by then.
+    /// Takes a screen away once it has slid out, unless the reader is back on it by then. Never under a finger that is moving the
+    /// pages: a scrub or a swipe lands on one of the pages it began with, which may be this one (and the others would jump).
     private func closeScreenSoon(_ screen: AppScreen) {
         let id = AppTabItem.screenID(screen)
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(500))
-            guard selection != id, pendingChoice != id else { return }
+            // Half a second since it was left, or since the last scrub or swipe ended (the slide that follows one included).
+            var still = 0
+            while still < 5 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard selection != id, pendingChoice != id else { return }
+                still = scrub.isScrubbing || TabSwipeGuard.swallowsTap ? 0 : still + 1
+            }
             openScreens.remove(screen)
             visited.remove(id)
             pushedTabs.remove(id)
@@ -681,7 +687,8 @@ private struct MainTabs: View {
                     @MainActor func land() {
                         withAnimation(Motion.smooth(duration: 0.34)) {
                             drag.set(0)
-                            selection = id
+                            // (A page taken away since the scrub began -- a navigation refresh -- can't be landed on.)
+                            if pageItems.contains(where: { $0.id == id }) { selection = id }
                         }
                         // (The bar's highlight, held on the target until now, follows the selection from here.)
                         landed()
@@ -758,7 +765,7 @@ private struct MainTabs: View {
                     let target = max(0, min(items.count - 1, selected + step))
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) {
                         drag.set(0)
-                        selection = items[target].id
+                        if pageItems.contains(where: { $0.id == items[target].id }) { selection = items[target].id }
                     }
                 },
                 cancelled: {
