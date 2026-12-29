@@ -116,6 +116,7 @@ fn service_ends_at_the_later_of_canceled_at_and_renews_at() {
 
 fn media_storage_product_request(available_count: u32) -> MarketProduct {
     MarketProduct {
+        relist: false,
         id: String::new(),
         r#type: PurchaseType::MediaStorage as i32,
         period: PurchasePeriod::Monthly as i32,

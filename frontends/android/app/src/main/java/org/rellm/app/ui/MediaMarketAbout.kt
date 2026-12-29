@@ -92,15 +92,20 @@ fun MarketPage() {
     var attempt by remember { mutableStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     var pickingServer by remember { mutableStateOf(false) }
+    // An admin of the server shown also gets what is delisted, and the controls for all of it.
+    val adminIds by model.adminAccountIds.collectAsState()
+    val admin = account?.takeIf { it.id in adminIds }?.let { a -> remember(host, a.id) { model.pageModel("market-admin:$host:${a.id}") { MarketAdminModel(model, a) } } }
+    var editing by remember(host, account?.id) { mutableStateOf<ProductFormRequest?>(null) }
     suspend fun load() {
         error = null
         val data = model.dataSource(host)
         try { products = data.products() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e) }
+        admin?.load()
         open = runCatching { data.marketEnabled() }.getOrDefault(true)
         // Subscriptions only mean something to someone signed in; a failure here just leaves the list out.
         subscriptions = if (account != null) runCatching { data.mySubscriptions().filter { it.state != org.rellm.core.feed.SubscriptionItem.State.CANCELED } }.getOrDefault(emptyList()) else emptyList()
     }
-    LaunchedEffect(host, account?.id, attempt) { load() }
+    LaunchedEffect(host, account?.id, attempt, admin) { load() }
     val scope = rememberCoroutineScope()
     val web = ServerEndpoint(host)?.url("/market")
     PullToRefreshBox(refreshing, { scope.launch { refreshing = true; load(); refreshing = false } }, Modifier.fillMaxSize()) {
@@ -126,36 +131,52 @@ fun MarketPage() {
                     if (item.billedByApple) TextButton({ nav.externalLink = org.rellm.core.feed.SubscriptionItem.APP_STORE_MANAGEMENT_URL }) { Text("Manage at Apple", fontSize = 12.sp) }
                 }
             }
-            Text("Products", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (admin == null) Text("Products", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             error?.let { ErrorLine(it) { attempt++ } }
             if (products == null && error == null) Loading(Modifier.fillMaxWidth().padding(16.dp))
-            products?.let { list ->
-                if (list.isEmpty() && error == null) EmptyState("Nothing for sale", "This server has no products listed.")
-                for (p in list) SourceCard(FeedSource(SourceKind.RELLM, host)) { t ->
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(kindGlyph(p.kind), fontSize = 24.sp)
-                            Column(Modifier.weight(1f)) {
-                                Text(p.title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                                if (p.summary.isNotBlank()) Text(p.summary, color = t.muted)
-                            }
+            @Composable
+            fun card(p: MarketProductItem, controls: @Composable () -> Unit = {}) = SourceCard(FeedSource(SourceKind.RELLM, host)) { t ->
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(kindGlyph(p.kind), fontSize = 24.sp)
+                        Column(Modifier.weight(1f)) {
+                            Text(p.title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                            if (p.summary.isNotBlank()) Text(p.summary, color = t.muted)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(p.price, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                            when {
-                                p.soldOut -> Text("Sold out", color = t.muted)
-                                !open -> {}
-                                account == null -> OutlinedButton({ nav.open(Panel.ACCOUNTS) }) { Text("Sign in to buy") }
-                                else -> Button({ web?.let { nav.externalLink = it } }) { Text(if (p.needsWebForm) "Set up on the web" else "Buy on the web") }
-                            }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(p.price, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                        when {
+                            p.delisted -> Text("Delisted", color = t.muted)
+                            p.soldOut -> Text("Sold out", color = t.muted)
+                            !open -> {}
+                            account == null -> OutlinedButton({ nav.open(Panel.ACCOUNTS) }) { Text("Sign in to buy") }
+                            else -> Button({ web?.let { nav.externalLink = it } }) { Text(if (p.needsWebForm) "Set up on the web" else "Buy on the web") }
                         }
-                        p.stockText?.let { Text(it, fontSize = 12.sp, color = t.muted) }
+                    }
+                    p.stockText?.let { Text(it, fontSize = 12.sp, color = t.muted) }
+                    controls()
+                }
+            }
+            if (admin != null) {
+                MarketAdminBar(admin) { editing = ProductFormRequest() }
+                admin.loadError?.let { ErrorLine(it) { attempt++ } }
+                for (section in org.rellm.core.feed.MarketAdmin.sections(admin.products.orEmpty())) {
+                    SectionHeader(section.title) { TextButton({ editing = ProductFormRequest(type = section.type) }) { Text("+ New") } }
+                    if (section.products.isEmpty() && admin.products != null) Text("You have not added any products of this type yet.", fontSize = 13.sp, color = theme.muted)
+                    for (product in section.products) androidx.compose.runtime.key(product.id) {
+                        card(org.rellm.core.feed.MarketAdapter.product(product)) { MarketAdminControls(admin, product) { editing = ProductFormRequest(product) } }
                     }
                 }
+            } else products?.let { list ->
+                if (list.isEmpty() && error == null) EmptyState("Nothing for sale", "This server has no products listed.")
+                for (p in list) card(p)
                 Text("Purchases are completed on $host; they show up in your account once paid.", fontSize = 12.sp, color = theme.muted)
             }
         }
     }
+    val request = editing
+    if (admin != null && request != null) ProductFormDialog(admin, request) { editing = null }
 }
 
 private fun kindGlyph(kind: org.rellm.core.feed.PurchaseKind) = when (kind) {

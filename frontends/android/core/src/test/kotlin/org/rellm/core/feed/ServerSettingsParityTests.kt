@@ -176,7 +176,7 @@ class SignInDraftTests {
 
 class ProviderTests {
     @Test fun everyProviderRoundTripsItsFields() {
-        for (spec in Providers.phone + Providers.email + Providers.stripe + Providers.appStore) {
+        for (spec in Providers.phone + Providers.email + Providers.stripe) {
             var values = spec.read(ServerConfiguration.getDefaultInstance()).withSwitch("enabled", true)
             for (field in spec.texts) values = values.withText(field.key, "v-${field.key}")
             for (switch in spec.switches) values = values.withSwitch(switch.key, true)
@@ -190,20 +190,6 @@ class ProviderTests {
         val saved = edit(base) { Providers.postmark.write(it, ProviderValues(mapOf("enabled" to true), mapOf("serverToken" to "t"))) }
         assertEquals("AC1", saved.twilioConfig.twilioAccountSid)
         assertTrue(saved.postmarkConfig.postmarkEnabled)
-    }
-
-    @Test fun theAppStoreConfigLivesInTheMarketSettingsAndKeepsTheRest() {
-        val base = edit { it.marketSettings = it.marketSettings.toBuilder().setEnabled(true).build() }
-        val saved = edit(base) { Providers.appStore.write(it, ProviderValues(mapOf("enabled" to true, "sandbox" to true), mapOf("bundleId" to "org.rellm.app"))) }
-        assertTrue(saved.marketSettings.enabled)
-        assertEquals("org.rellm.app", saved.marketSettings.appleConfig.appleBundleId)
-        assertTrue(saved.marketSettings.appleConfig.appleAllowSandbox)
-    }
-
-    @Test fun theAppStoreConnectKeyIsWriteOnly() {
-        val saved = edit { Providers.appStoreConnect.write(it, ProviderValues(texts = mapOf("issuerId" to "i", "keyId" to "k", "privateKey" to ""))) }
-        assertEquals("i", saved.appStoreConnectConfig.connectIssuerId)
-        assertEquals("", Providers.appStoreConnect.read(saved).text("privateKey"))
     }
 }
 

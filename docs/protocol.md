@@ -238,10 +238,13 @@
     - [AIGrantPurchaseDetails](#rellm-AIGrantPurchaseDetails)
     - [AIGrantSubscriptionDetails](#rellm-AIGrantSubscriptionDetails)
     - [AppStoreApp](#rellm-AppStoreApp)
+    - [AppleProductStatus](#rellm-AppleProductStatus)
     - [ApplePurchase](#rellm-ApplePurchase)
     - [CreateAppleProductRequest](#rellm-CreateAppleProductRequest)
     - [CreateAppleProductResponse](#rellm-CreateAppleProductResponse)
     - [FulfillmentNote](#rellm-FulfillmentNote)
+    - [GetAppleProductStatusesRequest](#rellm-GetAppleProductStatusesRequest)
+    - [GetAppleProductStatusesResponse](#rellm-GetAppleProductStatusesResponse)
     - [GetMarketProductsRequest](#rellm-GetMarketProductsRequest)
     - [GetMarketProductsResponse](#rellm-GetMarketProductsResponse)
     - [GetMarketSubscriptionsRequest](#rellm-GetMarketSubscriptionsRequest)
@@ -1511,6 +1514,7 @@ that the sign-in was meant for an app, since a web browser holds no key for it.
 | SyncApplePrice | [SyncApplePriceRequest](#rellm-SyncApplePriceRequest) | [SyncApplePriceResponse](#rellm-SyncApplePriceResponse) | Sets a product&#39;s App Store price from this server, through the App Store Connect API credentials in `ServerConfiguration.app_store_connect_config`. *Admin only*. The price is the lowest App Store price point at or above `MarketProduct.apple_amount` in the US base territory (the product must be priced in US dollars, and its `apple_product_id` must already exist in App Store Connect -- this sets its price, it doesn&#39;t create the product). A subscription&#39;s current subscribers keep the price they pay. Errors: `app_store_connect_not_configured`, `product_not_sold_in_app_store`, `apple_price_needs_usd`, `app_store_product_not_found`, `app_store_price_unavailable`, `app_store_connect_rejected` (Apple refused the credentials or the change). |
 | SetUpAppStore | [SetUpAppStoreRequest](#rellm-SetUpAppStoreRequest) | [SetUpAppStoreResponse](#rellm-SetUpAppStoreResponse) | Connects this server&#39;s Market to an app in App Store Connect, through the same API credentials. *Admin only*. With no `bundle_id`, only lists the apps the credentials can see. With one, points that app&#39;s App Store Server Notifications (version 2, production and sandbox) at this server&#39;s `/webhooks/apple` and turns `AppleConfig` on for it. Errors: `app_store_connect_not_configured`, `app_store_app_not_found`, `app_store_notification_url_in_use`, `app_store_needs_public_host` (this server has no public address Apple could reach), and `SyncApplePrice`&#39;s. |
 | CreateAppleProduct | [CreateAppleProductRequest](#rellm-CreateAppleProductRequest) | [CreateAppleProductResponse](#rellm-CreateAppleProductResponse) | Creates a product&#39;s in-app purchase in App Store Connect and saves its ID as `MarketProduct.apple_product_id`. *Admin only*. A monthly or annual product becomes an auto-renewable subscription in a subscription group of its own, a one-time product a non-consumable; each gets a name and description, and is offered in every territory at the prices Apple equates with `apple_amount`. A product that has an `apple_product_id` is created under it. Safe to repeat: what already exists is kept and only what is missing is added, so a call that failed halfway is finished by another. App Review&#39;s screenshot and the submission itself are left to App Store Connect. Errors: `apple_not_configured`, `app_store_product_mismatch` (a product with that ID and another period or type exists), `app_store_connect_busy` (Apple&#39;s request limit; try again later), and `SyncApplePrice`&#39;s. |
+| GetAppleProductStatuses | [GetAppleProductStatusesRequest](#rellm-GetAppleProductStatusesRequest) | [GetAppleProductStatusesResponse](#rellm-GetAppleProductStatusesResponse) | How this server&#39;s products stand in App Store Connect right now: each one&#39;s App Review state and US price. *Admin only*. Asks Apple every time (several requests, out of the API key&#39;s hourly limit), so call it when an admin looks, not on a timer. Changes nothing. Errors: `apple_not_configured`, `app_store_app_not_found`, `app_store_connect_busy`, and `SyncApplePrice`&#39;s. |
 | CancelMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the `renew_market_subscriptions` background job is what actually revokes it and sets `service_terminated_at`, once both have passed. *Authenticated* -- the subscription&#39;s own buyer, or an Admin. Refused (`manage_in_app_store`) for a subscription the App Store bills (`MarketSubscription.billed_by`): Apple keeps charging until the buyer cancels it in their App Store settings. |
 | UpdateMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Appends to a MarketSubscription&#39;s own `fulfillment_notes` (any `PurchaseType` -- see `MediaStorageSubscriptionDetails.fulfillment_notes`; the request&#39;s `details` must be the variant matching the subscription&#39;s type; nothing else -- every other field, including `additional_information`, is immutable after purchase and silently ignored if changed) -- backs `/market/fulfillment`. A new entry must be appended (not inserted/reordered/removed) after whatever&#39;s already stored, and its `user_id` must match the caller&#39;s own -- the server stamps `created_at` itself, ignoring whatever the client sent. Its `note` text is required unless the entry also changes `fulfillment_status` from the previous entry&#39;s own value (see `FulfillmentNote.note`&#39;s own doc). `fulfillment_status` on the returned `RellmHostingSubscriptionDetails` is always the last appended entry&#39;s own value -- there&#39;s no way to set it independently of a note. *Authenticated*, requires Admin (for now -- see that field&#39;s own doc on why this may loosen to &#34;buyer, or Admin&#34; later). |
 | MarkFulfillmentNotesRead | [MarkFulfillmentNotesReadRequest](#rellm-MarkFulfillmentNotesReadRequest) | [MarketSubscription](#rellm-MarketSubscription) | Marks all of a MarketSubscription&#39;s current `fulfillment_notes` read (any `PurchaseType`) by stamping its details&#39; `notes_last_read` with now. *Authenticated*, and only the subscription&#39;s own buyer (`PermissionDenied` otherwise -- even an Admin, since the marker is the buyer&#39;s) -- or, with `as_host_admin`, any Admin, moving their own `admin_notes_last_read` instead. Idempotent. Returns the updated subscription. |
@@ -5998,6 +6002,27 @@ An app of the App Store Connect team the API key belongs to.
 
 
 
+<a name="rellm-AppleProductStatus"></a>
+
+### AppleProductStatus
+How a product stands in App Store Connect right now.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| market_product_id | [string](#string) |  |  |
+| apple_product_id | [string](#string) |  | The App Store product that was looked up. |
+| state | [string](#string) |  | Apple&#39;s own name for where the product is on its way through App Review: `MISSING_METADATA`, `READY_TO_SUBMIT`, `WAITING_FOR_REVIEW`, `IN_REVIEW`, `DEVELOPER_ACTION_NEEDED`, `PENDING_BINARY_APPROVAL`, `APPROVED`, `DEVELOPER_REMOVED_FROM_SALE`, `REMOVED_FROM_SALE`, `REJECTED`, or one Apple has added since. Blank when App Store Connect has no product of this kind (subscription or one-time) with this ID. |
+| has_review_screenshot | [bool](#bool) | optional | Whether the screenshot App Review wants is there. Only looked up, and set, while the state is `MISSING_METADATA`. |
+| price | [int64](#int64) | optional | What new buyers in the US pay today, in US cents. Unset when no US price has begun. |
+| next_price | [int64](#int64) | optional | The next US price that is scheduled, in US cents, and the day it begins (`YYYY-MM-DD`). Both unset when none is. |
+| next_price_starts | [string](#string) | optional |  |
+
+
+
+
+
+
 <a name="rellm-ApplePurchase"></a>
 
 ### ApplePurchase
@@ -6063,6 +6088,31 @@ existing entries are byte-for-byte identical to what&#39;s already stored (see t
 | note | [string](#string) |  | The note&#39;s own text -- required (rejected with `fulfillment_note_text_required`) unless this entry also changes `fulfillment_status` from whatever the previous entry (or, for the very first note, the implicit `FULFILLMENT_STATUS_AWAITING_HOST_ADMIN` default) left it at, in which case an admin can record a bare status change with no accompanying text (e.g. the automatic &#34;admin opened this order&#34; transition to `FULFILLMENT_STATUS_IN_PROGRESS` -- see that enum value&#39;s own doc). |
 | fulfillment_status | [FulfillmentStatus](#rellm-FulfillmentStatus) |  | What `RellmHostingSubscriptionDetails.fulfillment_status` became as of this note -- unchanged from the previous entry for a plain note, or the new value for an actual status transition (see `note`&#39;s own doc on when text is/isn&#39;t required for each case). This is what makes `fulfillment_notes` a genuine &#34;fulfillment state history,&#34; not just a chat log alongside a separately-tracked current status. |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When this note was added. Server-stamped -- `UpdateMarketSubscription` always ignores whatever timestamp the client sends for a newly-appended entry. |
+
+
+
+
+
+
+<a name="rellm-GetAppleProductStatusesRequest"></a>
+
+### GetAppleProductStatusesRequest
+Admin only. Asks App Store Connect how this server&#39;s products stand there. See `GetAppleProductStatuses`.
+
+
+
+
+
+
+<a name="rellm-GetAppleProductStatusesResponse"></a>
+
+### GetAppleProductStatusesResponse
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| statuses | [AppleProductStatus](#rellm-AppleProductStatus) | repeated | One for every product that has an `apple_product_id`, delisted ones included. |
 
 
 
@@ -6261,9 +6311,10 @@ supplied by the client is ignored -- see that field&#39;s own doc).
 | permissions_access_subscription_details | [PermissionsAccessSubscriptionDetails](#rellm-PermissionsAccessSubscriptionDetails) |  |  |
 | subdomain_subscription_details | [SubdomainSubscriptionDetails](#rellm-SubdomainSubscriptionDetails) |  |  |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When this product was created. Server-stamped -- `CreateMarketProduct` ignores any client-sent value. |
-| delisted_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | If set, the MarketProduct is not purchasable -- still shown to admins (see `GetMarketProductsResponse.market_products`&#39; own doc), but hidden from every other caller and rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server will always set it to the time of the request, not the time sent *by* the request. |
+| delisted_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | If set, the MarketProduct is not purchasable -- still shown to admins (see `GetMarketProductsResponse.market_products`&#39; own doc), but hidden from every other caller and rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server will always set it to the time of the request, not the time sent *by* the request. `UpdateMarketProduct` without it leaves the product as it is, delisted or not, so saving an edit from a page that hasn&#39;t heard of a delisting can&#39;t undo it: `relist` is what puts a product back on sale. |
 | apple_product_id | [string](#string) |  | The identifier of this product&#39;s in-app purchase in App Store Connect (e.g. `org.rellm.storage_10gb`) -- what the native app asks StoreKit for. Admin-set; blank means the product is not sold through the App Store (the native app then says so instead of offering a purchase). Unique across a server&#39;s products. Create it as a *non-consumable* for `PURCHASE_PERIOD_INDEFINITE`, or an *auto-renewable subscription* of the matching length for `PURCHASE_PERIOD_MONTHLY`/`PURCHASE_PERIOD_ANNUAL`. |
 | apple_amount | [uint32](#uint32) |  | Read-only, set by the server whenever `apple_product_id` is: the price (same unit/`currency` as `amount`) the App Store product should be set to in App Store Connect -- `amount` plus 18% (rounded up), which covers Apple&#39;s 15% commission (`amount / (1 - 0.15)` is ~17.6%, rounded up to 18%). It is what an admin should pick there; the buyer is always charged what the App Store itself shows (its price points and storefront currencies decide), which is what the purchase is recorded at. Ignored on any request. |
+| relist | [bool](#bool) |  | Request-only, never set in responses: `UpdateMarketProduct` puts the product back on sale (clears `delisted_at`, whatever the request says there). |
 
 
 

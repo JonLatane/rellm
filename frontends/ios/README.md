@@ -88,7 +88,7 @@ What each of the server's tabs shows:
 | a pinned post | that post |
 | a profile | that user's profile |
 | Media, Video, Audio, Images | the server's media (every enabled server, searchable), with the videos in Mastodon and Bluesky posts and the audio in Mastodon ones (`FederatedMedia`) and a Countabilibar; audio and video share one queue (reorder, remove, Play Next, Add to Queue) in a mini and a full player, video also full screen, images in a gallery; signed in, a My Media section uploads (with a progress bar by bytes across the batch), renames and deletes |
-| Market | products and the reader's subscriptions; buying goes through the App Store (StoreKit 2; see [Market purchases](#market-purchases)); hosting is set up on the web |
+| Market | products and the reader's subscriptions; buying goes through the App Store (StoreKit 2; see [Market purchases](#market-purchases)); hosting is set up on the web; admins add, edit and delist products and see how each stands in the App Store |
 | anything else (Elm has no group pages either) | says so and offers "Open in browser" (Safari, never an in-app web view) |
 
 Beyond the tabs, the **top bar** -- the server's primary color as seamless Liquid Glass, from the top of the screen
@@ -380,10 +380,10 @@ Products are bought with the App Store (StoreKit 2) -- the app never sends anyon
 
 * Each product has an **App Store product ID** and costs **18% more than on the web**, to cover Apple's 15% fee
   (`apple_amount`). With an App Store Connect API key on the server (`rellm deploy app_store_connect_key`, or the Market tab
-  on the web), an admin sets it all up on the web: **Connect to App Store Connect** (bundle ID, server notifications),
+  in Server Settings), an admin sets it all up, on the web or in the app: **Connect to App Store Connect** (bundle ID, server notifications),
   **Create In App Store** (the in-app purchase, its group, name, countries and prices) and **Set App Store Price** after a
-  price change; see `deploys/README.md`. The app has no screen for any of it. Without a key it is done by hand in App Store
-  Connect. What Apple actually
+  price change; see `deploys/README.md`. The Market page shows an admin each product's App Store state and price
+  (`GetAppleProductStatuses`). Without a key it is done by hand in App Store Connect. What Apple actually
   charged is what the server records.
 * Buying: the server prepares the purchase (`MakeMarketPurchase` with `payment_provider = APPLE` answers with the App Store
   product and a random token), the app buys it with that token as `appAccountToken`, then gives the signed transaction

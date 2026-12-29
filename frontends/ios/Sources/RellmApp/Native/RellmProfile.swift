@@ -157,6 +157,9 @@ private struct RellmProfileContent: View {
                 actions(detail)
                 if let error = model.error { ErrorLine(message: error) }
                 contacts(detail)
+                if let actor = marketActor {
+                    ProfileMarketSection(host: model.host, userId: detail.id, actor: actor, isSelf: actor.userId == detail.id, isAdmin: session.isAdmin(accountId: actor.id))
+                }
             } else {
                 // Not read yet (or it couldn't be): the reader's own profile still has its Edit button, and a failure says so.
                 if let account = model.ownAccount {
@@ -171,6 +174,11 @@ private struct RellmProfileContent: View {
             }
         }
         .padding(.horizontal, 12)
+    }
+
+    /// Who may see what this person holds on the Market: they themself, or an admin of their server.
+    private var marketActor: RellmAccount? {
+        model.editAccount ?? model.detailAccount.flatMap { session.isAdmin(accountId: $0.id) ? $0 : nil }
     }
 
     private func editButton(_ account: RellmAccount) -> some View {

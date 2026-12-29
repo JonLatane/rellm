@@ -34,6 +34,7 @@ impl ToProtoMarshalableMarketProduct for MarshalableMarketProduct {
             .to_proto_purchase_type()
             .unwrap_or(PurchaseType::MediaStorage);
         MarketProduct {
+            relist: false,
             id: product.id.to_proto_id(),
             r#type: purchase_type as i32,
             period: product

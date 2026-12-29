@@ -50,11 +50,14 @@ struct RellmDataSource: Sendable {
         RellmAdapter(endpoint: endpoint)
     }
 
-    func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(_ method: String, _ request: Request) async throws -> Response {
+    /// `patience`: how long to wait for a call the server itself takes long over (`RellmRPC.call`).
+    func call<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(
+        _ method: String, _ request: Request, patience: TimeInterval? = nil
+    ) async throws -> Response {
         if let account = await activeAccount() {
             do {
                 return try await accounts.perform(as: account.id) { token in
-                    try await rpc.call(method, request, on: endpoint, accessToken: token) as Response
+                    try await rpc.call(method, request, on: endpoint, accessToken: token, patience: patience) as Response
                 }
             } catch AccountError.sessionEnded where accountId == nil {
                 // The session is over (the Accounts panel will say so); the server's public content is still readable.
@@ -63,7 +66,7 @@ struct RellmDataSource: Sendable {
             // Asked to act as one account that can't: never as another, and never anonymously.
             throw AccountError.sessionEnded
         }
-        return try await rpc.call(method, request, on: endpoint)
+        return try await rpc.call(method, request, on: endpoint, patience: patience)
     }
 
     // MARK: Posts

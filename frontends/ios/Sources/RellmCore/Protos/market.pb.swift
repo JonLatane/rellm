@@ -497,6 +497,8 @@ nonisolated struct Rellm_MarketProduct: @unchecked Sendable {
   /// `GetMarketProductsResponse.market_products`' own doc), but hidden from every other caller and
   /// rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server
   /// will always set it to the time of the request, not the time sent *by* the request.
+  /// `UpdateMarketProduct` without it leaves the product as it is, delisted or not, so saving an edit from a page
+  /// that hasn't heard of a delisting can't undo it: `relist` is what puts a product back on sale.
   var delistedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
     get {_storage._delistedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
     set {_uniqueStorage()._delistedAt = newValue}
@@ -524,6 +526,13 @@ nonisolated struct Rellm_MarketProduct: @unchecked Sendable {
   var appleAmount: UInt32 {
     get {_storage._appleAmount}
     set {_uniqueStorage()._appleAmount = newValue}
+  }
+
+  /// Request-only, never set in responses: `UpdateMarketProduct` puts the product back on sale (clears `delisted_at`,
+  /// whatever the request says there).
+  var relist: Bool {
+    get {_storage._relist}
+    set {_uniqueStorage()._relist = newValue}
   }
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -846,6 +855,96 @@ nonisolated struct Rellm_CreateAppleProductResponse: Sendable {
   init() {}
 
   fileprivate var _marketProduct: Rellm_MarketProduct? = nil
+}
+
+/// Admin only. Asks App Store Connect how this server's products stand there. See `GetAppleProductStatuses`.
+nonisolated struct Rellm_GetAppleProductStatusesRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+nonisolated struct Rellm_GetAppleProductStatusesResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// One for every product that has an `apple_product_id`, delisted ones included.
+  var statuses: [Rellm_AppleProductStatus] = []
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// How a product stands in App Store Connect right now.
+nonisolated struct Rellm_AppleProductStatus: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var marketProductID: String = String()
+
+  /// The App Store product that was looked up.
+  var appleProductID: String = String()
+
+  /// Apple's own name for where the product is on its way through App Review: `MISSING_METADATA`, `READY_TO_SUBMIT`,
+  /// `WAITING_FOR_REVIEW`, `IN_REVIEW`, `DEVELOPER_ACTION_NEEDED`, `PENDING_BINARY_APPROVAL`, `APPROVED`,
+  /// `DEVELOPER_REMOVED_FROM_SALE`, `REMOVED_FROM_SALE`, `REJECTED`, or one Apple has added since. Blank when App Store Connect has
+  /// no product of this kind (subscription or one-time) with this ID.
+  var state: String = String()
+
+  /// Whether the screenshot App Review wants is there. Only looked up, and set, while the state is `MISSING_METADATA`.
+  var hasReviewScreenshot_p: Bool {
+    get {_hasReviewScreenshot_p ?? false}
+    set {_hasReviewScreenshot_p = newValue}
+  }
+  /// Returns true if `hasReviewScreenshot_p` has been explicitly set.
+  var hasHasReviewScreenshot_p: Bool {self._hasReviewScreenshot_p != nil}
+  /// Clears the value of `hasReviewScreenshot_p`. Subsequent reads from it will return its default value.
+  mutating func clearHasReviewScreenshot_p() {self._hasReviewScreenshot_p = nil}
+
+  /// What new buyers in the US pay today, in US cents. Unset when no US price has begun.
+  var price: Int64 {
+    get {_price ?? 0}
+    set {_price = newValue}
+  }
+  /// Returns true if `price` has been explicitly set.
+  var hasPrice: Bool {self._price != nil}
+  /// Clears the value of `price`. Subsequent reads from it will return its default value.
+  mutating func clearPrice() {self._price = nil}
+
+  /// The next US price that is scheduled, in US cents, and the day it begins (`YYYY-MM-DD`). Both unset when none is.
+  var nextPrice: Int64 {
+    get {_nextPrice ?? 0}
+    set {_nextPrice = newValue}
+  }
+  /// Returns true if `nextPrice` has been explicitly set.
+  var hasNextPrice: Bool {self._nextPrice != nil}
+  /// Clears the value of `nextPrice`. Subsequent reads from it will return its default value.
+  mutating func clearNextPrice() {self._nextPrice = nil}
+
+  var nextPriceStarts: String {
+    get {_nextPriceStarts ?? String()}
+    set {_nextPriceStarts = newValue}
+  }
+  /// Returns true if `nextPriceStarts` has been explicitly set.
+  var hasNextPriceStarts: Bool {self._nextPriceStarts != nil}
+  /// Clears the value of `nextPriceStarts`. Subsequent reads from it will return its default value.
+  mutating func clearNextPriceStarts() {self._nextPriceStarts = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _hasReviewScreenshot_p: Bool? = nil
+  fileprivate var _price: Int64? = nil
+  fileprivate var _nextPrice: Int64? = nil
+  fileprivate var _nextPriceStarts: String? = nil
 }
 
 /// A pending Stripe Checkout Session, ready to redirect the buyer's browser to.
@@ -1944,7 +2043,7 @@ nonisolated extension Rellm_MarketSubscriptionState: SwiftProtobuf._ProtoNamePro
 
 nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MarketProduct"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}type\0\u{1}period\0\u{1}amount\0\u{1}currency\0\u{3}available_count\0\u{3}sold_count\0\u{4}\u{3}media_storage_subscription_details\0\u{3}ai_grant_subscription_details\0\u{3}rellm_hosting_subscription_details\0\u{3}permissions_access_subscription_details\0\u{3}subdomain_subscription_details\0\u{4}\u{6}created_at\0\u{3}delisted_at\0\u{3}apple_product_id\0\u{3}apple_amount\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}type\0\u{1}period\0\u{1}amount\0\u{1}currency\0\u{3}available_count\0\u{3}sold_count\0\u{4}\u{3}media_storage_subscription_details\0\u{3}ai_grant_subscription_details\0\u{3}rellm_hosting_subscription_details\0\u{3}permissions_access_subscription_details\0\u{3}subdomain_subscription_details\0\u{4}\u{6}created_at\0\u{3}delisted_at\0\u{3}apple_product_id\0\u{3}apple_amount\0\u{1}relist\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -1959,6 +2058,7 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
     var _delistedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
     var _appleProductID: String = String()
     var _appleAmount: UInt32 = 0
+    var _relist: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1981,6 +2081,7 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
       _delistedAt = source._delistedAt
       _appleProductID = source._appleProductID
       _appleAmount = source._appleAmount
+      _relist = source._relist
     }
   }
 
@@ -2075,6 +2176,7 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
         case 21: try { try decoder.decodeSingularMessageField(value: &_storage._delistedAt) }()
         case 22: try { try decoder.decodeSingularStringField(value: &_storage._appleProductID) }()
         case 23: try { try decoder.decodeSingularUInt32Field(value: &_storage._appleAmount) }()
+        case 24: try { try decoder.decodeSingularBoolField(value: &_storage._relist) }()
         default: break
         }
       }
@@ -2143,6 +2245,9 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
       if _storage._appleAmount != 0 {
         try visitor.visitSingularUInt32Field(value: _storage._appleAmount, fieldNumber: 23)
       }
+      if _storage._relist != false {
+        try visitor.visitSingularBoolField(value: _storage._relist, fieldNumber: 24)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -2164,6 +2269,7 @@ nonisolated extension Rellm_MarketProduct: SwiftProtobuf.Message, SwiftProtobuf.
         if _storage._delistedAt != rhs_storage._delistedAt {return false}
         if _storage._appleProductID != rhs_storage._appleProductID {return false}
         if _storage._appleAmount != rhs_storage._appleAmount {return false}
+        if _storage._relist != rhs_storage._relist {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -2685,6 +2791,119 @@ nonisolated extension Rellm_CreateAppleProductResponse: SwiftProtobuf.Message, S
     if lhs.price != rhs.price {return false}
     if lhs.requestedPrice != rhs.requestedPrice {return false}
     if lhs.isSubscription != rhs.isSubscription {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetAppleProductStatusesRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetAppleProductStatusesRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap()
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    // Load everything into unknown fields
+    while try decoder.nextFieldNumber() != nil {}
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetAppleProductStatusesRequest, rhs: Rellm_GetAppleProductStatusesRequest) -> Bool {
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetAppleProductStatusesResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetAppleProductStatusesResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}statuses\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.statuses) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.statuses.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.statuses, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetAppleProductStatusesResponse, rhs: Rellm_GetAppleProductStatusesResponse) -> Bool {
+    if lhs.statuses != rhs.statuses {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_AppleProductStatus: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".AppleProductStatus"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}market_product_id\0\u{3}apple_product_id\0\u{1}state\0\u{3}has_review_screenshot\0\u{1}price\0\u{3}next_price\0\u{3}next_price_starts\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.marketProductID) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.appleProductID) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.state) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self._hasReviewScreenshot_p) }()
+      case 5: try { try decoder.decodeSingularInt64Field(value: &self._price) }()
+      case 6: try { try decoder.decodeSingularInt64Field(value: &self._nextPrice) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self._nextPriceStarts) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.marketProductID.isEmpty {
+      try visitor.visitSingularStringField(value: self.marketProductID, fieldNumber: 1)
+    }
+    if !self.appleProductID.isEmpty {
+      try visitor.visitSingularStringField(value: self.appleProductID, fieldNumber: 2)
+    }
+    if !self.state.isEmpty {
+      try visitor.visitSingularStringField(value: self.state, fieldNumber: 3)
+    }
+    try { if let v = self._hasReviewScreenshot_p {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._price {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 5)
+    } }()
+    try { if let v = self._nextPrice {
+      try visitor.visitSingularInt64Field(value: v, fieldNumber: 6)
+    } }()
+    try { if let v = self._nextPriceStarts {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 7)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_AppleProductStatus, rhs: Rellm_AppleProductStatus) -> Bool {
+    if lhs.marketProductID != rhs.marketProductID {return false}
+    if lhs.appleProductID != rhs.appleProductID {return false}
+    if lhs.state != rhs.state {return false}
+    if lhs._hasReviewScreenshot_p != rhs._hasReviewScreenshot_p {return false}
+    if lhs._price != rhs._price {return false}
+    if lhs._nextPrice != rhs._nextPrice {return false}
+    if lhs._nextPriceStarts != rhs._nextPriceStarts {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -10,7 +10,7 @@ Accounts / Messages / Starred / Create panels, Custom Tabs for links that leave 
 Picture included), Coil for images.
 
 * **Pages**: Home (the server's configuration: Events strip over the Posts feed, just one of them, or a single post), Posts,
-  Events (Row, List, Grid and Calendar -- month, week, day), Media / Video / Audio / Images, Market (browse), People, About,
+  Events (Row, List, Grid and Calendar -- month, week, day), Media / Video / Audio / Images, Market (browse; admins manage the products), People, About,
   profiles (Rellm, Mastodon, Bluesky), post / event / federated-post pages, My Media (edit details, delete), Sessions, Edit Profile, Settings.
 * **One feed from several networks**: every Rellm server you've added plus your Mastodon and Bluesky accounts, merged
   (Recent / Popular / Following) with the **Countabilibar**; paging uses the web app's frontier rule (`FeedPager`).
@@ -350,7 +350,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
 * **Server settings** (admins): everything the web app's Server Information page edits except the custom CSS -- About; Theme (colors, the four
   logo slots, the navigation-tab editor with reordering and the Home page choice); each feature's defaults; Search; default permission sets;
   Sign-in and contact (ways to sign up/in, private accounts, contact methods, text-message and email providers with their keys); Market and
-  payments (Stripe, App Store, App Store Connect); Federation (Rellm, Mastodon and Bluesky servers, Facebook, X); CDN; Cluster.
+  payments (Stripe, the App Store and connecting to App Store Connect); Federation (Rellm, Mastodon and Bluesky servers, Facebook, X); CDN; Cluster.
 * **Profiles by identity**: the Accounts panel's *View Profile* opens a Rellm account by its user id (read as that account while it is on and
   signed in, else without it -- also if its session turns out to be over), a Bluesky one by its DID; a rename can't open someone else. A
   profile with several linked accounts on one server pages each account on its own (`m:2,-,0`: a timeout retries the same page, a private
@@ -382,7 +382,8 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
 ## Differences from the iOS app
 
 * **Market** lists the server's products (server picker, your subscriptions, stock) and sends you to the web to buy: the server has no
-  Google Play Billing (and the iOS app's Apple purchases are an App Store mechanism); nothing is sold in-app.
+  Google Play Billing (and the iOS app's Apple purchases are an App Store mechanism); nothing is sold in-app. An admin manages the products here as on the web and iOS: add, edit, delist, and create, price and
+  check them in the App Store.
 * **Glass**: the iOS bars are Liquid Glass (blurred, translucent); Android's are solid bars in the server's colors, since Compose has no backdrop blur
   without a library. The panels are top-anchored cards rather than Android's usual bottom sheets, to match iOS.
 * **Year view**: neither app has one yet (the web app does).

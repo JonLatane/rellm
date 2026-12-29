@@ -155,12 +155,22 @@ class RellmRpc(
         lock.withLock { if (current(generation)) authorities.remove(route.cacheKey, authority) }
     }
 
+    /**
+     * A unary call. [patienceMs] is for a call the server itself takes long over (it asks Apple something): it is waited for that long, and sent to
+     * one address only, since one that is merely slow would otherwise be given up on and the work started again at another port.
+     */
     suspend fun <R> call(
-        method: String, request: MessageLite, on: ServerEndpoint, accessToken: String? = null, approving: Boolean = false, parse: (ByteArray) -> R,
+        method: String, request: MessageLite, on: ServerEndpoint, accessToken: String? = null, approving: Boolean = false, patienceMs: Long? = null, parse: (ByteArray) -> R,
     ): R {
         val body = GrpcWeb.requestBody(request.toByteArray())
-        val route = route(on, approving)
-        val candidates = route.candidates
+        var route = route(on, approving)
+        if (patienceMs != null && route.candidates.size > 1) {
+            // A small call finds the port first (a refusal teaches it too: it came from the gRPC server).
+            try { call("GetServiceVersion", com.google.protobuf.Empty.getDefaultInstance(), on, approving = approving) { } } catch (_: RpcException) { }
+            route = route(on, approving)
+        }
+        val timeoutMs = patienceMs ?: this.timeoutMs
+        val candidates = if (patienceMs == null) route.candidates else route.candidates.take(1)
         var last: Exception = ClientException("empty response")
         // Set once any address has been tried and failed for another reason than the address rule: that request may have reached its server (and
         // done its work) with only the answer lost, so a later address's refusal must not make the whole call read as "nothing was sent".

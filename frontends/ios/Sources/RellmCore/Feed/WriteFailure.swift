@@ -48,6 +48,10 @@ enum WriteFailure {
         "fcm_service_account_invalid": "That isn't a Firebase service account key: it needs a type of service_account, a project_id, a client_email and a private_key. (An app's google-services.json won't do.)",
         "fcm_private_key_invalid": "The private key in that file can't be used to sign. Generate a new key in the Firebase console.",
         "fcm_service_account_too_large": "That's too large to be a service account key file.",
+        "app_store_connect_ids_required": "Enter the App Store Connect key's issuer ID and key ID.",
+        "app_store_connect_key_required": "Paste the App Store Connect private key (.p8) too.",
+        "app_store_connect_key_invalid": "That isn't a usable App Store Connect private key. Paste the contents of the .p8 file.",
+        "apple_bundle_id_required": "Enter the iOS app's bundle ID to turn the App Store on.",
         "failed_to_save_fcm": "The server couldn't save the Firebase Push key. Try again.",
         "client_domain_too_long": "A frontend or backend host can be at most 253 characters.",
     ]

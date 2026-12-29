@@ -58,12 +58,13 @@ class RellmDataSource(
         return book.activeRellmAccount(endpoint.host)
     }
 
-    suspend fun <R> call(method: String, request: MessageLite, parse: (ByteArray) -> R): R {
+    /** [patienceMs]: how long to wait for a call the server itself takes long over ([RellmRpc.call]). */
+    suspend fun <R> call(method: String, request: MessageLite, patienceMs: Long? = null, parse: (ByteArray) -> R): R {
         val account = activeAccount()
         if (account != null) {
             try {
                 return try {
-                    accounts.perform(account.id) { token -> rpc.call(method, request, endpoint, token, parse = parse) }
+                    accounts.perform(account.id) { token -> rpc.call(method, request, endpoint, token, patienceMs = patienceMs, parse = parse) }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -72,7 +73,7 @@ class RellmDataSource(
                     // does: the ordinary route first, repeated with the one-call approval only when the guard refused it before anything was sent (never after a request went out: a lost answer
                     // must not be repeated, since the first attempt may have done its work).
                     if (!includesSwitchedOff || account.enabled || e !is DestinationRefusedException) throw e
-                    accounts.perform(account.id, approving = true) { token -> rpc.call(method, request, endpoint, token, approving = true, parse = parse) }
+                    accounts.perform(account.id, approving = true) { token -> rpc.call(method, request, endpoint, token, approving = true, patienceMs = patienceMs, parse = parse) }
                 }
             } catch (e: AccountException) {
                 // The session is over (the Accounts panel will say so); the server's public content is still readable.
@@ -82,7 +83,7 @@ class RellmDataSource(
             // Asked to act as one account that can't: never as another, and never anonymously.
             throw AccountException(AccountError.SESSION_ENDED)
         }
-        return rpc.call(method, request, endpoint, null, parse = parse)
+        return rpc.call(method, request, endpoint, null, patienceMs = patienceMs, parse = parse)
     }
 
     private suspend fun callUnit(method: String, request: MessageLite) { call(method, request) { } }
@@ -870,6 +871,48 @@ class RellmDataSource(
         call("GetMarketProducts", Market.GetMarketProductsRequest.getDefaultInstance()) { Market.GetMarketProductsResponse.parseFrom(it) }
             .marketProductsList.map(MarketAdapter::product).filter { !it.delisted }
 
+    // Market administration
+
+    /** Every product as the server has it, the delisted ones included. */
+    suspend fun adminProducts(): List<Market.MarketProduct> =
+        call("GetMarketProducts", Market.GetMarketProductsRequest.getDefaultInstance()) { Market.GetMarketProductsResponse.parseFrom(it) }.marketProductsList
+
+    suspend fun createProduct(product: Market.MarketProduct): Market.MarketProduct = call("CreateMarketProduct", product) { Market.MarketProduct.parseFrom(it) }
+
+    suspend fun updateProduct(product: Market.MarketProduct): Market.MarketProduct = call("UpdateMarketProduct", product) { Market.MarketProduct.parseFrom(it) }
+
+    /** The signed-in account's own AI providers, with the models each offers. */
+    suspend fun ownAIProviders(): List<AIProviderChoice> {
+        val response = call("GetAIProviders", Users.User.getDefaultInstance()) { rellm.AiProviders.GetAIProvidersResponse.parseFrom(it) }
+        return response.providersList.map { p -> AIProviderChoice(p.id, p.name, response.aiModelsList.filter { it.provider.id == p.id }.map { it.modelName }) }
+    }
+
+    /** Asks Apple anew each time, and Apple limits requests per hour: ask when an admin looks, never on a timer. */
+    suspend fun appleProductStatuses(): List<Market.AppleProductStatus> =
+        call("GetAppleProductStatuses", Empty.getDefaultInstance(), APP_STORE_PATIENCE_MS) { Market.GetAppleProductStatusesResponse.parseFrom(it) }.statusesList
+
+    suspend fun createAppleProduct(productId: String): Market.CreateAppleProductResponse =
+        call("CreateAppleProduct", Market.CreateAppleProductRequest.newBuilder().setMarketProductId(productId).build(), APP_STORE_CREATE_PATIENCE_MS) { Market.CreateAppleProductResponse.parseFrom(it) }
+
+    suspend fun syncApplePrice(productId: String): Market.SyncApplePriceResponse =
+        call("SyncApplePrice", Market.SyncApplePriceRequest.newBuilder().setMarketProductId(productId).build(), APP_STORE_PATIENCE_MS) { Market.SyncApplePriceResponse.parseFrom(it) }
+
+    /** Lists the apps the server's API key can see (no [bundleId]), or connects the server to one of them. */
+    suspend fun setUpAppStore(bundleId: String = "", replacingNotificationUrl: Boolean = false): Market.SetUpAppStoreResponse =
+        call("SetUpAppStore", Market.SetUpAppStoreRequest.newBuilder().setBundleId(bundleId).setReplaceNotificationUrl(replacingNotificationUrl).build(), APP_STORE_PATIENCE_MS) { Market.SetUpAppStoreResponse.parseFrom(it) }
+
+    /** What a person holds on the Market, for them or an admin. (Anyone else is told nothing, which reads as nothing held.) */
+    suspend fun profileMarket(userId: String): ProfileMarket? = userById(userId)?.let { user ->
+        ProfileMarket(user.marketSubscriptionsList.map(ProfileSubscription::of), if (user.hasSubdomain()) ProfileSubdomain.of(user.subdomain, endpoint.host) else null)
+    }
+
+    /** Ends a subscription at the end of what has been paid for: the caller's own, or (an admin) anyone's. */
+    suspend fun cancelSubscription(id: String) = callUnit("CancelMarketSubscription", Market.MarketSubscription.newBuilder().setId(id).build())
+
+    /** Lets a person have their subdomain without a subscription, or takes that back. */
+    suspend fun setSubdomain(userId: String, enabled: Boolean): ProfileSubdomain =
+        ProfileSubdomain.of(call("SetUserSubdomain", Users.SetUserSubdomainRequest.newBuilder().setUserId(userId).setEnabled(enabled).build()) { Users.UserSubdomain.parseFrom(it) }, endpoint.host)
+
     /** Reads the configuration afresh, lets [edit] change it, and saves it (`ConfigureServer` replaces the whole configuration). The saved configuration comes back. */
     suspend fun configureServer(edit: (ServerConfigurationOuterClass.ServerConfiguration.Builder) -> Unit): ServerConfigurationOuterClass.ServerConfiguration =
         // One save at a time from this app: two sections' Save buttons pressed together would otherwise read the same snapshot and each write
@@ -979,6 +1022,12 @@ class RellmDataSource(
     }
 
     companion object {
+        /**
+         * How long to wait for a call that makes the server ask Apple something, and for one that has it create a subscription (about 175 countries'
+         * prices, one request each).
+         */
+        const val APP_STORE_PATIENCE_MS = 90_000L
+        const val APP_STORE_CREATE_PATIENCE_MS = 280_000L
         const val PAGE_SIZE = 200
         const val USERS_PAGE_SIZE = 1000
         const val EVENTS_PAGE_SIZE = 1000

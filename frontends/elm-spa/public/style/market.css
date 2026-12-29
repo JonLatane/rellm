@@ -640,6 +640,22 @@
   align-items: flex-start;
 }
 
+.market-apple-status {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.market-apple-status-state {
+  font-weight: 600;
+}
+
+.market-apple-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
 .market-apple-price-error {
   color: var(--danger);
 }

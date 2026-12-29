@@ -43,6 +43,7 @@ fn admin(conn: &mut Conn, name: &str) -> models::User {
 fn hosting_product(conn: &mut Conn, admin: &models::User) -> MarketProduct {
     create_market_product(
         MarketProduct {
+            relist: false,
             id: String::new(),
             r#type: PurchaseType::RellmHosting as i32,
             period: PurchasePeriod::Annual as i32,
@@ -334,6 +335,7 @@ fn marking_read_works_for_any_subscription_type_and_rejects_unknown_ids() {
         let admin = admin(conn, "mkt_read_type_admin");
         let product = create_market_product(
             MarketProduct {
+                relist: false,
                 id: String::new(),
                 r#type: PurchaseType::MediaStorage as i32,
                 period: PurchasePeriod::Monthly as i32,
@@ -421,6 +423,7 @@ fn a_client_cannot_set_notes_last_read_through_update_market_subscription() {
 fn media_storage_subscription(conn: &mut Conn, buyer: &models::User, admin: &models::User) -> models::MarketSubscription {
     let product = create_market_product(
         MarketProduct {
+            relist: false,
             id: String::new(),
             r#type: PurchaseType::MediaStorage as i32,
             period: PurchasePeriod::Monthly as i32,

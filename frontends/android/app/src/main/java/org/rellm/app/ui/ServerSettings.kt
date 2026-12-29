@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.rellm.core.feed.ApnsKeysDraft
+import org.rellm.core.feed.AppStoreAdmin
+import org.rellm.core.feed.AppStoreSettingsDraft
 import org.rellm.core.feed.ByteUnit
 import org.rellm.core.feed.CdnDraft
 import org.rellm.core.feed.ClusterDraft
@@ -167,7 +169,11 @@ fun ServerSettingsPage(host: String, accountId: String) {
                         for (set in PermissionSet.entries) OutlinedButton({ section = SettingsSection.PermissionList(set) }, Modifier.fillMaxWidth()) { Text(set.label, Modifier.weight(1f)); Text("›") }
                     }
                     is SettingsSection.PermissionList -> PermissionListForm(current, s.set, saving, error, notice) { edit -> save(edit) }
-                    SettingsSection.Market -> MarketForm(current, saving, error, notice) { edit -> save(edit) }
+                    SettingsSection.Market -> MarketForm(
+                        current, saving, error, notice,
+                        // Connecting changes the server's configuration: it is read again, so nothing saved from here afterwards undoes it.
+                        setUpAppStore = { bundleId, replacing -> data.setUpAppStore(bundleId, replacing).also { if (bundleId.isNotEmpty()) load() } },
+                    ) { edit -> save(edit) }
                 }
             }
         }
@@ -224,7 +230,7 @@ private fun AboutForm(config: ServerConfiguration, saving: Boolean, error: Strin
 }
 
 @Composable
-private fun <T> Choice(label: String, value: T, choices: List<T>, text: (T) -> String, onChange: (T) -> Unit) {
+internal fun <T> Choice(label: String, value: T, choices: List<T>, text: (T) -> String, onChange: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton({ open = true }, Modifier.fillMaxWidth()) { Text("$label: ${text(value)}", Modifier.weight(1f)) }
@@ -687,21 +693,94 @@ private fun ProviderCard(spec: ProviderSpec, config: ServerConfiguration, saving
 }
 
 @Composable
-private fun MarketForm(config: ServerConfiguration, saving: Boolean, error: String?, notice: String?, save: Save) {
+private fun MarketForm(
+    config: ServerConfiguration, saving: Boolean, error: String?, notice: String?, setUpAppStore: suspend (String, Boolean) -> rellm.Market.SetUpAppStoreResponse, save: Save,
+) {
     var enabled by remember { mutableStateOf(config.marketSettings.enabled) }
     var saved by remember { mutableStateOf(enabled) }
     FormTitle("Market and payments")
     ToggleRow("Open the Market", enabled) { enabled = it }
     Note(if (config.marketSettings.stripeConfigured) "Stripe is set up: the web Market can take payments." else "Stripe isn't set up yet, so the web Market can't take payments.")
-    Note(if (config.marketSettings.appleConfigured) "The App Store is set up: the iOS app can sell products that have an App Store product ID. Their prices are 18% above the web price." else "The App Store isn't set up yet, so the iOS app can't sell anything.")
+    Note(if (config.marketSettings.appleConfigured) "The App Store is set up: the iOS app can sell products that have an App Store product ID (create them on the Market page). Their prices are 18% above the web price." else "The App Store isn't set up yet, so the iOS app can't sell anything.")
     SaveSection(enabled != saved, saving, error, notice) { val on = enabled; if (save { it.marketSettings = it.marketSettings.toBuilder().setEnabled(on).build() }) saved = on }
     HorizontalDivider()
     SectionHeader("Payment providers", Modifier)
-    // The server checks purchases against Apple's own root certificate, so the App Store needs no secrets: in App Store Connect, point the
-    // production and sandbox Server Notifications URLs at https://<this server>/webhooks/apple.
-    for (spec in listOf(Providers.stripe, Providers.appStore, Providers.appStoreConnect)) ProviderCard(spec, config, saving, save)
-    Note("With an App Store Connect key, \"Connect to App Store Connect\" on the web app's Market settings fills this in, points the app's server notifications at this server, and lets the Market page create products in the App Store. The private key is never shown again.")
-    if (config.appStoreConnectConfig.usingEnvironment) Note("An App Store Connect key set up with \"rellm deploy app_store_connect_key\" is in use. One saved here is used in its place.")
+    ProviderCard(Providers.stripe, config, saving, save)
+    AppStoreCard(config, saving, error, setUpAppStore, save)
+}
+
+/**
+ * The App Store part of the Market settings: the app purchases come from, the App Store Connect API key, and connecting the two. (The web app's Market
+ * tab, the iOS app's `AppStoreSettingsSection`.)
+ */
+@Composable
+private fun AppStoreCard(config: ServerConfiguration, saving: Boolean, saveError: String?, setUp: suspend (String, Boolean) -> rellm.Market.SetUpAppStoreResponse, save: Save) {
+    val scope = rememberCoroutineScope()
+    val theme = LocalAppTheme.current
+    var expanded by remember { mutableStateOf(false) }
+    // The form starts over whenever what the server has changes: a save, or connecting to an app.
+    val opened = remember(config.marketSettings.appleConfig, config.appStoreConnectConfig) { AppStoreSettingsDraft.of(config) }
+    var draft by remember(config.marketSettings.appleConfig, config.appStoreConnectConfig) { mutableStateOf(opened) }
+    var listed by remember { mutableStateOf<rellm.Market.SetUpAppStoreResponse?>(null) }
+    var connected by remember { mutableStateOf<rellm.Market.SetUpAppStoreResponse?>(null) }
+    var asking by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    fun ask(bundleId: String, replacing: Boolean) {
+        asking = true; failure = null
+        scope.launch {
+            try {
+                val response = setUp(bundleId, replacing)
+                if (bundleId.isEmpty()) listed = response else connected = response
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { failure = appStoreFailure(e) } finally { asking = false }
+        }
+    }
+    val plain = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(theme.surfaceVariant).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+            Text("App Store", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            if (opened.enabled) Text("On", color = Color(0xFF2E9E5B), fontSize = 13.sp)
+            Text(if (expanded) "  ▲" else "  ▼", color = theme.muted)
+        }
+        if (!expanded) return@Column
+        ToggleRow("Enabled", draft.enabled) { draft = draft.copy(enabled = it) }
+        OutlinedTextField(draft.bundleId, { draft = draft.copy(bundleId = it) }, Modifier.fillMaxWidth(), label = { Text("Bundle ID of the iOS app") }, singleLine = true, keyboardOptions = plain)
+        ToggleRow("Accept sandbox (TestFlight) purchases", draft.allowSandbox) { draft = draft.copy(allowSandbox = it) }
+        Note(AppStoreSettingsDraft.SANDBOX_NOTE)
+        Text("App Store Connect API key: ${AppStoreSettingsDraft.keySummary(config)}", fontSize = 13.sp)
+        OutlinedTextField(draft.issuerId, { draft = draft.copy(issuerId = it) }, Modifier.fillMaxWidth(), label = { Text("Issuer ID") }, singleLine = true, keyboardOptions = plain)
+        OutlinedTextField(draft.keyId, { draft = draft.copy(keyId = it) }, Modifier.fillMaxWidth(), label = { Text("Key ID") }, singleLine = true, keyboardOptions = plain)
+        OutlinedTextField(
+            draft.privateKey, { draft = draft.copy(privateKey = it) }, Modifier.fillMaxWidth(),
+            label = { Text(if (config.appStoreConnectConfig.connectPrivateKeySet) "Private key (.p8), saved; paste to replace" else "Private key (.p8 file's contents)") },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
+        )
+        Note(AppStoreSettingsDraft.KEY_NOTE)
+        saveError?.let { ErrorLine(it) }
+        Button({
+            val form = draft
+            scope.launch { if (save { form.apply(it, opened) }) draft = draft.copy(privateKey = "") }
+        }, Modifier.fillMaxWidth(), enabled = draft != opened && !saving && !asking) { Text(if (saving) "Saving…" else "Save App Store") }
+        if (AppStoreSettingsDraft.hasKey(config)) {
+            val done = connected
+            if (done != null) Text("✓ ${AppStoreAdmin.connectedText(done)}", color = Color(0xFF2E9E5B), fontSize = 13.sp)
+            else {
+                OutlinedButton({ ask("", false) }, Modifier.fillMaxWidth(), enabled = !asking && !saving) { Text(if (asking) "Asking App Store Connect…" else "Connect to App Store Connect") }
+                listed?.let { list ->
+                    if (list.appsList.isEmpty()) Note("The API key's team has no apps in App Store Connect.")
+                    for (app in list.appsList) {
+                        Text("${app.name} (${app.bundleId})", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Note(AppStoreAdmin.appStatus(list.notificationUrl, app) + ".")
+                        OutlinedButton({ ask(app.bundleId, AppStoreAdmin.needsReplacing(list.notificationUrl, app)) }, enabled = !asking && !saving) { Text(AppStoreAdmin.useAppTitle(list.notificationUrl, app)) }
+                    }
+                }
+            }
+            failure?.let { ErrorLine(it) }
+        }
+        AppStoreLinks(
+            AppStoreAdmin.apiKeysLink, AppStoreAdmin.agreementsLink, AppStoreAdmin.appInfoLink(config.marketSettings.appleConfig.appleAppId),
+            AppStoreAdmin.notificationsHelpLink, AppStoreAdmin.reviewHelpLink,
+        )
+    }
 }
 
 @Composable

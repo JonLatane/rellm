@@ -157,6 +157,8 @@ message MarketProduct {
   // `GetMarketProductsResponse.market_products`' own doc), but hidden from every other caller and
   // rejected by `MakeMarketPurchase`. Note: clients toggle listings by setting this, but the server
   // will always set it to the time of the request, not the time sent *by* the request.
+  // `UpdateMarketProduct` without it leaves the product as it is, delisted or not, so saving an edit from a page
+  // that hasn't heard of a delisting can't undo it: `relist` is what puts a product back on sale.
   optional google.protobuf.Timestamp delisted_at = 21;
 
   // The identifier of this product's in-app purchase in App Store Connect (e.g. `org.rellm.storage_10gb`) -- what the
@@ -171,6 +173,10 @@ message MarketProduct {
   // buyer is always charged what the App Store itself shows (its price points and storefront currencies decide),
   // which is what the purchase is recorded at. Ignored on any request.
   uint32 apple_amount = 23;
+
+  // Request-only, never set in responses: `UpdateMarketProduct` puts the product back on sale (clears `delisted_at`,
+  // whatever the request says there).
+  bool relist = 24;
 }
 
 // Request to get products available for purchase on a Rellm server. *Unauthenticated* --
@@ -340,6 +346,33 @@ message CreateAppleProductResponse {
   int64 requested_price = 5;
   // An auto-renewable subscription (true) or a one-time, non-consumable in-app purchase.
   bool is_subscription = 6;
+}
+
+// Admin only. Asks App Store Connect how this server's products stand there. See `GetAppleProductStatuses`.
+message GetAppleProductStatusesRequest {}
+
+message GetAppleProductStatusesResponse {
+  // One for every product that has an `apple_product_id`, delisted ones included.
+  repeated AppleProductStatus statuses = 1;
+}
+
+// How a product stands in App Store Connect right now.
+message AppleProductStatus {
+  string market_product_id = 1;
+  // The App Store product that was looked up.
+  string apple_product_id = 2;
+  // Apple's own name for where the product is on its way through App Review: `MISSING_METADATA`, `READY_TO_SUBMIT`,
+  // `WAITING_FOR_REVIEW`, `IN_REVIEW`, `DEVELOPER_ACTION_NEEDED`, `PENDING_BINARY_APPROVAL`, `APPROVED`,
+  // `DEVELOPER_REMOVED_FROM_SALE`, `REMOVED_FROM_SALE`, `REJECTED`, or one Apple has added since. Blank when App Store Connect has
+  // no product of this kind (subscription or one-time) with this ID.
+  string state = 3;
+  // Whether the screenshot App Review wants is there. Only looked up, and set, while the state is `MISSING_METADATA`.
+  optional bool has_review_screenshot = 4;
+  // What new buyers in the US pay today, in US cents. Unset when no US price has begun.
+  optional int64 price = 5;
+  // The next US price that is scheduled, in US cents, and the day it begins (`YYYY-MM-DD`). Both unset when none is.
+  optional int64 next_price = 6;
+  optional string next_price_starts = 7;
 }
 
 // A pending Stripe Checkout Session, ready to redirect the buyer's browser to.

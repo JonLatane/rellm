@@ -25,6 +25,7 @@ use crate::tests::factories::*;
 fn media_storage_product(admin: &models::User, conn: &mut crate::db_connection::PgPooledConnection) -> MarketProduct {
     create_market_product(
         MarketProduct {
+            relist: false,
             id: String::new(),
             r#type: PurchaseType::MediaStorage as i32,
             period: PurchasePeriod::Monthly as i32,
@@ -52,6 +53,7 @@ fn media_storage_product(admin: &models::User, conn: &mut crate::db_connection::
 fn ai_grants_product(admin: &models::User, conn: &mut crate::db_connection::PgPooledConnection) -> MarketProduct {
     create_market_product(
         MarketProduct {
+            relist: false,
             id: String::new(),
             r#type: PurchaseType::AiGrants as i32,
             period: PurchasePeriod::Monthly as i32,
@@ -83,6 +85,7 @@ fn permissions_access_product(
 ) -> MarketProduct {
     create_market_product(
         MarketProduct {
+            relist: false,
             id: String::new(),
             r#type: PurchaseType::PermissionsAccess as i32,
             period: PurchasePeriod::Monthly as i32,

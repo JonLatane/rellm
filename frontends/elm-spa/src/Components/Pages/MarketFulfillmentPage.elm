@@ -772,33 +772,10 @@ billingHistoryRowView browserTimeZone purchase =
 
         cardSuffix : Maybe { a | cardBrand : String, cardLast4 : String, viaAppStore : Bool } -> String
         cardSuffix maybeMethod =
-            maybeMethod |> Maybe.map (\m -> " · " ++ formatCardMethod m) |> Maybe.withDefault ""
+            maybeMethod |> Maybe.map (\m -> " · " ++ Market.formatCardMethod m) |> Maybe.withDefault ""
     in
     div [ class "market-fulfillment-billing-history-row" ]
         (span [ class "market-fulfillment-billing-history-date" ] [ text dateText ] :: paymentLines ++ refundLines)
-
-
-{-| E.g. "Visa •••• 4242" -- works for both `MarketPaymentMethod` and `MarketRefundMethod` (same
-`cardBrand`/`cardLast4` fields, structurally, just distinct generated types -- see `market.proto`'s
-own doc on why they're kept separate).
--}
-formatCardMethod : { a | cardBrand : String, cardLast4 : String, viaAppStore : Bool } -> String
-formatCardMethod method =
-    if method.viaAppStore then
-        "App Store"
-
-    else
-        capitalizeWord method.cardBrand ++ " •••• " ++ method.cardLast4
-
-
-capitalizeWord : String -> String
-capitalizeWord word =
-    case String.uncons word of
-        Just ( first, rest ) ->
-            String.cons (Char.toUpper first) rest
-
-        Nothing ->
-            word
 
 
 statusErrorView : AccountsPanel.FormStatus -> Html msg

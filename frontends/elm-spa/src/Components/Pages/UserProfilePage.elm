@@ -60,7 +60,7 @@ import Ports
 import Process
 import Proto.Google.Protobuf
 import Protobuf.Types.Int64
-import Proto.Rellm exposing (AIProvider, AIProviderGrant, ContactConsentChange, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, MarketPurchase, MarketPurchase_, MarketSubscription, RefreshTokenMetadata, SubdomainSettings, SyncDestination, SyncSource, User, UserSubdomain, defaultAIProvider, defaultDigitalOceanCredentials, defaultGeminiCredentials, defaultMediaReference, defaultOpenAICredentials, defaultSubdomainSettings, defaultSyncDestination, defaultSyncSource, unwrapMarketPurchase)
+import Proto.Rellm exposing (AIProvider, AIProviderGrant, ContactConsentChange, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, MarketPurchase_, MarketSubscription, RefreshTokenMetadata, SubdomainSettings, SyncDestination, SyncSource, User, UserSubdomain, defaultAIProvider, defaultDigitalOceanCredentials, defaultGeminiCredentials, defaultMediaReference, defaultOpenAICredentials, defaultSubdomainSettings, defaultSyncDestination, defaultSyncSource, unwrapMarketPurchase)
 import Proto.Rellm.AIProvider.Provider as AIProviderProvider
 import Proto.Rellm.ContactConsentState exposing (ContactConsentState(..))
 import Proto.Rellm.MarketSubscriptionState exposing (MarketSubscriptionState(..))
@@ -6931,7 +6931,7 @@ subscriptionStateLine browserTimeZone state subscription =
             span [ class "profile-subscription-row-status" ] [ text "Canceled" ]
 
 
-{-| One row per `MarketPurchase` in a subscription's `billingHistory` -- amount, date, and (when
+{-| One row per payment and refund in a subscription's `billingHistory` (`Market.billingEntries`) -- date, amount, and (when
 Stripe resolved one) the card actually charged/refunded, e.g. "Visa •••• 4242". No purchasing
 happens here (per `market.proto`'s own design note) -- this is read-only, same as the rest of
 `subscriptionsSection`.
@@ -6943,38 +6943,17 @@ billingHistoryView browserTimeZone purchases =
 
     else
         div [ class "profile-subscription-billing-history" ]
-            (purchases |> List.map unwrapMarketPurchase |> List.map (billingHistoryRowView browserTimeZone))
-
-
-billingHistoryRowView : SharedTime.BrowserTimeZone -> MarketPurchase -> Html Msg
-billingHistoryRowView browserTimeZone purchase =
-    let
-        dateText : String
-        dateText =
-            purchase.createdAt
-                |> Maybe.map (timestampToPosix >> SharedTime.formatDate browserTimeZone.zone)
-                |> Maybe.withDefault ""
-
-        amountAndCardText : String
-        amountAndCardText =
-            case ( purchase.marketPayments, purchase.marketRefunds ) of
-                ( payment :: _, _ ) ->
-                    Market.formatAmount payment.amount payment.currency ++ cardSuffix payment.method
-
-                ( [], refund :: _ ) ->
-                    "Refund " ++ Market.formatAmount refund.amount refund.currency ++ cardSuffix refund.method
-
-                ( [], [] ) ->
-                    ""
-
-        cardSuffix : Maybe { a | cardBrand : String, cardLast4 : String, viaAppStore : Bool } -> String
-        cardSuffix maybeMethod =
-            maybeMethod |> Maybe.map (\m -> " · " ++ formatCardMethod m) |> Maybe.withDefault ""
-    in
-    div [ class "profile-subscription-billing-history-row" ]
-        [ span [ class "profile-subscription-billing-history-date" ] [ text dateText ]
-        , span [ class "profile-subscription-billing-history-amount" ] [ text amountAndCardText ]
-        ]
+            (purchases
+                |> List.concatMap (unwrapMarketPurchase >> Market.billingEntries)
+                |> List.map
+                    (\entry ->
+                        div [ class "profile-subscription-billing-history-row" ]
+                            [ span [ class "profile-subscription-billing-history-date" ]
+                                [ text (entry.at |> Maybe.map (timestampToPosix >> SharedTime.formatDate browserTimeZone.zone) |> Maybe.withDefault "") ]
+                            , span [ class "profile-subscription-billing-history-amount" ] [ text entry.text ]
+                            ]
+                    )
+            )
 
 
 {-| An App Store subscription is billed and cancelled by Apple, never by this server
@@ -6988,29 +6967,6 @@ appStoreManageView =
         , a [ href Market.appStoreSubscriptionsUrl, target "_blank", rel "noopener noreferrer" ] [ text "App Store subscription settings" ]
         , text "."
         ]
-
-
-{-| E.g. "Visa •••• 4242" -- works for both `MarketPaymentMethod` and `MarketRefundMethod` (same
-`cardBrand`/`cardLast4` fields, structurally, just distinct generated types -- see
-`market.proto`'s own doc on why they're kept separate).
--}
-formatCardMethod : { a | cardBrand : String, cardLast4 : String, viaAppStore : Bool } -> String
-formatCardMethod method =
-    if method.viaAppStore then
-        "App Store"
-
-    else
-        capitalizeWord method.cardBrand ++ " •••• " ++ method.cardLast4
-
-
-capitalizeWord : String -> String
-capitalizeWord word =
-    case String.uncons word of
-        Just ( first, rest ) ->
-            String.cons (Char.toUpper first) rest
-
-        Nothing ->
-            word
 
 
 {-| The Permissions list -- plain badges (plus an Edit button, if `isAdmin`)
