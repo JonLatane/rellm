@@ -365,6 +365,20 @@ pub fn configure_server(
             market["apple_config"] = serde_json::to_value(existing).unwrap();
         }
     }
+    // `apple_app_id` names the app `apple_bundle_id` does (`SetUpAppStore` saves the two together): a client that edits the
+    // bundle ID alone sends the old app's ID back with it, which is dropped.
+    if let Some(incoming) = request.market_settings.as_ref().and_then(|m| m.apple_config.as_ref()).filter(|a| !a.apple_app_id.is_empty()) {
+        let stored = get_server_configuration_model(conn)
+            .ok()
+            .and_then(|c| c.market_settings)
+            .and_then(|m| serde_json::from_value::<protos::MarketSettings>(m).ok())
+            .and_then(|m| m.apple_config)
+            .unwrap_or_default();
+        let left_behind = stored.apple_app_id == incoming.apple_app_id && stored.apple_bundle_id.trim() != incoming.apple_bundle_id.trim();
+        if let (true, Some(market)) = (left_behind, new_config.market_settings.as_mut()) {
+            market["apple_config"]["apple_app_id"] = "".into();
+        }
+    }
 
     // `media_settings.server_media_usage_bytes`/`server_media_usage_calculated_at`/
     // `server_object_storage_usage_bytes`/`server_object_storage_usage_calculated_at` are

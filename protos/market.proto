@@ -291,6 +291,57 @@ message SyncApplePriceResponse {
   bool existing_subscribers_keep_price = 6;
 }
 
+// Admin only. Connects this server's Market to an app in App Store Connect. See `SetUpAppStore`.
+message SetUpAppStoreRequest {
+  // The bundle ID of the app to use. Blank changes nothing: the response just lists the apps the API key can see.
+  string bundle_id = 1;
+  // An app has one App Store Server Notifications URL per environment. If the app's already goes somewhere other than this
+  // server, the request is refused (`app_store_notification_url_in_use`) unless this is set, since the server it goes to
+  // would stop hearing of its renewals and refunds.
+  bool replace_notification_url = 2;
+}
+
+// An app of the App Store Connect team the API key belongs to.
+message AppStoreApp {
+  // Apple's numeric ID of the app (part of its App Store Connect addresses).
+  string app_id = 1;
+  string name = 2;
+  string bundle_id = 3;
+  // Where the app's App Store Server Notifications go now (blank = nowhere).
+  string notification_url = 4;
+  string sandbox_notification_url = 5;
+}
+
+message SetUpAppStoreResponse {
+  // The apps the API key can see, as they are after this request.
+  repeated AppStoreApp apps = 1;
+  // The address this server takes App Store Server Notifications at.
+  string notification_url = 2;
+  // The bundle ID this request set the server up with. Blank when it only listed the apps.
+  string configured_bundle_id = 3;
+}
+
+// Admin only. Creates a product's in-app purchase in App Store Connect. See `CreateAppleProduct`.
+message CreateAppleProductRequest {
+  string market_product_id = 1;
+}
+
+message CreateAppleProductResponse {
+  // The product, now with its `apple_product_id`.
+  MarketProduct market_product = 1;
+  // Apple's numeric ID of the app it was created in.
+  string app_id = 2;
+  // App Store Connect already had a product with this ID: only what it was missing was added.
+  bool already_existed = 3;
+  // The US price set, in US cents (the lowest App Store price point at or above `apple_amount`). 0 when the product
+  // already had one, which is left alone (`SyncApplePrice` changes it).
+  int64 price = 4;
+  // What the product's `apple_amount` asked for, in US cents.
+  int64 requested_price = 5;
+  // An auto-renewable subscription (true) or a one-time, non-consumable in-app purchase.
+  bool is_subscription = 6;
+}
+
 // A pending Stripe Checkout Session, ready to redirect the buyer's browser to.
 message MakeMarketPurchaseResponse {
   // Redirect the buyer's browser here (a Stripe-hosted Checkout page) to complete payment. Expires

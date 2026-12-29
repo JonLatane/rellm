@@ -252,8 +252,8 @@ rellm deploy native_push_keys -n bullcity --team-id ABCDE12345
 
 [`native_push_keys.sh`](./native_push_keys.sh)'s header lists every file it saves.
 
-### App Store prices for Market products
-A server that sells Market products in the iOS/macOS app can set each product's App Store price itself (the web price plus 18%, at Apple's nearest price point): on the site's Market page an admin presses **Set App Store Price** on the product. It needs an App Store Connect API key, which one command puts in the `rellm-app-store-connect` secret before restarting the server:
+### App Store setup for Market products
+A server that sells Market products in the iOS/macOS app sets most of that up itself, with an App Store Connect API key. One command puts the key in the `rellm-app-store-connect` secret and restarts the server:
 
 ```bash
 # See what it would do first (changes nothing, needs no -n):
@@ -267,11 +267,11 @@ rellm deploy app_store_connect_key -n bullcity
 * A key an admin saved in the app (the server's **Market** settings -> *App Store Connect API*) replaces this secret for that server.
 * As with the push keys, a deployment whose manifest predates the variables needs `rellm deploy update_backend_manifest -n <ns>`; the command says so.
 
-The key only sets prices. Selling through the App Store also needs, per site and app:
+Then, on the site, as an admin:
 
-1. In the server's **Market** settings: *App Store* enabled, with that site's app's bundle ID.
-2. In App Store Connect, an in-app purchase per product (one-time: non-consumable; monthly/annual: auto-renewable subscription), and its product ID on the product in the Market. **Give each subscription product a subscription group of its own**: Apple lets a person hold only one subscription per group, so buying a second product of the same group *replaces* the first.
-3. In App Store Connect -> the app -> *App Information* -> *App Store Server Notifications*: `https://<backend host>/webhooks/apple`, version 2, for both Production and Sandbox. **Without it a cancellation is never reported to the server**, which then keeps the subscription going until 30 days after the paid period ends.
+1. Server Information -> **Market** -> **Connect to App Store Connect**, and pick the site's app. This turns the App Store on with that app's bundle ID and points its App Store Server Notifications (version 2, Production and Sandbox) at `https://<backend host>/webhooks/apple`. **Without those a cancellation is never reported to the server**, which then keeps the subscription going until 30 days after the paid period ends. An app has one address per environment, so an app that already reports to another server is only moved if you say so.
+2. On the **Market** page, **Create All In App Store** (or **Create In App Store** on one product). Each product gets its in-app purchase (one-time: non-consumable; monthly/annual: auto-renewable subscription in a group of its own, since Apple lets a person hold only one subscription per group), a name and description, every country, and its price there: the web price plus 18%, at Apple's nearest price point. If it stops halfway, press it again; it goes on from there. After changing a price on the web, **Set App Store Price** updates the App Store's US one.
+3. In [App Store Connect](https://appstoreconnect.apple.com/apps), by hand: give each product a screenshot for App Review, and [submit them](https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-in-app-purchase); the first goes with a new version of the app. App Review buys in Apple's sandbox, so keep *Accept Sandbox Purchases* (Market settings) on until they are approved, then turn it off.
 
 [`app_store_connect_key.sh`](./app_store_connect_key.sh)'s header lists every file it saves.
 
@@ -646,7 +646,7 @@ Everything routine is a `make` target; the shell scripts under `deploys/` are fo
   * `copy_server_configuration.sh` (`make copy_server_configuration`): copies one `server_configurations` column between two namespaces' databases (per-namespace or central). Convenience wrappers: `make copy_server_cluster_configuration` (`cluster_resources`, rewriting its `namespace_id` to the target) and `make copy_server_vapid_configuration` (`web_push_config`). All take `SOURCE=` and `TARGET=`.
   * `native_app_links.sh` (`make native_app_links`, `native_app_links_plan`): see [Letting the native apps open your server's links](#letting-the-native-apps-open-your-servers-links). It reads `native_apps.txt` (not the repo's brand files: packages bundle only `deploys/`).
   * `native_push_keys.sh` (`make native_push_keys`, `native_push_keys_plan`): see [Push notifications to the native apps](#push-notifications-to-the-native-apps).
-  * `app_store_connect_key.sh` (`make app_store_connect_key`, `app_store_connect_key_plan`): see [App Store prices for Market products](#app-store-prices-for-market-products).
+  * `app_store_connect_key.sh` (`make app_store_connect_key`, `app_store_connect_key_plan`): see [App Store setup for Market products](#app-store-setup-for-market-products).
   * `kubernetes_logs.sh` (`make view_logs`, `view_server_logs`, `view_job_logs`, `view_preview_generator_logs`, `view_tmux_logs`): see [Viewing Logs](#viewing-logs).
   * `distributables.sh`: sourced by the Homebrew/Linux `rellm` launchers; not run directly. It also turns `rellm deploy`'s `-n`/`--namespace`, `--domain`, `--confirm`, `--team-id`, `--brand`, `--apns-*`, `--fcm-key`, `--connect-*`, `--tail` and `--lines` flags into `NAMESPACE=`, `DOMAIN=`, `CONFIRM=`, `TEAMID=`, `BRAND=`, `LOG_TAIL=1` and `LOG_LINES=`.
 * **`central_storage/provision_namespace.sh`** (`make create_backend_central_data`): creates a namespace's database/role, bucket/user and credentials Secret in central storage.

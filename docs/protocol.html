@@ -738,7 +738,16 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-AIGrantSubscriptionDetails">AIGrantSubscriptionDetails</a></p>
           </li>
           <li>
+            <p><a href="#rellm-AppStoreApp">AppStoreApp</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-ApplePurchase">ApplePurchase</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-CreateAppleProductRequest">CreateAppleProductRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-CreateAppleProductResponse">CreateAppleProductResponse</a></p>
           </li>
           <li>
             <p><a href="#rellm-FulfillmentNote">FulfillmentNote</a></p>
@@ -805,6 +814,12 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
           <li>
             <p><a href="#rellm-RellmHostingSubscriptionDetails">RellmHostingSubscriptionDetails</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SetUpAppStoreRequest">SetUpAppStoreRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-SetUpAppStoreResponse">SetUpAppStoreResponse</a></p>
           </li>
           <li>
             <p><a href="#rellm-SubdomainPurchaseDetails">SubdomainPurchaseDetails</a></p>
@@ -2816,6 +2831,18 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-SyncApplePriceRequest">SyncApplePriceRequest</a></td>
           <td><a href="#rellm-SyncApplePriceResponse">SyncApplePriceResponse</a></td>
           <td>Sets a product's App Store price from this server, through the App Store Connect API credentials in <code>ServerConfiguration.app_store_connect_config</code>. <em>Admin only</em>. The price is the lowest App Store price point at or above <code>MarketProduct.apple_amount</code> in the US base territory (the product must be priced in US dollars, and its <code>apple_product_id</code> must already exist in App Store Connect -- this sets its price, it doesn't create the product). A subscription's current subscribers keep the price they pay. Errors: <code>app_store_connect_not_configured</code>, <code>product_not_sold_in_app_store</code>, <code>apple_price_needs_usd</code>, <code>app_store_product_not_found</code>, <code>app_store_price_unavailable</code>, <code>app_store_connect_rejected</code> (Apple refused the credentials or the change).</td>
+        </tr>
+        <tr>
+          <td>SetUpAppStore</td>
+          <td><a href="#rellm-SetUpAppStoreRequest">SetUpAppStoreRequest</a></td>
+          <td><a href="#rellm-SetUpAppStoreResponse">SetUpAppStoreResponse</a></td>
+          <td>Connects this server's Market to an app in App Store Connect, through the same API credentials. <em>Admin only</em>. With no <code>bundle_id</code>, only lists the apps the credentials can see. With one, points that app's App Store Server Notifications (version 2, production and sandbox) at this server's <code>/webhooks/apple</code> and turns <code>AppleConfig</code> on for it. Errors: <code>app_store_connect_not_configured</code>, <code>app_store_app_not_found</code>, <code>app_store_notification_url_in_use</code>, <code>app_store_needs_public_host</code> (this server has no public address Apple could reach), and <code>SyncApplePrice</code>'s.</td>
+        </tr>
+        <tr>
+          <td>CreateAppleProduct</td>
+          <td><a href="#rellm-CreateAppleProductRequest">CreateAppleProductRequest</a></td>
+          <td><a href="#rellm-CreateAppleProductResponse">CreateAppleProductResponse</a></td>
+          <td>Creates a product's in-app purchase in App Store Connect and saves its ID as <code>MarketProduct.apple_product_id</code>. <em>Admin only</em>. A monthly or annual product becomes an auto-renewable subscription in a subscription group of its own, a one-time product a non-consumable; each gets a name and description, and is offered in every territory at the prices Apple equates with <code>apple_amount</code>. A product that has an <code>apple_product_id</code> is created under it. Safe to repeat: what already exists is kept and only what is missing is added, so a call that failed halfway is finished by another. App Review's screenshot and the submission itself are left to App Store Connect. Errors: <code>apple_not_configured</code>, <code>app_store_product_mismatch</code> (a product with that ID and another period or type exists), <code>app_store_connect_busy</code> (Apple's request limit; try again later), and <code>SyncApplePrice</code>'s.</td>
         </tr>
         <tr>
           <td>CancelMarketSubscription</td>
@@ -8522,8 +8549,8 @@ directory</a> is (<code>{name}</code> denotes a
     <h3 id="appstoreconnectconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#appstoreconnectconfig"><span class="octicon octicon-link"></span></a>AppStoreConnectConfig</h3>
     <p>
       Credentials for the App Store Connect API (<a href="https://developer.apple.com/documentation/appstoreconnectapi">https://developer.apple.com/documentation/appstoreconnectapi</a>), which lets
-      this server set a product's App Store price itself (<code>SyncApplePrice</code>) instead of the admin entering it by hand in App
-      Store Connect. Create a <em>Team Key</em> under App Store Connect > Users and Access > Integrations > App Store Connect API
+      this server connect itself to its app, create its products there and price them (<code>SetUpAppStore</code>, <code>CreateAppleProduct</code>,
+      <code>SyncApplePrice</code>) instead of the admin doing so by hand in App Store Connect. Create a <em>Team Key</em> under App Store Connect > Users and Access > Integrations > App Store Connect API
       (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded <code>.p8</code> private key. Nothing here is
       ever used except to call that API, and all three are needed.
     </p>
@@ -8578,9 +8605,9 @@ directory</a> is (<code>{name}</code> denotes a
     <p>
       What the server needs to accept App Store purchases for the Marketplace (<code>market.proto</code>). No secrets: transactions and
       server notifications are signed by Apple, and are checked against Apple's own root certificate (built into the
-      server), so nothing here has to be kept private. Create the products in App Store Connect and name them on each
-      <code>MarketProduct.apple_product_id</code>; point <em>App Store Server Notifications (version 2)</em> at <code>/webhooks/apple</code> on this
-      server's backend host so renewals, cancellations and refunds reach it.
+      server), so nothing here has to be kept private. <code>SetUpAppStore</code> fills this in and points the app's <em>App Store Server
+Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, so renewals, cancellations and refunds reach it, and
+      <code>CreateAppleProduct</code> creates each product; both can be done by hand in App Store Connect instead.
     </p>
     <table>
       <thead>
@@ -8609,6 +8636,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#bool">bool</a></td>
           <td></td>
           <td>Whether transactions and notifications from Apple's <em>sandbox</em> (TestFlight, App Review, development builds) are accepted too. Off by default: anyone can make free sandbox purchases, so on a production server this must only be on while testing.</td>
+        </tr>
+        <tr>
+          <td>apple_app_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>Apple's numeric ID of that app, for links into App Store Connect. Set by <code>SetUpAppStore</code>; not a secret (it is in the app's App Store address). Dropped when <code>apple_bundle_id</code> changes without it.</td>
         </tr>
       </tbody>
     </table>
@@ -12507,6 +12540,51 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-AppStoreApp"></a></p>
+    <h3 id="appstoreapp"><a class="anchor" aria-hidden="true" tabindex="-1" href="#appstoreapp"><span class="octicon octicon-link"></span></a>AppStoreApp</h3>
+    <p>An app of the App Store Connect team the API key belongs to.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>app_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>Apple's numeric ID of the app (part of its App Store Connect addresses).</td>
+        </tr>
+        <tr>
+          <td>name</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>bundle_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>notification_url</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>Where the app's App Store Server Notifications go now (blank = nowhere).</td>
+        </tr>
+        <tr>
+          <td>sandbox_notification_url</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-ApplePurchase"></a></p>
     <h3 id="applepurchase"><a class="anchor" aria-hidden="true" tabindex="-1" href="#applepurchase"><span class="octicon octicon-link"></span></a>ApplePurchase</h3>
     <p>What a native app needs to buy a product from the App Store, returned in place of a checkout page.</p>
@@ -12531,6 +12609,77 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td><a href="#string">string</a></td>
           <td></td>
           <td>A fresh, single-use UUID naming this purchase attempt on the server -- the app passes it to StoreKit as the purchase's <code>appAccountToken</code>, which Apple then repeats in every transaction of the purchase (renewals included). It is what ties the transaction to the buyer, the product and (for hosting) the details they entered: a signed transaction without one the server issued to the redeeming account is refused.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-CreateAppleProductRequest"></a></p>
+    <h3 id="createappleproductrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#createappleproductrequest"><span class="octicon octicon-link"></span></a>CreateAppleProductRequest</h3>
+    <p>Admin only. Creates a product's in-app purchase in App Store Connect. See <code>CreateAppleProduct</code>.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>market_product_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-CreateAppleProductResponse"></a></p>
+    <h3 id="createappleproductresponse"><a class="anchor" aria-hidden="true" tabindex="-1" href="#createappleproductresponse"><span class="octicon octicon-link"></span></a>CreateAppleProductResponse</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>market_product</td>
+          <td><a href="#rellm-MarketProduct">MarketProduct</a></td>
+          <td></td>
+          <td>The product, now with its <code>apple_product_id</code>.</td>
+        </tr>
+        <tr>
+          <td>app_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>Apple's numeric ID of the app it was created in.</td>
+        </tr>
+        <tr>
+          <td>already_existed</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>App Store Connect already had a product with this ID: only what it was missing was added.</td>
+        </tr>
+        <tr>
+          <td>price</td>
+          <td><a href="#int64">int64</a></td>
+          <td></td>
+          <td>The US price set, in US cents (the lowest App Store price point at or above <code>apple_amount</code>). 0 when the product already had one, which is left alone (<code>SyncApplePrice</code> changes it).</td>
+        </tr>
+        <tr>
+          <td>requested_price</td>
+          <td><a href="#int64">int64</a></td>
+          <td></td>
+          <td>What the product's <code>apple_amount</code> asked for, in US cents.</td>
+        </tr>
+        <tr>
+          <td>is_subscription</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>An auto-renewable subscription (true) or a one-time, non-consumable in-app purchase.</td>
         </tr>
       </tbody>
     </table>
@@ -13643,6 +13792,65 @@ Instagram account</strong>. Unlike <a href="#rellm-FacebookPage"><code>FacebookP
           <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
           <td>optional</td>
           <td>When the <em>buyer</em> last read this order's <code>fulfillment_notes</code> -- set by <code>MarkFulfillmentNotesRead</code> (server-stamped, never client-settable via <code>UpdateMarketSubscription</code>, which preserves it). Unset until first read. A note is <em>unread</em> if it was written by someone other than the buyer (i.e. an admin) and its <code>created_at</code> is later than this (or this is unset). Drives the unread counts on the Messages UI's Fulfillment tab and on subscription listings. Deliberately one marker for the buyer's side only: admins work orders from <code>/market/fulfillment</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-SetUpAppStoreRequest"></a></p>
+    <h3 id="setupappstorerequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#setupappstorerequest"><span class="octicon octicon-link"></span></a>SetUpAppStoreRequest</h3>
+    <p>Admin only. Connects this server's Market to an app in App Store Connect. See <code>SetUpAppStore</code>.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>bundle_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The bundle ID of the app to use. Blank changes nothing: the response just lists the apps the API key can see.</td>
+        </tr>
+        <tr>
+          <td>replace_notification_url</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>An app has one App Store Server Notifications URL per environment. If the app's already goes somewhere other than this server, the request is refused (<code>app_store_notification_url_in_use</code>) unless this is set, since the server it goes to would stop hearing of its renewals and refunds.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-SetUpAppStoreResponse"></a></p>
+    <h3 id="setupappstoreresponse"><a class="anchor" aria-hidden="true" tabindex="-1" href="#setupappstoreresponse"><span class="octicon octicon-link"></span></a>SetUpAppStoreResponse</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>apps</td>
+          <td><a href="#rellm-AppStoreApp">AppStoreApp</a></td>
+          <td>repeated</td>
+          <td>The apps the API key can see, as they are after this request.</td>
+        </tr>
+        <tr>
+          <td>notification_url</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The address this server takes App Store Server Notifications at.</td>
+        </tr>
+        <tr>
+          <td>configured_bundle_id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The bundle ID this request set the server up with. Blank when it only listed the apps.</td>
         </tr>
       </tbody>
     </table>

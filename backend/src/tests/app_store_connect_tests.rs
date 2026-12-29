@@ -3,7 +3,7 @@
 //! reachable from specs, so the API is a fake that answers by URL and records what was posted; the request shapes are as
 //! documented by Apple but have never met the real service.
 
-use std::cell::RefCell;
+use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -40,8 +40,8 @@ fn credentials() -> ConnectCredentials {
 #[derive(Default)]
 struct FakeApi {
     answers: Vec<(String, Result<Value, ConnectError>)>,
-    gets: RefCell<Vec<String>>,
-    posts: RefCell<Vec<(String, Value)>>,
+    gets: Mutex<Vec<String>>,
+    posts: Mutex<Vec<(String, Value)>>,
 }
 
 impl FakeApi {
@@ -57,12 +57,15 @@ impl FakeApi {
 
 impl AppStoreConnectApi for FakeApi {
     fn get(&self, url: &str) -> Result<Value, ConnectError> {
-        self.gets.borrow_mut().push(url.to_string());
+        self.gets.lock().unwrap().push(url.to_string());
         self.answers.iter().find(|(pattern, _)| url.contains(pattern)).map(|(_, r)| r.clone()).unwrap_or(Ok(json!({"data": []})))
     }
     fn post(&self, path: &str, body: &Value) -> Result<Value, ConnectError> {
-        self.posts.borrow_mut().push((path.to_string(), body.clone()));
+        self.posts.lock().unwrap().push((path.to_string(), body.clone()));
         Ok(json!({}))
+    }
+    fn patch(&self, _path: &str, _body: &Value) -> Result<Value, ConnectError> {
+        unreachable!("setting a price patches nothing")
     }
 }
 
@@ -137,10 +140,10 @@ fn a_subscription_gets_the_cheapest_price_point_at_or_above_the_request() {
     let set = app_store_connect::set_price(&api, "org.rellm.test", "org.rellm.monthly", true, 1179).unwrap();
     assert_eq!((set.price, set.is_subscription), (1179, true));
     // Territory and bundle are filtered server-side, and the other subscription isn't touched.
-    let gets = api.gets.borrow();
+    let gets = api.gets.lock().unwrap();
     assert!(gets[0].contains("filter%5BbundleId%5D=org.rellm.test"), "{}", gets[0]);
     assert!(gets.iter().any(|u| u.contains("pricePoints") && u.contains("filter%5Bterritory%5D=USA")));
-    let posts = api.posts.borrow();
+    let posts = api.posts.lock().unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, "/v1/subscriptionPrices");
     let data = &posts[0].1["data"];
@@ -161,7 +164,7 @@ fn a_request_between_price_points_rounds_up_and_one_above_them_all_is_refused() 
     let api = make();
     let refused = app_store_connect::set_price(&api, "b", "org.rellm.monthly", true, 1500).unwrap_err();
     assert_eq!((refused.code(), refused.message()), (Code::FailedPrecondition, "app_store_price_unavailable"));
-    assert!(api.posts.borrow().is_empty(), "nothing is posted when no price point fits");
+    assert!(api.posts.lock().unwrap().is_empty(), "nothing is posted when no price point fits");
 }
 
 #[test]
@@ -183,7 +186,7 @@ fn a_one_time_purchase_gets_a_price_schedule_in_the_base_territory() {
         .answer("/v2/inAppPurchases/iap1/pricePoints", points(&[("p1", "0.99"), ("p2", "1.99")]));
     let set = app_store_connect::set_price(&api, "b", "org.rellm.once", false, 150).unwrap();
     assert_eq!((set.price, set.is_subscription), (199, false));
-    let posts = api.posts.borrow();
+    let posts = api.posts.lock().unwrap();
     assert_eq!(posts.len(), 1);
     assert_eq!(posts[0].0, "/v1/inAppPurchasePriceSchedules");
     let body = &posts[0].1;
@@ -235,9 +238,9 @@ fn a_subscription_in_a_later_group_or_page_is_found_with_only_page_sizes_apple_a
         .answer("/v1/subscriptions/sub9/pricePoints", points(&[("p1", "49.99")]));
     let set = app_store_connect::set_price(&api, "b", "org.rellm.annual", true, 4000).unwrap();
     assert_eq!(set.price, 4999);
-    assert_eq!(api.posts.borrow()[0].1["data"]["relationships"]["subscription"]["data"]["id"], "sub9");
+    assert_eq!(api.posts.lock().unwrap()[0].1["data"]["relationships"]["subscription"]["data"]["id"], "sub9");
     // Apple refuses page sizes over 200 (and over 50 for an included resource): none is ever asked for.
-    for url in api.gets.borrow().iter() {
+    for url in api.gets.lock().unwrap().iter() {
         assert!(!url.contains("limit%5B"), "{url}");
         let limit = url.split("limit=").nth(1).and_then(|l| l.split('&').next()).and_then(|l| l.parse::<u32>().ok());
         assert!(limit.is_none_or(|l| l <= 200), "{url}");
@@ -259,7 +262,7 @@ fn a_subscription_found_on_an_early_page_does_not_need_the_later_pages() {
         .answer("/v1/subscriptions/sub1/pricePoints", points(&[("p1", "9.99")]));
     let set = app_store_connect::set_price(&api, "b", "org.rellm.monthly", true, 900).unwrap();
     assert_eq!(set.price, 999);
-    assert!(!api.gets.borrow().iter().any(|url| url.contains("cursor=s2")));
+    assert!(!api.gets.lock().unwrap().iter().any(|url| url.contains("cursor=s2")));
 }
 
 #[test]

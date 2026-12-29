@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Gives a Rellm server the App Store Connect API key it sets its Market products' App Store prices with (the web app's Market tab
-# -> a product's "Set App Store Price"), then restarts it so the new secret takes effect. Run it once per server
-# (namespace/cluster) that sells through the App Store.
+# Gives a Rellm server the App Store Connect API key it connects itself to its app, creates its Market products there and sets
+# their prices with (the web app: Server Information -> Market, and the Market page), then restarts it so the new secret takes
+# effect. Run it once per server (namespace/cluster) that sells through the App Store.
 #
 #   NAMESPACE=rellm deploys/app_store_connect_key.sh [--apply] --connect-key <AuthKey_....p8> --connect-issuer-id <UUID>
 #   rellm deploy app_store_connect_key -n rellm --connect-key ~/Downloads/AuthKey_ABC123DEFG.p8 \
@@ -107,7 +107,7 @@ howto() {
 To make the key (Apple has no API for it, so this one is by hand):
   1. https://appstoreconnect.apple.com/access/integrations/api -> Team Keys -> +
      (the first time, the Account Holder has to request access on that page).
-  2. Name it "Rellm prices", access "App Manager".
+  2. Name it "Rellm Market", access "App Manager".
   3. Download AuthKey_<key ID>.p8 (offered only once) and pass it with --connect-key.
   4. Copy the Issuer ID shown above the list and pass it with --connect-issuer-id.
 HOWTO
@@ -146,7 +146,7 @@ grep -q -- '-----BEGIN PRIVATE KEY-----' "$key_file" && openssl ec -in "$key_fil
 public="$(openssl ec -in "$key_file" -pubout 2>/dev/null)"
 for candidate in "$keys_dir"/push/apns/AuthKey_*.p8 "$keys_dir"/push/apns/*/AuthKey_*.p8; do
   if [[ -f "$candidate" && "$(openssl ec -in "$candidate" -pubout 2>/dev/null || true)" == "$public" ]]; then
-    echo "$key_file is your Apple Push key ($candidate), which can't set prices: App Store Connect needs one of its own." >&2
+    echo "$key_file is your Apple Push key ($candidate), which can't be used here: App Store Connect needs one of its own." >&2
     howto >&2
     exit 1
   fi
@@ -232,5 +232,5 @@ fi
 
 kube rollout restart deployment rellm
 kube rollout status deployment rellm --timeout=300s
-echo "Done. Next, on the site's Market page, as an admin: \"Set App Store Price\" on each product with an App Store product ID."
+echo "Done. Next, on the site, as an admin: Server Information -> Market -> \"Connect to App Store Connect\", then \"Create In App Store\" on the Market page's products."
 echo "A key saved in the site's Market settings (App Store Connect API) would replace this one; clear it there if you have one."

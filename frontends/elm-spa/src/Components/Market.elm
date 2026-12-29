@@ -28,6 +28,8 @@ module Components.Market exposing
     , withoutSiteSettings
     , setUserSubdomain
     , syncApplePrice
+    , createAppleProduct
+    , setUpAppStore
     , purchasePeriodLabel
     , purchaseTypeDescription
     , purchaseTypeEmoji
@@ -253,6 +255,46 @@ syncApplePrice accountsPanelModel maybeAccountServer marketProductId =
         maybeAccountServer
         (\server token ->
             Grpc.new Rellm.syncApplePrice { marketProductId = marketProductId }
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> withAccessToken (Just token)
+                |> Grpc.toTask
+        )
+
+
+{-| *Admin only.* Asks the server to create the product's in-app purchase in App Store Connect, complete with its price
+everywhere, or to finish creating it. See `CreateAppleProductRequest`.
+-}
+createAppleProduct :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> String
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.CreateAppleProductResponse )
+createAppleProduct accountsPanelModel maybeAccountServer marketProductId =
+    AccountsPanel.performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            Grpc.new Rellm.createAppleProduct { marketProductId = marketProductId }
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> withAccessToken (Just token)
+                |> Grpc.toTask
+        )
+
+
+{-| *Admin only.* Connects the server to one of the apps its App Store Connect API key can see, or (blank `bundleId`) only
+lists them. See `SetUpAppStoreRequest`.
+-}
+setUpAppStore :
+    AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> Proto.Rellm.SetUpAppStoreRequest
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Rellm.SetUpAppStoreResponse )
+setUpAppStore accountsPanelModel maybeAccountServer request =
+    AccountsPanel.performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            Grpc.new Rellm.setUpAppStore request
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask

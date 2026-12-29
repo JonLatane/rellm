@@ -232,6 +232,21 @@ pub fn market_product_headline(product: &MarketProduct) -> String {
     }
 }
 
+/// The name of a product alone (`"5GB Media Storage"`), short enough for an App Store listing: no price, server or models. A
+/// permissions product is named by its admin (`PermissionsAccessSubscriptionDetails.name`).
+pub fn market_product_name(product: &MarketProduct) -> String {
+    match &product.details {
+        Some(market_product::Details::MediaStorageSubscriptionDetails(d)) => format!("{} Media Storage", humanize_bytes(d.allocation_bytes)),
+        Some(market_product::Details::AiGrantSubscriptionDetails(d)) => format!("{} AI Image Tokens", humanize_count(d.tokens)),
+        Some(market_product::Details::RellmHostingSubscriptionDetails(d)) => {
+            format!("Rellm Hosting, {} + {}", humanize_bytes(d.db_size_bytes), humanize_bytes(d.object_storage_size_bytes))
+        }
+        Some(market_product::Details::PermissionsAccessSubscriptionDetails(d)) => d.name.clone(),
+        Some(market_product::Details::SubdomainSubscriptionDetails(_)) => "Rellm Subdomain".to_string(),
+        None => "Market Product".to_string(),
+    }
+}
+
 /// The line-item name shown on Stripe's own hosted Checkout page (`rpcs::market::make_market_purchase`'s
 /// `CheckoutLineItem.product_name`) -- e.g. `"5GB Media Storage on Rellm.org"`, `"Meta Sync Access
 /// on Rellm.org"`, `"Rellm Hosting, 1GB DB + 5GB Object Storage, from Rellm.org"`, `"100k

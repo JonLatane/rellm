@@ -227,18 +227,22 @@ pub enum ConnectError {
 impl From<ConnectError> for Status {
     fn from(error: ConnectError) -> Self {
         match error {
+            // Too many requests this hour: nothing is wrong with this one.
+            ConnectError::Status(429) => Status::new(Code::Unavailable, "app_store_connect_busy"),
             ConnectError::Status(_) => Status::new(Code::FailedPrecondition, "app_store_connect_rejected"),
             ConnectError::Unreachable => Status::new(Code::Unavailable, "app_store_connect_unreachable"),
         }
     }
 }
 
-/// The App Store Connect API as this module uses it; specs fake it.
-pub trait AppStoreConnectApi {
+/// The App Store Connect API as this module and `app_store_setup` use it; specs fake it.
+pub trait AppStoreConnectApi: Sync {
     /// `GET`s `url` (a full URL: `BASE_URL` plus a path and query, or a `links.next` Apple gave back).
     fn get(&self, url: &str) -> Result<Value, ConnectError>;
     /// `POST`s `body` as JSON to `path` (relative to `BASE_URL`).
     fn post(&self, path: &str, body: &Value) -> Result<Value, ConnectError>;
+    /// `PATCH`es `path` (relative to `BASE_URL`) with `body` as JSON.
+    fn patch(&self, path: &str, body: &Value) -> Result<Value, ConnectError>;
 }
 
 /// Whether `url` really is on App Store Connect's API origin: HTTPS, exactly its host and the default port. Compared as a
@@ -274,6 +278,13 @@ impl AppStoreConnectApi for HttpApi {
         let body = body.clone();
         send(move |client| client.post(&url).bearer_auth(&token).json(&body))
     }
+
+    fn patch(&self, path: &str, body: &Value) -> Result<Value, ConnectError> {
+        let token = self.token.clone();
+        let url = format!("{BASE_URL}{path}");
+        let body = body.clone();
+        send(move |client| client.patch(&url).bearer_auth(&token).json(&body))
+    }
 }
 
 fn send(build: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder + Send) -> Result<Value, ConnectError> {
@@ -288,7 +299,7 @@ fn send(build: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::Req
     }
 }
 
-fn endpoint(path: &str, params: &[(&str, &str)]) -> String {
+pub(super) fn endpoint(path: &str, params: &[(&str, &str)]) -> String {
     reqwest::Url::parse_with_params(&format!("{BASE_URL}{path}"), params).map(|u| u.to_string()).unwrap_or_default()
 }
 
@@ -334,7 +345,7 @@ fn find_paged<T>(
 }
 
 /// Every `data` item of the list at `first_url`, following `links.next` (at most `MAX_PAGES` pages).
-fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, Status> {
+pub(super) fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, Status> {
     let mut found = vec![];
     find_paged::<()>(api, first_url, |item| {
         found.push(item.clone());
@@ -344,7 +355,7 @@ fn paged(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<Value>, 
 }
 
 /// Every price point of `first_url` (following `links.next`), as `(id, cents)`.
-fn price_points(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<(String, i64)>, Status> {
+pub(super) fn price_points(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<(String, i64)>, Status> {
     Ok(paged(api, first_url)?
         .iter()
         .filter_map(|point| {
@@ -356,7 +367,7 @@ fn price_points(api: &dyn AppStoreConnectApi, first_url: String) -> Result<Vec<(
 }
 
 /// The cheapest of `points` that costs at least `requested`.
-fn cheapest_at_least(points: &[(String, i64)], requested: i64) -> Result<(String, i64), Status> {
+pub(super) fn cheapest_at_least(points: &[(String, i64)], requested: i64) -> Result<(String, i64), Status> {
     points
         .iter()
         .filter(|(_, cents)| *cents >= requested)
@@ -365,7 +376,7 @@ fn cheapest_at_least(points: &[(String, i64)], requested: i64) -> Result<(String
         .ok_or_else(|| Status::new(Code::FailedPrecondition, "app_store_price_unavailable"))
 }
 
-fn first_id(response: &Value) -> Option<String> {
+pub(super) fn first_id(response: &Value) -> Option<String> {
     response.pointer("/data/0/id").and_then(Value::as_str).map(str::to_string)
 }
 
@@ -382,26 +393,50 @@ pub fn set_price(
     is_subscription: bool,
     requested_cents: i64,
 ) -> Result<PriceSet, Status> {
-    let app = first_id(&api.get(&endpoint("/v1/apps", &[("filter[bundleId]", bundle_id), ("limit", "1")]))?).ok_or_else(not_found)?;
+    let app = find_app(api, bundle_id)?.as_ref().and_then(id_of).ok_or_else(not_found)?;
     if is_subscription {
         set_subscription_price(api, &app, apple_product_id, requested_cents)
     } else {
-        set_in_app_purchase_price(api, &app, apple_product_id, requested_cents)
+        let purchase = find_in_app_purchase(api, &app, apple_product_id)?.as_ref().and_then(id_of).ok_or_else(not_found)?;
+        set_in_app_purchase_price(api, &purchase, requested_cents)
     }
 }
 
-fn set_subscription_price(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str, requested_cents: i64) -> Result<PriceSet, Status> {
-    // A subscription lives in a group; its product ID is an attribute of the subscription. Groups, then each group's
-    // subscriptions, are listed page by page (Apple caps the page sizes, so nothing is asked for in one go).
-    let subscription = find_paged(api, endpoint(&format!("/v1/apps/{app}/subscriptionGroups"), &[("limit", "200")]), |group| {
-        let Some(group) = group.get("id").and_then(Value::as_str) else { return Ok(None) };
+fn id_of(resource: &Value) -> Option<String> {
+    resource.get("id").and_then(Value::as_str).map(str::to_string)
+}
+
+/// The app `bundle_id`. (Apple's filter may match more than the exact ID, `org.rellm.app` and `org.rellm.app.beta` say, so an
+/// answer that names another app is passed over.)
+pub(super) fn find_app(api: &dyn AppStoreConnectApi, bundle_id: &str) -> Result<Option<Value>, Status> {
+    find_paged(api, endpoint("/v1/apps", &[("filter[bundleId]", bundle_id), ("limit", "200")]), |app| {
+        let named = app.pointer("/attributes/bundleId").and_then(Value::as_str);
+        Ok(named.is_none_or(|b| b == bundle_id).then(|| app.clone()))
+    })
+}
+
+/// The one-time in-app purchase `apple_product_id` of `app`.
+pub(super) fn find_in_app_purchase(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str) -> Result<Option<Value>, Status> {
+    find_paged(api, endpoint(&format!("/v1/apps/{app}/inAppPurchasesV2"), &[("filter[productId]", apple_product_id), ("limit", "200")]), |item| {
+        let named = item.pointer("/attributes/productId").and_then(Value::as_str);
+        Ok(named.is_none_or(|p| p == apple_product_id).then(|| item.clone()))
+    })
+}
+
+/// The subscription `apple_product_id` of `app`, with its group's ID. A subscription lives in a group; its product ID is an
+/// attribute of the subscription. Groups, then each group's subscriptions, are listed page by page (Apple caps the page sizes,
+/// so nothing is asked for in one go).
+pub(super) fn find_subscription(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str) -> Result<Option<(String, Value)>, Status> {
+    find_paged(api, endpoint(&format!("/v1/apps/{app}/subscriptionGroups"), &[("limit", "200")]), |group| {
+        let Some(group) = id_of(group) else { return Ok(None) };
         find_paged(api, endpoint(&format!("/v1/subscriptionGroups/{group}/subscriptions"), &[("limit", "200")]), |item| {
-            Ok((item.pointer("/attributes/productId").and_then(Value::as_str) == Some(apple_product_id))
-                .then(|| item.get("id").and_then(Value::as_str).map(str::to_string))
-                .flatten())
+            Ok((item.pointer("/attributes/productId").and_then(Value::as_str) == Some(apple_product_id)).then(|| (group.clone(), item.clone())))
         })
-    })?;
-    let subscription = subscription.ok_or_else(not_found)?;
+    })
+}
+
+fn set_subscription_price(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str, requested_cents: i64) -> Result<PriceSet, Status> {
+    let subscription = find_subscription(api, app, apple_product_id)?.and_then(|(_, s)| id_of(&s)).ok_or_else(not_found)?;
 
     let points = price_points(
         api,
@@ -426,9 +461,7 @@ fn set_subscription_price(api: &dyn AppStoreConnectApi, app: &str, apple_product
 
 /// Note: the schedule written here is the product's *whole* manual schedule (one immediate US price), so regional overrides
 /// and scheduled changes made in App Store Connect are replaced. The Elm button and Market tab say so.
-fn set_in_app_purchase_price(api: &dyn AppStoreConnectApi, app: &str, apple_product_id: &str, requested_cents: i64) -> Result<PriceSet, Status> {
-    let purchase = first_id(&api.get(&endpoint(&format!("/v1/apps/{app}/inAppPurchasesV2"), &[("filter[productId]", apple_product_id), ("limit", "1")]))?)
-        .ok_or_else(not_found)?;
+pub(super) fn set_in_app_purchase_price(api: &dyn AppStoreConnectApi, purchase: &str, requested_cents: i64) -> Result<PriceSet, Status> {
     let points = price_points(
         api,
         endpoint(&format!("/v2/inAppPurchases/{purchase}/pricePoints"), &[("filter[territory]", BASE_TERRITORY), ("limit", "200")]),

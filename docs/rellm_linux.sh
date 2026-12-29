@@ -319,7 +319,7 @@ Commands:
                              native_push_keys the push notification keys;
                              --create-fcm-key <firebase-project> makes the Android one with gcloud.
                              --connect-key <AuthKey_....p8> / --connect-issuer-id <uuid> give
-                             app_store_connect_key the key that sets Market products' App Store prices.
+                             app_store_connect_key the key that sells Market products in the App Store.
                              (So to make a dry run, spell it --dry-run, not -n.)
 
                              Viewing logs (see "Viewing Logs" in deploys/README.md); they all take

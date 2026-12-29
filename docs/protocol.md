@@ -237,7 +237,10 @@
 - [market.proto](#market-proto)
     - [AIGrantPurchaseDetails](#rellm-AIGrantPurchaseDetails)
     - [AIGrantSubscriptionDetails](#rellm-AIGrantSubscriptionDetails)
+    - [AppStoreApp](#rellm-AppStoreApp)
     - [ApplePurchase](#rellm-ApplePurchase)
+    - [CreateAppleProductRequest](#rellm-CreateAppleProductRequest)
+    - [CreateAppleProductResponse](#rellm-CreateAppleProductResponse)
     - [FulfillmentNote](#rellm-FulfillmentNote)
     - [GetMarketProductsRequest](#rellm-GetMarketProductsRequest)
     - [GetMarketProductsResponse](#rellm-GetMarketProductsResponse)
@@ -260,6 +263,8 @@
     - [RedeemAppleTransactionRequest](#rellm-RedeemAppleTransactionRequest)
     - [RellmHostingPurchaseDetails](#rellm-RellmHostingPurchaseDetails)
     - [RellmHostingSubscriptionDetails](#rellm-RellmHostingSubscriptionDetails)
+    - [SetUpAppStoreRequest](#rellm-SetUpAppStoreRequest)
+    - [SetUpAppStoreResponse](#rellm-SetUpAppStoreResponse)
     - [SubdomainPurchaseDetails](#rellm-SubdomainPurchaseDetails)
     - [SubdomainSubscriptionDetails](#rellm-SubdomainSubscriptionDetails)
     - [SyncApplePriceRequest](#rellm-SyncApplePriceRequest)
@@ -1504,6 +1509,8 @@ that the sign-in was meant for an app, since a web browser holds no key for it.
 | MakeMarketPurchase | [MakeMarketPurchaseRequest](#rellm-MakeMarketPurchaseRequest) | [MakeMarketPurchaseResponse](#rellm-MakeMarketPurchaseResponse) | Starts (or resumes) buying a MarketProduct for the current user, returning a Stripe Checkout URL to redirect to. *Authenticated*. See `MakeMarketPurchaseRequest`&#39;s own doc -- no MarketPurchase/ MarketSubscription is created by this call itself, only once Stripe confirms payment via webhook. If the buyer already has a `SUBSCRIPTION_ACTIVE_BUT_CANCELED` subscription to the product, it is resumed on the spot instead (no checkout, no charge) -- see `MakeMarketPurchaseResponse.resumed_subscription`. |
 | RedeemAppleTransaction | [RedeemAppleTransactionRequest](#rellm-RedeemAppleTransactionRequest) | [MarketSubscription](#rellm-MarketSubscription) | Records a purchase (or a renewal) the App Store completed. *Authenticated*. The native app sends the signed transaction StoreKit returned after `MakeMarketPurchase` with `PAYMENT_PROVIDER_APPLE`; the server verifies Apple&#39;s signature and certificate chain, that it is for this server&#39;s app and the product named by the purchase attempt (its `appAccountToken`), and that the token was issued to the caller -- then creates the subscription, applies the entitlement and returns it. Idempotent: redeeming a transaction already recorded returns its subscription. A transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The App Store Server Notifications webhook (`POST /webhooks/apple`) reports the same events without the app running. |
 | SyncApplePrice | [SyncApplePriceRequest](#rellm-SyncApplePriceRequest) | [SyncApplePriceResponse](#rellm-SyncApplePriceResponse) | Sets a product&#39;s App Store price from this server, through the App Store Connect API credentials in `ServerConfiguration.app_store_connect_config`. *Admin only*. The price is the lowest App Store price point at or above `MarketProduct.apple_amount` in the US base territory (the product must be priced in US dollars, and its `apple_product_id` must already exist in App Store Connect -- this sets its price, it doesn&#39;t create the product). A subscription&#39;s current subscribers keep the price they pay. Errors: `app_store_connect_not_configured`, `product_not_sold_in_app_store`, `apple_price_needs_usd`, `app_store_product_not_found`, `app_store_price_unavailable`, `app_store_connect_rejected` (Apple refused the credentials or the change). |
+| SetUpAppStore | [SetUpAppStoreRequest](#rellm-SetUpAppStoreRequest) | [SetUpAppStoreResponse](#rellm-SetUpAppStoreResponse) | Connects this server&#39;s Market to an app in App Store Connect, through the same API credentials. *Admin only*. With no `bundle_id`, only lists the apps the credentials can see. With one, points that app&#39;s App Store Server Notifications (version 2, production and sandbox) at this server&#39;s `/webhooks/apple` and turns `AppleConfig` on for it. Errors: `app_store_connect_not_configured`, `app_store_app_not_found`, `app_store_notification_url_in_use`, `app_store_needs_public_host` (this server has no public address Apple could reach), and `SyncApplePrice`&#39;s. |
+| CreateAppleProduct | [CreateAppleProductRequest](#rellm-CreateAppleProductRequest) | [CreateAppleProductResponse](#rellm-CreateAppleProductResponse) | Creates a product&#39;s in-app purchase in App Store Connect and saves its ID as `MarketProduct.apple_product_id`. *Admin only*. A monthly or annual product becomes an auto-renewable subscription in a subscription group of its own, a one-time product a non-consumable; each gets a name and description, and is offered in every territory at the prices Apple equates with `apple_amount`. A product that has an `apple_product_id` is created under it. Safe to repeat: what already exists is kept and only what is missing is added, so a call that failed halfway is finished by another. App Review&#39;s screenshot and the submission itself are left to App Store Connect. Errors: `apple_not_configured`, `app_store_product_mismatch` (a product with that ID and another period or type exists), `app_store_connect_busy` (Apple&#39;s request limit; try again later), and `SyncApplePrice`&#39;s. |
 | CancelMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Cancels a MarketSubscription by setting `canceled_at` to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of `renews_at`/`canceled_at`; the `renew_market_subscriptions` background job is what actually revokes it and sets `service_terminated_at`, once both have passed. *Authenticated* -- the subscription&#39;s own buyer, or an Admin. Refused (`manage_in_app_store`) for a subscription the App Store bills (`MarketSubscription.billed_by`): Apple keeps charging until the buyer cancels it in their App Store settings. |
 | UpdateMarketSubscription | [MarketSubscription](#rellm-MarketSubscription) | [MarketSubscription](#rellm-MarketSubscription) | Appends to a MarketSubscription&#39;s own `fulfillment_notes` (any `PurchaseType` -- see `MediaStorageSubscriptionDetails.fulfillment_notes`; the request&#39;s `details` must be the variant matching the subscription&#39;s type; nothing else -- every other field, including `additional_information`, is immutable after purchase and silently ignored if changed) -- backs `/market/fulfillment`. A new entry must be appended (not inserted/reordered/removed) after whatever&#39;s already stored, and its `user_id` must match the caller&#39;s own -- the server stamps `created_at` itself, ignoring whatever the client sent. Its `note` text is required unless the entry also changes `fulfillment_status` from the previous entry&#39;s own value (see `FulfillmentNote.note`&#39;s own doc). `fulfillment_status` on the returned `RellmHostingSubscriptionDetails` is always the last appended entry&#39;s own value -- there&#39;s no way to set it independently of a note. *Authenticated*, requires Admin (for now -- see that field&#39;s own doc on why this may loosen to &#34;buyer, or Admin&#34; later). |
 | MarkFulfillmentNotesRead | [MarkFulfillmentNotesReadRequest](#rellm-MarkFulfillmentNotesReadRequest) | [MarketSubscription](#rellm-MarketSubscription) | Marks all of a MarketSubscription&#39;s current `fulfillment_notes` read (any `PurchaseType`) by stamping its details&#39; `notes_last_read` with now. *Authenticated*, and only the subscription&#39;s own buyer (`PermissionDenied` otherwise -- even an Admin, since the marker is the buyer&#39;s) -- or, with `as_host_admin`, any Admin, moving their own `admin_notes_last_read` instead. Idempotent. Returns the updated subscription. |
@@ -4094,8 +4101,8 @@ saved). On `ConfigureServer`, a slot left unset stays as it is, a slot sent with
 
 ### AppStoreConnectConfig
 Credentials for the App Store Connect API (https://developer.apple.com/documentation/appstoreconnectapi), which lets
-this server set a product&#39;s App Store price itself (`SyncApplePrice`) instead of the admin entering it by hand in App
-Store Connect. Create a *Team Key* under App Store Connect &gt; Users and Access &gt; Integrations &gt; App Store Connect API
+this server connect itself to its app, create its products there and price them (`SetUpAppStore`, `CreateAppleProduct`,
+`SyncApplePrice`) instead of the admin doing so by hand in App Store Connect. Create a *Team Key* under App Store Connect &gt; Users and Access &gt; Integrations &gt; App Store Connect API
 (role: App Manager or Admin), then copy its Issuer ID, its Key ID and the downloaded `.p8` private key. Nothing here is
 ever used except to call that API, and all three are needed.
 
@@ -4121,9 +4128,9 @@ nothing is saved; `rellm deploy app_store_connect_key` sets them).
 ### AppleConfig
 What the server needs to accept App Store purchases for the Marketplace (`market.proto`). No secrets: transactions and
 server notifications are signed by Apple, and are checked against Apple&#39;s own root certificate (built into the
-server), so nothing here has to be kept private. Create the products in App Store Connect and name them on each
-`MarketProduct.apple_product_id`; point *App Store Server Notifications (version 2)* at `/webhooks/apple` on this
-server&#39;s backend host so renewals, cancellations and refunds reach it.
+server), so nothing here has to be kept private. `SetUpAppStore` fills this in and points the app&#39;s *App Store Server
+Notifications (version 2)* at `/webhooks/apple` on this server, so renewals, cancellations and refunds reach it, and
+`CreateAppleProduct` creates each product; both can be done by hand in App Store Connect instead.
 
 
 | Field | Type | Label | Description |
@@ -4131,6 +4138,7 @@ server&#39;s backend host so renewals, cancellations and refunds reach it.
 | apple_enabled | [bool](#bool) |  |  |
 | apple_bundle_id | [string](#string) |  | The native app&#39;s bundle identifier (e.g. `org.rellm.app`). A signed transaction for any other app is refused. |
 | apple_allow_sandbox | [bool](#bool) |  | Whether transactions and notifications from Apple&#39;s *sandbox* (TestFlight, App Review, development builds) are accepted too. Off by default: anyone can make free sandbox purchases, so on a production server this must only be on while testing. |
+| apple_app_id | [string](#string) |  | Apple&#39;s numeric ID of that app, for links into App Store Connect. Set by `SetUpAppStore`; not a secret (it is in the app&#39;s App Store address). Dropped when `apple_bundle_id` changes without it. |
 
 
 
@@ -5971,6 +5979,25 @@ see that message&#39;s own doc for why it&#39;s still a distinct type.
 
 
 
+<a name="rellm-AppStoreApp"></a>
+
+### AppStoreApp
+An app of the App Store Connect team the API key belongs to.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| app_id | [string](#string) |  | Apple&#39;s numeric ID of the app (part of its App Store Connect addresses). |
+| name | [string](#string) |  |  |
+| bundle_id | [string](#string) |  |  |
+| notification_url | [string](#string) |  | Where the app&#39;s App Store Server Notifications go now (blank = nowhere). |
+| sandbox_notification_url | [string](#string) |  |  |
+
+
+
+
+
+
 <a name="rellm-ApplePurchase"></a>
 
 ### ApplePurchase
@@ -5981,6 +6008,41 @@ What a native app needs to buy a product from the App Store, returned in place o
 | ----- | ---- | ----- | ----------- |
 | apple_product_id | [string](#string) |  | The StoreKit product identifier to purchase (`MarketProduct.apple_product_id`). |
 | app_account_token | [string](#string) |  | A fresh, single-use UUID naming this purchase attempt on the server -- the app passes it to StoreKit as the purchase&#39;s `appAccountToken`, which Apple then repeats in every transaction of the purchase (renewals included). It is what ties the transaction to the buyer, the product and (for hosting) the details they entered: a signed transaction without one the server issued to the redeeming account is refused. |
+
+
+
+
+
+
+<a name="rellm-CreateAppleProductRequest"></a>
+
+### CreateAppleProductRequest
+Admin only. Creates a product&#39;s in-app purchase in App Store Connect. See `CreateAppleProduct`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| market_product_id | [string](#string) |  |  |
+
+
+
+
+
+
+<a name="rellm-CreateAppleProductResponse"></a>
+
+### CreateAppleProductResponse
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| market_product | [MarketProduct](#rellm-MarketProduct) |  | The product, now with its `apple_product_id`. |
+| app_id | [string](#string) |  | Apple&#39;s numeric ID of the app it was created in. |
+| already_existed | [bool](#bool) |  | App Store Connect already had a product with this ID: only what it was missing was added. |
+| price | [int64](#int64) |  | The US price set, in US cents (the lowest App Store price point at or above `apple_amount`). 0 when the product already had one, which is left alone (`SyncApplePrice` changes it). |
+| requested_price | [int64](#int64) |  | What the product&#39;s `apple_amount` asked for, in US cents. |
+| is_subscription | [bool](#bool) |  | An auto-renewable subscription (true) or a one-time, non-consumable in-app purchase. |
 
 
 
@@ -6473,6 +6535,39 @@ no `*PurchaseDetails` counterpart, since they&#39;re only ever meaningful on the
 | fulfillment_status | [FulfillmentStatus](#rellm-FulfillmentStatus) |  | Where this Rellm hosting order currently stands -- Rellm hosting is deliberately not automated (see `market.proto`&#39;s own top-of-file notes and `logic::market::market_fulfillment::fulfill_purchase`&#39;s `RellmHosting` no-op arm), so this is the one manual &#34;how far along is this order&#34; signal, shown on `/market/fulfillment` (`GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_FULFILLMENT_ADMIN`). Never independently settable by a client -- always server-derived as whatever `fulfillment_notes`&#39; own last entry&#39;s `fulfillment_status` says (or `FULFILLMENT_STATUS_AWAITING_HOST_ADMIN` if `fulfillment_notes` is empty), so this field can never drift out of sync with the history that explains *why* it&#39;s in that state. |
 | fulfillment_notes | [FulfillmentNote](#rellm-FulfillmentNote) | repeated | The admin/buyer conversation about fulfilling this order -- oldest to newest, append-only (see `UpdateMarketSubscription`&#39;s own doc: a new entry can only ever be appended after whatever&#39;s already here, never inserted/reordered/removed, and its `user_id` must match whoever&#39;s actually making the request -- the server stamps `created_at` itself). |
 | notes_last_read | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the *buyer* last read this order&#39;s `fulfillment_notes` -- set by `MarkFulfillmentNotesRead` (server-stamped, never client-settable via `UpdateMarketSubscription`, which preserves it). Unset until first read. A note is *unread* if it was written by someone other than the buyer (i.e. an admin) and its `created_at` is later than this (or this is unset). Drives the unread counts on the Messages UI&#39;s Fulfillment tab and on subscription listings. Deliberately one marker for the buyer&#39;s side only: admins work orders from `/market/fulfillment`. |
+
+
+
+
+
+
+<a name="rellm-SetUpAppStoreRequest"></a>
+
+### SetUpAppStoreRequest
+Admin only. Connects this server&#39;s Market to an app in App Store Connect. See `SetUpAppStore`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| bundle_id | [string](#string) |  | The bundle ID of the app to use. Blank changes nothing: the response just lists the apps the API key can see. |
+| replace_notification_url | [bool](#bool) |  | An app has one App Store Server Notifications URL per environment. If the app&#39;s already goes somewhere other than this server, the request is refused (`app_store_notification_url_in_use`) unless this is set, since the server it goes to would stop hearing of its renewals and refunds. |
+
+
+
+
+
+
+<a name="rellm-SetUpAppStoreResponse"></a>
+
+### SetUpAppStoreResponse
+
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| apps | [AppStoreApp](#rellm-AppStoreApp) | repeated | The apps the API key can see, as they are after this request. |
+| notification_url | [string](#string) |  | The address this server takes App Store Server Notifications at. |
+| configured_bundle_id | [string](#string) |  | The bundle ID this request set the server up with. Blank when it only listed the apps. |
 
 
 

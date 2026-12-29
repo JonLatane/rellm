@@ -378,11 +378,12 @@ The native app reads and browses; it does **not yet**:
 
 Products are bought with the App Store (StoreKit 2) -- the app never sends anyone to a web checkout to buy.
 
-* An admin gives each product an **App Store product ID** (Market tab on the web, or the product's form) and sets the
-  matching price in App Store Connect: **18% above the web price**, to cover Apple's 15% fee. The server shows that target
-  (`apple_amount`) and the app displays it. With an App Store Connect API key on the server (`rellm deploy app_store_connect_key`, or the Market tab on the web),
-  each product's **Set App Store Price** button has the server set it through the App Store Connect API (to the cheapest
-  price point at or above the target, US territory; the app has no screen for the key or the button). What Apple actually
+* Each product has an **App Store product ID** and costs **18% more than on the web**, to cover Apple's 15% fee
+  (`apple_amount`). With an App Store Connect API key on the server (`rellm deploy app_store_connect_key`, or the Market tab
+  on the web), an admin sets it all up on the web: **Connect to App Store Connect** (bundle ID, server notifications),
+  **Create In App Store** (the in-app purchase, its group, name, countries and prices) and **Set App Store Price** after a
+  price change; see `deploys/README.md`. The app has no screen for any of it. Without a key it is done by hand in App Store
+  Connect. What Apple actually
   charged is what the server records.
 * Buying: the server prepares the purchase (`MakeMarketPurchase` with `payment_provider = APPLE` answers with the App Store
   product and a random token), the app buys it with that token as `appAccountToken`, then gives the signed transaction
