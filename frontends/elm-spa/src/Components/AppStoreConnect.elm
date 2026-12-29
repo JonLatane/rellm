@@ -1,5 +1,6 @@
 module Components.AppStoreConnect exposing
     ( ProductKind(..)
+    , agreementsLink
     , apiKeysLink
     , appPage
     , appStoreAppStatus
@@ -25,6 +26,7 @@ import Html exposing (Html, a, li, text, ul)
 import Html.Attributes exposing (class, href, rel, target)
 import Proto.Rellm exposing (AppStoreApp, MarketProduct)
 import UI.Glyph as Glyph
+import Url
 
 
 {-| How App Store Connect files a product: under Subscriptions, or under In-App Purchases. -}
@@ -46,6 +48,11 @@ appPage appId page =
 apiKeysLink : ( String, String )
 apiKeysLink =
     ( "App Store Connect API keys", "https://appstoreconnect.apple.com/access/integrations/api" )
+
+
+agreementsLink : ( String, String )
+agreementsLink =
+    ( "Agreements with Apple (the Paid Apps Agreement has to be active)", "https://appstoreconnect.apple.com/business" )
 
 
 notificationsHelpLink : ( String, String )
@@ -117,8 +124,13 @@ creatableProducts =
 
 {-| What a refusal of `SetUpAppStore`, `CreateAppleProduct` or `SyncApplePrice` means. -}
 errorText : String -> String
-errorText err =
+errorText encoded =
     let
+        -- gRPC percent-encodes an error's text, and the client library leaves it that way.
+        err : String
+        err =
+            Url.percentDecode encoded |> Maybe.withDefault encoded
+
         meanings : List ( String, String )
         meanings =
             [ ( "app_store_connect_not_configured", "Add the App Store Connect API key on the server's Market tab (or with \"rellm deploy app_store_connect_key\") first." )
@@ -133,7 +145,18 @@ errorText err =
             , ( "app_store_connect_busy", "Apple's hourly limit on requests is used up. Try again later: it goes on from where it stopped." )
             , ( "app_store_connect_unreachable", "App Store Connect couldn't be reached. Try again in a moment: it goes on from where it stopped." )
             , ( "apple_product_id_changed", "The product was edited meanwhile. Reload the page and try again." )
-            , ( "app_store_connect_rejected", "App Store Connect refused the request" ++ rejection err ++ ". Check the API key's access (App Manager or Admin), that your agreements with Apple are signed, and the product's state there." )
+            , ( "app_store_connect_rejected"
+              , "App Store Connect refused the request"
+                    ++ rejection err
+                    ++ "."
+                    ++ (case rejectionReason err of
+                            "" ->
+                                " Check the API key's access (App Manager or Admin), that the Paid Apps Agreement is active (App Store Connect, Business, Agreements), and the product there."
+
+                            reason ->
+                                reason
+                       )
+              )
             ]
     in
     meanings
@@ -143,17 +166,28 @@ errorText err =
         |> Maybe.withDefault err
 
 
-{-| The step and status in `app_store_connect_rejected:subscription_price:409`, as " (subscription price, 409)". -}
+{-| The step and status in `app_store_connect_rejected:subscription_price:409 <Apple's reason>`, as " (subscription price, 409)". -}
 rejection : String -> String
 rejection err =
-    case String.split "app_store_connect_rejected:" err of
-        [ _, detail ] ->
-            case detail |> String.words |> List.head |> Maybe.withDefault "" |> String.split ":" of
-                [ step, status ] ->
-                    " (" ++ String.replace "_" " " step ++ ", " ++ String.filter Char.isDigit status ++ ")"
-
-                _ ->
-                    ""
+    case rejectedDetail err |> String.words |> List.head |> Maybe.withDefault "" |> String.split ":" of
+        [ _, step, status ] ->
+            " (" ++ String.replace "_" " " step ++ ", " ++ status ++ ")"
 
         _ ->
             ""
+
+
+{-| Apple's own words about a refusal, when it gave any. -}
+rejectionReason : String -> String
+rejectionReason err =
+    case rejectedDetail err |> String.split " " |> List.drop 1 |> String.join " " |> String.trim of
+        "" ->
+            ""
+
+        reason ->
+            " Apple's reason: " ++ reason
+
+
+rejectedDetail : String -> String
+rejectedDetail err =
+    err |> String.split "app_store_connect_rejected" |> List.drop 1 |> String.join "app_store_connect_rejected"

@@ -18,7 +18,7 @@ use crate::rpcs::{
     apply_app_store_plan, apply_apple_product_plan, configure_server, finish_app_store_setup, finish_apple_product, get_server_configuration,
     plan_app_store_setup, plan_apple_product,
 };
-use crate::schema::{app_store_connect_credentials, market_products};
+use crate::schema::market_products;
 use crate::tests::factories::*;
 
 /// An App Store Connect holding two apps and whatever was created in it.
@@ -94,7 +94,7 @@ impl AppStoreConnectApi for FakeStore {
             ["inAppPurchases", id, one @ ("inAppPurchaseAvailability" | "iapPriceSchedule")] => {
                 let kind = if *one == "iapPriceSchedule" { "inAppPurchasePriceSchedules" } else { "inAppPurchaseAvailabilities" };
                 let found = of_type(kind, id).first().cloned();
-                return found.map(|r| json!({"data": r})).ok_or(ConnectError::Status(404));
+                return found.map(|r| json!({"data": r})).ok_or(ConnectError::Status(404, String::new()));
             }
             ["inAppPurchasePriceSchedules", _, "manualPrices"] => vec![json!({"id": "price"})],
             other => panic!("unexpected GET {other:?}"),
@@ -108,7 +108,7 @@ impl AppStoreConnectApi for FakeStore {
         let taken = changes.iter().filter(|(posted, _)| posted == path).count();
         if let Some((refused, after, status)) = *self.refuse.lock().unwrap() {
             if refused == path && taken >= after {
-                return Err(ConnectError::Status(status));
+                return Err(ConnectError::Status(status, "ENTITY_ERROR: No.".to_string()));
             }
         }
         changes.push((path.to_string(), body.clone()));
@@ -129,7 +129,7 @@ impl AppStoreConnectApi for FakeStore {
         self.changes.lock().unwrap().push((path.to_string(), body.clone()));
         let id = path.strip_prefix("/v1/apps/").expect("only apps are patched");
         let mut apps = self.apps.lock().unwrap();
-        let app = apps.iter_mut().find(|a| a["id"] == id).ok_or(ConnectError::Status(404))?;
+        let app = apps.iter_mut().find(|a| a["id"] == id).ok_or(ConnectError::Status(404, String::new()))?;
         for (name, value) in body["data"]["attributes"].as_object().unwrap() {
             app["attributes"][name] = value.clone();
         }
@@ -266,7 +266,7 @@ fn a_creation_that_failed_at_any_step_is_finished_by_the_next() {
     for (path, after) in steps {
         let store = FakeStore::new().refusing(path, after, 409);
         let e = create_product(&store, "org.rellm.test", &listing(PurchasePeriod::Monthly)).unwrap_err();
-        assert!(e.message().starts_with("app_store_connect_rejected:") && e.message().ends_with(":409"), "{path}: {}", e.message());
+        assert!(e.message().starts_with("app_store_connect_rejected:") && e.message().ends_with(":409 ENTITY_ERROR: No."), "{path}: {}", e.message());
         *store.refuse.lock().unwrap() = None;
         create_product(&store, "org.rellm.test", &listing(PurchasePeriod::Monthly)).unwrap();
         for once in [
@@ -398,7 +398,7 @@ fn save_key(conn: &mut crate::db_connection::PgPooledConnection) {
 fn an_admin_connects_the_server_to_its_app() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
-        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        without_saved_connect_credentials(conn);
         configure_market(conn, true);
         let (admin, user) = (admin(conn, "app_setup_admin"), create_user(conn, "app_setup_user"));
         let choose = |bundle: &str| SetUpAppStoreRequest { bundle_id: bundle.into(), replace_notification_url: false };
@@ -459,7 +459,7 @@ fn product(conn: &mut crate::db_connection::PgPooledConnection, currency: i32) -
 fn an_admin_creates_a_products_in_app_purchase() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
-        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        without_saved_connect_credentials(conn);
         configure_market(conn, true);
         let (admin, user) = (admin(conn, "app_product_admin"), create_user(conn, "app_product_user"));
         let (dollars, euros) = (product(conn, 840), product(conn, 978));

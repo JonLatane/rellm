@@ -21,7 +21,7 @@ use crate::marshaling::ToProtoId;
 use crate::models;
 use crate::protos::*;
 use crate::rpcs::{apply_price_plan, configure_server, get_server_configuration, plan_apple_price};
-use crate::schema::{app_store_connect_credentials, market_products};
+use crate::schema::market_products;
 use crate::tests::factories::*;
 
 /// A throwaway P-256 key the specs generate (`web_push::test_key`), as a `.p8`'s PEM text.
@@ -211,7 +211,7 @@ fn an_unknown_app_or_product_is_reported_and_apples_failures_become_statuses() {
     let no_such_iap = app_found();
     assert_eq!(app_store_connect::set_price(&no_such_iap, "b", "org.rellm.missing", false, 100).unwrap_err().message(), "app_store_product_not_found");
 
-    let rejected = FakeApi::default().fail("/v1/apps?", ConnectError::Status(401));
+    let rejected = FakeApi::default().fail("/v1/apps?", ConnectError::Status(401, String::new()));
     let e = app_store_connect::set_price(&rejected, "b", "p", true, 100).unwrap_err();
     assert_eq!((e.code(), e.message()), (Code::FailedPrecondition, "app_store_connect_rejected"));
     let down = FakeApi::default().fail("/v1/apps?", ConnectError::Unreachable);
@@ -296,7 +296,7 @@ fn only_urls_on_apples_own_origin_get_the_bearer_token() {
 fn credentials_are_stored_once_and_a_blank_key_keeps_the_stored_one() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
-        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        without_saved_connect_credentials(conn);
         assert!(server_connect_credentials(conn).is_none());
         assert!(app_store_connect::connect_config_proto(conn).is_none());
 
@@ -335,7 +335,7 @@ fn credentials_are_stored_once_and_a_blank_key_keeps_the_stored_one() {
 fn only_admins_see_the_credentials_in_the_server_configuration_and_saving_it_keeps_the_key() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
-        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        without_saved_connect_credentials(conn);
         let admin = create_user(conn, "connect_cfg_admin");
         let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
         let other = create_user(conn, "connect_cfg_other");
@@ -391,7 +391,7 @@ fn the_environments_key_needs_all_three_variables_and_takes_escaped_line_breaks(
 fn a_saved_key_replaces_the_environments_which_is_only_reported_as_in_use() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
-        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        without_saved_connect_credentials(conn);
         let used = |conn: &mut _| app_store_connect::connect_credentials_or(Some(credentials()), conn);
         assert_eq!(used(conn), Some(credentials()));
         let shown = app_store_connect::connect_config_proto_or(Some(credentials()), conn).unwrap();
@@ -445,7 +445,7 @@ fn request(product: &models::MarketProduct) -> SyncApplePriceRequest {
 fn syncing_a_price_needs_an_admin_and_everything_it_sets_prices_from() {
     let mut conn = test_conn();
     conn.test_transaction::<_, tonic::Status, _>(|conn| {
-        diesel::delete(app_store_connect_credentials::table).execute(conn).unwrap();
+        without_saved_connect_credentials(conn);
         configure_market(conn, true);
         let admin = create_user(conn, "connect_sync_admin");
         let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
@@ -494,4 +494,40 @@ fn syncing_a_price_needs_an_admin_and_everything_it_sets_prices_from() {
 /// `Result<_, Status>`'s `Ok` type is `PricePlan`; this alias keeps the closure above readable.
 mod app_store_connect_plan {
     pub use crate::rpcs::PricePlan as Plan;
+}
+
+#[test]
+fn a_refusal_says_why_and_its_log_line_leaves_out_what_was_sent() {
+    let answer = json!({"errors": [
+        {"id": "x", "status": "409", "code": "ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE", "title": "Already used.",
+         "detail": "The name 'Gold Plan'\nof 'Gold' is taken, ask jon@example.com.", "source": {"pointer": "/data/attributes/name"}},
+        {"id": "y", "status": "409", "code": "ENTITY_ERROR.NOT_ALLOWED", "title": "Not allowed."},
+    ]});
+    let reason = app_store_connect::refusal_reason(&answer);
+    assert_eq!(
+        reason,
+        "ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE (/data/attributes/name): The name 'Gold Plan' of 'Gold' is taken, ask jon@example.com.; \
+         ENTITY_ERROR.NOT_ALLOWED: Not allowed."
+    );
+    let sent = json!({"data": {"type": "subscriptions", "attributes": {"name": "Gold", "productId": "Gold Plan", "familySharable": false}}});
+    assert_eq!(
+        app_store_connect::loggable_reason(&answer, &sent).0,
+        "ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE (/data/attributes/name): The name '<sent>' of '<sent>' is taken, ask <redacted> \
+         ENTITY_ERROR.NOT_ALLOWED: Not allowed."
+    );
+    // A text sent with odd spacing, and one the 600-character cut would fall inside of, are still taken out whole.
+    let sent = json!({"data": {"attributes": {"name": "Gold\n  Plan for Jon"}}});
+    let echo = |before: usize| json!({"errors": [{"code": "E", "detail": format!("{}Gold\n  Plan for Jon", "a ".repeat(before))}]});
+    for before in [0, 295] {
+        let logged = app_store_connect::loggable_reason(&echo(before), &sent).0;
+        assert!(logged.contains("<sen") && !logged.contains("Gold"), "{logged}");
+    }
+    for silent in [json!(null), json!("<html>"), json!({"errors": []}), json!({"errors": [{}]})] {
+        assert_eq!(app_store_connect::refusal_reason(&silent), "");
+    }
+    let refused = FakeApi::default().fail("/v1/apps?", ConnectError::Status(403, "FORBIDDEN_ERROR: Sign it.".to_string()));
+    assert_eq!(
+        app_store_connect::set_price(&refused, "b", "p", true, 100).unwrap_err().message(),
+        "app_store_connect_rejected FORBIDDEN_ERROR: Sign it."
+    );
 }
