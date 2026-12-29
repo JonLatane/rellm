@@ -251,12 +251,13 @@ private struct ScrollReporter: ViewModifier {
 /// and the bar -- down past the buttons, and dissolving into the page rather than ending in a line (as the iOS Messages app's
 /// does). Once the page has been scrolled the color eases back so the content shows through more.
 struct TopBarBackdrop: View {
+    @ObservedObject private var repro = Repro.shared
     var scrolled = false
     @Environment(\.appTheme) private var theme
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial)
+            if repro.on("bar") { Rectangle().fill(.ultraThinMaterial) }
             Rectangle().fill(theme.bar.opacity(scrolled ? 0.72 : 0.94))
         }
         // Solid down to the buttons' row, then a soft fade into the page.

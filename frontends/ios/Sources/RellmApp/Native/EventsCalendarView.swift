@@ -29,9 +29,11 @@ struct EventsCalendarView: View {
         @Environment(\.colorScheme) private var scheme
         @Environment(\.unverifiedAuthors) private var unverifiedAuthors
         @StateObject private var pager = CalendarPager()
+        @ObservedObject private var repro = Repro.shared
 
         var body: some View {
             let palette = makePalette()
+            let _ = { Repro.shared.title = title }()
             VStack(spacing: 8) {
                 toolbar
                 // Every span is three pages side by side, of which a swipe (or an arrow, or "Today") slides to the one before or
@@ -57,6 +59,7 @@ struct EventsCalendarView: View {
                 }
             }
             .animation(Motion.smooth(duration: 0.3), value: model.span)
+            .onAppear { if Repro.isOn { model.setSpan(Repro.span == "month" ? .month : .week) } }
         }
 
         // MARK: Toolbar
@@ -232,7 +235,7 @@ struct FrameCapturingButton<Label: View>: View {
     }
 
     var body: some View {
-        Button { action(box.windowFrame) } label: { label().background(ViewFrameMarker(box: box)) }
+        Button { action(box.windowFrame) } label: { label().reproIf(Repro.shared.on("marker")) { $0.background(ViewFrameMarker(box: box)) } }
     }
 }
 
@@ -307,7 +310,7 @@ private struct MonthGrid: View {
         .clipped()
         .onChange(of: pageWidth, initial: true) { _, new in pager.step = new }
         .scrollDisabled(panIsSideways == true)
-        .modifier(PanWeek(enabled: true, changed: panChanged, ended: panEnded, cancelled: panCancelled))
+        .modifier(PanWeek(enabled: Repro.shared.on("pan"), changed: panChanged, ended: panEnded, cancelled: panCancelled))
     }
 
     private func panChanged(_ drag: CalendarPan) {
@@ -435,6 +438,7 @@ private struct TimeGridSection: View {
     /// finger, and settles on a day -- or, flicked, a page (a week, a day) on.
     @State private var panIsSideways: Bool?
     @State private var width: CGFloat = 0
+    @ObservedObject private var repro = Repro.shared
 
     /// How many all-day events a day's strip lists before "+N more" (with grouping on).
     private static let allDayLimit = 3
@@ -466,7 +470,7 @@ private struct TimeGridSection: View {
         .clipped()
         .scrollDisabled(panIsSideways == true)
         .onChange(of: panLimit, initial: true) { _, new in pager.step = new }
-        .modifier(PanWeek(enabled: true, changed: panChanged, ended: panEnded, cancelled: panCancelled))
+        .modifier(PanWeek(enabled: Repro.shared.on("pan"), changed: panChanged, ended: panEnded, cancelled: panCancelled))
     }
 
     /// The days' columns as one strip, wider than the window: shifted by the drag and clipped to the visible days.
@@ -630,7 +634,7 @@ private struct TimeGridSection: View {
                         Color.clear.frame(width: gutter)
                         strip {
                             ForEach(Array(grids.enumerated()), id: \.element.date) { index, grid in
-                                column(grid, now: now, interactive: inWindow(index)).windowed(inWindow(index))
+                                column(grid, now: now, interactive: inWindow(index) && repro.on("buttons")).opacity(repro.on("neighbors") || inWindow(index) ? 1 : 0).windowed(inWindow(index))
                             }
                         }
                     }
@@ -638,7 +642,8 @@ private struct TimeGridSection: View {
                 // A little room under midnight, for a block that starts just before it.
                 .frame(height: dayHeight)
                 // At the top or bottom of the hours, a drag carries on into the page the calendar is in.
-                .background(ScrollChaining())
+                .reproIf(repro.on("chain")) { $0.background(ScrollChaining()) }
+                .reproIf(!repro.on("flat")) { $0.drawingGroup() }
             }
             .containerRelativeFrame(.vertical, alignment: .top) { room, _ in
                 CalendarFill.hours(room: room, top: hoursTop, strip: strip, content: dayHeight)
@@ -662,7 +667,7 @@ private struct TimeGridSection: View {
         let nearToday = abs(calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: grid.date).day ?? 99) <= 1
         return GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                ForEach(grid.timed) { item in
+                ForEach(repro.on("empty") ? grid.timed : []) { item in
                     let lane = geo.size.width / CGFloat(item.lanes)
                     let height = max(16, CGFloat((item.endMinute - item.startMinute) / 60) * hourHeight - 1)
                     // Never wider than its lane, so a crowded day can't spill over into the next one.
@@ -672,7 +677,7 @@ private struct TimeGridSection: View {
                 }
                 // Its own timeline, so the line moves with the clock (and into the next day's column at midnight) without
                 // rebuilding the day's blocks.
-                if nearToday {
+                if nearToday && repro.on("timeline") {
                     TimelineView(.everyMinute) { context in
                         if model.calendar.calendar.isDate(grid.date, inSameDayAs: context.date) {
                             let minutes = Self.minutes(of: context.date, in: model.calendar.calendar)

@@ -722,6 +722,7 @@ private struct SidebarNameOpacity: ViewModifier {
 /// The wide layout's navigation: the server's tabs from the top, the Login/Accounts button at the bottom, in a
 /// floating Liquid Glass column that folds to just its icons (the button in the top bar, a sideways swipe on it, ⌃⌘S).
 struct NativeSidebar: View {
+    @ObservedObject private var repro = Repro.shared
     let items: [AppTabItem]
     @Binding var selection: String
     let palette: BrandPalette
@@ -770,7 +771,7 @@ struct NativeSidebar: View {
         }
         .animation(Motion.smooth, value: extras.map(\.id))
         .modifier(SidebarWidth(drag: state.drag, expanded: expanded))
-        .glassSurface(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .reproIf(repro.on("glass")) { $0.glassSurface(in: RoundedRectangle(cornerRadius: 28, style: .continuous)) }
         // A sideways swipe opens and folds it, following the finger.
         .background(
             TabSwipeRecognizer(
