@@ -8,7 +8,7 @@ final class Repro: NSObject, ObservableObject {
     static let isOn = UserDefaults.standard.bool(forKey: "Repro")
     static let span = UserDefaults.standard.string(forKey: "ReproSpan") ?? "week"
     @Published var off = ""
-    static let variants = ["", "phase", "noax", "neighbors", "empty"]
+    static let variants = ["", "old", "empty"]
     static let cycles = UserDefaults.standard.bool(forKey: "ReproCycle")
     func on(_ name: String) -> Bool { off != name }
 
@@ -24,7 +24,7 @@ final class Repro: NSObject, ObservableObject {
         guard Self.isOn, link == nil else { return }
         link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link?.add(to: .main, forMode: .common)
-        if Self.cycles { DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.next(4) } }
+        if Self.cycles { DispatchQueue.main.asyncAfter(deadline: .now() + 14) { self.next(5) } }
         else { Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in MainActor.assumeIsolated { self.state() } } }
     }
     private func next(_ rounds: Int) {

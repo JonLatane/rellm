@@ -10,7 +10,7 @@ last() { grep "REPRO S" "$log" | tail -1; }
 system_profiler SPDisplaysDataType | head -30
 
 log="$out/swipes.log"; launch; sleep 22; shot week; echo "start: $(last)"
-"$out/scroll" $pid .28 .75 0 0 0 0 click; sleep 1.5; echo "after click: $(last)"; shot preview; "$out/scroll" $pid .62 .30 0 0 0 0 click; sleep 1.5; echo "after click away: $(last)"; shot away
+"$out/scroll" $pid .34 .72 0 0 0 0 click; sleep 1.5; echo "after click: $(last)"; shot preview; "$out/scroll" $pid .5 .97 0 0 0 0 click; sleep 1.5; echo "after click away: $(last)"
 "$out/scroll" $pid .6 .75 0 -20 25 1; sleep 1; echo "after vertical: $(last)"
 "$out/scroll" $pid .6 .75 -22 0 25 1; sleep 2; echo "after calendar left: $(last)"; shot week-after
 "$out/scroll" $pid .6 .75 22 0 6 1; sleep 2; echo "after small calendar right: $(last)"
