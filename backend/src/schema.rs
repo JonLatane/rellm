@@ -352,6 +352,7 @@ diesel::table! {
         stripe_checkout_session_id -> Nullable<Varchar>,
         stripe_payment_intent_id -> Nullable<Varchar>,
         apple_transaction_id -> Nullable<Varchar>,
+        apple_purchased_at -> Nullable<Timestamp>,
     }
 }
 

@@ -108,6 +108,8 @@ pub struct MarketPurchase {
     pub stripe_payment_intent_id: Option<String>,
     /// The App Store transaction this billing event is (one per purchase or renewal).
     pub apple_transaction_id: Option<String>,
+    /// When Apple made that purchase, whenever it was reported.
+    pub apple_purchased_at: Option<SystemTime>,
 }
 
 #[derive(Debug, Insertable)]
@@ -843,6 +845,18 @@ pub fn get_market_subscription_by_apple_original_transaction_id(
         .optional()
         .map_err(|e| {
             log::error!("Failed to look up apple subscription: {:?}", crate::logic::log_redaction::safe_error(&e));
+            Status::new(Code::Internal, "db_error")
+        })
+}
+
+/// When the newest App Store purchase recorded for `subscription_id` was made, if Apple said.
+pub fn latest_apple_purchase_time(subscription_id: i64, conn: &mut PgConnection) -> Result<Option<SystemTime>, Status> {
+    market_purchases::table
+        .filter(market_purchases::subscription_id.eq(subscription_id))
+        .select(diesel::dsl::max(market_purchases::apple_purchased_at))
+        .get_result::<Option<SystemTime>>(conn)
+        .map_err(|e| {
+            log::error!("Failed to look up the newest apple purchase: {:?}", crate::logic::log_redaction::safe_error(&e));
             Status::new(Code::Internal, "db_error")
         })
 }

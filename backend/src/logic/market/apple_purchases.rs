@@ -74,6 +74,8 @@ pub struct AppleTransaction {
     pub app_account_token: Option<String>,
     /// `Production`, `Sandbox`, or (development) `Xcode`/`LocalTesting`.
     pub environment: String,
+    /// When Apple made the purchase (or renewal).
+    pub purchased_at: Option<SystemTime>,
     /// When the paid-for period ends (subscriptions only).
     pub expires_at: Option<SystemTime>,
     /// When Apple refunded/revoked it, if it did.
@@ -102,6 +104,7 @@ impl AppleTransaction {
             product_id: text("productId").ok_or_else(invalid)?,
             app_account_token: text("appAccountToken").map(|t| t.to_ascii_lowercase()),
             environment: text("environment").unwrap_or_default(),
+            purchased_at: millis("purchaseDate"),
             expires_at: millis("expiresDate"),
             revoked_at: millis("revocationDate"),
             price_milli: payload.get("price").and_then(Value::as_i64),
@@ -172,7 +175,7 @@ fn locked<T>(
             // One event at a time per subscription: a redelivery (or the app and Apple's notification at once) waits, then
             // sees what the first recorded.
             // A replaced subscription (`retire_holder`) takes the same lock as the one that replaced it.
-            let key = original_transaction_id.split(REPLACED_SEPARATOR).next().unwrap_or(original_transaction_id);
+            let key = base_original_id(original_transaction_id);
             diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
                 .bind::<diesel::sql_types::Text, _>(key.to_string())
                 .execute(conn)?;
@@ -187,15 +190,19 @@ fn locked<T>(
 fn set_apple_ids(
     purchase_id: i64,
     payment_id: i64,
-    transaction_id: &str,
+    transaction: &AppleTransaction,
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
+    let transaction_id = &transaction.transaction_id;
     let fail = |e: diesel::result::Error| {
         log::error!("Failed to record apple transaction ids: {:?}", crate::logic::log_redaction::safe_error(&e));
         Status::new(Code::Internal, "db_error")
     };
     diesel::update(market_purchases::table.filter(market_purchases::id.eq(purchase_id)))
-        .set(market_purchases::apple_transaction_id.eq(transaction_id))
+        .set((
+            market_purchases::apple_transaction_id.eq(transaction_id),
+            market_purchases::apple_purchased_at.eq(transaction.purchased_at),
+        ))
         .execute(conn)
         .map_err(fail)?;
     diesel::update(market_payments::table.filter(market_payments::id.eq(payment_id)))
@@ -267,12 +274,26 @@ fn process_transaction_as(
 /// subscription that another one has replaced -- see `retire_holder`.
 const REPLACED_SEPARATOR: char = ':';
 
+/// Apple's own original transaction ID, out of a stored one.
+fn base_original_id(stored: &str) -> &str {
+    stored.split(REPLACED_SEPARATOR).next().unwrap_or(stored)
+}
+
+/// Whether another subscription has replaced this one (`retire_holder`): it is over for good, whatever arrives late about it.
+fn is_replaced(subscription: &models::MarketSubscription) -> bool {
+    subscription.apple_original_transaction_id.as_deref().is_some_and(|id| id.contains(REPLACED_SEPARATOR))
+}
+
 /// The subscription a transaction (or a notice about one) belongs to, `None` if it is a purchase not recorded here yet.
 ///
 /// Apple's original transaction ID alone doesn't say: Apple keeps *one* per Apple Account and subscription group, for good. If
 /// someone's subscription ends and the same Apple Account later pays for a different Rellm account (a household sharing a phone,
 /// or an admin trying things out), or for another product of the group, the new transactions carry the old original ID with the
 /// *new* attempt's token. So the token decides where there is one, and the original ID only when there isn't.
+///
+/// Nor does the token alone: an open attempt is reused across the buyer's devices, so two devices on different Apple Accounts can
+/// both pay with one token. Those are two subscriptions at Apple (two original IDs), so they are two here: a token only names the
+/// subscription it became for that subscription's own original ID.
 fn subscription_for(
     original_transaction_id: &str,
     app_account_token: Option<&str>,
@@ -282,11 +303,14 @@ fn subscription_for(
     let Some(attempt) = app_account_token.map(|token| models::get_apple_intent(token, conn)).transpose()?.flatten() else {
         return Ok(holder);
     };
-    match attempt.subscription_id {
-        Some(id) => models::get_market_subscription(id, conn).map(Some),
-        // The same buyer paying for the same product again takes their old subscription up again.
-        None => Ok(holder.filter(|s| s.buyer_id == attempt.buyer_id && s.product_id == attempt.product_id)),
+    if let Some(id) = attempt.subscription_id {
+        let linked = models::get_market_subscription(id, conn)?;
+        if linked.apple_original_transaction_id.as_deref().map(base_original_id) == Some(original_transaction_id) {
+            return Ok(Some(linked));
+        }
     }
+    // The same buyer paying for the same product again takes their old subscription up again.
+    Ok(holder.filter(|s| s.buyer_id == attempt.buyer_id && s.product_id == attempt.product_id))
 }
 
 /// Buying the same product again after a lapse is a new attempt with a new token: once paid it belongs to the subscription it
@@ -310,8 +334,10 @@ fn link_open_attempt(
 
 /// Before `transaction` starts a subscription of its own: if another one still holds its original transaction ID (see
 /// `subscription_for`), Apple no longer bills that one. It is ended, and gives up the ID -- keeping it with its own row id
-/// appended, since the column is unique and is also what marks a subscription as Apple's. (All of it is undone with the rest of the
-/// transaction if `record_first_purchase` then refuses, for someone else's receipt say.)
+/// appended, since the column is unique and is also what marks a subscription as Apple's. What it entitled its buyer to is taken
+/// back here, *before* the new one grants its own: left to the termination job, that would undo the new grant when both are the
+/// same buyer's. (All of it is undone with the rest of the transaction if `record_first_purchase` then refuses, for someone else's
+/// receipt say.)
 fn retire_holder(
     transaction: &AppleTransaction,
     now: SystemTime,
@@ -321,15 +347,42 @@ fn retire_holder(
     let Some(holder) = models::get_market_subscription_by_apple_original_transaction_id(original, conn)? else {
         return Ok(());
     };
-    // Only a payment that is still running takes over; a late report of an old one must not end what is paid for now.
-    if transaction.expires_at.is_some_and(|end| end <= now) {
+    // Only a payment that is still running and newer than the holder's takes over; a late report of an old one must not end what is
+    // paid for now, even if the period it paid for would nominally still run.
+    let superseded = match (transaction.purchased_at, models::latest_apple_purchase_time(holder.id, conn)?) {
+        (Some(purchased), Some(latest)) => purchased <= latest,
+        _ => false,
+    };
+    if superseded || transaction.expires_at.is_some_and(|end| end <= now) {
         return Err(Status::new(Code::FailedPrecondition, "apple_transaction_expired").into());
     }
     end_now(&holder, now, conn)?;
     diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(holder.id)))
         .set(market_subscriptions::apple_original_transaction_id.eq(format!("{original}{REPLACED_SEPARATOR}{}", holder.id)))
         .execute(conn)?;
+    if holder.service_terminated_at.is_none() {
+        let purchase_type = holder.product_type.clone().to_proto_purchase_type().unwrap_or(PurchaseType::MediaStorage);
+        // Moving between two subdomain products keeps the label: released, it would be claimed anew from the current username.
+        if !(purchase_type == PurchaseType::Subdomain && buys_subdomain(transaction, holder.buyer_id, conn)?) {
+            crate::logic::terminate_entitlement(purchase_type, holder.buyer_id, &holder.details, conn)?;
+        }
+        diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(holder.id)))
+            .set(market_subscriptions::service_terminated_at.eq(now))
+            .execute(conn)?;
+    }
     Ok(())
+}
+
+/// Whether `transaction`'s purchase attempt is `buyer_id`'s, for a subdomain product.
+fn buys_subdomain(transaction: &AppleTransaction, buyer_id: i64, conn: &mut PgPooledConnection) -> Result<bool, Status> {
+    let Some(token) = transaction.app_account_token.as_deref() else {
+        return Ok(false);
+    };
+    let Some(attempt) = models::get_apple_intent(token, conn)?.filter(|attempt| attempt.buyer_id == buyer_id) else {
+        return Ok(false);
+    };
+    let product = models::get_market_product(attempt.product_id, conn)?;
+    Ok(product.product_type.to_proto_purchase_type() == Some(PurchaseType::Subdomain))
 }
 
 fn check_buyer(expected: Option<i64>, actual: i64) -> Result<(), Status> {
@@ -371,7 +424,7 @@ fn renewal_apple_product_id(
         return Ok(None);
     };
     Ok(models::get_apple_intent(token, conn)?
-        .filter(|intent| intent.subscription_id == Some(subscription.id))
+        .filter(|intent| intent.buyer_id == subscription.buyer_id && intent.product_id == subscription.product_id)
         .map(|intent| intent.apple_product_id))
 }
 
@@ -466,13 +519,8 @@ fn record_first_purchase(
             Status::new(Code::Internal, "db_error")
         })?;
     insert_billing_event(transaction, intent.buyer_id, &product, &subscription, purchase_details.clone(), amount, currency, conn)?;
-    diesel::update(apple_purchase_intents::table.filter(apple_purchase_intents::token.eq(&intent.token)))
-        .set(apple_purchase_intents::subscription_id.eq(subscription.id))
-        .execute(conn)
-        .map_err(|e| {
-            log::error!("Failed to link apple purchase intent: {:?}", crate::logic::log_redaction::safe_error(&e));
-            Status::new(Code::Internal, "db_error")
-        })?;
+    // (An attempt paid for by a second Apple Account stays linked to the first's subscription, see `subscription_for`.)
+    link_open_attempt(transaction, &subscription, conn).map_err(|e| e.0)?;
     if already_over {
         // Ended already, as of the moment its paid period did: no slot was taken and nothing is entitled.
         diesel::update(market_subscriptions::table.filter(market_subscriptions::id.eq(subscription.id)))
@@ -489,7 +537,7 @@ fn record_first_purchase(
     }
     models::increment_market_product_sold_count(product.id, conn);
     // The buyer turned auto-renew off before this was redeemed: it starts out canceled (still paid up to the end of its period).
-    if intent.auto_renew_off {
+    if intent.auto_renew_off && intent.subscription_id.is_none() {
         models::cancel_market_subscription_and_release_slot(subscription.id, product.id, conn)?;
     }
     fulfill_purchase(purchase_type, intent.buyer_id, &purchase_details, conn)?;
@@ -531,7 +579,7 @@ fn insert_billing_event(
         },
         conn,
     )?;
-    set_apple_ids(purchase.id, payment.id, &transaction.transaction_id, conn)
+    set_apple_ids(purchase.id, payment.id, transaction, conn)
 }
 
 /// A later transaction of an existing subscription: the next period, or buying again after it lapsed or was canceled.
@@ -551,6 +599,10 @@ fn record_renewal(
     };
     let (amount, currency) = transaction.paid().unwrap_or((subscription.amount, subscription.currency));
     insert_billing_event(transaction, subscription.buyer_id, &product, subscription, details.clone(), amount, currency, conn)?;
+    // Another subscription has taken this one's place: the late charge belongs in its history, but nothing brings it back.
+    if is_replaced(subscription) {
+        return Ok(subscription.id);
+    }
 
     // The paid-for period only ever moves forward: an old transaction arriving late is recorded but changes nothing else.
     let current_end = subscription.renews_at;
@@ -624,7 +676,6 @@ fn apply_refund(
             .map(|token| models::get_apple_intent(token, conn))
             .transpose()?
             .flatten()
-            .filter(|intent| intent.subscription_id.is_none())
             .ok_or_else(|| Status::new(Code::NotFound, "apple_purchase_unknown"))?;
         check_buyer(expected_buyer, intent.buyer_id)?;
         if expected_buyer.is_some() {
@@ -778,12 +829,11 @@ pub fn apply_change(
         };
         if let (Some(off), Some(token)) = (setting, attempt_token.as_deref()) {
             let stamp = signed_at.unwrap_or(now);
-            let known = apple_purchase_intents::table
-                .filter(apple_purchase_intents::token.eq(token))
-                .count()
-                .get_result::<i64>(conn)?
-                > 0;
-            if known {
+            // An attempt that became a subscription with another original ID keeps that one's setting, not this one's.
+            let about = subscription_for(original_transaction_id, app_account_token, conn)?.map(|s| s.id);
+            let keeps_setting = models::get_apple_intent(token, conn)?
+                .is_some_and(|attempt| attempt.subscription_id.is_none() || attempt.subscription_id == about);
+            if keeps_setting {
                 let latest = diesel::update(
                     apple_purchase_intents::table
                         .filter(apple_purchase_intents::token.eq(token))
@@ -810,7 +860,7 @@ pub fn apply_change(
                 models::cancel_market_subscription_and_release_slot(subscription.id, subscription.product_id, conn)?;
             }
             SubscriptionChange::AutoRenewOn => {
-                if subscription.canceled_at.is_some() && subscription.service_terminated_at.is_none() {
+                if subscription.canceled_at.is_some() && subscription.service_terminated_at.is_none() && !is_replaced(&subscription) {
                     models::resume_market_subscription_and_claim_slot(subscription.id, subscription.product_id, conn)?;
                 }
             }
@@ -980,7 +1030,7 @@ fn reverse_refund(transaction: &AppleTransaction, now: SystemTime, conn: &mut Pg
             Some(expires) => expires > now && !subscription.renews_at.is_some_and(|end| end >= expires),
             None => true,
         };
-        if removed == 0 || !covers {
+        if removed == 0 || !covers || is_replaced(&subscription) {
             return Ok(());
         }
         // A buyer who turned auto-renew off before the refund keeps that: the period is restored, the cancellation (and the
