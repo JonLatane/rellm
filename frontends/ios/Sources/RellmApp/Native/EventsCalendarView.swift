@@ -439,6 +439,8 @@ private struct TimeGridSection: View {
     private static let bottomRoom: CGFloat = 20
     /// Where in the page's content the hours start: they take the rest of the page (`CalendarFill`).
     @State private var hoursTop: CGFloat?
+    /// (Held, not observed: only what is in the hours cares.)
+    @State private var hoursScrolling = ScrollingState()
     private var dayHeight: CGFloat { hourHeight * 24 + Self.bottomRoom }
     /// One day's width -- for what a drag and an arrow move by; the columns themselves are laid out by `ColumnStrip`.
     private var columnWidth: CGFloat { max((width > 0 ? width : 320) - gutter, 1) / CGFloat(visibleCount) }
@@ -631,11 +633,14 @@ private struct TimeGridSection: View {
                         }
                     }
                 }
+                .modifier(ScrollingIsNotPointing(enabled: !repro.on("phase")))
                 // A little room under midnight, for a block that starts just before it.
                 .frame(height: dayHeight)
                 // At the top or bottom of the hours, a drag carries on into the page the calendar is in.
                 .background(ScrollChaining())
             }
+            .modifier(ScrollPhaseReporter(scrolling: hoursScrolling))
+            .environmentObject(hoursScrolling)
             .containerRelativeFrame(.vertical, alignment: .top) { room, _ in
                 CalendarFill.hours(room: room, top: hoursTop, strip: strip, content: dayHeight)
             }
@@ -680,7 +685,7 @@ private struct TimeGridSection: View {
                         }
                         .accessibilityHidden(true)
                 }
-                ForEach(repro.on("empty") ? grid.timed : []) { item in
+                ForEach(repro.on("empty") && (interactive || repro.on("neighbors")) ? grid.timed : []) { item in
                     let place = frame(of: item, width: geo.size.width)
                     block(item, height: place.height, action: interactive ? { tapped(item, in: geo) } : nil)
                         .frame(width: place.width, height: place.height)
@@ -720,7 +725,7 @@ private struct TimeGridSection: View {
         }
         if let action, !repro.on("old") {
             Button(action: action) { label.background(ReproMarker()) }.buttonStyle(.plain)
-        } else if let action {
+        } else if let action, repro.on("noax") {
             label
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(item.isStack ? stackAccessibilityLabel(item) : "\(item.event.title), \(model.calendar.timeRange(item.event))")
@@ -797,6 +802,37 @@ private struct TimeGridSection: View {
     private static func minutes(of date: Date, in calendar: Calendar) -> Double {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         return Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0))
+    }
+}
+
+/// Whether a scroll view is being scrolled, observed only by the small modifier that needs it.
+@MainActor
+private final class ScrollingState: ObservableObject {
+    @Published var isScrolling = false
+}
+
+private struct ScrollPhaseReporter: ViewModifier {
+    let scrolling: ScrollingState
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, phase in
+                if scrolling.isScrolling != phase.isScrolling { scrolling.isScrolling = phase.isScrolling }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// While its scroll view moves, nothing in it can be under the pointer.
+private struct ScrollingIsNotPointing: ViewModifier {
+    var enabled = true
+    @EnvironmentObject private var scrolling: ScrollingState
+
+    func body(content: Content) -> some View {
+        content.allowsHitTesting(!(enabled && scrolling.isScrolling))
     }
 }
 
