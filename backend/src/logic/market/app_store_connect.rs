@@ -218,8 +218,9 @@ pub fn bearer_token(credentials: &ConnectCredentials, now: SystemTime) -> Result
 /// What a call to Apple can fail with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConnectError {
-    /// Apple answered with this HTTP status (a refused key, an unknown resource, a change it wouldn't take).
-    Status(u16),
+    /// Apple answered with this HTTP status (a refused key, an unknown resource, a change it wouldn't take), and why
+    /// (`refusal_reason`; "" if it didn't say).
+    Status(u16, String),
     /// Apple couldn't be reached, or its answer wasn't JSON.
     Unreachable,
 }
@@ -228,8 +229,8 @@ impl From<ConnectError> for Status {
     fn from(error: ConnectError) -> Self {
         match error {
             // Too many requests this hour: nothing is wrong with this one.
-            ConnectError::Status(429) => Status::new(Code::Unavailable, "app_store_connect_busy"),
-            ConnectError::Status(_) => Status::new(Code::FailedPrecondition, "app_store_connect_rejected"),
+            ConnectError::Status(429, _) => Status::new(Code::Unavailable, "app_store_connect_busy"),
+            ConnectError::Status(_, reason) => Status::new(Code::FailedPrecondition, format!("app_store_connect_rejected {reason}").trim_end()),
             ConnectError::Unreachable => Status::new(Code::Unavailable, "app_store_connect_unreachable"),
         }
     }
@@ -269,31 +270,66 @@ impl AppStoreConnectApi for HttpApi {
         }
         let token = self.token.clone();
         let url = url.to_string();
-        send(move |client| client.get(&url).bearer_auth(&token))
+        send(&Value::Null, move |client| client.get(&url).bearer_auth(&token))
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Value, ConnectError> {
         let token = self.token.clone();
         let url = format!("{BASE_URL}{path}");
-        let body = body.clone();
-        send(move |client| client.post(&url).bearer_auth(&token).json(&body))
+        send(body, move |client| client.post(&url).bearer_auth(&token).json(body))
     }
 
     fn patch(&self, path: &str, body: &Value) -> Result<Value, ConnectError> {
         let token = self.token.clone();
         let url = format!("{BASE_URL}{path}");
-        let body = body.clone();
-        send(move |client| client.patch(&url).bearer_auth(&token).json(&body))
+        send(body, move |client| client.patch(&url).bearer_auth(&token).json(body))
     }
 }
 
-fn send(build: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder + Send) -> Result<Value, ConnectError> {
+/// Why Apple refused a request, from its answer's `errors`: each one's code, the field it is about and Apple's own words, as
+/// `ENTITY_ERROR.ATTRIBUTE.INVALID (/data/attributes/name): The name is already in use.` At most the first three errors and 600
+/// characters, on one line. For the admin who made the request: the words can quote what was sent (`loggable_reason` is for logs).
+pub fn refusal_reason(answer: &Value) -> String {
+    let field = |error: &Value, pointer: &str| error.pointer(pointer).and_then(Value::as_str).unwrap_or_default().to_string();
+    let errors = answer.get("errors").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let reasons: Vec<String> = errors
+        .iter()
+        .take(3)
+        .map(|error| {
+            let place = [field(error, "/source/pointer"), field(error, "/source/parameter")].concat();
+            let words = [field(error, "/detail"), field(error, "/title")].into_iter().find(|w| !w.is_empty()).unwrap_or_default();
+            let place = if place.is_empty() { place } else { format!(" ({place})") };
+            format!("{}{place}: {words}", field(error, "/code"))
+        })
+        .collect();
+    let line = reasons.join("; ").split_whitespace().collect::<Vec<_>>().join(" ");
+    line.trim_matches([':', ' ']).chars().take(600).collect()
+}
+
+/// `reason` as it may be logged: without the texts that were `sent` (a product's name, its description...), addresses or long numbers.
+pub fn loggable_reason(reason: &str, sent: &Value) -> crate::logic::log_redaction::Safe {
+    let mut texts: Vec<&str> = sent
+        .pointer("/data/attributes")
+        .and_then(Value::as_object)
+        .map(|attributes| attributes.values().filter_map(Value::as_str).filter(|text| !text.is_empty()).collect())
+        .unwrap_or_default();
+    // The longest first: one text can be part of another.
+    texts.sort_by_key(|text| std::cmp::Reverse(text.len()));
+    let masked = texts.iter().fold(reason.to_string(), |reason, text| reason.replace(text, "<sent>"));
+    crate::logic::log_redaction::scrub_text(&masked)
+}
+
+/// Makes a request with `sent` as its body (null: none).
+fn send(
+    sent: &Value,
+    build: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder + Send,
+) -> Result<Value, ConnectError> {
     match crate::logic::http_client::blocking_json_request(build, "app_store_connect_unreachable") {
         Ok((status, body)) if status.is_success() => Ok(body),
         Ok((status, body)) => {
-            // Codes only: Apple's error text can quote what was sent.
-            log::warn!("App Store Connect answered {} {}", status.as_u16(), crate::logic::log_redaction::summarize(&body.to_string()));
-            Err(ConnectError::Status(status.as_u16()))
+            let reason = refusal_reason(&body);
+            log::warn!("App Store Connect answered {} {}", status.as_u16(), loggable_reason(&reason, sent));
+            Err(ConnectError::Status(status.as_u16(), reason))
         }
         Err(_) => Err(ConnectError::Unreachable),
     }

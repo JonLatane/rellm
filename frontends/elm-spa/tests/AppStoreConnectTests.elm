@@ -60,6 +60,14 @@ suite =
                 AppStoreConnect.errorText "app_store_connect_rejected:subscription_price:409"
                     |> String.contains "(subscription price, 409)"
                     |> Expect.equal True
+        , test "a refusal gives Apple's reason, decoded" <|
+            \_ ->
+                AppStoreConnect.errorText "app_store_connect_rejected:subscription:409%20ENTITY_ERROR%20(/data/attributes/name):%20It's%20taken."
+                    |> Expect.equal "App Store Connect refused the request (subscription, 409). Apple's reason: ENTITY_ERROR (/data/attributes/name): It's taken."
+        , test "a refusal without a step can have a reason too" <|
+            \_ ->
+                AppStoreConnect.errorText "app_store_connect_rejected FORBIDDEN: Sign it."
+                    |> Expect.equal "App Store Connect refused the request. Apple's reason: FORBIDDEN: Sign it."
         , test "a refusal without a step still reads as a sentence" <|
             \_ ->
                 AppStoreConnect.errorText "app_store_connect_rejected"

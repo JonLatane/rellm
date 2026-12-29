@@ -211,7 +211,7 @@ fn an_unknown_app_or_product_is_reported_and_apples_failures_become_statuses() {
     let no_such_iap = app_found();
     assert_eq!(app_store_connect::set_price(&no_such_iap, "b", "org.rellm.missing", false, 100).unwrap_err().message(), "app_store_product_not_found");
 
-    let rejected = FakeApi::default().fail("/v1/apps?", ConnectError::Status(401));
+    let rejected = FakeApi::default().fail("/v1/apps?", ConnectError::Status(401, String::new()));
     let e = app_store_connect::set_price(&rejected, "b", "p", true, 100).unwrap_err();
     assert_eq!((e.code(), e.message()), (Code::FailedPrecondition, "app_store_connect_rejected"));
     let down = FakeApi::default().fail("/v1/apps?", ConnectError::Unreachable);
@@ -494,4 +494,33 @@ fn syncing_a_price_needs_an_admin_and_everything_it_sets_prices_from() {
 /// `Result<_, Status>`'s `Ok` type is `PricePlan`; this alias keeps the closure above readable.
 mod app_store_connect_plan {
     pub use crate::rpcs::PricePlan as Plan;
+}
+
+#[test]
+fn a_refusal_says_why_and_its_log_line_leaves_out_what_was_sent() {
+    let answer = json!({"errors": [
+        {"id": "x", "status": "409", "code": "ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE", "title": "Already used.",
+         "detail": "The name 'Gold Plan'\nof 'Gold' is taken, ask jon@example.com.", "source": {"pointer": "/data/attributes/name"}},
+        {"id": "y", "status": "409", "code": "ENTITY_ERROR.NOT_ALLOWED", "title": "Not allowed."},
+    ]});
+    let reason = app_store_connect::refusal_reason(&answer);
+    assert_eq!(
+        reason,
+        "ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE (/data/attributes/name): The name 'Gold Plan' of 'Gold' is taken, ask jon@example.com.; \
+         ENTITY_ERROR.NOT_ALLOWED: Not allowed."
+    );
+    let sent = json!({"data": {"type": "subscriptions", "attributes": {"name": "Gold", "productId": "Gold Plan", "familySharable": false}}});
+    assert_eq!(
+        app_store_connect::loggable_reason(&reason, &sent).0,
+        "ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE (/data/attributes/name): The name '<sent>' of '<sent>' is taken, ask <redacted> \
+         ENTITY_ERROR.NOT_ALLOWED: Not allowed."
+    );
+    for silent in [json!(null), json!("<html>"), json!({"errors": []}), json!({"errors": [{}]})] {
+        assert_eq!(app_store_connect::refusal_reason(&silent), "");
+    }
+    let refused = FakeApi::default().fail("/v1/apps?", ConnectError::Status(403, "FORBIDDEN_ERROR: Sign it.".to_string()));
+    assert_eq!(
+        app_store_connect::set_price(&refused, "b", "p", true, 100).unwrap_err().message(),
+        "app_store_connect_rejected FORBIDDEN_ERROR: Sign it."
+    );
 }

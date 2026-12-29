@@ -27,12 +27,12 @@ use crate::protos::{AppStoreApp, ExternalCdnConfig, MarketProduct, PurchasePerio
 /// How many prices are sent to Apple at a time: a subscription needs one request per territory (about 175).
 const PRICE_WORKERS: usize = 6;
 
-/// `result`, with a refusal by Apple saying at which step and with which HTTP status it happened
-/// (`app_store_connect_rejected:subscription_price:409`).
+/// `result`, with a refusal by Apple saying at which step and with which HTTP status it happened, then Apple's reason
+/// (`app_store_connect_rejected:subscription_price:409 ENTITY_ERROR...`).
 fn at_step<T>(step: &str, result: Result<T, ConnectError>) -> Result<T, Status> {
     result.map_err(|error| match error {
-        ConnectError::Status(code) if code != 429 => {
-            Status::new(Code::FailedPrecondition, format!("app_store_connect_rejected:{step}:{code}"))
+        ConnectError::Status(code, reason) if code != 429 => {
+            Status::new(Code::FailedPrecondition, format!("app_store_connect_rejected:{step}:{code} {reason}").trim_end())
         }
         other => other.into(),
     })
@@ -319,7 +319,7 @@ fn all_territories(api: &dyn AppStoreConnectApi) -> Result<Vec<Value>, Status> {
 fn related_id(api: &dyn AppStoreConnectApi, path: &str) -> Result<Option<String>, Status> {
     match api.get(&endpoint(path, &[])) {
         Ok(answer) => Ok(Some(text(&answer, "/data/id")).filter(|id| !id.is_empty())),
-        Err(ConnectError::Status(404)) => Ok(None),
+        Err(ConnectError::Status(404, _)) => Ok(None),
         Err(e) => Err(e.into()),
     }
 }

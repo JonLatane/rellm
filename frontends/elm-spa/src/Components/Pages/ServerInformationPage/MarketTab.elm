@@ -752,6 +752,7 @@ appleDisplayView maybeAdminAccount appleConfig connectConfig appStoreSetup =
     , appleSetupNote
     , AppStoreConnect.linksView
         [ AppStoreConnect.apiKeysLink
+        , AppStoreConnect.agreementsLink
         , ( "This app in App Store Connect (App Information has its server notification URLs)", AppStoreConnect.appPage (appleConfig |> Maybe.map .appleAppId |> Maybe.withDefault "") "info" )
         , AppStoreConnect.notificationsHelpLink
         , AppStoreConnect.reviewHelpLink
