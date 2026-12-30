@@ -8,7 +8,12 @@
 #
 # Run create_email_admin_secret (below) FIRST if you want add_email_domain/etc. to work --
 # Stalwart's StatefulSet picks up STALWART_RECOVERY_ADMIN from that Secret on first boot only.
+#
+# On a cluster whose Stalwart is still a Deployment (see update_email), `kubectl create` would start a second one on the
+# same volume, so that is refused.
 create_email:
+	@old="$$(kubectl get deployment stalwart -n rellm-email --ignore-not-found -o name)" || exit 1; \
+	test -z "$$old" || (echo "Stalwart is already installed, as a Deployment from an older version. Run update_email instead." >&2 && exit 1)
 	kubectl create -f k8s/stalwart.yaml --save-config -n rellm-email
 # Stalwart was a Deployment before it was a StatefulSet. An old Deployment (and its pod: foreground deletion waits
 # for it) must be gone before the StatefulSet starts, or two Stalwarts would share the data volume. The PVC is left alone.

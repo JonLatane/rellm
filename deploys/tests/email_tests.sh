@@ -56,4 +56,18 @@ mk update_email
 check_nonzero "update_email fails when the cluster refuses the manifest" "$STATUS"
 check_not_contains "... without deleting the running mail server" "$(stub_calls)" "kubectl delete"
 
+# create_email would put a second Stalwart on the volume of one that is still a Deployment.
+stub_kubectl
+reset_stub_log
+mk create_email
+check_status "create_email on a new cluster" 0 "$STATUS"
+check_contains "... installs Stalwart" "$(stub_calls)" "kubectl create -f k8s/stalwart.yaml"
+for answer in "echo deployment.apps/stalwart" "exit 1"; do
+  printf '#!/bin/bash\necho "kubectl $*" >> "$STUB_LOG"\ncase "$*" in "get deployment stalwart"*) %s ;; esac\n' "$answer" > "$SANDBOX/bin/kubectl"
+  reset_stub_log
+  mk create_email
+  check_nonzero "create_email refuses if the old Deployment exists or can't be looked up ($answer)" "$STATUS"
+  check_not_contains "... creating nothing" "$(stub_calls)" "kubectl create"
+done
+
 finish

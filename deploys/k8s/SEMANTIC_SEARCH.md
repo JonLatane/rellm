@@ -69,12 +69,14 @@ search has no gap. The manifests carry the release's base version, which is what
 published under the current version, so a stale tag in a manifest means `ImagePullBackOff` the next time you apply it by hand.
 
 The model cache is an `emptyDir`, so every new pod downloads the model again (~360MB) before it is Ready. It used to be a
-PersistentVolumeClaim; on a cluster set up back then, delete the leftover once the new Deployment is running (nothing uses it,
-and it counts towards the provider's volume limit and bill):
+PersistentVolumeClaim; on a cluster set up back then, delete the leftover once the new Deployment is running (it counts
+towards the provider's volume limit and bill). This deletes nothing unless the live Deployment has moved to the `emptyDir`
+and finished rolling out:
 
 ```bash
-kubectl rollout status deployment/rellm-central-embedding -n rellm-storage
-kubectl delete pvc rellm-central-embedding-models -n rellm-storage
+kubectl get deployment rellm-central-embedding -n rellm-storage -o jsonpath='{.spec.template.spec.volumes}' | grep emptyDir \
+  && kubectl rollout status deployment/rellm-central-embedding -n rellm-storage \
+  && kubectl delete pvc rellm-central-embedding-models -n rellm-storage
 ```
 
 ## Running locally
