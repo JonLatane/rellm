@@ -1,21 +1,21 @@
 import SwiftUI
 
-// The player's own views: the mini player over the navigation bar, the full player with the queue, and the queue by itself (over a
+// The player's own views: the mini player over the navigation bar (audio), a video's small window, the full player with the queue, and the queue by itself (over a
 // full-screen video). They play whatever `PlaybackCenter`'s queue says is current, track or video.
 
-/// What is playing, above the navigation bar: cover (or the video itself), title, play/pause, close. Tap for the full player.
+/// The track that is playing, above the navigation bar: cover, title, play/pause, close. Tap for the full player. (A video has a window of
+/// its own, `VideoMiniWindow`, not this bar.)
 struct MiniPlayer: View {
     @ObservedObject var playback: PlaybackCenter
-    @EnvironmentObject private var video: VideoCenter
     @Environment(\.appTheme) private var theme
 
     /// The cover is drawn with the playing entry's own account's tokens (not whichever account is active on the server).
     var body: some View { player.environment(\.mediaAuthorizer, playback.activeAuthorizer) }
 
     @ViewBuilder private var player: some View {
-        if let item = playback.current {
+        if let item = playback.current, item.kind == .audio {
             HStack(spacing: 12) {
-                picture(item)
+                MediaThumbnail(item: item).frame(width: 44, height: 44)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -36,13 +36,7 @@ struct MiniPlayer: View {
             .padding(.vertical, 8)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(alignment: .bottom) {
-                Group {
-                    if item.kind == .video {
-                        VideoProgressLine(progress: video.progress)
-                    } else {
-                        ProgressLine(position: playback.position, duration: playback.duration)
-                    }
-                }
+                ProgressLine(position: playback.position, duration: playback.duration)
                 .padding(.horizontal, 18)
                 .offset(y: 1)
             }
@@ -53,14 +47,65 @@ struct MiniPlayer: View {
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
+}
 
-    @ViewBuilder private func picture(_ item: MediaItem) -> some View {
-        // The app's one video layer is drawn here unless the player's sheet has it (or a post, the viewer, Picture in Picture).
-        if item.kind == .video, video.item?.id == item.id, video.inlineHost == VideoCenter.playerHost, video.presented == nil, !playback.showsFullPlayer {
-            InlineVideoSurface(layer: video.inlineLayer).frame(width: 78, height: 44).accessibilityHidden(true)
-        } else {
-            MediaThumbnail(item: item).frame(width: item.kind == .video ? 78 : 44, height: 44)
+/// A video with no post, viewer or player sheet to be in -- the queue went on to it, or it was left by whatever was showing it: a small
+/// window over the page, only for as long as it takes to go to Picture in Picture. It stays where that can't be: a paused video, or a
+/// device without it. The player's layer stays here while the video floats, hidden, for the system to draw from.
+struct VideoMiniWindow: View {
+    @ObservedObject var video: VideoCenter
+    @ObservedObject var progress: VideoProgress
+    let playback: PlaybackCenter
+    /// Something is over the page where the window would be.
+    var covered = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var isShown: Bool { !video.isPictureInPicture && !covered }
+
+    private struct Wish: Equatable {
+        let id: String?
+        let floats: Bool
+    }
+
+    var body: some View {
+        if video.showsMiniWindow {
+            ZStack(alignment: .bottom) {
+                InlineVideoSurface(layer: video.inlineLayer)
+                    .contentShape(Rectangle())
+                    .onTapGesture { video.expand() }
+                    .accessibilityElement()
+                    .accessibilityLabel(video.item?.title ?? "Video")
+                    .accessibilityHint("Opens it full screen")
+                    .accessibilityAddTraits(.isButton)
+                HStack(spacing: 0) {
+                    button(progress.isPlaying ? "pause.fill" : "play.fill", progress.isPlaying ? "Pause" : "Play") { video.togglePlay() }
+                    Spacer(minLength: 0)
+                    button("list.bullet", "Queue") { playback.showsFullPlayer = true }
+                    button("xmark", "Close video") { video.close() }
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom))
+            }
+            .frame(width: 208, height: 117)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(radius: 6, y: 2)
+            .opacity(isShown ? 1 : 0)
+            .allowsHitTesting(isShown)
+            .accessibilityHidden(!isShown)
+            // The window can only be opened from the front, by a layer that has had a moment on the screen.
+            .task(id: Wish(id: video.item?.id, floats: progress.isPlaying && scenePhase == .active && !video.isPictureInPicture)) {
+                while !Task.isCancelled, scenePhase == .active, !video.floatFromWindow() {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
         }
+    }
+
+    private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: symbol).frame(width: 40, height: 40).contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
     }
 }
 
@@ -74,11 +119,6 @@ private struct ProgressLine: View {
             ProgressView(value: min(max(position, 0), duration), total: duration).progressViewStyle(.linear).tint(theme.anchor)
         }
     }
-}
-
-private struct VideoProgressLine: View {
-    @ObservedObject var progress: VideoProgress
-    var body: some View { ProgressLine(position: progress.seconds, duration: progress.duration) }
 }
 
 /// The full player: the cover or the video, scrubber, transport, credits, and the queue under them.

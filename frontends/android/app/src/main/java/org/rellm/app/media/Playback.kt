@@ -46,7 +46,7 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
 
     val current: RellmMedia? get() = queue.current
     private val currentIsVideo: Boolean get() = current?.kind == MediaKind.VIDEO
-    /** Whether the current entry is a video the [VideoCenter] has open (one whose player was closed stays in the queue, stopped). */
+    /** Whether the current entry is a video the [VideoCenter] has open (one that couldn't be opened is still in the queue). */
     private val videoIsOpen: Boolean get() = video.isOpen && video.item?.id == queue.currentId
 
     val isPlaying: Boolean get() = if (currentIsVideo) videoIsOpen && video.progress.isPlaying else audioPlaying
@@ -57,8 +57,8 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
     val hasNext: Boolean get() = queue.next != null
     val hasPrevious: Boolean get() = queue.previous != null
 
-    /** The bar shows whenever something is loaded, a single video included (whatever player that has): it is the way to the queue. */
-    val showsMiniPlayer: Boolean get() = current != null
+    /** The bar is for a track. A video has a picture of its own instead (its post's, the viewer's or the small window's), each with its way to the queue, as in the web app. */
+    val showsMiniPlayer: Boolean get() = current?.kind == MediaKind.AUDIO
 
     private var controller: MediaController? = null
     private var pending: (() -> Unit)? = null
@@ -289,9 +289,11 @@ class PlaybackCenter(private val context: Context, private val prefs: org.rellm.
         if (queue.currentId == item.id) queue.next?.let { select(it.id) }
     }
 
-    /** The reader closed the video. With more in the queue the mini player keeps it (stopped); alone, it goes with its player. */
+    /** The reader closed the video: it leaves the queue, and a queued track waits in the mini player ([PlaybackQueue.closeVideo]). */
     private fun videoClosed(item: RellmMedia) {
-        if (queue.currentId == item.id && queue.items.size <= 1) { queue = PlaybackQueue(); showsFullPlayer = false }
+        if (queue.currentId != item.id) return
+        queue = queue.closeVideo(item.id)
+        if (current == null) showsFullPlayer = false
     }
 
     /** Called about twice a second while something is on screen that shows progress. (A video keeps its own clock.) */
