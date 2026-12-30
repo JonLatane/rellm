@@ -66,7 +66,8 @@ struct BusyLabel: View {
     }
 }
 
-/// An error line under a form or a section.
+/// An error that belongs where it is: a list or page that couldn't be loaded, or what is wrong with a field. What a server refused is
+/// shown in the page's error card instead (`reportsError`, `ErrorPopover.swift`).
 struct ErrorLine: View {
     let message: String
 

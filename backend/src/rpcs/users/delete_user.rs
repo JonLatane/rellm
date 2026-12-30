@@ -8,18 +8,21 @@ use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
 use crate::rpcs;
-use crate::schema::{events, media, posts, users};
+use crate::schema::{
+    ai_provider_grants, ai_providers, events, federated_profiles, market_purchases, market_subscriptions, media, posts,
+    push_subscriptions, users,
+};
 
 use crate::rpcs::validations::*;
 
+/// Deletes the user `request.id` names. Only the ID is read (a client may send nothing else), so nothing else of the request
+/// is validated: a profile that wouldn't pass today's rules must still be deletable.
 pub async fn delete_user(
     request: User,
     current_user: &models::User,
     conn: &mut PgPooledConnection,
     bucket: &Bucket,
 ) -> Result<(), Status> {
-    validate_user(&request)?;
-
     let target_user_id = request.id.to_db_id_or_err("id")?;
     let self_delete = request.id == current_user.id.to_proto_id();
     let admin = match validate_permission(&Some(current_user), Permission::Admin) {
@@ -33,6 +36,12 @@ pub async fn delete_user(
         }
     };
     log::info!("self_delete: {}, admin: {}", self_delete, admin);
+
+    // Checked before anything is deleted: purchases and subscriptions are the server's billing records, which keep their buyer,
+    // so the last step would be refused with everything else already gone.
+    if has_market_history(target_user_id, conn)? {
+        return Err(Status::new(Code::FailedPrecondition, "account_has_purchases"));
+    }
 
     // Events -- via DeleteEvent, which also refreshes the (about-to-be-deleted) owner's counts.
     let event_ids = events::table
@@ -141,7 +150,24 @@ pub async fn delete_user(
         )?;
     }
 
-    let db_result = delete(users::table.find(target_user_id)).execute(conn);
+    // What refers to the user without going by itself (no `ON DELETE CASCADE`), then the user, together.
+    let db_result = conn.transaction::<_, diesel::result::Error, _>(|conn| {
+        delete(push_subscriptions::table.filter(push_subscriptions::user_id.eq(target_user_id))).execute(conn)?;
+        delete(federated_profiles::table.filter(federated_profiles::user_id.eq(target_user_id))).execute(conn)?;
+        let own_providers = ai_providers::table
+            .filter(ai_providers::user_id.eq(target_user_id))
+            .select(ai_providers::id);
+        delete(
+            ai_provider_grants::table.filter(
+                ai_provider_grants::grantee_id
+                    .eq(target_user_id)
+                    .or(ai_provider_grants::ai_provider_id.eq_any(own_providers)),
+            ),
+        )
+        .execute(conn)?;
+        delete(ai_providers::table.filter(ai_providers::user_id.eq(target_user_id))).execute(conn)?;
+        delete(users::table.find(target_user_id)).execute(conn)
+    });
 
     let result = match db_result {
         Ok(size) if size == 0 => Err(Status::new(Code::NotFound, "user_not_found")),
@@ -155,4 +181,18 @@ pub async fn delete_user(
     log::info!("DeleteUser: user_id={:?}, ok={}", request.id, result.is_ok());
 
     result
+}
+
+/// Whether the user has ever bought or subscribed to anything in this server's Market.
+fn has_market_history(user_id: i64, conn: &mut PgPooledConnection) -> Result<bool, Status> {
+    select(
+        dsl::exists(market_purchases::table.filter(market_purchases::buyer_id.eq(user_id))).or(dsl::exists(
+            market_subscriptions::table.filter(market_subscriptions::buyer_id.eq(user_id)),
+        )),
+    )
+    .get_result(conn)
+    .map_err(|e| {
+        log::error!("Error checking purchases of user {}: {:?}", user_id, crate::logic::log_redaction::safe_error(&e));
+        Status::new(Code::Internal, "data_error")
+    })
 }

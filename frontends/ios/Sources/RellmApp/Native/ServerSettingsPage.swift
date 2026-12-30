@@ -198,7 +198,7 @@ private struct ServerSettingsHome: View {
 
     private func link<Destination: View>(_ title: String, _ systemImage: String, @ViewBuilder destination: @escaping () -> Destination) -> some View {
         NavigationLink {
-            destination().onAppear { model.clearMessages() }.pageBar()
+            destination().onAppear { model.clearMessages() }.modifier(SettingsErrors(model: model)).pageBar()
         } label: {
             Label(title, systemImage: systemImage)
         }
@@ -206,6 +206,12 @@ private struct ServerSettingsHome: View {
 }
 
 // MARK: Shared pieces
+
+/// What a save on a settings page was refused for (the forms share the model, so one report serves whichever part was saved).
+private struct SettingsErrors: ViewModifier {
+    @ObservedObject var model: ServerSettingsModel
+    func body(content: Content) -> some View { content.reportsError(model.error) }
+}
 
 /// The Save button, and what the last save said.
 private struct SettingsSaveSection: View {
@@ -215,7 +221,6 @@ private struct SettingsSaveSection: View {
 
     var body: some View {
         Section {
-            if let error = model.error { ErrorLine(message: error) }
             if let notice = model.notice, !dirty { Label(notice, systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green) }
             Button {
                 Task { await save() }
@@ -664,7 +669,6 @@ private struct ThemeSettingsForm: View {
                         .buttonStyle(.borderless)
                 }
             }
-            if let error = model.error { ErrorLine(message: error) }
         } header: {
             Text("Logo")
         } footer: {
@@ -1021,7 +1025,6 @@ private struct ApnsKeysSection: View {
                     slotFields(slot)
                 }
                 .disabled(model.saving)
-                if let error = model.error { ErrorLine(message: error) }
                 Button {
                     Task {
                         let form = draft
@@ -1099,7 +1102,6 @@ private struct FcmKeySection: View {
                             text: $draft.serviceAccountJson)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .disabled(model.saving)
-                if let error = model.error { ErrorLine(message: error) }
                 Button {
                     Task {
                         let form = draft

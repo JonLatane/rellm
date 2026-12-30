@@ -3547,6 +3547,20 @@ sharedUpdate req msg model =
         -- again" is right either way.)
         GotUserDeleteResult deletedUser _ (Err err) ->
             let
+                -- (An account with purchases is refused before anything is deleted, and would be again.)
+                tryAgain : String
+                tryAgain =
+                    case err of
+                        Grpc.BadStatus { errMessage } ->
+                            if errMessage == "account_has_purchases" then
+                                ""
+
+                            else
+                                " It may not have been deleted -- please try again."
+
+                        _ ->
+                            " It may not have been deleted -- please try again."
+
                 panels : Panels
                 panels =
                     model.panels
@@ -3561,7 +3575,7 @@ sharedUpdate req msg model =
                                         ++ Users.titleName deletedUser
                                         ++ "'s account. "
                                         ++ endWithPeriod (AccountsPanel.grpcErrorToString err)
-                                        ++ " It may not have been deleted -- please try again."
+                                        ++ tryAgain
                                     )
                                 )
                     }

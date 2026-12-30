@@ -94,6 +94,10 @@ fun Loading(modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp) }
 }
 
+/**
+ * An error that belongs where it is: a list or page that couldn't be loaded (with its Retry), or what is wrong with a field. What a server refused is
+ * shown in the page's error card instead ([ReportError]).
+ */
 @Composable
 fun ErrorLine(message: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

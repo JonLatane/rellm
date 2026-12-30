@@ -363,7 +363,7 @@ private fun Content(tabs: List<AppTab>, modifier: Modifier = Modifier) {
     ) { (route, tabIndex) ->
         val tab = tabs[tabIndex.coerceIn(0, tabs.lastIndex)]
         androidx.compose.runtime.CompositionLocalProvider(LocalMediaScope provides (route?.let { "route:$it" } ?: "tab:${tab.id}")) {
-            if (route != null) RouteContent(route) else if (tab.id == BROWSER_TAB_ID) BrowserPage() else TabContent(tab)
+            ErrorHost { if (route != null) RouteContent(route) else if (tab.id == BROWSER_TAB_ID) BrowserPage() else TabContent(tab) }
         }
     }
 }

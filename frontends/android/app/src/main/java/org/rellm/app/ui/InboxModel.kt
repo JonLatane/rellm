@@ -331,7 +331,6 @@ class ThreadModel(private val app: AppModel, private val inbox: InboxModel, priv
     var error by mutableStateOf<String?>(null)
     /** Why the last "Mark as read/unread" didn't go through (null: it did, or none was tried). */
     var markError by mutableStateOf<String?>(null)
-        private set
     /** Counts the read-state writes that succeeded, and the count each message was last written at (and as what): a history read that *began* before a write mustn't put its older state over it. */
     private var writeRevision = 0
     private val writtenAt = HashMap<String, Pair<Int, Boolean>>()

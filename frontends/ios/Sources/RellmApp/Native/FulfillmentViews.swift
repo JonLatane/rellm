@@ -132,6 +132,7 @@ private struct FulfillmentThreadContent: View {
         }
         // (In the popover the glass shows through; the reply box is a blur of it.)
         .background(inGlassPanel ? Color.clear : theme.background)
+        .reportsError(needsRetry ? nil : error)
         .barTitle(thread?.title ?? "Subscription")
         .navigationBarTitleDisplayMode(.inline)
         .hidesMessagesButton()
@@ -197,7 +198,6 @@ private struct FulfillmentThreadContent: View {
                     .buttonStyle(.bordered)
                     .disabled(busy || (thread.status == .fulfilled && draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 }
-                if let error { ErrorLine(message: error) }
             }
             .padding(10)
         }

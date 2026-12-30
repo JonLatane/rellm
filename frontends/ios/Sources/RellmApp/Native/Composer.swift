@@ -45,6 +45,7 @@ struct ComposerView: View {
                     }
                 }
             }
+            .errorPopoverHost()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
@@ -244,7 +245,6 @@ private struct PostComposerForm: View {
                 } footer: {
                     Text(networkId.hasPrefix("bluesky:") ? "Plain text, up to \(BlueskyRules.maxLength) characters." : "Plain text, posted publicly.")
                 }
-                if let error = model.error { Section { ErrorLine(message: error) } }
             } else {
             if let missing = model.missingHost {
                 Section { Label("Sign in to \(missing) to reply to this post.", systemImage: "person.crop.circle.badge.exclamationmark") }
@@ -293,9 +293,9 @@ private struct PostComposerForm: View {
                         .disabled(model.account == nil)
                 }
             }
-            if let error = model.error { Section { ErrorLine(message: error) } }
             }
         }
+        .reportsError(model.error)
         .onAppear { pinNetworkAccount() }
         .onChange(of: networkAccounts.map(\.id)) { _, _ in pinNetworkAccount() }
         .toolbar {
@@ -443,7 +443,6 @@ private struct EventComposerForm: View {
                 Button { attaching = true } label: { Label("Add media", systemImage: "paperclip") }
                     .disabled(model.account == nil)
             }
-            if let error = model.error { Section { ErrorLine(message: error) } }
         }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -453,6 +452,7 @@ private struct EventComposerForm: View {
                 .disabled(!model.draft.isValid || model.busy || model.account == nil)
             }
         }
+        .reportsError(model.error)
         .task { model.configure(session: session, host: host) }
         .sheet(isPresented: $attaching) {
             if let account = model.account { MediaAttachSheet(account: account, selected: $model.attached, isStillCurrent: { model.account?.id == account.id }) }
@@ -544,7 +544,6 @@ private struct MessageComposerForm: View {
                 TextField("Subject (optional)", text: $model.subject)
                 TextField("Message", text: $model.text, axis: .vertical).lineLimit(4...14)
             }
-            if let error = model.error { Section { ErrorLine(message: error) } }
         }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
@@ -552,6 +551,7 @@ private struct MessageComposerForm: View {
                     .disabled(!model.canSend || model.busy || model.account == nil)
             }
         }
+        .reportsError(model.error)
         .task { model.configure(session: session, host: host, recipients: recipients) }
         .sheet(isPresented: $picking) {
             if let account = model.account {

@@ -193,6 +193,7 @@ struct MyMediaView: View {
                 // Keyed by account: switching accounts swaps the model, and the new list has to load on its own.
                 MediaListContent(model: model, onEdited: { Task { await details.load(account) } }) { item in
                     MediaManagement(delete: {
+                        deleteFailed = false
                         Task {
                             if await model.delete(item) { await details.load(account) } else { deleteFailed = true }
                         }
@@ -226,11 +227,7 @@ struct MyMediaView: View {
         } message: {
             Text("They couldn't be read from your photo library, so they weren't uploaded. Try picking them again.")
         }
-        .alert("Couldn't delete it", isPresented: $deleteFailed) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Check your connection and try again. It's still in your media.")
-        }
+        .reportsError(deleteFailed ? "Couldn't delete it. Check your connection and try again. It's still in your media." : nil, onDismiss: { deleteFailed = false })
         // Files picked for one account are never confirmed or uploaded as another.
         .onChange(of: account.id) { _, _ in cancelPending() }
         .confirmationDialog(

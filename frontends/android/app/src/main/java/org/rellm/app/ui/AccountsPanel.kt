@@ -196,7 +196,7 @@ private fun TopPanel(target: Panel?, onDismiss: () -> Unit, content: @Composable
                         modifier = Modifier.clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {},
                     ) {
                         Column(Modifier.fillMaxWidth()) {
-                            Box(Modifier.weight(1f, fill = false)) { CompositionLocalProvider(LocalModel provides LocalModel.current, LocalNav provides nav) { content(panel) } }
+                            Box(Modifier.weight(1f, fill = false)) { CompositionLocalProvider(LocalModel provides LocalModel.current, LocalNav provides nav) { ErrorHost { content(panel) } } }
                             var dragged by remember { mutableStateOf(0f) }
                             Box(
                                 Modifier.fillMaxWidth().height(22.dp).pointerInput(Unit) {
