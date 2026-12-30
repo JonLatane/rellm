@@ -50,6 +50,15 @@ class PlaybackQueueTests {
         assertEquals("a", queue.select("nope").currentId)
     }
 
+    @Test fun closingAVideoLeavesTheNearestTrackWaiting() {
+        val queue = queue("a", "v1", "v2", "b")
+        assertEquals("b", queue.select("v1").closeVideo("v1").currentId)
+        assertEquals(listOf("a", "v2", "b"), queue.select("v1").closeVideo("v1").ids)
+        assertEquals("a", queue("a", "v1", "v2").select("v2").closeVideo("v2").currentId)
+        assertEquals(PlaybackQueue(), queue("v1", "v2").closeVideo("v1"))
+        assertEquals(queue, queue.closeVideo("v1"))
+    }
+
     @Test fun theSystemPlayerGetsTheTracksAroundTheCurrentOne() {
         val queue = queue("a", "v1", "b", "c", "v2", "d")
         assertEquals(listOf("a"), queue.audioRun.map { it.id })

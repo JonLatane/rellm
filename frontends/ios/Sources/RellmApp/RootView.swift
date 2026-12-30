@@ -554,6 +554,10 @@ private struct MainTabs: View {
                             .modifier(SidebarShift(drag: sidebar.drag))
                             .padding(.bottom, lift)
                     }
+                    VideoMiniWindow(video: video, progress: video.progress, playback: playback, covered: session.accountsOpen || session.panel != nil)
+                        .padding(.trailing, wide ? 12 : NavBarMetrics.horizontalPadding)
+                        .padding(.bottom, lift)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     if !wide && !sideBar {
                         NativeNavigationBar(
                             items: model.tabItems, selection: tabSelection, palette: palette, dark: dark,

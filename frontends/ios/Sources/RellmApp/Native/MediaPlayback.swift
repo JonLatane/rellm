@@ -24,7 +24,7 @@ final class PlaybackCenter: ObservableObject {
             guard showsFullPlayer != oldValue else { return }
             // A video opened from the player's sheet is shown over that sheet; one playing in a post moves into it.
             video?.playerSheetUp = showsFullPlayer
-            if showsFullPlayer, let current { video?.moveToPlayer(current.id) }
+            if showsFullPlayer, let current { video?.moveToPlayer(current.id) } else { video?.leavePlayer() }
         }
     }
     /// Plays the queue's videos. Set once by the root view.
@@ -73,9 +73,9 @@ final class PlaybackCenter: ObservableObject {
     var hasNext: Bool { queue.next != nil }
     var hasPrevious: Bool { queue.previous != nil }
 
-    /// Whether the mini player is over the bar: whenever something is loaded, a single video in a post or a floating one included,
-    /// since it is the way to the queue.
-    var showsMiniPlayer: Bool { current != nil }
+    /// Whether the mini player is over the bar: for a track. A video has a picture of its own instead -- its post's, the viewer's, or
+    /// Picture in Picture (`VideoMiniWindow`) -- each with its way to the queue, as in the web app.
+    var showsMiniPlayer: Bool { current?.kind == .audio }
 
     // MARK: Starting and queueing
 
@@ -160,7 +160,7 @@ final class PlaybackCenter: ObservableObject {
     func toggle() {
         guard let current else { return }
         if current.kind == .video {
-            // (A video that was closed is still in the queue: play opens it again, here.)
+            // (A video that couldn't be opened is still in the queue: play tries again.)
             if video?.item?.id == current.id { video?.togglePlay() } else { startCurrent() }
         } else if let player {
             if isPlaying { player.pause() } else if failed { load() } else { player.play() }
@@ -241,11 +241,19 @@ final class PlaybackCenter: ObservableObject {
         next()
     }
 
-    /// The reader closed the video. With more in the queue the mini player keeps it (stopped); alone, it goes with its player.
+    /// The reader closed the video: it leaves the queue, and a queued track waits in the mini player (`PlaybackQueue.closeVideo`).
     func videoClosed(_ id: String) {
         guard queue.currentId == id else { return }
+        var left = queue
+        left.closeVideo(id)
+        guard left.current != nil else { return stop() }
+        queue = left
         isPlaying = false
-        if queue.entries.count > 1 { updateNowPlaying() } else { stop() }
+        isBuffering = false
+        failed = false
+        position = 0
+        duration = 0
+        updateNowPlaying()
     }
 
     // MARK: Loading
@@ -260,11 +268,7 @@ final class PlaybackCenter: ObservableObject {
             failed = false
             position = 0
             duration = 0
-            if autoplay {
-                video?.openFromQueue(entry.item, authorizer: authorizer(for: entry), queue: self)
-            } else {
-                video?.end()
-            }
+            video?.openFromQueue(entry.item, authorizer: authorizer(for: entry), queue: self, autoplay: autoplay)
             updateNowPlaying()
         } else {
             video?.end()
@@ -506,25 +510,28 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     private var floatAsked: Int?
     /// Whether that window opened (nil until the system has said).
     private var floatOutcome: Bool?
-    /// A scroll-away asked for Picture in Picture and it hasn't started: if it fails, the video pauses.
+    /// Picture in Picture was asked for because the video's post is out of view, and it hasn't started: if it fails, the small window
+    /// has the video.
     private var scrollAwayPiPPending = false
     /// Whether the player that started the video is out of view (scrolled off, or its tab not showing) -- what a failed
-    /// scroll-away PiP checks before pausing.
+    /// scroll-away PiP checks before taking it to the small window.
     private var hostHidden = false
     /// Counts videos: callbacks from the full-screen viewer's PiP window belong to the video it was started for.
     private var playbackSession = 0
     private var viewerPiPSession: Int?
-    /// Picture in Picture stops we asked for ourselves (closing a floating video): their callbacks must not end what follows.
-    private var ignoredPiPStops = 0
+    /// Picture in Picture windows that are closing because their video was ended here. The system pauses whatever a closing window's
+    /// layer holds, so the next video gets a layer of its own (`retirePictureInPicture`) and these are only kept until they are gone.
+    private var closingWindows: [AVPictureInPictureController] = []
+    /// The post a video was in when the player's sheet (`moveToPlayer`) or the small window (`moveToWindow`) took it: it goes back there
+    /// once the sheet has closed and the post is in view.
+    private var postOrigin: String?
+    /// The video whose window the system refused: it isn't asked again by itself (`floatFromWindow`).
+    private var refusedWindow: Int?
     /// Where the open video is (seconds, length, playing): its own object, so the clock's ticks redraw only the inline controls.
     let progress = VideoProgress()
     /// What an inline player draws: one layer for the app, so the video survives its post scrolling away (Picture in Picture needs
     /// it alive) and moves between posts and the viewer without reloading.
-    let inlineLayer: AVPlayerLayer = {
-        let layer = AVPlayerLayer()
-        layer.videoGravity = .resizeAspect
-        return layer
-    }()
+    @Published private(set) var inlineLayer = VideoCenter.makeLayer()
     private var pip: AVPictureInPictureController?
     /// The reader asked to come back to the post from Picture in Picture (not to the full-screen viewer, not to end the video).
     private var returningInline = false
@@ -544,7 +551,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// The post whose video is waiting for its layer to be drawn so it can float (`floatWhenPossible`).
     private var floatingHost: String?
     /// Which wait that is: a float for another post (the video moved on while one was pending) replaces it, and the old wait, seeing
-    /// its token gone, neither starts PiP, pauses nor clears the new one.
+    /// its token gone, neither starts PiP, moves the video nor clears the new one.
     private var floatToken = 0
     /// A return from Picture in Picture is waiting for the post's player to stop moving (`stopPictureInPictureWhenSettled`), and
     /// which wait that is (a hide or a close cancels it by moving the token on).
@@ -583,14 +590,14 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
 
     /// The queue this player's videos are entries of.
     private weak var queue: PlaybackCenter?
-    /// The player itself (the mini player, or the player sheet) as the place that draws a video, as a post's tile is by its `hostKey`.
+    /// The player itself (the small window, or the player sheet) as the place that draws a video, as a post's tile is by its `hostKey`.
     /// It is never out of view: it is over every page.
     static let playerHost = "player"
     private var endObserver: NSObjectProtocol?
 
     private(set) var item: MediaItem?
     private(set) var authorizer = MediaAuthorizer()
-    let controller = AVPlayerViewController()
+    @Published private(set) var controller = AVPlayerViewController()
     private var player: AVPlayer?
     private var progressObserver: Any?
     private var restoringFromPiP = false
@@ -599,6 +606,11 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
 
     override init() {
         super.init()
+        setUp(controller)
+        pip = makePictureInPicture()
+    }
+
+    private func setUp(_ controller: AVPlayerViewController) {
         controller.delegate = self
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
@@ -606,12 +618,44 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         controller.updatesNowPlayingInfoCenter = false
         controller.entersFullScreenWhenPlaybackBegins = false
         controller.videoGravity = .resizeAspect
-        if AVPictureInPictureController.isPictureInPictureSupported() {
-            let made = AVPictureInPictureController(playerLayer: inlineLayer)
-            made?.delegate = self
-            made?.canStartPictureInPictureAutomaticallyFromInline = true
-            pip = made
+    }
+
+    private static func makeLayer() -> AVPlayerLayer {
+        let layer = AVPlayerLayer()
+        layer.videoGravity = .resizeAspect
+        return layer
+    }
+
+    private func makePictureInPicture() -> AVPictureInPictureController? {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return nil }
+        let made = AVPictureInPictureController(playerLayer: inlineLayer)
+        made?.delegate = self
+        made?.canStartPictureInPictureAutomaticallyFromInline = presented == nil
+        return made
+    }
+
+    /// Closes the open Picture in Picture window, if any, for good: it keeps its own layer and player, and what plays next gets new ones,
+    /// so nothing the system does to the closing window's player reaches the next video.
+    private func retirePictureInPicture() {
+        // (Or one that has been asked for and is still on its way.)
+        let ours = isPictureInPicture && viewerPiPSession != playbackSession
+        if let window = pip, window.isPictureInPictureActive || ours || scrollAwayPiPPending || floatAsked != nil {
+            closingWindows.append(window)
+            window.canStartPictureInPictureAutomaticallyFromInline = false
+            window.stopPictureInPicture()
+            inlineLayer = Self.makeLayer()
+            pip = makePictureInPicture()
         }
+        if isPictureInPicture, viewerPiPSession == playbackSession {
+            // The full-screen viewer's own window: it goes with its controller.
+            controller.delegate = nil
+            controller.allowsPictureInPicturePlayback = false
+            controller.player = nil
+            let fresh = AVPlayerViewController()
+            setUp(fresh)
+            controller = fresh
+        }
+        viewerPiPSession = nil
     }
 
     /// The binding a full-screen cover shows the viewer with: the app's root one, or -- while a sheet is up -- the sheet's. (Whether,
@@ -622,20 +666,61 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             set: { if !$0, self.presenter == place { self.presented = nil } })
     }
 
-    /// Plays one of the queue's videos: in the viewer if that is up (the last video was in it), else in the player.
-    func openFromQueue(_ item: MediaItem, authorizer: MediaAuthorizer, queue: PlaybackCenter) {
+    /// Plays one of the queue's videos: in the viewer if that is up (the last video was in it), else in Picture in Picture (or the
+    /// player's sheet, while that is up).
+    func openFromQueue(_ item: MediaItem, authorizer: MediaAuthorizer, queue: PlaybackCenter, autoplay: Bool = true) {
         let inViewer = presented != nil
-        open(item, authorizer: authorizer, stopping: queue, inline: !inViewer, host: inViewer ? nil : Self.playerHost, keepsWindow: true)
+        open(
+            item, authorizer: authorizer, stopping: queue, inline: !inViewer, host: inViewer ? nil : Self.playerHost, keepsWindow: true, autoplay: autoplay)
     }
 
     /// The player's sheet opened: a video playing in a post moves into it.
     func moveToPlayer(_ id: String) {
-        guard item?.id == id, presented == nil, !isPictureInPicture, inlineHost != nil, inlineHost != Self.playerHost else { return }
+        guard item?.id == id, presented == nil, !isPictureInPicture, let origin = inlineHost, origin != Self.playerHost else { return }
+        postOrigin = origin
         inlineHost = Self.playerHost
         hostHidden = false
         floatingHost = nil
         floatToken += 1
         cancelSettlingReturn()
+    }
+
+    /// The player's sheet closed: a video it took from a post goes back there if the post is in view. (Any other is in the small window
+    /// now, on its way to Picture in Picture.)
+    func leavePlayer() { returnToPost() }
+
+    /// A video whose post is out of view and that isn't floating -- paused, or Picture in Picture can't be had -- goes to the small
+    /// window, so its controls and the queue stay within reach.
+    private func moveToWindow(from host: String) {
+        guard item != nil, inlineHost == host, host != Self.playerHost, presented == nil, !isPictureInPicture else { return }
+        postOrigin = host
+        inlineHost = Self.playerHost
+        hostHidden = false
+    }
+
+    /// Takes the video out of the small window, or the floating one that followed it, back into its post, if that is in view.
+    private func returnToPost() {
+        guard let origin = postOrigin, visibleHosts.contains(origin), inlineHost == Self.playerHost, presented == nil, !playerSheetUp else { return }
+        postOrigin = nil
+        inlineHost = origin
+        hostHidden = false
+        if isPictureInPicture || scrollAwayPiPPending {
+            returnWhenVisible = true
+            comeBackFromScrollAway()
+        }
+    }
+
+    /// Whether the video has no post, viewer or sheet to be in: the small window over the page has it (`VideoMiniWindow`), until it is in
+    /// Picture in Picture.
+    var showsMiniWindow: Bool { item != nil && inlineHost == Self.playerHost && presented == nil && !playerSheetUp && !isFloatingOut }
+
+    /// Takes the video from the small window to Picture in Picture, once that can be. True when there is nothing more to wait for.
+    func floatFromWindow() -> Bool {
+        guard showsMiniWindow, progress.isPlaying, !isPictureInPicture, refusedWindow != playbackSession, let pip else { return true }
+        guard pip.isPictureInPicturePossible, inlineLayer.isReadyForDisplay else { return false }
+        scrollAwayPiPPending = true
+        pip.startPictureInPicture()
+        return true
     }
 
     /// Opens `item` in the viewer. The same video that is already open (in PiP, say) just comes back.
@@ -644,7 +729,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     /// the server's active account. `keepsWindow`: a video floating in Picture in Picture gives its window to this one.
     func open(
         _ item: MediaItem, authorizer: MediaAuthorizer, accountId: String? = nil, stopping audio: PlaybackCenter, inline: Bool = false, host: String? = nil,
-        keepsWindow: Bool = false
+        keepsWindow: Bool = false, autoplay: Bool = true
     ) {
         if self.item?.id == item.id, player != nil {
             if inline {
@@ -680,7 +765,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         made.allowsExternalPlayback = true
         made.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         player = made
-        isHeld = false
+        isHeld = !autoplay
         load(into: made, item: item, from: positions.position(for: item.id))
         if controller.player !== made { controller.player = made }
         // (A sample belongs to the video it was taken from: one queued just before another video opens is dropped, not saved as
@@ -720,7 +805,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             }
         }
         presented = inline ? nil : item
-        made.play()
+        if autoplay { made.play() }
     }
 
     // MARK: Loading
@@ -796,7 +881,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
                 try? await Task.sleep(for: .milliseconds(80))
                 guard !Task.isCancelled, let self, self.player === player, player.currentItem === avItem, avItem.status != .failed else { return }
                 if avItem.status == .readyToPlay {
-                    // (Playing already, or the reader paused it.)
+                    // (Playing already, or paused.)
                     guard player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
                     let now = player.currentTime().seconds
                     let ahead = avItem.loadedTimeRanges.map(\.timeRangeValue)
@@ -1001,10 +1086,23 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     }
 
     /// The post showing the video playing inline has scrolled out of view: it carries on in Picture in Picture (as the web app's
-    /// miniplayer takes a playing inline video that scrolls away), or -- where that isn't possible -- pauses.
+    /// miniplayer takes a playing inline video that scrolls away), or -- paused, or where that isn't possible -- in the small window.
+    private func inlineScrolledAway(host: String) {
+        // (A float already waiting for the layer decides for itself.)
+        guard inlineHost == host, floatingHost != host, presented == nil, !isPictureInPicture, !scrollAwayPiPPending else { return }
+        if progress.isPlaying, let pip, pip.isPictureInPicturePossible {
+            scrollAwayPiPPending = true
+            returnWhenVisible = true
+            pip.startPictureInPicture()
+        } else {
+            moveToWindow(from: host)
+        }
+    }
+
     /// The post showing the video came into view or left it (scrolled, or its tab selected / deselected).
     func inlineVisibility(host: String, visible: Bool) {
         if visible { visibleHosts.insert(host) } else { visibleHosts.remove(host) }
+        if visible, postOrigin == host { returnToPost(); return }
         guard inlineHost == host else { return }
         hostHidden = !visible
         if visible {
@@ -1041,7 +1139,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     func inlineHostMounted(_ host: String) { mountedHosts[host, default: 0] += 1 }
 
     /// A player's view left the hierarchy -- its page was popped, or the lazy list dropped it. Scrolling away already moved a
-    /// playing video to Picture in Picture (or paused it), so what is left here is a video still *playing* inline with nobody
+    /// video to Picture in Picture or the small window, so what is left here is a video still inline with nobody
     /// showing it, which is a page closed under it: it ends, unless it is in Picture in Picture or the viewer.
     /// Called a beat after `onDisappear` so the scroll-away handler (which can run in either order, on iOS 17) has had its say.
     func inlineHostUnmounted(_ host: String) {
@@ -1054,29 +1152,18 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             guard let self, mountedHosts[host] == nil, inlineHost == host, presented == nil else { return }
             // The gallery closing: the video goes back to its tile (playing, if it was) rather than ending with the gallery.
             if returnHosts[host] != nil { handBackFromGallery(host); return }
-            guard !isPictureInPicture, !scrollAwayPiPPending, floatingHost == nil, progress.isPlaying else { return }
+            guard !isPictureInPicture, !scrollAwayPiPPending, floatingHost == nil else { return }
             close()
-        }
-    }
-
-    private func inlineScrolledAway(host: String) {
-        // (A float already waiting for the layer decides for itself.)
-        guard inlineHost == host, floatingHost != host, presented == nil, !isPictureInPicture, progress.isPlaying else { return }
-        if pip?.isPictureInPicturePossible == true {
-            scrollAwayPiPPending = true
-            returnWhenVisible = true
-            pip?.startPictureInPicture()
-        } else {
-            player?.pause()
         }
     }
 
     /// Like `inlineScrolledAway`, for a video whose post is out of view but whose layer is not drawn yet (the viewer or gallery that
     /// had it just closed, a return from Picture in Picture just finished): PiP is not possible until SwiftUI has put the layer back
-    /// in a view, so it is asked for again for up to a second before the video is paused as it would be where there is no PiP.
+    /// in a view, so it is asked for again for up to a second before the video goes to the small window, as it does where there is no PiP. (A paused one goes at once.)
     private func floatWhenPossible(host: String) {
         // (One wait per destination: the same post asking again joins the one already waiting.)
         guard floatingHost != host else { return }
+        guard progress.isPlaying else { return moveToWindow(from: host) }
         floatToken += 1
         let token = floatToken
         floatingHost = host
@@ -1091,7 +1178,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         for _ in 0..<10 {
             try? await Task.sleep(for: .milliseconds(100))
             // (The post came back, the video changed or ended, or something else already moved it: nothing left to do.)
-            guard floatToken == token, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, !returningInline, progress.isPlaying else { return }
+            guard floatToken == token, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, !returningInline else { return }
+            guard progress.isPlaying else { break }
             if pip?.isPictureInPicturePossible == true {
                 scrollAwayPiPPending = true
                 returnWhenVisible = true
@@ -1099,8 +1187,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
                 return
             }
         }
-        guard floatToken == token, inlineHost == host, presented == nil, hostHidden, !isPictureInPicture, progress.isPlaying else { return }
-        player?.pause()
+        moveToWindow(from: host)
     }
 
     /// The post's player, from the PiP window: the video comes back into the post.
@@ -1173,7 +1260,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         abs(a.minX - b.minX) < 1 && abs(a.minY - b.minY) < 1 && abs(a.width - b.width) < 1 && abs(a.height - b.height) < 1
     }
 
-    /// The reader is done with the video: it ends, and the queue is told (which keeps it, stopped, while it has more).
+    /// The reader is done with the video: it ends, and the queue is told (`PlaybackCenter.videoClosed`).
     func close() {
         let closed = item?.id
         end()
@@ -1197,10 +1284,9 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         displayObserver = nil
         displayObserverPlayer = nil
         statusObservation = nil
-        if !keepingWindow, pip?.isPictureInPictureActive == true {
-            ignoredPiPStops += 1
-            pip?.stopPictureInPicture()
-        }
+        // (Its player is paused and let go below; the closing window's layer keeps it until then.)
+        if !keepingWindow { retirePictureInPicture() }
+        postOrigin = nil
         scrollAwayPiPPending = false
         returnWhenVisible = false
         returnAfterStart = false
@@ -1241,7 +1327,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
             if let host = inlineHost {
                 // (From what the scroll view reports now, not the cached flag: the tile may have been dropped while the viewer was up.)
                 hostHidden = !visibleHosts.contains(host)
-                if hostHidden { floatWhenPossible(host: host) }
+                if hostHidden { floatWhenPossible(host: host) } else { returnToPost() }
             }
         } else {
             close()
@@ -1261,11 +1347,14 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     // MARK: AVPictureInPictureControllerDelegate (the inline player's)
 
     func pictureInPictureControllerWillStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard controller === pip else { return }
         isPictureInPicture = true
         scrollAwayPiPPending = false
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        // (Its video ended while the window was still opening.)
+        guard controller === pip else { controller.stopPictureInPicture(); return }
         if isFloatingOut { floatOutcome = true }
         // (The window a pull asked for came after all, with the viewer already back in place: it still gets the video.)
         else if floatAsked == playbackSession { leaveViewerFloating() }
@@ -1275,26 +1364,25 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
     }
 
     func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        if ignoredPiPStops == 0 { resumeOnStop = progress.isPlaying }
+        if controller === pip { resumeOnStop = progress.isPlaying }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        guard controller === pip else { closingWindows.removeAll { $0 === controller }; return }
         isPictureInPicture = false
+        refusedWindow = playbackSession
         if isFloatingOut { floatOutcome = false }
         floatAsked = nil
         returnAfterStart = false
         returnWhenVisible = false
         // A video that scrolled away and couldn't float would play on with nothing to see.
-        if scrollAwayPiPPending, hostHidden, presented == nil { player?.pause() }
+        if scrollAwayPiPPending, hostHidden, let host = inlineHost { moveToWindow(from: host) }
         scrollAwayPiPPending = false
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        if ignoredPiPStops > 0 {
-            // The stop `close()` asked for: whatever is open now is not what was floating.
-            ignoredPiPStops -= 1
-            return
-        }
+        // (A window whose video was ended here: whatever is open now is not what was floating.)
+        guard controller === pip else { closingWindows.removeAll { $0 === controller }; return }
         isPictureInPicture = false
         returnWhenVisible = false
         returnAfterStart = false
@@ -1318,7 +1406,7 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPlayerVie
         _ controller: AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        if returningInline { completionHandler(true); return }
+        if returningInline || controller !== pip { completionHandler(true); return }
         // The PiP window's own "restore": the full-screen viewer, as with the viewer's own PiP.
         restoringFromPiP = true
         presented = item
@@ -1490,6 +1578,8 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
     }
 
     private func attach(_ controller: AVPlayerViewController, to host: UIViewController) {
+        // (The last video's, if it was closed with its window.)
+        for child in host.children where child is AVPlayerViewController && child !== controller { Self.detach(child) }
         if controller.parent != nil {
             controller.willMove(toParent: nil)
             controller.view.removeFromSuperview()
@@ -1504,11 +1594,13 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ host: UIViewController, coordinator: Coordinator) {
         // The controller is kept by `VideoCenter` (PiP needs it alive); only let go of this host.
-        for child in host.children where child is AVPlayerViewController {
-            child.willMove(toParent: nil)
-            child.view.removeFromSuperview()
-            child.removeFromParent()
-        }
+        for child in host.children where child is AVPlayerViewController { detach(child) }
+    }
+
+    private static func detach(_ child: UIViewController) {
+        child.willMove(toParent: nil)
+        child.view.removeFromSuperview()
+        child.removeFromParent()
     }
 }
 
@@ -1726,7 +1818,7 @@ struct InlineVideoPlayer: View {
                     Color.black
                 } else {
                     InlineVideoSurface(layer: video.inlineLayer)
-                    InlineControls(item: item, canExpand: !inGallery, expand: onExpand ?? { video.expand() }, progress: video.progress)
+                    InlineControls(item: item, canExpand: !inGallery, showsQueue: inGallery ? nil : { playback.showsFullPlayer = true }, expand: onExpand ?? { video.expand() }, progress: video.progress)
                 }
             } else {
                 poster
@@ -1736,7 +1828,7 @@ struct InlineVideoPlayer: View {
         .frame(maxWidth: .infinity)
         .background(Color.black)
         .clipped()
-        // A playing video whose post has left the window carries on in Picture in Picture (or pauses where there is none).
+        // A playing video whose post has left the window carries on in Picture in Picture (or in the small window).
         .modifier(ScrolledAway { if !inGallery { inViewport = $0 } })
         // In view = in the scroll view's window *and* on the tab that is showing (a tab that is no longer the one showing stays
         // built, off to the side).
@@ -1807,6 +1899,8 @@ struct InlineVideoPlayer: View {
 struct InlineControls: View {
     let item: MediaItem
     var canExpand = true
+    /// Opens the player with the queue (nil where there is another way to it).
+    var showsQueue: (() -> Void)?
     var expand: () -> Void = {}
     @EnvironmentObject private var video: VideoCenter
     @ObservedObject var progress: VideoProgress
@@ -1814,6 +1908,8 @@ struct InlineControls: View {
 
     /// Below this width (points) the scrubber gets its own row.
     private static let narrowWidth: CGFloat = 300
+    /// And below this there is no room for the queue button.
+    private static let queueWidth: CGFloat = 230
 
     var body: some View {
         GeometryReader { geometry in
@@ -1837,7 +1933,7 @@ struct InlineControls: View {
                                 playButton
                                 Text(pairClock).font(.caption2.monospacedDigit()).lineLimit(1).fixedSize()
                                 Spacer(minLength: 0)
-                                trailingButtons
+                                trailingButtons(room: geometry.size.width)
                             }
                         } else {
                             HStack(spacing: 8) {
@@ -1849,7 +1945,7 @@ struct InlineControls: View {
                                 } else {
                                     Spacer(minLength: 0)
                                 }
-                                trailingButtons
+                                trailingButtons(room: geometry.size.width)
                             }
                         }
                     }
@@ -1871,7 +1967,14 @@ struct InlineControls: View {
         .accessibilityLabel(progress.isPlaying ? "Pause" : "Play")
     }
 
-    @ViewBuilder private var trailingButtons: some View {
+    @ViewBuilder private func trailingButtons(room: CGFloat) -> some View {
+        // (A tile too small for it has the full-screen button, whose gallery or viewer has the queue.)
+        if let showsQueue, room >= Self.queueWidth {
+            Button { showsQueue() } label: {
+                Image(systemName: "list.bullet").frame(width: 30, height: 30)
+            }
+            .accessibilityLabel("Queue")
+        }
         if video.canPictureInPicture {
             Button { video.startPictureInPicture() } label: {
                 Image(systemName: "pip.enter").frame(width: 30, height: 30)

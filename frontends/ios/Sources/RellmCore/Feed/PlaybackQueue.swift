@@ -92,6 +92,16 @@ struct PlaybackQueue: Equatable, Sendable {
         return true
     }
 
+    /// The reader closed the video that was current. Only audio has a bar to wait in, so the nearest track (after it, else before it)
+    /// becomes current, to be played from there; with no track there is nothing left that shows the queue, and it empties.
+    mutating func closeVideo(_ id: String) {
+        guard let index = entries.firstIndex(where: { $0.id == id }), id == currentId else { return }
+        let track = entries[(index + 1)...].first { $0.item.kind == .audio } ?? entries[..<index].last { $0.item.kind == .audio }
+        entries.remove(at: index)
+        currentId = track?.id
+        if track == nil { entries = [] }
+    }
+
     /// Takes out everything but what is playing.
     mutating func clearOthers() { entries.removeAll { $0.id != currentId } }
 
