@@ -66,6 +66,16 @@ data class PlaybackQueue(val items: List<MediaItem> = emptyList(), val currentId
         return PlaybackQueue(left, if (id == currentId) left.getOrNull(index.coerceAtMost(left.size - 1))?.id else currentId)
     }
 
+    /**
+     * The reader closed the video that was current. Only audio has a bar to wait in, so the nearest track (after it, else before it) becomes current, to be
+     * played from there; with no track there is nothing left that shows the queue, and it empties.
+     */
+    fun closeVideo(id: String): PlaybackQueue {
+        val index = currentIndex?.takeIf { id == currentId } ?: return this
+        val track = items.drop(index + 1).firstOrNull { it.kind == MediaKind.AUDIO } ?: items.take(index).lastOrNull { it.kind == MediaKind.AUDIO } ?: return PlaybackQueue()
+        return PlaybackQueue(items.filter { it.id != id }, track.id)
+    }
+
     /** Takes out everything but what is playing. */
     fun clearOthers(): PlaybackQueue = copy(items = items.filter { it.id == currentId })
 

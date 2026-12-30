@@ -192,6 +192,7 @@ fun InlineVideo(
     inGallery: Boolean = false,
 ) {
     val center = LocalModel.current.video
+    val playback = LocalModel.current.playback
     val current = center.inlineHost == hostKey && center.item?.id == item.id
     var fraction by remember { mutableFloatStateOf(1f) }
     val visible = fraction >= 0.35f
@@ -207,7 +208,7 @@ fun InlineVideo(
             center.inSystemPip || center.presented || center.inPlayerSheet -> Box(Modifier.fillMaxSize().background(Color.Black))
             else -> {
                 VideoSurface(center.player, Modifier.fillMaxSize(), rebindKey = if (visible) "in view" else null)
-                InlineControls(center, if (inGallery) null else (onExpand ?: { center.expand() }))
+                InlineControls(center, if (inGallery) null else (onExpand ?: { center.expand() }), if (inGallery) null else ({ playback.showsFullPlayer = true }))
             }
         }
     }
@@ -219,13 +220,18 @@ fun InlineVideo(
  * "0:09 / 0:11" and the buttons -- one row would squeeze the scrubber to a blob and wrap the times.
  */
 @Composable
-internal fun InlineControls(center: VideoCenter, onExpand: (() -> Unit)?) {
+internal fun InlineControls(
+    center: VideoCenter, onExpand: (() -> Unit)?,
+    /** Opens the player with the queue; null where there is another way to it. */
+    onQueue: (() -> Unit)? = null,
+) {
     val progress = center.progress
     val activity = LocalContext.current.findActivity()
     var scrubbing by remember { mutableStateOf<Float?>(null) }
     val sliderColors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.3f))
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 300.dp
+        val roomForQueue = maxWidth >= 250.dp
         Box(Modifier.fillMaxSize().clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { center.togglePlay() })
         if (center.failed) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Couldn't play this", color = Color.White, fontSize = 13.sp)
@@ -241,6 +247,8 @@ internal fun InlineControls(center: VideoCenter, onExpand: (() -> Unit)?) {
         )
         @Composable
         fun buttons() {
+            // (A tile too small for it has the full-screen button, whose gallery or viewer has the queue.)
+            if (onQueue != null && roomForQueue) IconButton(onQueue, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = Color.White) }
             if (center.canPictureInPicture && activity != null) IconButton({ center.enterSystemPip(activity) }, Modifier.size(36.dp)) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
             if (onExpand != null) IconButton(onExpand, Modifier.size(36.dp)) { Icon(Icons.Filled.Fullscreen, "Full screen", tint = Color.White) }
         }
@@ -437,6 +445,7 @@ fun VideoViewer() {
  */
 @Composable
 fun VideoMiniPlayer(modifier: Modifier = Modifier) {
+    val playback = LocalModel.current.playback
     val center = LocalModel.current.video
     val item = center.item
     AnimatedVisibility(center.showsMini && item != null, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
@@ -445,6 +454,7 @@ fun VideoMiniPlayer(modifier: Modifier = Modifier) {
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ center.togglePlay() }, Modifier.size(32.dp)) { Icon(if (center.progress.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (center.progress.isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(20.dp)) }
                 Text(item?.title.orEmpty(), color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                IconButton({ playback.showsFullPlayer = true }, Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = Color.White, modifier = Modifier.size(18.dp)) }
                 IconButton({ center.close() }, Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "Close video", tint = Color.White, modifier = Modifier.size(18.dp)) }
             }
         }

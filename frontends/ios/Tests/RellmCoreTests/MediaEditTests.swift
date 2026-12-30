@@ -196,6 +196,24 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertEqual(empty.entries.count, 1)
     }
 
+    func testClosingAVideoLeavesTheNearestTrackWaiting() {
+        func closing(_ id: String, _ entries: [PlaybackQueue.Entry]) -> PlaybackQueue {
+            var queue = PlaybackQueue()
+            queue.playNow(entries[0], following: Array(entries.dropFirst()))
+            _ = queue.select(id)
+            queue.closeVideo(id)
+            return queue
+        }
+        let a = entry("a"), b = entry("b"), v1 = entry("v1", .video), v2 = entry("v2", .video)
+        XCTAssertEqual(closing("v1", [a, v1, v2, b]).currentId, "b", "the track after it, past another video")
+        XCTAssertEqual(closing("v1", [a, v1, v2, b]).entries.map(\.id), ["a", "v2", "b"])
+        XCTAssertEqual(closing("v2", [a, v1, v2]).currentId, "a", "else the one before")
+        XCTAssertEqual(closing("v1", [v1, v2]), PlaybackQueue(), "nothing would show a queue of videos alone")
+        var other = queue("a", "b")
+        other.closeVideo("b")
+        XCTAssertEqual(other, queue("a", "b"), "only what is current is closed")
+    }
+
     func testMeetingAQueuedItemInAPublicListKeepsItsAccount() {
         var queue = queue("a")
         queue.enqueue(.init(item: entry("b").item, accountId: "me"), .last)

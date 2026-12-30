@@ -89,7 +89,7 @@ fun MediaCover(item: RellmMedia, modifier: Modifier = Modifier) {
     }
 }
 
-/** The player bar over the navigation bar: cover, title, play/pause and close, with the progress along its bottom edge. Tap it for the full player and the queue. */
+/** The player bar for a track (a video has the small window instead), over the navigation bar: cover, title, play/pause and close, with the progress along its bottom edge. Tap it for the full player and the queue. */
 @Composable
 fun MiniPlayer(modifier: Modifier = Modifier) {
     val model = LocalModel.current
@@ -193,7 +193,7 @@ private fun SheetVideo(item: RellmMedia) {
         // (The full-screen viewer and the system's window take the picture while they are up.)
         if (open && !center.presented && !center.inSystemPip) {
             VideoSurface(center.player, Modifier.fillMaxSize())
-            InlineControls(center) { center.expand() }
+            InlineControls(center, onExpand = { center.expand() })
         } else if (!open) Box(Modifier.fillMaxSize().clickable(onClickLabel = "Play") { model.playback.toggle() }) { Poster(item, Modifier.fillMaxSize()) }
     }
 }
