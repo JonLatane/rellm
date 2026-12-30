@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -25,13 +26,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import org.rellm.app.Prefs
+import org.rellm.core.feed.VideoExpansion
 import org.rellm.core.feed.VideoStream
 import org.rellm.core.feed.MediaItem as RellmMedia
 
@@ -79,6 +83,65 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         private set
     val progress = VideoProgress()
 
+    // Handing the picture from one place to the next. The player draws into one view at a time; the one it leaves keeps the last picture it drew,
+    // and stays until the next one has a picture of its own, so there is never a moment with none.
+
+    /** Whether the open video has shown anything yet (until then its poster stands in). */
+    var hasPicture by mutableStateOf(false)
+        private set
+    /** The on-screen player the video was handed on from. */
+    var handedFrom by mutableStateOf<String?>(null)
+        private set
+    /** The viewer is about to go: the player under it already draws the video. */
+    var handingBack by mutableStateOf(false)
+        private set
+    private var firstFrame: CompletableDeferred<Unit>? = null
+    /** Where each on-screen player is, in the window's pixels. */
+    val hostBounds = HashMap<String, Rect>()
+    /** Where the viewer grows from: a place in the window's pixels, or the small window. Neither: it fades in. */
+    var openedFrom: Rect? = null
+        private set
+    var openedFromMini = false
+        private set
+    /** The viewer comes up whole: the system's Picture in Picture window has just grown into the app. */
+    var opensWhole = false
+        private set
+    /** Where the viewer is, in the window's pixels. */
+    var viewerBounds: Rect? = null
+
+    /** Waits for the view the video was just handed to to have its picture (not for long, and not for a video that has shown nothing yet). */
+    suspend fun awaitPicture() {
+        if (hasPicture) withTimeoutOrNull(300) { firstFrame?.await() }
+    }
+
+    private fun present(from: Rect?, mini: Boolean = false, whole: Boolean = false) {
+        openedFrom = from; openedFromMini = mini; opensWhole = whole
+        firstFrame = CompletableDeferred()
+        presented = true
+    }
+
+    /** Where the viewer goes as it closes: to the player it came from, or the small window if that is out of view (the second of the pair). */
+    fun closesTo(): Pair<Rect?, Boolean> {
+        val host = inlineHost
+        return when {
+            inPlayerSheet -> null to false
+            host == null -> openedFrom to false
+            hostVisible && host in visibleHosts -> hostBounds[host] to false
+            else -> null to true
+        }
+    }
+
+    /** The viewer has shrunk to where the video goes on: once that has the picture, the viewer goes. */
+    suspend fun handBack() {
+        if (inlineHost != null && isOpen && presented) {
+            firstFrame = CompletableDeferred()
+            handingBack = true
+            awaitPicture()
+        }
+        if (presented) dismissViewer()
+        handingBack = false
+    }
+
     /** The full player sheet is up: it draws the video, wherever that was playing. (Set through [PlaybackCenter.showsFullPlayer].) */
     var inPlayerSheet by mutableStateOf(false)
 
@@ -112,7 +175,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     val isOpen: Boolean get() = item != null && player != null
 
     /** Whether the in-app mini player shows: the video's own player scrolled out of view (or its page left) while it carries on. */
-    val showsMini: Boolean get() = isOpen && inlineHost != null && !hostVisible && !presented && !inSystemPip && !inPlayerSheet
+    val showsMini: Boolean get() = isOpen && inlineHost != null && !hostVisible && (!presented || handingBack) && !inSystemPip && !inPlayerSheet
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(playing: Boolean) { progress.isPlaying = playing; if (!playing) remember() }
@@ -137,6 +200,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
             if (isStream) { replace(p, media, url); watchStream(p) }
         }
         override fun onVideoSizeChanged(size: VideoSize) { if (size.width > 0 && size.height > 0) aspect = size.width * size.pixelWidthHeightRatio / size.height }
+        override fun onRenderedFirstFrame() { hasPicture = true; firstFrame?.complete(Unit) }
         override fun onPlayerError(error: PlaybackException) {
             // A stream that fails (the server has none of this video, or its token ran out) goes on from the file.
             if (isStream) return playFile()
@@ -158,18 +222,19 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
 
     /**
      * Opens `media`. The same video that is already open just comes back. `inline`: it plays in the post that started it (`host` names that player)
-     * instead of the full-screen viewer.
+     * instead of the full-screen viewer, which otherwise goes back to it when it closes. `from`: where the viewer grows from, in the window's pixels.
      */
-    fun open(media: RellmMedia, inline: Boolean = false, host: String? = null) {
+    fun open(media: RellmMedia, inline: Boolean = false, host: String? = null, from: Rect? = null) {
         val current = player
         if (item?.id == media.id && current != null) {
-            if (inline) { inlineHost = host; hostVisible = true; current.play() } else presented = true
+            if (inline) { handedFrom = null; inlineHost = host; hostVisible = true; current.play() } else expand(from)
             return
         }
         if (media.fileUrl == null) return
         end()
         // (The queue answers with its own entry: a video queued as its owner is opened as them.)
-        start(onOpened?.invoke(media) ?: media, inlineHost = if (inline) host else null, visible = true, presented = !inline, autoplay = true)
+        start(onOpened?.invoke(media) ?: media, inlineHost = host, visible = true, presented = false, autoplay = true)
+        if (!inline && isOpen) present(from ?: host?.let { hostBounds[it] })
     }
 
     /**
@@ -190,7 +255,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         made.addListener(listener)
         made.setMediaItem(mediaItemOf(media, url), prefs.videoPosition(media.id))
         made.prepare()
-        item = media; player = made; began = false; failed = false; reauthorizations = 0; aspect = null
+        item = media; player = made; began = false; failed = false; reauthorizations = 0; aspect = null; hasPicture = false
         this.inlineHost = inlineHost
         hostVisible = visible
         this.presented = presented
@@ -287,17 +352,29 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     fun skip(ms: Long) { player?.let { seekTo((it.currentPosition + ms).coerceIn(0, it.duration.takeIf { d -> d > 0 } ?: Long.MAX_VALUE)) } }
 
     /** The inline player's "expand": the full-screen viewer, carrying on from the same moment. */
-    fun expand() { if (isOpen) presented = true }
+    fun expand(from: Rect? = null) {
+        if (!isOpen || presented) return
+        when {
+            from != null -> present(from)
+            inPlayerSheet -> present(null)
+            showsMini -> present(null, mini = true)
+            else -> present(inlineHost?.let { hostBounds[it] })
+        }
+    }
 
     /** Whether the video is under way (buffering included), so there is something to carry on in the small window: not paused, over or failed. */
     val isUnderWay: Boolean get() = player?.playWhenReady == true && !progress.ended && !failed
 
-    /** The full-screen video (the viewer's, or a gallery page's) was pulled down: it goes on in the small window over the page, whether or not its post is in view. */
+    /**
+     * The full-screen video (the viewer's, or a gallery page's) was pulled down: it goes on in the small window over the page, whether or not its post is
+     * in view. What showed it goes away once the window has the picture ([handBack], [awaitPicture]).
+     */
     fun floatOut() {
         if (!isOpen) return
+        // (From a gallery page: the viewer's [handBack] sees to its own.)
+        if (!presented) { handedFrom = inlineHost; firstFrame = CompletableDeferred() }
         inlineHost = PLAYER_HOST
         hostVisible = false
-        presented = false
     }
 
     /** Where the small window's corner goes (the bottom right of the page, in the window's pixels), for a video on its way there. */
@@ -317,7 +394,9 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
      * the player it goes back to is out of view (its post scrolled away, or no longer composed) the mini player carries it on.
      */
     fun moveInline(host: String?) {
-        if (!isOpen) return
+        if (!isOpen || inlineHost == host) return
+        handedFrom = inlineHost
+        firstFrame = CompletableDeferred()
         inlineHost = host
         hostVisible = host == null || host in visibleHosts
     }
@@ -356,6 +435,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         patience?.cancel(); patience = null; isStream = false
         player?.run { removeListener(listener); release() }
         player = null; item = null; presented = false; inlineHost = null; hostVisible = true; failed = false; aspect = null; presentedBeforePip = false
+        hasPicture = false; handedFrom = null; handingBack = false; openedFrom = null; openedFromMini = false; opensWhole = false
         progress.reset()
     }
 
@@ -374,19 +454,29 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
 
     val canPictureInPicture: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
 
-    fun pipParams(): PictureInPictureParams? {
+    /** [exact]: the window is opening now, so where a post's player is counts. */
+    fun pipParams(exact: Boolean = false): PictureInPictureParams? {
         if (!canPictureInPicture) return null
         val ratio = (aspect ?: (16f / 9f)).coerceIn(0.42f, 2.38f)
         val b = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
         // With a video playing, leaving the app (Home, another app) goes straight into the window.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) b.setAutoEnterEnabled(isOpen && progress.isPlaying).setSeamlessResizeEnabled(true)
+        // The window opens out of the picture itself. (The viewer's is always in the same place; a post's is only asked for by its button, as it scrolls.)
+        val shown = if (presented) viewerBounds else inlineHost?.takeIf { exact && hostVisible }?.let { hostBounds[it] }
+        b.setSourceRectHint(shown?.let { box ->
+            val width = VideoExpansion.fittedWidth(ratio, box.width, box.height)
+            val height = width / ratio
+            android.graphics.Rect(
+                (box.center.x - width / 2).toInt(), (box.center.y - height / 2).toInt(), (box.center.x + width / 2).toInt(), (box.center.y + height / 2).toInt(),
+            )
+        })
         return b.build()
     }
 
     /** The inline/viewer PiP button, and the system leaving the app (< Android 12). */
     fun enterSystemPip(activity: Activity) {
         if (!isOpen || !progress.isPlaying) return
-        val params = pipParams() ?: return
+        val params = pipParams(exact = true) ?: return
         presentedBeforePip = presented
         runCatching { activity.enterPictureInPictureMode(params) }
     }
@@ -396,7 +486,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         inSystemPip = inPip
         if (inPip) { presentedBeforePip = presented || presentedBeforePip; presented = false; return }
         // Left Picture in Picture: the window was closed (the video ends) or expanded back (the viewer, if that's where it came from).
-        if (stopped) close() else if (presentedBeforePip && isOpen) presented = true
+        if (stopped) close() else if (presentedBeforePip && isOpen) present(null, whole = true)
         presentedBeforePip = false
     }
 }

@@ -191,9 +191,9 @@ private fun SheetVideo(item: RellmMedia) {
     val open = center.isOpen && center.item?.id == item.id
     Box(Modifier.fillMaxWidth().aspectRatio((center.aspect?.takeIf { open } ?: (16f / 9f)).coerceIn(0.9f, 2.4f)).clip(RoundedCornerShape(14.dp)).background(Color.Black)) {
         // (The full-screen viewer and the system's window take the picture while they are up.)
-        if (open && !center.presented && !center.inSystemPip) {
-            VideoSurface(center.player, Modifier.fillMaxSize())
-            InlineControls(center, onExpand = { center.expand() })
+        if (open && !center.inSystemPip) {
+            VideoSurface(center.player, Modifier.fillMaxSize(), holds = !center.presented || center.handingBack)
+            if (!center.presented) InlineControls(center, onExpand = { center.expand() })
         } else if (!open) Box(Modifier.fillMaxSize().clickable(onClickLabel = "Play") { model.playback.toggle() }) { Poster(item, Modifier.fillMaxSize()) }
     }
 }

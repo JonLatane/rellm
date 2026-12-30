@@ -202,8 +202,20 @@ struct EventsCalendarView: View {
 /// and scrolls (a frame preference on every chip would re-run on every frame of a pan). SwiftUI's own proxy, not a `UIView` per chip: on
 /// the Mac every scroll event is also a hover, for which SwiftUI looks through the page for what is under the pointer, and each
 /// platform view in it made that search so much longer that the calendar scrolled at a few frames a second.
-private final class FrameBox {
+final class FrameBox {
     var proxy: GeometryProxy?
+    var frame: CGRect? { proxy?.frame(in: .global) }
+}
+
+extension View {
+    /// Lets `box` say where this view is on the window, when asked.
+    func frame(readBy box: FrameBox) -> some View {
+        background(
+            GeometryReader { proxy in
+                let _ = { box.proxy = proxy }()
+                Color.clear
+            })
+    }
 }
 
 /// A `Button` whose action is handed where the button is on the window at the moment it is tapped.
@@ -218,13 +230,7 @@ struct FrameCapturingButton<Label: View>: View {
     }
 
     var body: some View {
-        Button { action(box.proxy?.frame(in: .global)) } label: {
-            label().background(
-                GeometryReader { proxy in
-                    let _ = { box.proxy = proxy }()
-                    Color.clear
-                })
-        }
+        Button { action(box.frame) } label: { label().frame(readBy: box) }
     }
 }
 

@@ -183,11 +183,7 @@ struct MediaListContent: View {
         case .video?:
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12, alignment: .top)], spacing: 14) {
                 ForEach(model.items) { item in
-                    VideoCard(item: item, showsSource: model.sources.count > 1, actions: actions(for: item)) {
-                        // (Not when the tap is the end of a swipe between tabs: the page moved with the finger.)
-                        guard !TabSwipeGuard.swallowsTap else { return }
-                        video.open(item, authorizer: listAuthorizer, accountId: model.owner?.accountId, stopping: playback)
-                    }
+                    VideoCard(item: item, showsSource: model.sources.count > 1, accountId: model.owner?.accountId, actions: actions(for: item))
                         .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
                 }
             }
@@ -206,17 +202,17 @@ struct MediaListContent: View {
         default:
             // Audio, and every kind mixed (My Media): rows.
             ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                MediaRow(item: item, showsSource: model.owner == nil && model.sources.count > 1, actions: actions(for: item)) { open(item, at: index) }
+                MediaRow(item: item, showsSource: model.owner == nil && model.sources.count > 1, actions: actions(for: item)) { open(item, at: index, from: $0) }
                     .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
             }
         }
     }
 
-    private func open(_ item: MediaItem, at index: Int) {
+    private func open(_ item: MediaItem, at index: Int, from frame: CGRect?) {
         guard !TabSwipeGuard.swallowsTap else { return }
         switch item.kind {
         case .audio: playback.play(model.items, startAt: index, accountId: model.owner?.accountId, authorizer: listAuthorizer)
-        case .video: video.open(item, authorizer: listAuthorizer, accountId: model.owner?.accountId, stopping: playback)
+        case .video: video.open(item, authorizer: listAuthorizer, accountId: model.owner?.accountId, stopping: playback, from: frame)
         case .image: viewing = item
         case .other:
             break
@@ -295,6 +291,7 @@ struct MediaItemPage: View {
     @Environment(\.mediaAuthorizer) private var authorizer
     @Environment(\.barInset) private var barInset
     @Environment(\.tabIsFront) private var tabIsFront
+    @Environment(\.mediaScope) private var location
     @Namespace private var zoomSpace
     @State private var item: MediaItem?
     @State private var failure: String?
@@ -327,9 +324,9 @@ struct MediaItemPage: View {
     private var content: some View {
         if let item {
             switch item.kind {
-            case .video: VideoCard(item: item, actions: actions(for: item)) { open(item) }
+            case .video: VideoCard(item: item, actions: actions(for: item))
             case .image: ImageCell(item: item, actions: actions(for: item)) { open(item) }.imageZoomSource(id: item.id, in: zoomSpace)
-            case .audio, .other: MediaRow(item: item, actions: actions(for: item)) { open(item) }
+            case .audio, .other: MediaRow(item: item, actions: actions(for: item)) { _ in open(item) }
             }
         } else if let failure {
             ContentUnavailableView {
@@ -381,7 +378,8 @@ struct MediaItemPage: View {
         guard !TabSwipeGuard.swallowsTap else { return }
         switch item.kind {
         case .audio: playback.play([item], startAt: 0, authorizer: authorizer)
-        case .video: video.open(item, authorizer: authorizer, stopping: playback)
+        // (Closing it leaves it in its card.)
+        case .video: video.open(item, authorizer: authorizer, stopping: playback, host: VideoCard.hostKey(item, in: location))
         case .image: viewing = item
         case .other: break
         }
@@ -447,27 +445,23 @@ private struct MediaByline: View {
     }
 }
 
+/// A video on the Video page: it plays right there, as in a post, and grows to full screen from there.
 struct VideoCard: View {
     let item: MediaItem
     /// Whether to name where it is from (when more than one server or network is merged).
     var showsSource = false
+    /// Whose media it is, when it isn't being watched as the server's active account.
+    var accountId: String?
     let actions: MediaActions
-    let open: () -> Void
+    @Environment(\.mediaScope) private var location
+
+    /// Names the card's player (`InlineVideoPlayer.hostKey`).
+    static func hostKey(_ item: MediaItem, in location: String) -> String { "\(location)|media|\(item.id)" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button(action: open) {
-                MediaThumbnail(item: item)
-                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .overlay {
-                        Image(systemName: "play.circle.fill").font(.system(size: 44)).symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, .black.opacity(0.45)).shadow(radius: 4)
-                    }
-            }
-            .buttonStyle(.plain)
-            .contextMenu { actions }
-            .accessibilityLabel("Play \(item.title)")
+            InlineVideoPlayer(item: item, hostKey: Self.hostKey(item, in: location), alt: item.title, accountId: accountId, actions: actions)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
@@ -545,7 +539,9 @@ struct MediaRow: View {
     /// Whether to name where it is from (when more than one server or network is merged).
     var showsSource = false
     let actions: MediaActions
-    let open: () -> Void
+    /// Opens it: from this thumbnail, which is here on the screen.
+    let open: (CGRect?) -> Void
+    @State private var thumbnail = FrameBox()
     @EnvironmentObject private var playback: PlaybackCenter
     @Environment(\.appTheme) private var theme
     @Environment(\.mediaAuthorizer) private var authorizer
@@ -558,11 +554,12 @@ struct MediaRow: View {
     var body: some View {
         HStack(spacing: 12) {
             Button {
-                if item.kind == .other, let url = item.fileURL { Task { await download(url) } } else { open() }
+                if item.kind == .other, let url = item.fileURL { Task { await download(url) } } else { open(thumbnail.frame) }
             } label: {
                 HStack(spacing: 12) {
                     MediaThumbnail(item: item)
                         .frame(width: 54, height: 54)
+                        .frame(readBy: thumbnail)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                         .overlay {
                             if playback.current?.id == item.id {
@@ -725,8 +722,8 @@ struct MediaGallery: View {
     @State private var isClosing = false
     /// The pages' size, which says how far halfway to the window is.
     @State private var pagesSize: CGSize = .zero
-    /// Where a video let go toward its window has gone to meet it (`VideoPull.landing`); nil while the pages follow the finger.
-    @State private var landing: CGSize?
+    /// The video is on its way to its window: the black and the buttons go.
+    @State private var isLeaving = false
     @Environment(\.dismiss) private var dismiss
 
     init(
@@ -746,7 +743,7 @@ struct MediaGallery: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea().modifier(GalleryDragFade(offset: closeDrag, floor: 0.25, distance: 300))
+            Color.black.ignoresSafeArea().modifier(GalleryDragFade(offset: closeDrag, floor: 0.25, distance: 300)).opacity(isLeaving ? 0 : 1)
             TabView(selection: $selection) {
                 ForEach(items) { item in
                     if item.kind == .video {
@@ -760,7 +757,7 @@ struct MediaGallery: View {
             // measurement-ok: only read when a swipe ends, never by the layout.
             .onGeometryChange(for: CGSize.self) { $0.size } action: { pagesSize = $0 }
             .ignoresSafeArea()
-            .modifier(GalleryDragStyle(offset: closeDrag, landing: landing))
+            .modifier(GalleryDragStyle(offset: closeDrag))
             .simultaneousGesture(closeSwipe)
             .onChange(of: isSwiping) { _, swiping in
                 guard !swiping, !isClosing else { return }
@@ -787,7 +784,7 @@ struct MediaGallery: View {
                 guard demand > 0 else { return }
                 await loadMore()
             }
-            chrome.modifier(GalleryDragFade(offset: closeDrag, floor: 0, distance: 120))
+            chrome.modifier(GalleryDragFade(offset: closeDrag, floor: 0, distance: 120)).opacity(isLeaving ? 0 : 1)
         }
         .overlay(alignment: .bottom) {
             if showsDetails, let current { MediaDetails(item: current).transition(.move(edge: .bottom)) }
@@ -867,7 +864,7 @@ struct MediaGallery: View {
                 // (Whatever it was, a swipe that doesn't close springs back in `onChange(of: isSwiping)`.)
                 guard swipeAxis == .vertical, !zoomed.contains(selection), !isClosing else { return }
                 if drag.translation.height > 0, video.inlineHost == videoHostKey(selection), video.canFloatOut {
-                    if VideoPull.floats(dragged: drag.translation.height, velocity: drag.velocity.height, height: pagesSize.height) { floatOut() }
+                    if VideoPull.floats(dragged: drag.translation.height, velocity: drag.velocity.height, height: pagesSize.height) { floatOut(at: drag.velocity.height) }
                     return
                 }
                 if abs(drag.translation.height) > 110 || abs(drag.predictedEndTranslation.height) > 380 {
@@ -883,16 +880,15 @@ struct MediaGallery: View {
         if showsQueue { leavesAfterQueue = true; showsQueue = false } else { dismiss() }
     }
 
-    private func floatOut() {
+    private func floatOut(at velocity: CGFloat) {
         isClosing = true
-        // On to where the window will be, however far down it was let go, rather than staying where the finger left it. (The distance
-        // only fades the black and the buttons from here on.)
-        withAnimation(.easeOut(duration: 0.2)) {
-            landing = VideoPull.landing(anchorX: 0.5, anchorY: 0.5, width: pagesSize.width, height: pagesSize.height)
-            closeDrag.value = max(closeDrag.value, pagesSize.height)
+        // The window opens from here, and the system flies it to its corner: the picture only drifts on until it does.
+        withAnimation(.easeOut(duration: 0.25)) {
+            isLeaving = true
+            closeDrag.value += VideoPull.coast(velocity: velocity)
         }
         Task { @MainActor in
-            if await video.floatOut(settling: .milliseconds(200)) {
+            if await video.floatOut() {
                 // (The picture has already left: what remains of the gallery just goes.)
                 var transaction = Transaction()
                 transaction.disablesAnimations = true
@@ -900,7 +896,7 @@ struct MediaGallery: View {
             } else {
                 isClosing = false
                 withAnimation(.spring(duration: 0.3)) {
-                    landing = nil
+                    isLeaving = false
                     closeDrag.value = 0
                 }
             }
@@ -941,15 +937,14 @@ private struct FittedPhotoSizeKey: PreferenceKey {
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) { value = nextValue() }
 }
 
-/// Moves and shrinks the photos with a closing swipe, or puts a video that is off to its window at `landing`.
+/// Moves and shrinks the photos with a closing swipe.
 private struct GalleryDragStyle: ViewModifier {
     @ObservedObject var offset: FollowingOffset
-    let landing: CGSize?
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(landing == nil ? 1 - min(abs(offset.value) / 1500, 0.15) : VideoPull.smallest)
-            .offset(landing ?? CGSize(width: 0, height: offset.value))
+            .scaleEffect(1 - min(abs(offset.value) / 1500, 0.15))
+            .offset(y: offset.value)
     }
 }
 

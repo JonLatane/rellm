@@ -113,8 +113,7 @@ private final class ClipPlayer: ObservableObject {
         guard let player, end > start else { return }
         stop()
         isPlaying = true
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AudioFocus.take(.default)
         stopTask = Task { [weak self] in
             await player.seek(to: Self.time(start), toleranceBefore: .zero, toleranceAfter: .zero)
             guard !Task.isCancelled else { return }
@@ -310,7 +309,7 @@ struct MediaEditorSheet: View {
 
     private func videoFrame(_ draft: Binding<MediaDraft>) -> some View {
         Section {
-            InlineVideoSurface(layer: clip.layer)
+            PlayerLayerView(layer: clip.layer)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .listRowInsets(EdgeInsets())
                 .accessibilityHidden(true)

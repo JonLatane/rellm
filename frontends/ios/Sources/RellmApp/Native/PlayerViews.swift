@@ -70,7 +70,8 @@ struct VideoMiniWindow: View {
     var body: some View {
         if video.showsMiniWindow {
             ZStack(alignment: .bottom) {
-                InlineVideoSurface(layer: video.inlineLayer)
+                InlineVideoSurface(video: video, host: VideoCenter.playerHost)
+                    .background(Color.black)
                     .contentShape(Rectangle())
                     .onTapGesture { video.expand() }
                     .accessibilityElement()
@@ -94,7 +95,7 @@ struct VideoMiniWindow: View {
             .allowsHitTesting(isShown)
             .accessibilityHidden(!isShown)
             // The window can only be opened from the front, by a layer that has had a moment on the screen.
-            .task(id: Wish(id: video.item?.id, floats: progress.isPlaying && scenePhase == .active && !video.isPictureInPicture)) {
+            .task(id: Wish(id: video.item?.id, floats: progress.isPlaying && scenePhase == .active && !video.isPictureInPicture && video.presented == nil)) {
                 while !Task.isCancelled, scenePhase == .active, !video.floatFromWindow() {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
@@ -192,9 +193,10 @@ struct PlayerSheet: View {
         if item.kind == .video {
             ZStack {
                 Color.black
-                if video.item?.id == item.id, video.inlineHost == VideoCenter.playerHost, video.presented == nil {
-                    InlineVideoSurface(layer: video.inlineLayer)
-                    InlineControls(item: item, expand: { video.expand() }, progress: video.progress)
+                if video.item?.id == item.id, video.inlineHost == VideoCenter.playerHost {
+                    if !video.hasPicture { MediaThumbnail(item: item, contentMode: .fit) }
+                    InlineVideoSurface(video: video, host: VideoCenter.playerHost)
+                    if video.presented == nil { InlineControls(item: item, expand: { video.expand() }, progress: video.progress) }
                 } else {
                     MediaThumbnail(item: item, contentMode: .fit)
                     Button { playback.toggle() } label: {

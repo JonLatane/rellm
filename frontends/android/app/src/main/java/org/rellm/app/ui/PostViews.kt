@@ -293,16 +293,18 @@ fun MediaGrid(post: FeedPost) {
     gallery?.let { i ->
         fun videoItems() = pages.filter { it.kind == FeedMediaKind.VIDEO }
         /** Closing hands a video that is open in the gallery back to its tile: it keeps playing there if the tile is in view, else the mini player carries it on. */
-        fun close() {
+        suspend fun close() {
             val open = center.item?.id
             val inGallery = center.inlineHost?.startsWith(GALLERY_HOST_PREFIX) == true
-            if (inGallery && open != null) videoItems().firstOrNull { MediaItem.ofAttachment(it, post.source).id == open }?.let { center.moveInline(tileKey(it)) }
+            if (inGallery && open != null) videoItems().firstOrNull { MediaItem.ofAttachment(it, post.source).id == open }?.let { center.moveInline(tileKey(it)); center.awaitPicture() }
             gallery = null
         }
         ImageGallery(
             pages.map { it.url }, pages.map { if (it.kind == FeedMediaKind.IMAGE) it.alt else "" }, i,
             videoAt = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { MediaItem.ofAttachment(it, post.source) to galleryKey(it) } },
             actions = { page -> pages.getOrNull(page)?.let { GalleryEditButton(MediaItem.ofAttachment(it, post.source)) } },
+            // (Out of its tile and back into it.)
+            tileOf = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { center.hostBounds[tileKey(it)] } },
             onClose = ::close,
         )
     }

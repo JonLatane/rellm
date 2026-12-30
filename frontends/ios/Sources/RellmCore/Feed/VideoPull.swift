@@ -28,15 +28,11 @@ public enum VideoPull {
         return dragged >= height * halfway
     }
 
-    /// Where a video on its way to its window goes to meet it: shrunk to `smallest` in the bottom right of a view this size, as an
-    /// offset for a picture that shrinks about `anchor` (parts of its width and height).
-    public static func landing(anchorX: CGFloat, anchorY: CGFloat, width: CGFloat, height: CGFloat) -> CGSize {
-        func shift(_ anchor: CGFloat, _ length: CGFloat) -> CGFloat {
-            // The picture's middle, shrunk about the anchor, comes to rest with its far edge at the view's.
-            let middle = anchor + (0.5 - anchor) * smallest
-            return (1 - smallest / 2 - middle) * length
-        }
-        return CGSize(width: shift(anchorX, width), height: shift(anchorY, height))
+    /// How much further down a video let go at this speed drifts while its window opens, so that it doesn't stop dead under the finger.
+    /// (Only the system knows where its window is: it takes the picture there itself, from wherever this has got it to.)
+    public static func coast(velocity: CGFloat) -> CGFloat {
+        guard velocity.isFinite else { return 0 }
+        return min(max(velocity * 0.06, 0), 40)
     }
 
     /// The video's size under the finger: full where the pull began, shrinking evenly over the height of the screen.
@@ -49,5 +45,34 @@ public enum VideoPull {
     public static func backdrop(dragged: CGFloat) -> CGFloat {
         guard dragged.isFinite else { return 1 }
         return 1 - min(max(dragged / fadeDistance, 0), 1)
+    }
+}
+
+/// Growing a video from the player it is in (a post's tile, the small window) to the whole screen, and back into it. The picture is laid out
+/// full size from the start and drawn smaller and moved, so its shape never changes on the way. The Android app has a twin.
+public enum VideoExpansion {
+    public struct Place: Equatable, Sendable {
+        public var scale: CGFloat
+        /// From the middle of the screen.
+        public var x: CGFloat
+        public var y: CGFloat
+        public init(scale: CGFloat, x: CGFloat, y: CGFloat) { self.scale = scale; self.x = x; self.y = y }
+    }
+
+    /// The part of a box this size that a picture of this shape (width over height) takes up when all of it is shown.
+    public static func fittedWidth(aspect: CGFloat, width: CGFloat, height: CGFloat) -> CGFloat { min(width, height * aspect) }
+
+    /// How the full-size picture has to be drawn to lie exactly over the one in `tile`. Nil if either has no size.
+    public static func place(
+        tileX: CGFloat, tileY: CGFloat, tileWidth: CGFloat, tileHeight: CGFloat,
+        screenX: CGFloat, screenY: CGFloat, screenWidth: CGFloat, screenHeight: CGFloat, aspect: CGFloat
+    ) -> Place? {
+        guard tileWidth > 0, tileHeight > 0, screenWidth > 0, screenHeight > 0, aspect.isFinite, aspect > 0 else { return nil }
+        let small = fittedWidth(aspect: aspect, width: tileWidth, height: tileHeight)
+        let large = fittedWidth(aspect: aspect, width: screenWidth, height: screenHeight)
+        return Place(
+            scale: small / large,
+            x: tileX + tileWidth / 2 - (screenX + screenWidth / 2),
+            y: tileY + tileHeight / 2 - (screenY + screenHeight / 2))
     }
 }
