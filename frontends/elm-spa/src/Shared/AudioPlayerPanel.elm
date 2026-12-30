@@ -1,4 +1,4 @@
-module Shared.AudioPlayerPanel exposing (CurrentVideo, Handoff, Model, Msg(..), Placement(..), TrackLink, VideoItem, currentMedia, currentVideo, handoffDecoder, handoffSubscription, hasNext, hasPrevious, inheritLinkData, init, notice, pendingLink, isExpanded, isLinkFragment, linkFragment, queueIcon, subscriptions, trackLinkFromFragment, videoFragment, videoLinkFromFragment, update, view)
+module Shared.AudioPlayerPanel exposing (CurrentVideo, Handoff, Model, Msg(..), Placement(..), TrackLink, VideoItem, currentMedia, currentVideo, handoffDecoder, handoffSubscription, hasNext, hasPrevious, inheritLinkData, init, notice, pendingLink, isExpanded, isLinkFragment, linkFragment, mediaFragment, queueIcon, subscriptions, trackLinkFromFragment, videoFragment, videoLinkFromFragment, viewerLinkFromFragment, update, view)
 
 {-| A persistent, app-wide audio player -- the companion to `Shared.MediaViewerPanel`. Where the viewer is a
 fullscreen, view-blocking carousel (with editing), this is a "now playing" bar docked to the bottom of the
@@ -39,7 +39,7 @@ import Json.Decode as Decode
 import Json.Encode as Encode
 import Ports
 import Process
-import Proto.Rellm exposing (Author, MediaMetadata, MediaReference, defaultMediaMetadata, defaultMediaReference, unwrapAuthor)
+import Proto.Rellm exposing (Author, MediaMetadata, MediaReference, MediaSize, defaultMediaMetadata, defaultMediaReference, unwrapAuthor)
 import Proto.Rellm.MediaConversion exposing (MediaConversion(..))
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
@@ -201,6 +201,9 @@ type alias Model =
     -- Same for a `#video-<id>[@host]` link (see `videoLinkFromFragment`).
     , pendingVideoLink : Maybe TrackLink
 
+    -- And for an `#image-<id>[@host]` or `#media-<id>[@host]` one (see `viewerLinkFromFragment`), with its kind.
+    , pendingViewerLink : Maybe ( String, TrackLink )
+
     -- `scheme://host[:port]` this app is served from -- what a shared link to a track starts with.
     , origin : String
 
@@ -282,6 +285,9 @@ type Msg
       -- The link text to copy (built in `view`, which knows the main server).
     | CopyLinkClicked String
     | CopyLinkTimeout Int
+      -- Copies the link a fragment makes (`mediaFragment`) with this app's own address: a media menu's "Copy Link", which says
+      -- so itself (the popover's "Copied!" is not this one's).
+    | CopyFragmentLink String
     | NoticeShown String
     | NoticeTimeout Int
     | NoticeDismissed
@@ -305,7 +311,7 @@ type Msg
 
 init : Model
 init =
-    { queue = [], currentId = Nothing, targetHost = "", expanded = False, playing = False, positionMs = 0, durationMs = 0, quality = High, activeSlot = SlotA, slotA = Nothing, slotB = Nothing, autoStart = False, selectionGeneration = 0, videoStartAt = 0, videoResume = True, videoGeneration = 0, videoPrior = Nothing, pendingSeekMs = Nothing, pendingUpgrade = Nothing, activeLoaded = False, pendingTrackLink = Nothing, pendingVideoLink = Nothing, origin = "", sharePopoverOpen = False, linkCopied = False, copyGeneration = 0, notice = Nothing, noticeGeneration = 0, savedFragment = Nothing, queueOpen = False, moveAnimations = Dict.empty, drag = UI.Drag.init, postLinks = Dict.empty }
+    { queue = [], currentId = Nothing, targetHost = "", expanded = False, playing = False, positionMs = 0, durationMs = 0, quality = High, activeSlot = SlotA, slotA = Nothing, slotB = Nothing, autoStart = False, selectionGeneration = 0, videoStartAt = 0, videoResume = True, videoGeneration = 0, videoPrior = Nothing, pendingSeekMs = Nothing, pendingUpgrade = Nothing, activeLoaded = False, pendingTrackLink = Nothing, pendingVideoLink = Nothing, pendingViewerLink = Nothing, origin = "", sharePopoverOpen = False, linkCopied = False, copyGeneration = 0, notice = Nothing, noticeGeneration = 0, savedFragment = Nothing, queueOpen = False, moveAnimations = Dict.empty, drag = UI.Drag.init, postLinks = Dict.empty }
 
 
 {-| Whether the panel is actually shown expanded: the user's choice (`Model.expanded`), unless the fullscreen
@@ -432,6 +438,7 @@ beginVideo item startAtSeconds resume model =
         , selectionGeneration = model.selectionGeneration + 1
         , pendingTrackLink = Nothing
         , pendingVideoLink = Nothing
+        , pendingViewerLink = Nothing
         , videoStartAt = startAtSeconds
         , videoResume = resume
         , videoGeneration = model.videoGeneration + 1
@@ -595,16 +602,16 @@ type alias TrackLink =
     { id : String, host : Maybe String }
 
 
-{-| `track-<id>` or `track-<id>@<host>` in a URL fragment (`https://rellm.org#track-abcd123@other.example`) -> the
+{-| `<kind>-<id>` or `<kind>-<id>@<host>` in a URL fragment (`https://rellm.org/#track-abcd123@other.example`) -> the
 link; `Nothing` for any other fragment (other pages use fragments of their own).
 -}
-trackLinkFromFragment : Maybe String -> Maybe TrackLink
-trackLinkFromFragment fragment =
+linkFromFragment : String -> Maybe String -> Maybe TrackLink
+linkFromFragment kind fragment =
     fragment
         |> Maybe.andThen
             (\f ->
-                if String.startsWith "track-" f then
-                    case String.split "@" (String.dropLeft 6 f) of
+                if String.startsWith (kind ++ "-") f then
+                    case String.split "@" (String.dropLeft (String.length kind + 1) f) of
                         [ id ] ->
                             nonEmpty id |> Maybe.map (\i -> { id = i, host = Nothing })
 
@@ -619,19 +626,66 @@ trackLinkFromFragment fragment =
             )
 
 
+trackLinkFromFragment : Maybe String -> Maybe TrackLink
+trackLinkFromFragment =
+    linkFromFragment "track"
+
+
+{-| An `image-<id>[@host]` link (a picture) or a `media-<id>[@host]` one (anything that is none of the others, such as a PDF),
+with which kind it says it is. Both open in the media viewer -- unless the media turns out to be a track or a video, which
+opens as a `track-` / `video-` link would.
+-}
+viewerLinkFromFragment : Maybe String -> Maybe ( String, TrackLink )
+viewerLinkFromFragment fragment =
+    [ "image", "media" ]
+        |> List.filterMap (\kind -> linkFromFragment kind fragment |> Maybe.map (Tuple.pair kind))
+        |> List.head
+
+
+{-| The fragment (without `#`) that links to `media` on `mediaHost`, as seen from `mainHost`: `video-`, `track-`, `image-` or
+(for any other file) `media-<id>`, plus `@<mediaHost>` for another server's. The native apps make and open the same links
+(`MediaLink` in each core).
+-}
+mediaFragment : String -> String -> { a | id : String, sizes : List MediaSize } -> String
+mediaFragment mainHost mediaHost media =
+    let
+        kind : String
+        kind =
+            case String.split "/" (MediaRenderer.contentTypeOf media) |> List.head of
+                Just "video" ->
+                    "video"
+
+                Just "audio" ->
+                    "track"
+
+                Just "image" ->
+                    "image"
+
+                _ ->
+                    "media"
+    in
+    fragmentFor kind mainHost mediaHost media.id
+
+
+fragmentFor : String -> String -> String -> String -> String
+fragmentFor kind mainHost mediaHost id =
+    kind
+        ++ "-"
+        ++ id
+        ++ (if mediaHost == mainHost || mediaHost == "" then
+                ""
+
+            else
+                "@" ++ mediaHost
+           )
+
+
 {-| The fragment (without `#`) that links to track `id` on `trackHost`, as seen from `mainHost` (the server this app
 was opened on): `track-<id>`, plus `@<trackHost>` when the track is on another server.
 -}
 trackFragment : String -> String -> String -> String
-trackFragment mainHost trackHost id =
-    "track-"
-        ++ id
-        ++ (if trackHost == mainHost || trackHost == "" then
-                ""
-
-            else
-                "@" ++ trackHost
-           )
+trackFragment =
+    fragmentFor "track"
 
 
 {-| The "couldn't open that track" line to show, if any (see `Model.notice`).
@@ -642,7 +696,7 @@ notice model =
 
 
 
-{-| The `#track-` / `#video-` link waiting for its server to connect, with which kind it is (`"track"` / `"video"`).
+{-| The media link waiting for its server to connect, with which kind it is (`"track"`, `"video"`, `"image"` or `"media"`).
 -}
 pendingLink : Model -> Maybe ( String, TrackLink )
 pendingLink model =
@@ -654,7 +708,7 @@ pendingLink model =
             Just ( "video", link )
 
         ( Nothing, Nothing ) ->
-            Nothing
+            model.pendingViewerLink
 
 
 {-| A video being (re)opened as a bare URL -- the miniplayer's enlarge button hands the media viewer just its URL -- keeps the server
@@ -690,46 +744,23 @@ withNotedPostUrl model video =
 our servers, as opposed to a track).
 -}
 videoLinkFromFragment : Maybe String -> Maybe TrackLink
-videoLinkFromFragment fragment =
-    fragment
-        |> Maybe.andThen
-            (\f ->
-                if String.startsWith "video-" f then
-                    case String.split "@" (String.dropLeft 6 f) of
-                        [ id ] ->
-                            nonEmpty id |> Maybe.map (\i -> { id = i, host = Nothing })
-
-                        [ id, host ] ->
-                            nonEmpty id |> Maybe.map (\i -> { id = i, host = nonEmpty host })
-
-                        _ ->
-                            Nothing
-
-                else
-                    Nothing
-            )
+videoLinkFromFragment =
+    linkFromFragment "video"
 
 
-{-| `track-` / `video-` links both -- whether a fragment is one of the player's.
+{-| Whether a fragment is a link to some media: the player's own (`track-` / `video-`) or the viewer's (`image-` / `media-`).
 -}
 isLinkFragment : Maybe String -> Bool
 isLinkFragment fragment =
-    trackLinkFromFragment fragment /= Nothing || videoLinkFromFragment fragment /= Nothing
+    trackLinkFromFragment fragment /= Nothing || videoLinkFromFragment fragment /= Nothing || viewerLinkFromFragment fragment /= Nothing
 
 
 {-| The fragment that links to video `id` on `videoHost`, as seen from `mainHost`: `video-<id>`, plus `@<videoHost>` for
 another server's.
 -}
 videoFragment : String -> String -> String -> String
-videoFragment mainHost videoHost id =
-    "video-"
-        ++ id
-        ++ (if videoHost == mainHost || videoHost == "" then
-                ""
-
-            else
-                "@" ++ videoHost
-           )
+videoFragment =
+    fragmentFor "video"
 
 
 {-| The fragment (without `#`) that links to the current entry -- a track, or a video on one of our servers -- seen from
@@ -754,7 +785,7 @@ linkFragment mainHost model =
 -}
 shareLink : String -> Model -> MediaReference -> String
 shareLink mainHost model media =
-    model.origin ++ "#" ++ trackFragment mainHost model.targetHost media.id
+    model.origin ++ "/#" ++ trackFragment mainHost model.targetHost media.id
 
 
 slotSource : Slot -> Model -> Maybe Source
@@ -847,6 +878,7 @@ beginTrack item model =
                 , selectionGeneration = model.selectionGeneration + 1
                 , pendingTrackLink = Nothing
                 , pendingVideoLink = Nothing
+                , pendingViewerLink = Nothing
 
                 -- The upgrade (and neighbor preloads) wait for the active download to finish -- see
                 -- `Model.pendingUpgrade`. An already-loaded identical track has finished, so no wait.
@@ -1191,7 +1223,7 @@ updateHelp msg model =
                     ( model, Cmd.none )
 
         LinkPromptDismissed ->
-            ( { model | pendingTrackLink = Nothing, pendingVideoLink = Nothing }, Cmd.none )
+            ( { model | pendingTrackLink = Nothing, pendingVideoLink = Nothing, pendingViewerLink = Nothing }, Cmd.none )
 
         LoadVideo video title ->
             if model.currentId == Just video.src then
@@ -1380,6 +1412,9 @@ updateHelp msg model =
                 ]
             )
 
+        CopyFragmentLink fragment ->
+            ( model, Ports.copyToClipboard (model.origin ++ "/#" ++ fragment) )
+
         NoticeShown message ->
             ( { model | notice = Just message, noticeGeneration = model.noticeGeneration + 1 }
             , Process.sleep 6000 |> Task.perform (\_ -> NoticeTimeout (model.noticeGeneration + 1))
@@ -1403,7 +1438,7 @@ updateHelp msg model =
                 ( model, Cmd.none )
 
         Close ->
-            ( { model | queue = [], currentId = Nothing, expanded = False, queueOpen = False, moveAnimations = Dict.empty, drag = UI.Drag.init, sharePopoverOpen = False, playing = False, positionMs = 0, durationMs = 0, slotA = Nothing, slotB = Nothing, autoStart = False, pendingSeekMs = Nothing, pendingUpgrade = Nothing, activeLoaded = False, selectionGeneration = model.selectionGeneration + 1, pendingTrackLink = Nothing, pendingVideoLink = Nothing }
+            ( { model | queue = [], currentId = Nothing, expanded = False, queueOpen = False, moveAnimations = Dict.empty, drag = UI.Drag.init, sharePopoverOpen = False, playing = False, positionMs = 0, durationMs = 0, slotA = Nothing, slotB = Nothing, autoStart = False, pendingSeekMs = Nothing, pendingUpgrade = Nothing, activeLoaded = False, selectionGeneration = model.selectionGeneration + 1, pendingTrackLink = Nothing, pendingVideoLink = Nothing, pendingViewerLink = Nothing }
             , Cmd.batch [ releaseSlot SlotA, releaseSlot SlotB ]
             )
 
@@ -1841,7 +1876,7 @@ view viewerOpen accountsPanelModel model =
                                     "Original"
                     in
                     sharePopoverWith
-                        (model.origin ++ "#" ++ videoFragment accountsPanelModel.mainFrontendHost video.host id)
+                        (model.origin ++ "/#" ++ videoFragment accountsPanelModel.mainFrontendHost video.host id)
                         (video.downloads
                             |> List.map
                                 (\sizeParam ->

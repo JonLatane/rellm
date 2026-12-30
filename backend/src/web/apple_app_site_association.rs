@@ -32,6 +32,10 @@ pub const STATEFUL_PAGES: [&str; 12] = [
     "/messages", "/", "/events", "/posts", "/people", "/about", "/market", "/media", "/video", "/videos", "/audio", "/images",
 ];
 
+/// The fragments of the home page's address that name one media item (`https://<host>/#video-<id>`, a media menu's "Copy Link"), which
+/// the app opens itself (`MediaLink` on the app side) -- unlike any other fragment there.
+pub const MEDIA_LINK_FRAGMENTS: [&str; 4] = ["video-*", "track-*", "image-*", "media-*"];
+
 /// The app IDs in `value` (the `APPLE_APP_IDS` variable): `TEAMID.bundle.id`, comma-separated. Anything that isn't shaped like one
 /// is dropped, so a typo can't put garbage in a file Apple's CDN fetches.
 pub fn parse_app_ids(value: &str) -> Vec<String> {
@@ -62,10 +66,14 @@ pub fn build_association(app_ids: &[String]) -> Option<String> {
     }
     // A page opens in the app as just that page: a link that selects something in it (a conversation, a message, a search or an order
     // in Messages; `?display=calendar&search_text=...` on Events or Posts; `#...`) stays in the browser, which can show it, since the app's
-    // tabs don't restore that state. (Components match in order, first match wins, so the exclusions come first.)
+    // tabs don't restore that state -- except a link to one media item, which has a page of its own. (Components match in order, first
+    // match wins, so the exclusions come first, and the media links before the home page's "any fragment" one.)
     let mut components: Vec<serde_json::Value> = vec![];
     for path in STATEFUL_PAGES {
         components.push(serde_json::json!({ "/": path, "?": "?*", "exclude": true }));
+        if path == "/" {
+            components.extend(MEDIA_LINK_FRAGMENTS.iter().map(|fragment| serde_json::json!({ "/": path, "#": fragment })));
+        }
         components.push(serde_json::json!({ "/": path, "#": "?*", "exclude": true }));
     }
     components.extend(APP_LINK_PATHS.iter().map(|path| serde_json::json!({ "/": path })));
@@ -127,6 +135,10 @@ mod tests {
                 { "/": "/messages", "?": "?*", "exclude": true },
                 { "/": "/messages", "#": "?*", "exclude": true },
                 { "/": "/", "?": "?*", "exclude": true },
+                { "/": "/", "#": "video-*" },
+                { "/": "/", "#": "track-*" },
+                { "/": "/", "#": "image-*" },
+                { "/": "/", "#": "media-*" },
                 { "/": "/", "#": "?*", "exclude": true },
                 { "/": "/events", "?": "?*", "exclude": true },
                 { "/": "/events", "#": "?*", "exclude": true },

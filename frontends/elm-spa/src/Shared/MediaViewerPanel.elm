@@ -102,11 +102,11 @@ type alias Model =
     , edit : Maybe MediaEdit
 
     -- Whether audio/video starts playing on its own when shown (the default). `Open` always resets it
-    -- to `True`; `OpenedForEditing` turns it off for that session -- used when `Shared.AudioPlayerPanel`
+    -- to `True`; `OpenForEditing` turns it off for that session -- used when `Shared.AudioPlayerPanel`
     -- hands a track over for editing, since that panel is already playing it.
     , autoplay : Bool
 
-    -- Opened just to edit (see `OpenedForEditing`), so there's no view mode to cancel back to: the form
+    -- Opened just to edit (see `OpenForEditing`), so there's no view mode to cancel back to: the form
     -- has no Cancel button. `Open` resets it.
     , editOnly : Bool
 
@@ -658,9 +658,10 @@ type
       -- Esc: leave edit mode (or, when opened just to edit from the audio player, close the panel back
       -- to it); otherwise close the panel.
     | EscapePressed
-    | -- From `Shared.update` when `Shared.AudioPlayerPanel` hands a track over for editing: no autoplay (that
-      -- panel is already playing it) and no Cancel (nothing to go back to).
-      OpenedForEditing
+      -- Opens the viewer on just this item (on this host) with its edit form up -- `Shared.AudioPlayerPanel`'s Edit button, or
+      -- "Edit Details" in `Shared.MyMediaPanel`'s menu: no autoplay (the player is already playing its track) and no Cancel
+      -- (there is no view mode to go back to: `editOnly`).
+    | OpenForEditing MediaReference String
       -- Opens `Shared.MyMediaPanel` as a single-image chooser (`Shared.update` does that part) and steps
       -- this panel aside until it closes.
     | ChooseCoverArtClicked
@@ -742,6 +743,16 @@ update accountsPanelModel msg model =
             RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts model.targetHost
     in
     case msg of
+        OpenForEditing media host ->
+            let
+                ( opened, openCmd ) =
+                    updatePure (Open [ media ] Nothing media.id host) model
+
+                ( editing, editCmd, _ ) =
+                    update accountsPanelModel EditClicked { opened | autoplay = False, editOnly = True }
+            in
+            ( editing, Cmd.batch [ openCmd, editCmd ], Nothing )
+
         EditClicked ->
             case currentMedia of
                 Just media ->
@@ -1219,9 +1230,6 @@ updatePure msg model =
 
                     Nothing ->
                         ( init, Cmd.none )
-
-        OpenedForEditing ->
-            ( { model | autoplay = False, editOnly = True }, Cmd.none )
 
         ChooseCoverArtClicked ->
             ( { model | choosingCoverArt = True }, Cmd.none )

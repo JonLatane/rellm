@@ -212,7 +212,7 @@ fun Shell(model: AppModel, branding: ServerBranding) {
     val pages = if (browserOn) tabs + browserTab else tabs
     // The tab being read survives the system killing the app in the background (the pages' own state doesn't).
     val nav = androidx.compose.runtime.saveable.rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<Nav, Int>(save = { it.selectedTab }, restore = { saved -> Nav { pages.size }.also { it.selectedTab = saved } })) { Nav { pages.size } }
-        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/") }; it.tabLink = { url -> model.openTabLink(url, setOf(it.mainHost)) }
+        .also { it.mainHost = model.endpoint.host; it.accountHosts = accountBook.rellm.map { account -> account.host }.toSet(); it.serverHosts = accountBook.rellmServers(model.endpoint.host).toSet(); it.onPageClosed = { route -> model.video.pageClosed("route:$route/"); if (route is Route.Media) model.dropPageModels(mediaItemKey(route)) }; it.tabLink = { url -> model.openTabLink(url, setOf(it.mainHost)) }
             it.browse = { url ->
                 if (browserOn && org.rellm.core.browser.BrowserAddress.isWeb(url)) {
                     model.browser.open(url)
@@ -736,6 +736,7 @@ private fun routeTitle(route: Route): String = when (route) {
     is Route.Post, is Route.Federated -> "Post"
     is Route.Event -> "Event"
     is Route.Profile -> "Profile"
+    is Route.Media -> "Media"
     is Route.UserList -> route.kind.title
     is Route.Search -> "Search"
     Route.MyMedia -> "My Media"

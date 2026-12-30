@@ -331,13 +331,13 @@ mediaAccounts shared =
 
 
 {-| Runs `msg` through `MyMediaPanel.update` and translates its three forwarded outputs: an
-`AccountsPanel.Msg` (a token refresh) and a `MediaViewerPanel.Msg` (a tapped tile) go to `Shared`;
+`AccountsPanel.Msg` (a token refresh) and a `MyMediaPanel.Request` (a tapped tile, a menu's Edit/Queue/Copy Link) go to `Shared`;
 a delete request becomes `pendingDelete`.
 -}
 updateMyMedia : Shared.Model -> MyMediaPanel.Msg -> Model -> ( Model, Effect Msg )
 updateMyMedia shared msg model =
     let
-        ( newPanel, cmd, ( maybeAccountsPanelMsg, maybeDeleteRequest, maybeViewerMsg ) ) =
+        ( newPanel, cmd, ( maybeAccountsPanelMsg, maybeDeleteRequest, maybeRequest ) ) =
             MyMediaPanel.update shared.accounts msg model.myMedia
     in
     ( { model
@@ -353,7 +353,15 @@ updateMyMedia shared msg model =
     , Effect.batch
         [ Effect.fromCmd (Cmd.map MyMediaMsg cmd)
         , maybeAccountsPanelMsg |> Maybe.map (Shared.AccountsPanelMsg >> Effect.fromShared) |> Maybe.withDefault Effect.none
-        , maybeViewerMsg |> Maybe.map (Shared.MediaViewerPanelMsg >> Effect.fromShared) |> Maybe.withDefault Effect.none
+        , case maybeRequest of
+            Just (MyMediaPanel.ViewerRequest viewerMsg) ->
+                Effect.fromShared (Shared.MediaViewerPanelMsg viewerMsg)
+
+            Just (MyMediaPanel.PlayerRequest playerMsg) ->
+                Effect.fromShared (Shared.AudioPlayerPanelMsg playerMsg)
+
+            Nothing ->
+                Effect.none
         ]
     )
 
@@ -498,6 +506,7 @@ updateTab shared msg model =
                                 | video = Maybe.map (MediaFeed.applyEdit host updated) model.video
                                 , audio = Maybe.map (MediaFeed.applyEdit host updated) model.audio
                                 , images = Maybe.map (MediaFeed.applyEdit host updated) model.images
+                                , myMedia = MyMediaPanel.applyEdit host updated model.myMedia
                             }
 
                         _ ->

@@ -7,7 +7,7 @@ between the bar (tracks) and the miniplayer (videos) as the kinds change.
 
 import Expect
 import Json.Decode as Decode
-import Proto.Rellm exposing (MediaReference, defaultMediaReference)
+import Proto.Rellm exposing (MediaReference, defaultMediaReference, defaultMediaSize)
 import Shared.AudioPlayerPanel as AudioPlayerPanel exposing (VideoItem)
 import Test exposing (Test, describe, test)
 
@@ -327,6 +327,26 @@ suite =
                 \_ ->
                     ( AudioPlayerPanel.videoFragment "rellm.org" "rellm.org" "abc", AudioPlayerPanel.videoFragment "rellm.org" "other.example" "abc" )
                         |> Expect.equal ( "video-abc", "video-abc@other.example" )
+            , test "image- and media- links (which open in the viewer) parse the same way, with their kind" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> AudioPlayerPanel.viewerLinkFromFragment (Just "image-abc") |> Expect.equal (Just ( "image", { id = "abc", host = Nothing } ))
+                        , \_ -> AudioPlayerPanel.viewerLinkFromFragment (Just "media-abc@other.example") |> Expect.equal (Just ( "media", { id = "abc", host = Just "other.example" } ))
+                        , \_ -> AudioPlayerPanel.viewerLinkFromFragment (Just "image-") |> Expect.equal Nothing
+                        , \_ -> AudioPlayerPanel.viewerLinkFromFragment (Just "video-abc") |> Expect.equal Nothing
+                        , \_ -> AudioPlayerPanel.isLinkFragment (Just "image-abc") |> Expect.equal True
+                        , \_ -> AudioPlayerPanel.isLinkFragment (Just "media-abc") |> Expect.equal True
+                        ]
+                        ()
+            , test "mediaFragment names a link by what the file is, and the server when it isn't the app's own" <|
+                \_ ->
+                    let
+                        link : String -> String -> String
+                        link host contentType =
+                            AudioPlayerPanel.mediaFragment "rellm.org" host { defaultMediaReference | id = "abc", sizes = [ { defaultMediaSize | contentType = contentType } ] }
+                    in
+                    [ link "rellm.org" "video/mp4", link "rellm.org" "audio/mpeg", link "rellm.org" "image/png", link "other.example" "application/pdf" ]
+                        |> Expect.equal [ "video-abc", "track-abc", "image-abc", "media-abc@other.example" ]
             , test "linkFragment: a video on one of our servers links to itself, a URL-only video has no link, a track keeps #track-" <|
                 \_ ->
                     let

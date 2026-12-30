@@ -1,5 +1,6 @@
 package org.rellm.app.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,5 +19,14 @@ class AppRoutesTest {
 
     @Test fun theProtocolDocsAreAWebPageNotAProfile() {
         assertNull(AppRoutes.parse("https://bullcity.social/docs", "bullcity.social"))
+    }
+
+    @Test fun aLinkToAMediaItemOpensItsPageOnTheServersTheReaderHas() {
+        val nav = Nav { 1 }.apply { mainHost = "bullcity.social"; serverHosts = setOf("bullcity.social", "rellm.org") }
+        nav.openLink("https://bullcity.social/#video-abc")
+        nav.openLink("https://bullcity.social/#media-def@rellm.org")
+        assertEquals(listOf(Route.Media("bullcity.social", "abc"), Route.Media("rellm.org", "def")), nav.current.toList())
+        nav.openLink("https://elsewhere.example/#video-abc")
+        assertEquals("https://elsewhere.example/#video-abc", nav.externalLink)
     }
 }

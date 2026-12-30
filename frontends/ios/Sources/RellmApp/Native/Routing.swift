@@ -34,6 +34,7 @@ struct RouteDestination: View {
         case .profile(let ref): ProfilePage(ref: ref)
         case .post(let host, let id): PostDetailPage(host: host, postId: id)
         case .event(let host, let id): EventDetailPage(host: host, eventId: id)
+        case .media(let host, let id): MediaItemPage(host: host, mediaId: id)
         case .federatedPost(let source, let id): FederatedPostPage(source: source, postId: id)
         case .userList(let host, let userId, let kind): UserListPage(host: host, userId: userId, kind: kind)
         case .messages: MessagesPage()

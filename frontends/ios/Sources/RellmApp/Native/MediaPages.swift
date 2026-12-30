@@ -250,7 +250,7 @@ struct MediaManagement {
     var delete: () -> Void
 }
 
-/// The items of a media item's menu: queueing it, the post it is from and whose it is, and editing or deleting it for those who can.
+/// The items of a media item's menu: queueing it, the post it is from and whose it is, its link, and editing or deleting it for those who can.
 struct MediaActions: View {
     let item: MediaItem
     var accountId: String?
@@ -261,17 +261,118 @@ struct MediaActions: View {
     var askToDelete: (() -> Void)?
     @Environment(\.openRoute) private var openRoute
 
-    var isEmpty: Bool { !PlaybackQueue.accepts(item) && item.postRoute == nil && profile == nil && edit == nil && askToDelete == nil }
+    var isEmpty: Bool { !PlaybackQueue.accepts(item) && item.postRoute == nil && profile == nil && link == nil && edit == nil && askToDelete == nil }
+
+    /// What "Copy Link" copies: the item's own address on its server (none for a file from another network's post).
+    private var link: URL? { MediaLink.url(for: item) }
 
     /// (Not in My Media, where everything is the reader's own.)
     private var profile: ProfileRef? { accountId == nil ? item.author?.profile : nil }
 
     var body: some View {
         QueueActions(item: item, accountId: accountId)
-        if let route = item.postRoute { Button("View Post", systemImage: "text.bubble") { openRoute(route) } }
-        if let profile { Button("View Profile", systemImage: "person.crop.circle") { openRoute(.profile(profile)) } }
-        if let edit { Button("Edit Details", systemImage: "pencil", action: edit) }
-        if let askToDelete { Button("Delete", systemImage: "trash", role: .destructive, action: askToDelete) }
+        Group {
+            if let route = item.postRoute { Button("View Post", systemImage: "text.bubble") { openRoute(route) } }
+            if let profile { Button("View Profile", systemImage: "person.crop.circle") { openRoute(.profile(profile)) } }
+            if let edit { Button("Edit Details", systemImage: "pencil", action: edit) }
+            if let link { Button("Copy Link", systemImage: "link") { copyToPasteboard(link.absoluteString) } }
+        }
+        .menuGlyphs()
+        if let askToDelete { Button("Delete", systemImage: "trash", role: .destructive, action: askToDelete).menuGlyphs(.red) }
+    }
+}
+
+// MARK: One item
+
+/// The page a link to one media item (`MediaLink`) opens: the item with its menu, which opens by itself once it has been read -- a video
+/// or photo over the whole screen, a track in the player. (Any other file is a tap away: opening it means downloading it.)
+struct MediaItemPage: View {
+    let host: String
+    let mediaId: String
+    @EnvironmentObject private var session: NativeSession
+    @EnvironmentObject private var playback: PlaybackCenter
+    @EnvironmentObject private var video: VideoCenter
+    @Environment(\.mediaAuthorizer) private var authorizer
+    @Environment(\.barInset) private var barInset
+    @Environment(\.tabIsFront) private var tabIsFront
+    @Namespace private var zoomSpace
+    @State private var item: MediaItem?
+    @State private var failure: String?
+    @State private var attempt = 0
+    /// Whether it has opened by itself (once: coming back to the page doesn't start it again).
+    @State private var opened = false
+    @State private var viewing: MediaItem?
+    @State private var editing: MediaEditTarget?
+
+    var body: some View {
+        ScrollView {
+            content.padding(12).frame(maxWidth: 700).frame(maxWidth: .infinity)
+        }
+        .reportsScroll()
+        .sourceThemed(host: host)
+        .contentMargins(.bottom, barInset, for: .scrollContent)
+        .contentMargins(.bottom, barInset, for: .scrollIndicators)
+        .barTitle(item?.title ?? "Media")
+        // (Read again as someone else when the account in use changes: a private item may only now be readable, or no longer.)
+        .task(id: "\(attempt) \(session.book.activeRellmAccount(on: host)?.id ?? "")") { await load() }
+        .fullScreenCover(item: $viewing) { photo in
+            MediaGallery(items: [item ?? photo], start: photo, hasMore: false, zoomSpace: zoomSpace, onEdited: { item = $0 }) {}
+        }
+        .sheet(item: $editing) { target in MediaEditorSheet(target: target) { item = $0 } }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let item {
+            switch item.kind {
+            case .video: VideoCard(item: item, actions: actions(for: item)) { open(item) }
+            case .image: ImageCell(item: item, actions: actions(for: item)) { open(item) }.imageZoomSource(id: item.id, in: zoomSpace)
+            case .audio, .other: MediaRow(item: item, actions: actions(for: item)) { open(item) }
+            }
+        } else if let failure {
+            ContentUnavailableView {
+                Label("Can't open this media", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(failure)
+            } actions: {
+                Button("Try Again") { attempt += 1 }
+            }
+        } else {
+            ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+        }
+    }
+
+    private func actions(for item: MediaItem) -> MediaActions {
+        MediaActions(item: item, edit: session.mediaEditTarget(for: item).map { target in { editing = target } })
+    }
+
+    private func load() async {
+        failure = nil
+        guard let data = session.dataSource(host: host) else { failure = "This server can't be asked."; return }
+        do {
+            let media = try await data.mediaToEdit(id: mediaId)
+            guard !Task.isCancelled else { return }
+            item = media.map(MediaAdapter(endpoint: data.endpoint).item)
+            guard let item else { failure = "It may have been deleted, or you may not be allowed to see it."; return }
+            if !opened, tabIsFront, item.kind != .other {
+                opened = true
+                // (A track that is already playing plays on.)
+                if playback.current?.id != item.id { open(item) }
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            if item == nil { failure = FeedFailure.message(for: error) }
+        }
+    }
+
+    private func open(_ item: MediaItem) {
+        guard !TabSwipeGuard.swallowsTap else { return }
+        switch item.kind {
+        case .audio: playback.play([item], startAt: 0, authorizer: authorizer)
+        case .video: video.open(item, authorizer: authorizer, stopping: playback)
+        case .image: viewing = item
+        case .other: break
+        }
     }
 }
 
