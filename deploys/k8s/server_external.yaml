@@ -230,6 +230,13 @@ spec:
             - containerPort: 27705
               protocol: TCP
               name: rellm-mail
+          # No traffic until the server is listening: it opens its ports only once its database, object storage
+          # and website are up. Port 80 because it is always served, with TLS (redirecting) or without; 443 opens
+          # only with a usable certificate, and 8000 can be turned off.
+          readinessProbe:
+            tcpSocket:
+              port: 80
+            periodSeconds: 2
           volumeMounts:
             # No subPath: the kubelet only updates a Secret volume's files in place when it's mounted whole.
             - name: tls

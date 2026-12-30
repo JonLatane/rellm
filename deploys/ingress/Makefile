@@ -48,6 +48,8 @@ deploy_ingress_ensure_namespace:
 # vendoring a copy that could drift.
 deploy_ingress_crds:
 	kubectl apply -f $(TRAEFIK_CRDS_URL)
+# k8s/traefik.yaml has an IngressRoute of its own, which is refused until the CRD is in use.
+	kubectl wait --for condition=established --timeout=60s crd/ingressroutes.traefik.io
 
 deploy_ingress_controller_create: deploy_ingress_ensure_namespace
 	kubectl create -f k8s/traefik.yaml --save-config -n $(INGRESS_NAMESPACE)

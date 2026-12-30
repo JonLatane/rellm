@@ -13,6 +13,14 @@ check_contains "create_ingress installs the controller into traefik-ingress" "$O
 run bash -c 'cd "$1" && make -n -C ingress create_ingress INGRESS_NAMESPACE=elsewhere' _ "$SANDBOX/deploys"
 check_contains "INGRESS_NAMESPACE is honored" "$OUT" "-n elsewhere"
 
+# Traefik gets traffic only once it has read the routes: the probe asks for a path that is itself a route.
+run bash -c 'cd "$1" && make -n -C ingress deploy_ingress_crds' _ "$SANDBOX/deploys"
+check_contains "the CRDs are in use before the controller's own route is created" "$OUT" "kubectl wait --for condition=established --timeout=60s crd/ingressroutes.traefik.io"
+controller="$(cat "$SANDBOX/deploys/ingress/k8s/traefik.yaml")"
+check_contains "the controller has a readiness probe" "$controller" "path: /ready"
+check_contains "... answered by a route" "$controller" 'match: Path(`/ready`)'
+check_contains "... and not by the built-in /ping, which is up before the routes are" "$controller" "--ping.manualrouting=true"
+
 # Composable output (what `$(rellm deploy get_ingress_external_ip)` relies on): just the IP.
 mk get_ingress_external_ip
 check_eq "get_ingress_external_ip prints only the IP" "203.0.113.7" "$OUT"
