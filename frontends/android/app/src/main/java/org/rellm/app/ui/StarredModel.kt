@@ -246,6 +246,7 @@ class StarredModel(private val app: AppModel) {
         if (account != null && starKey(account, post) in starsInFlight) return
         val starring = !isFederatedStarred(post)
         failedStarWrites = failedStarWrites - post.id
+        if (serverStarError?.first == post.id) serverStarError = null
         applyFederatedStar(post, account, starring)
     }
 

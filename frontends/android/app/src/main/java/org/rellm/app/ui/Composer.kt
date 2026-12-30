@@ -252,7 +252,7 @@ fun CreatePanel() {
             }
         }
         if (lostAccount) ErrorLine("That account isn't available any more. Choose another to post this.")
-        error?.let { ErrorLine(it) }
+        ReportError(error) { error = null }
         val canSend = !busy && !lostAccount && when (kind) {
             Kind.MESSAGE -> recipients.isNotEmpty() && messageBody.isNotBlank()
             Kind.EVENT -> title.isNotBlank() && !ends.isBefore(starts)

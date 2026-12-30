@@ -173,7 +173,7 @@ fun FederatedProfilesSection(model: FederatedProfilesModel) {
         }
         if (model.loadFailed) ErrorLine("Couldn't load the linked profiles.", onRetry = { model.retry() })
         if (canEdit) FederatedEditControls(model)
-        model.error?.let { ErrorLine(it) }
+        ReportError(model.error) { model.error = null }
         if (profiles.accounts.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Include events and posts from federated profiles", Modifier.weight(1f), fontSize = 14.sp)

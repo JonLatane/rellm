@@ -53,7 +53,7 @@ Want to contribute to quick setup for other cloud providers? It should only take
 cert-manager renews each certificate about 30 days before it expires, by proving domain ownership to Let's Encrypt with a DNS record it creates through the DigitalOcean API token you stored. **If that token expires or is revoked, renewals fail silently** and the site goes down when the certificate runs out. Two things keep that from happening:
 
 * **Create the token without an expiry** (or put its expiry in your calendar) when you generate it at DigitalOcean. The token needs read+write on the domain's DNS only.
-* **A daily check** ([`.github/workflows/cert_expiry_check.yml`](../../.github/workflows/cert_expiry_check.yml)) probes the certificate every hostname really serves and opens a GitHub issue when one is within 14 days of expiring (or can't be reached). Add new sites to its `HOSTS` list.
+* **A daily check** ([`.github/workflows/cert_expiry_check.yml`](../../.github/workflows/cert_expiry_check.yml)) probes the certificate every hostname really serves and opens a GitHub issue when one is within 14 days of expiring (or it still can't be reached after about three minutes of retries, which ride out a deploy's Traefik restart). Add new sites to its `HOSTS` list.
 
 Servers load the certificate from the mounted Secret (`TLS_CERT_FILE`/`TLS_KEY_FILE` in the server manifests) and **reload it on their own** within a couple of minutes of cert-manager renewing it -- no restart. (The older `TLS_CERT`/`TLS_KEY` env vars, which are only read when a pod starts, remain as a fallback.) `TLS_RELOAD_INTERVAL_SECS` (default 30) sets how often the files are checked.
 

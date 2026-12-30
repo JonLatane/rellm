@@ -2421,7 +2421,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>DeleteUser</td>
           <td><a href="#rellm-User">User</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
-          <td>Deletes a user by ID. <em>Authenticated.</em> Deleting other users requires <code>ADMIN</code> permissions.</td>
+          <td>Deletes a user by ID. <em>Authenticated.</em> Deleting other users requires <code>ADMIN</code> permissions. Only the user's <code>id</code> is read. An account that has bought or subscribed to anything in the Market can't be deleted (<code>FAILED_PRECONDITION</code>, <code>account_has_purchases</code>; nothing of it is deleted then).</td>
         </tr>
         <tr>
           <td>SendMessage</td>

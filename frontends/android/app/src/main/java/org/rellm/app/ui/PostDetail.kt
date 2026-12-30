@@ -124,7 +124,7 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Rel
                     LazyColumn(Modifier.fillMaxSize()) {
                         item("post") {
                             SourceCard(s.value.post.source) { _ ->
-                                Column { PostBody(s.value.post, Int.MAX_VALUE, showActions = false); DetailActions(s.value, viewer, onTags = { tagging = s.value }, onModerate = { status -> scope.launch { try { data.moderate(s.value.id, status); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } } }, onReply = { replyTo = s.value }, onEdit = { editing = s.value }, onDelete = { deleting = s.value }) }
+                                Column { PostBody(s.value.post, Int.MAX_VALUE, showActions = false); DetailActions(s.value, viewer, onTags = { tagging = s.value }, onModerate = { status -> actionError = null; scope.launch { try { data.moderate(s.value.id, status); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } } }, onReply = { replyTo = s.value }, onEdit = { editing = s.value }, onDelete = { deleting = s.value }) }
                             }
                         }
                         item("replies-title") { if (s.value.replies.isNotEmpty()) SectionHeader("${s.value.replyTotal} ${if (s.value.replyTotal == 1) "Reply" else "Replies"}") }
@@ -150,14 +150,12 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Rel
             load()
         }
     }
-    actionError?.let { message ->
-        AlertDialog(onDismissRequest = { actionError = null }, title = { Text("Couldn't do that") }, text = { Text(message) }, confirmButton = { TextButton(onClick = { actionError = null }) { Text("OK") } })
-    }
+    ReportError(actionError) { actionError = null }
     tagging?.let { target ->
         if (account != null) {
             val tagged = remember(target.id) { androidx.compose.runtime.mutableStateListOf<org.rellm.core.feed.FeedAuthor>().also { list -> list.addAll(target.post.tags.filter { it.status != org.rellm.core.feed.FeedTag.Status.REJECTED }.map { it.user }) } }
             UserPickerDialog(account, setOf(target.editable.authorId), tagged, "Edit Tags", onCancel = { tagging = null }) {
-                tagging = null
+                tagging = null; actionError = null
                 scope.launch { try { data.setTags(target.id, tagged.map { it.id }); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } }
             }
         } else tagging = null
@@ -167,10 +165,12 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Rel
             onDismissRequest = { deleting = null }, title = { Text("Delete this post?") }, text = { Text("This can't be undone.") },
             confirmButton = {
                 TextButton(onClick = {
-                    deleting = null
+                    deleting = null; actionError = null
                     scope.launch {
-                        runCatching { data.deletePost(target.id) }
-                        if (target.id == postId) nav.pop() else load()
+                        try {
+                            data.deletePost(target.id)
+                            if (target.id == postId) nav.pop() else load()
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) }
                     }
                 }) { Text("Delete") }
             },
@@ -235,7 +235,7 @@ private fun ReplyBox(target: RellmDataSource.PostThread, root: RellmDataSource.P
             Text("Replying to ${target.post.author.name}", Modifier.weight(1f).padding(start = 8.dp), color = LocalAppTheme.current.muted)
             TextButton(onClick = onCancel) { Text("Cancel") }
         }
-        error?.let { Text(it, color = androidx.compose.material3.MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 8.dp)) }
+        ReportError(error) { error = null }
         Row(verticalAlignment = Alignment.Bottom) {
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Write a reply") }, maxLines = 5)
             IconButton(
@@ -254,6 +254,7 @@ private fun ReplyBox(target: RellmDataSource.PostThread, root: RellmDataSource.P
 
 /** The server's refusal codes an admin can meet while saving the push keys (or a host), in words. */
 private val KNOWN_REFUSALS = mapOf(
+    "account_has_purchases" to "This account has purchases or subscriptions, so it can't be deleted here. Ask the server's admin to delete it.",
     "apns_team_id_invalid" to "A team ID is 10 letters or digits.",
     "apns_key_id_invalid" to "A key ID is 10 letters or digits.",
     "apns_team_id_required" to "Enter a team ID (here, or in the shared key) to go with that key.",

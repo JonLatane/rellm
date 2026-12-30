@@ -194,6 +194,7 @@ fun FulfillmentThreadPage(account: RellmAccount, threadId: String, admin: Boolea
             IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text(thread?.title ?: "Subscription", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        ReportError(error.takeIf { !needsRetry }) { error = null }
         if (thread == null) { EmptyState("This subscription is gone"); return@Column }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item("header") { Header(thread, admin) }
@@ -219,7 +220,6 @@ fun FulfillmentThreadPage(account: RellmAccount, threadId: String, admin: Boolea
                     { scope.launch { send(thread, FulfillmentStatus.FULFILLMENT_STATUS_FULFILLED) } }, Modifier.fillMaxWidth(),
                     enabled = !busy && !(thread.status == FulfillmentStatus.FULFILLMENT_STATUS_FULFILLED && draft.isBlank()),
                 ) { Text("Send and mark as Fulfilled") }
-                if (!needsRetry) error?.let { ErrorLine(it) }
             }
         }
     }

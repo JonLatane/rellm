@@ -155,7 +155,6 @@ private struct RellmProfileContent: View {
             if let detail = model.detail {
                 counts(detail)
                 actions(detail)
-                if let error = model.error { ErrorLine(message: error) }
                 contacts(detail)
                 if let actor = marketActor {
                     ProfileMarketSection(host: model.host, userId: detail.id, actor: actor, isSelf: actor.userId == detail.id, isAdmin: session.isAdmin(accountId: actor.id))
@@ -174,6 +173,7 @@ private struct RellmProfileContent: View {
             }
         }
         .padding(.horizontal, 12)
+        .reportsError(model.error)
     }
 
     /// Who may see what this person holds on the Market: they themself, or an admin of their server.
@@ -381,6 +381,11 @@ private struct UserListContent: View {
     @Environment(\.barInset) private var barInset
     @State private var error: String?
 
+    private func answer(_ user: FeedUser, _ approve: Bool) {
+        error = nil
+        Task { error = await model.answer(user, approve: approve) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
         PageSearchField(text: $model.search, prompt: "Search")
@@ -389,7 +394,6 @@ private struct UserListContent: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         List {
-            if let error { ErrorLine(message: error) }
             ForEach(model.users) { user in
                 VStack(alignment: .leading, spacing: 6) {
                     if let url = user.author.profile?.url {
@@ -399,9 +403,9 @@ private struct UserListContent: View {
                     }
                     if model.kind == .followRequests {
                         HStack {
-                            Button { Task { error = await model.answer(user, approve: true) } } label: { Label("Approve", systemImage: "checkmark") }
+                            Button { answer(user, true) } label: { Label("Approve", systemImage: "checkmark") }
                                 .brandProminent()
-                            Button(role: .destructive) { Task { error = await model.answer(user, approve: false) } } label: { Label("Reject", systemImage: "xmark") }
+                            Button(role: .destructive) { answer(user, false) } label: { Label("Reject", systemImage: "xmark") }
                                 .buttonStyle(.bordered)
                         }
                         .font(.subheadline)
@@ -423,6 +427,7 @@ private struct UserListContent: View {
         .task { if model.users.isEmpty && !model.loading { await model.reload() } }
         .refreshable { await model.reload() }
         }
+        .reportsError(error)
         .barTitle(model.kind.title)
     }
 }
@@ -654,6 +659,7 @@ private struct EditProfileForm: View {
                 .fontWeight(.semibold)
                 .disabled(!model.hasChanges || model.saving)
         }
+        .reportsError(model.error)
         .task { await model.load() }
     }
 
@@ -695,7 +701,6 @@ private struct EditProfileForm: View {
                 title: "Phone", scheme: "tel:", fields: $model.phone, saved: model.original?.phone, code: $phoneCode, verifying: $verifyingPhone,
                 keyboard: .phonePad)
             if let notice = model.notice { Section { Label(notice, systemImage: "checkmark.circle").font(.footnote) } }
-            if let error = model.error { Section { ErrorLine(message: error) } }
             Section("Security") {
                 Button { changingPassword = true } label: { Label("Change Password", systemImage: "key") }
                 NavigationLink { SessionsPage(account: model.account).pageBar() } label: { Label("Signed-In Devices", systemImage: "iphone.and.arrow.forward") }
@@ -708,6 +713,7 @@ private struct EditProfileForm: View {
                 // On the button, not the form: the system points the confirmation at the view it is attached to.
                 .confirmationDialog("Delete your account?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                     Button("Delete Account", role: .destructive) {
+                        model.error = nil
                         Task {
                             guard let data = session.dataSource(host: model.account.host, account: model.account.id) else { return }
                             do {
@@ -829,11 +835,11 @@ private struct PasswordSheet: View {
                         Text("This account has no password yet. We'll send a code to your verified phone or email to confirm it's you.")
                     }
                 }
-                if let message { Section { ErrorLine(message: message) } }
                 Section {
                     Text("Changing your password signs out your other devices.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            .errorPopover(message)
             .navigationTitle("Change Password")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -869,7 +875,10 @@ private struct PasswordSheet: View {
 final class SessionsModel: ObservableObject {
     @Published private(set) var items: [SessionItem] = []
     @Published private(set) var loading = false
+    /// Why the list couldn't be read (the page reads it again and again, so this stays a line in the list).
     @Published var error: String?
+    /// What the last rename or sign-out was refused for, and the device it was about (nil: all the others).
+    @Published private(set) var refused: (item: SessionItem.ID?, message: String)?
     private let session: NativeSession
     let account: RellmAccount
 
@@ -910,19 +919,23 @@ final class SessionsModel: ObservableObject {
         }
     }
 
-    private func run(_ work: (RellmDataSource) async throws -> Void) async {
+    private func run(_ item: SessionItem?, _ work: (RellmDataSource) async throws -> Void) async {
         guard let data else { return }
+        refused = nil
         do {
             try await work(data)
             await load()
         } catch {
-            self.error = WriteFailure.message(for: error)
+            refused = (item?.id, WriteFailure.message(for: error))
         }
     }
 
-    func rename(_ item: SessionItem, to name: String) async { await run { try await $0.renameSession(id: item.isThisDevice ? nil : item.id, to: name) } }
-    func signOut(_ item: SessionItem) async { await run { try await $0.signOutSession(id: item.id) } }
-    func signOutOthers() async { await run { try await $0.signOutOtherSessions() } }
+    /// `refused`, if it was about this device (nil: about signing out all the others).
+    func refusal(of item: SessionItem?) -> String? { refused.flatMap { $0.item == item?.id ? $0.message : nil } }
+
+    func rename(_ item: SessionItem, to name: String) async { await run(item) { try await $0.renameSession(id: item.isThisDevice ? nil : item.id, to: name) } }
+    func signOut(_ item: SessionItem) async { await run(item) { try await $0.signOutSession(id: item.id) } }
+    func signOutOthers() async { await run(nil) { try await $0.signOutOtherSessions() } }
 }
 
 /// An admin's view of every account's sessions on their server (`GetAccountSessions`, read-only): the web app's `/sessions` Admin
@@ -1095,9 +1108,11 @@ struct MySessionsRows: View {
                 .font(.subheadline)
                 .buttonStyle(.bordered)
             }
+            .reportsError(model.refusal(of: item))
         }
         if model.items.contains(where: { !$0.isThisDevice }) {
             Button("Sign Out Everywhere Else", role: .destructive) { Task { await model.signOutOthers() } }
+                .reportsError(model.refusal(of: nil))
         }
         if model.loading && model.items.isEmpty { ProgressView().frame(maxWidth: .infinity) }
     }

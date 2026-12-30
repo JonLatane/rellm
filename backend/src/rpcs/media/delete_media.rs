@@ -8,7 +8,7 @@ use crate::logic::{adjust_server_media_usage_bytes, update_media_storage_used};
 use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
-use crate::schema::media;
+use crate::schema::{media, users};
 
 use crate::rpcs::validations::*;
 
@@ -55,7 +55,13 @@ pub async fn delete_media(
     let deleted_bytes: i64 = sizes.iter().map(|s| s.size_bytes).sum();
     let owner_id = affected_media.user_id;
 
-    let db_result = delete(media::table.find(media_id)).execute(conn);
+    // A profile picture is let go of first: `users.avatar_media_id` would otherwise refuse the delete.
+    let db_result = conn.transaction::<_, diesel::result::Error, _>(|conn| {
+        update(users::table.filter(users::avatar_media_id.eq(Some(media_id))))
+            .set(users::avatar_media_id.eq(None::<i64>))
+            .execute(conn)?;
+        delete(media::table.find(media_id)).execute(conn)
+    });
 
     let result = match db_result {
         Ok(size) if size == 0 => Err(Status::new(Code::NotFound, "media_not_found")),
