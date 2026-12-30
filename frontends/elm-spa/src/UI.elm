@@ -3801,6 +3801,12 @@ addAccountServerFormBody shared currentRoute =
                 (div [ class "account-form" ]
                     [ mastodonServerFormView shared
                     , mastodonConnectSection shared
+                    , case shared.accounts.mastodonConnectError of
+                        Just message ->
+                            div [ class "auth-error", attribute "role" "alert" ] [ text message ]
+
+                        Nothing ->
+                            text ""
                     ]
                 )
             , pane AccountsPanel.BlueskyAccountFormType

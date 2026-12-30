@@ -75,7 +75,7 @@ import Json.Encode as Encode
 import Ports
 import Process
 import Proto.Google.Protobuf exposing (Timestamp)
-import Proto.Rellm exposing (EmailLoginRequest, SMSLoginRequest, UsernamePasswordLoginRequest, AccessTokenResponse, BlueskyServer, ContactMethod, CustomCSSConfiguration, PendingPolicies, FederatedServer, GetPushSubscriptionStatusResponse, MastodonServer, PushSubscription, RefreshTokenResponse, ServerConfiguration, ServerInfo, User, defaultServerInfo)
+import Proto.Rellm exposing (EmailLoginRequest, SMSLoginRequest, UsernamePasswordLoginRequest, AccessTokenResponse, BlueskyServer, ExchangeMastodonCodeResponse, ContactMethod, CustomCSSConfiguration, PendingPolicies, FederatedServer, GetPushSubscriptionStatusResponse, MastodonServer, PushSubscription, RefreshTokenResponse, ServerConfiguration, ServerInfo, User, defaultServerInfo)
 import Proto.Rellm.LoginRequest.Request as LoginRequest
 import Proto.Rellm.Rellm as Rellm
 import Proto.Rellm.ContactConsentState exposing (ContactConsentState(..))
@@ -467,6 +467,10 @@ type alias Model =
     -- the eventual result belongs to.
     , mastodonConnectPopupOpen : Maybe String
 
+    -- Why the last `MastodonConnectClicked` sign-in failed, for the Add Account form's Mastodon tab. Cleared
+    -- when another one starts or the form is reopened/switched to another tab.
+    , mastodonConnectError : Maybe String
+
     -- Mastodon instances the user just wants to browse the public timeline of -- no OAuth, no
     -- admin-registered app, no account at all (see `Shared.Federation.Mastodon.fetchPosts`'s own
     -- doc: it's a plain unauthenticated `GET`), the same "just add a host" affordance
@@ -633,6 +637,7 @@ type Msg
     | DismissFederatedSignInNotice
     | MastodonConnectClicked String
     | GotMastodonLoginResult Decode.Value
+    | GotMastodonCodeExchanged String String (Result Grpc.Error ExchangeMastodonCodeResponse)
     | GotMastodonVerifyCredentialsResult String MastodonAccounts.MastodonLoginResult (Result Http.Error MastodonAccounts.MastodonProfile)
     | MastodonAccountRefreshed MastodonAccounts.MastodonAccount
     | MarkMastodonAccountNeedsReauth String String
@@ -1895,6 +1900,7 @@ init req flags blueskyAccountsFlags mastodonAccountsAndServersFlags =
       , federatedSignInNotice = Nothing
       , mastodonAccounts = persistedMastodon.accounts
       , mastodonConnectPopupOpen = Nothing
+      , mastodonConnectError = Nothing
       , browsedMastodonInstances = persistedMastodon.browsedInstances
       , browseMastodonInstanceInput = ""
       , blueskyAccounts = persistedBlueskyAccounts
@@ -4384,10 +4390,10 @@ sendUpdate req msg model =
             )
 
         ShowAddAccountFormClicked ->
-            ( { model | addAccountServerFormType = Just RellmServerFormType, reauthenticatingAccount = Nothing }, Cmd.none )
+            ( { model | addAccountServerFormType = Just RellmServerFormType, reauthenticatingAccount = Nothing, mastodonConnectError = Nothing }, Cmd.none )
 
         AddAccountServerFormTypeSelected formType ->
-            ( { model | addAccountServerFormType = Just formType }, Cmd.none )
+            ( { model | addAccountServerFormType = Just formType, mastodonConnectError = Nothing }, Cmd.none )
 
         ReauthenticateButtonClicked account ->
             -- Reopens the (possibly-collapsed) Account form pre-filled with this
@@ -4648,7 +4654,7 @@ sendUpdate req msg model =
         MastodonServerChipClicked host ->
             -- Mirror of `ServerChipClicked` for a browsed Mastodon instance's chip: fills the
             -- Mastodon tab's host field and opens that tab.
-            ( { model | addAccountServerFormType = Just MastodonServerFormType, reauthenticatingAccount = Nothing, browseMastodonInstanceInput = host }
+            ( { model | addAccountServerFormType = Just MastodonServerFormType, reauthenticatingAccount = Nothing, browseMastodonInstanceInput = host, mastodonConnectError = Nothing }
             , Cmd.none
             )
 
@@ -5318,7 +5324,7 @@ sendUpdate req msg model =
                 appId =
                     mastodonServerFor model instanceHost |> Maybe.map .appId |> Maybe.withDefault ""
             in
-            ( { model | mastodonConnectPopupOpen = Just instanceHost }
+            ( { model | mastodonConnectPopupOpen = Just instanceHost, mastodonConnectError = Nothing }
             , Ports.facebookLoginPopup { provider = "mastodon", appId = appId, instanceHost = instanceHost }
             )
 
@@ -5331,15 +5337,41 @@ sendUpdate req msg model =
                     ( model, Cmd.none )
 
                 Just instanceHost ->
-                    case MastodonAccounts.mastodonLoginResultDecoder value of
-                        Ok loginResult ->
-                            ( model
-                            , Task.attempt (GotMastodonVerifyCredentialsResult instanceHost loginResult)
-                                (MastodonAccounts.verifyMastodonCredentialsTask instanceHost loginResult.accessToken)
-                            )
+                    case MastodonAccounts.mastodonPopupResultDecoder value of
+                        Ok (MastodonAccounts.SignedIn loginResult) ->
+                            ( model, verifyMastodonLogin instanceHost loginResult )
 
-                        Err _ ->
+                        Ok (MastodonAccounts.CodeToExchange { clientId, code, codeVerifier, redirectUri }) ->
+                            -- The app is one `mainFrontendHost`'s admin registered (`mastodonServerFor`), so that
+                            -- server is the one that can finish the sign-in.
+                            case RellmServers.rellmServerForHost model.servers model.mainFrontendHost |> Maybe.andThen RellmServers.connectionOf of
+                                Just connection ->
+                                    ( model
+                                    , Grpc.new Rellm.exchangeMastodonCode
+                                        { instanceHost = instanceHost, code = code, codeVerifier = codeVerifier, redirectUri = redirectUri }
+                                        |> Grpc.setHost (RellmServers.connectionUrl connection)
+                                        |> Grpc.toTask
+                                        |> Task.attempt (GotMastodonCodeExchanged instanceHost clientId)
+                                    )
+
+                                Nothing ->
+                                    ( mastodonConnectFailed ("Couldn't reach this server to finish connecting to " ++ instanceHost ++ ".") model, Cmd.none )
+
+                        Err "cancelled" ->
                             ( { model | mastodonConnectPopupOpen = Nothing }, Cmd.none )
+
+                        Err message ->
+                            ( mastodonConnectFailed message model, Cmd.none )
+
+        GotMastodonCodeExchanged instanceHost clientId result ->
+            case result of
+                Ok { accessToken, refreshToken } ->
+                    ( model
+                    , verifyMastodonLogin instanceHost { accessToken = accessToken, refreshToken = refreshToken, clientId = clientId }
+                    )
+
+                Err error ->
+                    ( mastodonConnectFailed (MastodonAccounts.exchangeErrorMessage instanceHost error) model, Cmd.none )
 
         GotMastodonVerifyCredentialsResult instanceHost loginResult (Ok { username, avatarUrl }) ->
             let
@@ -5374,8 +5406,8 @@ sendUpdate req msg model =
             in
             ( newModel, Ports.persistMastodonAccountsAndServers (encodeMastodonAccountsAndServers newModel) )
 
-        GotMastodonVerifyCredentialsResult _ _ (Err _) ->
-            ( { model | mastodonConnectPopupOpen = Nothing }, Cmd.none )
+        GotMastodonVerifyCredentialsResult instanceHost _ (Err _) ->
+            ( mastodonConnectFailed ("Signed in to " ++ instanceHost ++ ", but couldn't read your account there. Please try again.") model, Cmd.none )
 
         MastodonAccountRefreshed refreshedAccount ->
             -- `MastodonAccounts.performWithMastodonAccount` rotated `refreshedAccount`'s tokens (see
@@ -5986,6 +6018,27 @@ recommendedBlueskyServers : Model -> List BlueskyServer
 recommendedBlueskyServers model =
     allBlueskyServers model
         |> List.filter (\bs -> not (List.any (\a -> a.host == bs.host) model.blueskyAppViews))
+
+
+{-| Ends a `MastodonConnectClicked` sign-in with `message`, shown on the Add Account form's Mastodon tab -- which is
+opened for it, as a reconnect starts from an account's row with the form closed.
+-}
+mastodonConnectFailed : String -> Model -> Model
+mastodonConnectFailed message model =
+    { model
+        | mastodonConnectPopupOpen = Nothing
+        , mastodonConnectError = Just message
+        , addAccountServerFormType = Just MastodonServerFormType
+        , reauthenticatingAccount = Nothing
+    }
+
+
+{-| The last step of a Mastodon sign-in, however its token was obtained: whose account it is.
+-}
+verifyMastodonLogin : String -> MastodonAccounts.MastodonLoginResult -> Cmd Msg
+verifyMastodonLogin instanceHost loginResult =
+    Task.attempt (GotMastodonVerifyCredentialsResult instanceHost loginResult)
+        (MastodonAccounts.verifyMastodonCredentialsTask instanceHost loginResult.accessToken)
 
 
 {-| The admin-registered `MastodonServer` entry for `instanceHost`, if one exists -- what

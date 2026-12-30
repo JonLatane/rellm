@@ -393,7 +393,9 @@ than the stronger `S256` for exactly that reason -- computing a SHA-256 challeng
 `crypto.subtle`, which is only ever available asynchronously. Mastodon's popup can't avoid an async
 gap at all (the app registration itself is an async fetch), so it opens a blank popup synchronously
 first and only navigates it once registration resolves -- since that gap already exists, it uses the
-stronger `S256` challenge instead of `plain`. The result arrives via `facebookLoginResult`.
+stronger `S256` challenge instead of `plain`. Its result is an access token for a self-registered app, but
+only the authorization code for the admin's, which the Rellm server exchanges (`ExchangeMastodonCode`)
+since Mastodon requires that app's secret. The result arrives via `facebookLoginResult`.
 -}
 port facebookLoginPopup : { provider : String, appId : String, instanceHost : String } -> Cmd msg
 

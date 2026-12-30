@@ -102,8 +102,9 @@ message MastodonServer {
   // `XTwitterAuthConfig.client_id` are.
   string app_id = 2;
   // The registered app's Client Secret for this instance. *Never serialized to the client.*
-  // Admins: Edit this in the database's JSONB column directly. Used server-side to exchange an
-  // authorization code for an access token once a user completes the OAuth popup.
+  // Write-only: admins set it with `ConfigureServer` (a blank one keeps what is stored). Used server-side
+  // to exchange an authorization code for an access token once a user completes the OAuth popup - see
+  // `ExchangeMastodonCode`, which can't work without it.
   string app_secret = 3;
   // Indicates to UI clients that they should browse the indicated instance's public timeline by
   // default (added to it with no OAuth/account needed at all - see this message's own doc on the
@@ -116,6 +117,27 @@ message MastodonServer {
   // to mean *in addition to* `configured_by_default`. Kept as its own field for symmetry with
   // `FederatedServer`, and in case that changes.
   optional bool pinned_by_default = 5;
+}
+
+// Request of `ExchangeMastodonCode`: finishes a sign-in to a Mastodon instance through the app this server's admin
+// registered there (`MastodonServer`).
+message ExchangeMastodonCodeRequest {
+  // The instance signed in to, as in `MastodonServer.domain`. Must be one of this server's `mastodon_servers`.
+  string instance_host = 1;
+  // The authorization code the instance's `/oauth/authorize` page handed back.
+  string code = 2;
+  // The PKCE verifier whose challenge was sent to `/oauth/authorize`.
+  string code_verifier = 3;
+  // The redirect URI that was sent to `/oauth/authorize`, exactly.
+  string redirect_uri = 4;
+}
+
+// Response of `ExchangeMastodonCode`. The server keeps neither token.
+message ExchangeMastodonCodeResponse {
+  // The user's access token at the instance.
+  string access_token = 1;
+  // Unset when the instance issued none (as Mastodon's own tokens don't expire, it normally doesn't).
+  optional string refresh_token = 2;
 }
 
 // A Bluesky/AT Protocol AppView clients may read public posts from anonymously. See `FederationInfo.bluesky_servers`.

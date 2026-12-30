@@ -193,6 +193,8 @@
   
 - [federation.proto](#federation-proto)
     - [BlueskyServer](#rellm-BlueskyServer)
+    - [ExchangeMastodonCodeRequest](#rellm-ExchangeMastodonCodeRequest)
+    - [ExchangeMastodonCodeResponse](#rellm-ExchangeMastodonCodeResponse)
     - [FacebookAuthConfig](#rellm-FacebookAuthConfig)
     - [FederatedAccount](#rellm-FederatedAccount)
     - [FederatedServer](#rellm-FederatedServer)
@@ -1524,6 +1526,7 @@ that the sign-in was meant for an app, since a web browser holds no key for it.
 | DeleteRsvp | [Rsvp](#rellm-Rsvp) | [.google.protobuf.Empty](#google-protobuf-Empty) | Delete an Rsvp. *Publicly accessible **or** Authenticated, with anonymous RSVP support.* |
 | FederateProfile | [FederatedAccount](#rellm-FederatedAccount) | [FederatedAccount](#rellm-FederatedAccount) | Federate the current user&#39;s profile with another user profile. *Authenticated*. |
 | DefederateProfile | [FederatedAccount](#rellm-FederatedAccount) | [.google.protobuf.Empty](#google-protobuf-Empty) | Authenticated*. |
+| ExchangeMastodonCode | [ExchangeMastodonCodeRequest](#rellm-ExchangeMastodonCodeRequest) | [ExchangeMastodonCodeResponse](#rellm-ExchangeMastodonCodeResponse) | Finishes a sign-in to a Mastodon instance through the app this server&#39;s admin registered there ([`MastodonServer`](#rellm-MastodonServer)): exchanges the authorization code for an access token, adding the app&#39;s secret, which clients never see and Mastodon requires. *Publicly accessible* - connecting a Mastodon account needs no Rellm account - but only for the instances in `mastodon_servers`. Nothing is stored. Fails with `mastodon_server_not_configured` (no app registered for the instance), `mastodon_app_secret_missing`, `mastodon_app_rejected` (the instance refused the app ID/secret), `mastodon_code_rejected` (the code is expired or used, or doesn&#39;t match the verifier or redirect URI), `mastodon_request_failed`, or `too_many_mastodon_sign_ins` (too many at once; try again). |
 | ConfigureServer | [ServerConfiguration](#rellm-ServerConfiguration) | [ServerConfiguration](#rellm-ServerConfiguration) | Configure the server (i.e. the response to [`GetServerConfiguration`](#grpc-api-GetServerConfiguration)). *Authenticated.* Requires `ADMIN` permissions. Editing `cluster_resources` additionally requires `EDIT_CLUSTER_SETTINGS` - see that field&#39;s own doc. Editing [`supported_contact_protocols`](#rellm-ServerConfiguration) is validated, not just stored -- see [`ContactProtocol`](#rellm-ContactProtocol)&#39;s own doc. |
 | GetContactIntegrationsStatus | [.google.protobuf.Empty](#google-protobuf-Empty) | [ContactIntegrationsStatus](#rellm-ContactIntegrationsStatus) | Checks the health of every configured SMS and email provider *right now* by calling their APIs (and, for email, looking up SPF/DKIM/DMARC DNS records) -- see [`ContactIntegrationsStatus`](#rellm-ContactIntegrationsStatus). *Authenticated.* Requires `ADMIN` permissions. Slow (several outbound calls, made in parallel), so call it on demand, not on every page load. Never returns secrets. |
 | GetCustomCSS | [.google.protobuf.Empty](#google-protobuf-Empty) | [CustomCSSConfiguration](#rellm-CustomCSSConfiguration) | Gets the server&#39;s [`CustomCSSConfiguration`](#rellm-CustomCSSConfiguration), including the (potentially large) `custom_css` text -- the only RPC that returns it: [`GetServerConfiguration`](#grpc-api-GetServerConfiguration) carries the rest of the message (media, forced theme) but never loads the stylesheet. An unset configuration returns an empty one. *Publicly accessible.* |
@@ -5169,6 +5172,41 @@ reads (with CORS) of public data. A connected *account* is separate: it logs in 
 
 
 
+<a name="rellm-ExchangeMastodonCodeRequest"></a>
+
+### ExchangeMastodonCodeRequest
+Request of `ExchangeMastodonCode`: finishes a sign-in to a Mastodon instance through the app this server&#39;s admin
+registered there (`MastodonServer`).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| instance_host | [string](#string) |  | The instance signed in to, as in `MastodonServer.domain`. Must be one of this server&#39;s `mastodon_servers`. |
+| code | [string](#string) |  | The authorization code the instance&#39;s `/oauth/authorize` page handed back. |
+| code_verifier | [string](#string) |  | The PKCE verifier whose challenge was sent to `/oauth/authorize`. |
+| redirect_uri | [string](#string) |  | The redirect URI that was sent to `/oauth/authorize`, exactly. |
+
+
+
+
+
+
+<a name="rellm-ExchangeMastodonCodeResponse"></a>
+
+### ExchangeMastodonCodeResponse
+Response of `ExchangeMastodonCode`. The server keeps neither token.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| access_token | [string](#string) |  | The user&#39;s access token at the instance. |
+| refresh_token | [string](#string) | optional | Unset when the instance issued none (as Mastodon&#39;s own tokens don&#39;t expire, it normally doesn&#39;t). |
+
+
+
+
+
+
 <a name="rellm-FacebookAuthConfig"></a>
 
 ### FacebookAuthConfig
@@ -5267,7 +5305,7 @@ A Mastodon instance this server has a registered OAuth app on. See `FederationIn
 | ----- | ---- | ----- | ----------- |
 | domain | [string](#string) |  | The Mastodon instance&#39;s hostname, e.g. &#34;mastodon.social&#34;. |
 | app_id | [string](#string) |  | The registered app&#39;s Client ID for this instance. Safe to serialize to clients - used directly to build the instance&#39;s `/oauth/authorize` URL, the same way `FacebookAuthConfig.app_id`/ `XTwitterAuthConfig.client_id` are. |
-| app_secret | [string](#string) |  | The registered app&#39;s Client Secret for this instance. *Never serialized to the client.* Admins: Edit this in the database&#39;s JSONB column directly. Used server-side to exchange an authorization code for an access token once a user completes the OAuth popup. |
+| app_secret | [string](#string) |  | The registered app&#39;s Client Secret for this instance. *Never serialized to the client.* Write-only: admins set it with `ConfigureServer` (a blank one keeps what is stored). Used server-side to exchange an authorization code for an access token once a user completes the OAuth popup - see `ExchangeMastodonCode`, which can&#39;t work without it. |
 | configured_by_default | [bool](#bool) | optional | Indicates to UI clients that they should browse the indicated instance&#39;s public timeline by default (added to it with no OAuth/account needed at all - see this message&#39;s own doc on the difference between browsing and connecting). |
 | pinned_by_default | [bool](#bool) | optional | Indicates to UI clients that they should pin the indicated instance by default (showing its Posts alongside the &#34;main&#34; server). Currently has the same effect as `configured_by_default` - as of this writing, clients have no &#34;added but not shown&#34; state for a browsed instance the way `FederatedServer.pinned_by_default`&#39;s `Server.enabled` does, so there&#39;s nothing for this to mean *in addition to* `configured_by_default`. Kept as its own field for symmetry with `FederatedServer`, and in case that changes. |
 

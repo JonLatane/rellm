@@ -787,10 +787,10 @@
     // instance); when it isn't, that real `appId` is used as `clientId` directly instead of calling
     // this at all, so every user connecting through the same admin-configured instance authorizes
     // the same, consistently-branded app rather than a fresh one per login. Returns a Promise of
-    // `{ clientId }` (or rejects with an Error) -- there's no synchronous path here at all, since
-    // registration itself is a network call. `clientId` is needed again at token-exchange time (see
-    // `mastodonExchangeCode`), not just to build the authorize URL, so it's returned rather than
-    // consumed here.
+    // `{ clientId, clientSecret }` (or rejects with an Error) -- there's no synchronous path here at
+    // all, since registration itself is a network call. Both are needed again at token-exchange time
+    // (see `mastodonExchangeCode`), not just to build the authorize URL, so they're returned rather
+    // than consumed here.
     function mastodonRegisterApp(instanceHost, redirectUri) {
       var body = new URLSearchParams();
       body.set("client_name", "Rellm");
@@ -803,28 +803,24 @@
           return resp.json();
         })
         .then(function (app) {
-          return { clientId: app.client_id };
+          return { clientId: app.client_id, clientSecret: app.client_secret };
         });
     }
 
-    // Exchanges an authorization `code` for an access token directly against `instanceHost` -- no
-    // `client_secret` at all, regardless of whether `clientId` is a throwaway app registered fresh
-    // for this one login attempt (see `mastodonRegisterApp`) or an admin-registered `MastodonServer`
-    // reused across every login on this instance (see `facebookLoginPopup.subscribe`'s own
-    // `"mastodon"` branch): the PKCE `codeVerifier` alone is what proves this exchange came from the
-    // same client that started the authorize request (the standard "public client" OAuth pattern),
-    // and an admin-registered app's own `app_secret` never leaves the Rellm server in the first
-    // place (see `MastodonServer.appSecret`'s own doc) for this to send even if it wanted to. Mirrors
-    // how `mastodonRegisterApp` never asks the Rellm server for anything either: this whole flow is
-    // between the browser and the Mastodon instance, no Rellm backend involved either way.
+    // Exchanges an authorization `code` for an access token directly against `instanceHost`, for an app
+    // `mastodonRegisterApp` registered just now for this one sign-in: its `clientSecret` is this
+    // browser's own. Mastodon makes every app a "confidential" client and refuses the exchange without
+    // the secret, PKCE or not -- so a code issued to the *admin's* app (`MastodonServer`), whose secret
+    // never leaves the Rellm server, isn't exchanged here but by that server (`ExchangeMastodonCode`).
     // Returns `{ accessToken, refreshToken }` -- unlike the exchange itself, `refresh_token` isn't
     // guaranteed present (a Mastodon instance can omit it, e.g. if it's configured to issue
     // never-expiring tokens to third-party apps), so `refreshToken` may come back `null`; Elm's own
-    // `mastodonLoginResultDecoder` treats that the same as "no refresh token available" -- this
+    // `mastodonPopupResultDecoder` treats that the same as "no refresh token available" -- this
     // account just won't self-heal past its access token's own (possibly infinite) lifetime.
-    function mastodonExchangeCode(instanceHost, clientId, code, codeVerifier, redirectUri) {
+    function mastodonExchangeCode(instanceHost, clientId, clientSecret, code, codeVerifier, redirectUri) {
       var body = new URLSearchParams();
       body.set("client_id", clientId);
+      body.set("client_secret", clientSecret);
       body.set("grant_type", "authorization_code");
       body.set("code", code);
       body.set("redirect_uri", redirectUri);
@@ -849,6 +845,8 @@
       var xTwitterCodeVerifier = null;
       var mastodonCodeVerifier = null;
       var mastodonClientId = null;
+      // Only for an app registered just now by this browser; null for the admin's.
+      var mastodonClientSecret = null;
       if (payload.provider === "threads") {
         dialogUrl = "https://threads.net/oauth/authorize" +
           "?client_id=" + encodeURIComponent(payload.appId) +
@@ -913,11 +911,19 @@
         if (!e.data.accessToken) {
           app.ports.facebookLoginResult.send({ ok: false, value: e.data.error || "Login failed." });
         } else if (payload.provider === "mastodon") {
-          // Unlike every other provider, `e.data.accessToken` here is still just the
-          // authorization `code` -- Mastodon's flow finishes the token exchange itself (see
-          // `mastodonExchangeCode`'s own doc on why that's safe with no `client_secret`), so Elm
-          // only ever sees a real, usable access token, the same as every other provider's result.
-          mastodonExchangeCode(payload.instanceHost, mastodonClientId, e.data.accessToken, mastodonCodeVerifier, redirectUri)
+          // `e.data.accessToken` here is still just the authorization `code`.
+          if (!mastodonClientSecret) {
+            // The admin's app: Elm has the Rellm server exchange it (see `mastodonExchangeCode`).
+            app.ports.facebookLoginResult.send({
+              ok: true,
+              value: e.data.accessToken,
+              codeVerifier: mastodonCodeVerifier,
+              redirectUri: redirectUri,
+              clientId: mastodonClientId
+            });
+            return;
+          }
+          mastodonExchangeCode(payload.instanceHost, mastodonClientId, mastodonClientSecret, e.data.accessToken, mastodonCodeVerifier, redirectUri)
             .then(function (tokens) {
               // `clientId` rides along here too (see `mastodonRegisterApp`'s/the `clientId`
               // variable's own doc) -- Mastodon's refresh grant needs it again later (just
@@ -947,16 +953,14 @@
             mastodonCodeVerifier = pkce.codeVerifier;
             // Use the admin-registered app (see `MastodonConnectClicked`'s own doc) when there is
             // one -- only self-registering a throwaway app on the spot as a fallback for an instance
-            // with none. Either way, no `client_secret` is ever sent here (an admin-registered app's
-            // own secret never leaves the Rellm server at all -- see `MastodonServer.appSecret`'s own
-            // doc) -- PKCE's `code_verifier` alone proves this exchange came from the same client
-            // that started the authorize request, the standard "public client" pattern, regardless
-            // of which kind of app this is.
-            var clientIdPromise = payload.appId
-              ? Promise.resolve(payload.appId)
-              : mastodonRegisterApp(payload.instanceHost, redirectUri).then(function (app) { return app.clientId; });
-            return clientIdPromise.then(function (clientId) {
+            // with none.
+            var appPromise = payload.appId
+              ? Promise.resolve({ clientId: payload.appId, clientSecret: null })
+              : mastodonRegisterApp(payload.instanceHost, redirectUri);
+            return appPromise.then(function (registered) {
+              var clientId = registered.clientId;
               mastodonClientId = clientId;
+              mastodonClientSecret = registered.clientSecret;
               return "https://" + payload.instanceHost + "/oauth/authorize" +
                 "?client_id=" + encodeURIComponent(clientId) +
                 "&redirect_uri=" + encodeURIComponent(redirectUri) +
