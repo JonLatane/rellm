@@ -6522,6 +6522,9 @@ grpcErrorToString err =
                 "" ->
                     "The server rejected the request."
 
+                "account_has_purchases" ->
+                    "This account has purchases or subscriptions, so it can't be deleted here. Ask the server's admin to delete it."
+
                 -- Facebook's "confirm your identity" checkpoint (`facebook_sync::graph_request`'s
                 -- own doc) -- there's nothing Rellm can do server-side, only the Page admin,
                 -- via the Facebook app/website.

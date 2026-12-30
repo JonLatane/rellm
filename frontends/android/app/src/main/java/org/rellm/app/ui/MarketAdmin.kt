@@ -310,7 +310,7 @@ internal fun ProductFormDialog(admin: MarketAdminModel, request: ProductFormRequ
     val scope = rememberCoroutineScope()
     Dialog({ if (!saving) onDismiss() }, DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
         Surface(Modifier.fillMaxWidth().padding(12.dp).imePadding(), shape = MaterialTheme.shapes.large) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ErrorHost { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(if (existing == null) "New Product" else "Edit Product", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (existing == null) {
@@ -327,7 +327,7 @@ internal fun ProductFormDialog(admin: MarketAdminModel, request: ProductFormRequ
                     draft.applePriceHint?.let { Hint(it) }
                     ProductDetailsFields(admin, draft) { draft = it }
                 }
-                error?.let { ErrorLine(it) }
+                ReportError(error) { error = null }
                 draft.problem?.let { Hint(it) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onDismiss, enabled = !saving) { Text("Cancel") }
@@ -339,7 +339,7 @@ internal fun ProductFormDialog(admin: MarketAdminModel, request: ProductFormRequ
                         }
                     }, enabled = !saving && draft.problem == null) { Text(if (saving) "Saving…" else if (existing == null) "Add Product" else "Save") }
                 }
-            }
+            } }
         }
     }
 }
@@ -459,8 +459,8 @@ internal fun ProfileMarketSection(host: String, userId: String, actorId: String,
             Text("Subscriptions", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
             Text(if (open) "▲" else "▼", color = theme.muted)
         }
+        ReportError(error) { error = null }
         if (!open) return@Column
-        error?.let { ErrorLine(it) }
         val shown = market
         if (shown == null) {
             if (failed) ErrorLine("Couldn't load the subscriptions.", onRetry = { scope.launch { load() } }) else Loading(Modifier.fillMaxWidth().padding(8.dp))

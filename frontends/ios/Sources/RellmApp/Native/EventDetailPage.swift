@@ -302,20 +302,21 @@ private struct EventDetailContent: View {
                 if let occasion = model.occasion { when(occasion) }
                 if detail.allowsRsvps, let occasion = model.occasion { RsvpSection(model: model, detail: detail, occasion: occasion) }
                 if model.canEdit { ownerActions(detail) }
-                if let error = model.actionError { ErrorLine(message: error) }
             }
             .padding(12)
         }
         .reportsScroll()
         .refreshable { await model.load(force: true) }
-        .sheet(item: $editingPost) { edited in
+        .reportsError(model.actionError)
+        // (What a sheet was refused is said in the sheet, and goes with it.)
+        .sheet(item: $editingPost, onDismiss: { model.actionError = nil }) { edited in
             EditPostSheet(post: edited, title: "Edit Event", error: model.actionError) { await model.savePost($0) }
         }
-        .sheet(item: $editingOccasion) { occasion in
+        .sheet(item: $editingOccasion, onDismiss: { model.actionError = nil }) { occasion in
             OccasionEditSheet(model: model, occasion: occasion)
         }
-        .sheet(isPresented: $editingRsvpSettings) { RsvpSettingsSheet(model: model, detail: detail) }
-        .sheet(isPresented: $addingOccasions) { AddOccasionsSheet(model: model) }
+        .sheet(isPresented: $editingRsvpSettings, onDismiss: { model.actionError = nil }) { RsvpSettingsSheet(model: model, detail: detail) }
+        .sheet(isPresented: $addingOccasions, onDismiss: { model.actionError = nil }) { AddOccasionsSheet(model: model) }
     }
 
     private func header(_ detail: EventDetail) -> some View {
@@ -570,8 +571,8 @@ private struct OccasionEditSheet: View {
                     .pickerStyle(.navigationLink)
                 }
                 Section("Where") { TextField("Location", text: $location) }
-                if let error = model.actionError { Section { ErrorLine(message: error) } }
             }
+            .errorPopover(model.actionError)
             .navigationTitle("Time & Place")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -632,8 +633,8 @@ private struct RsvpSettingsSheet: View {
                     Toggle("Limit attendance", isOn: $limited).disabled(!allows)
                     if limited { Stepper("At most \(maximum)", value: $maximum, in: 1...10_000) }
                 }
-                if let error = model.actionError { Section { ErrorLine(message: error) } }
             }
+            .errorPopover(model.actionError)
             .navigationTitle("RSVP Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -678,8 +679,8 @@ private struct AddOccasionsSheet: View {
                 } footer: {
                     Text("Each new occasion has the same length and place as the last one.")
                 }
-                if let error = model.actionError { Section { ErrorLine(message: error) } }
             }
+            .errorPopover(model.actionError)
             .navigationTitle("Add More")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

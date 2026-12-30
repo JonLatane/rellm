@@ -784,9 +784,6 @@ struct MessageThreadPage: View {
                     .accessibilityLabel("Send")
                 }
                 .padding(10)
-                // (A failed reply and a failed "Mark as unread" are each shown: one doesn't hide the other.)
-                if let error { ErrorLine(message: error).padding(.horizontal, 12).padding(.bottom, 8) }
-                if let markError = model.markError { ErrorLine(message: markError).padding(.horizontal, 12).padding(.bottom, 8) }
             }
             .clearingBarAndKeyboard()
             // (On the popover's glass the reply box is a blur of it instead of a solid page color.)
@@ -795,6 +792,8 @@ struct MessageThreadPage: View {
         .barTitle(thread.others(excluding: account.userId).map(\.name).joined(separator: ", "))
         .navigationBarTitleDisplayMode(.inline)
         .hidesMessagesButton()
+        .reportsError(error)
+        .reportsError(model.markError)
         .panelMaximize(.messageThread(accountId: account.id, threadId: thread.id))
         .task { await model.load() }
         // The inbox has a message this page doesn't (one arrived while it was open, or behind a tapped notification).
@@ -1306,9 +1305,9 @@ private struct TagRow: View {
             } else {
                 Text(tag.moderation.label).font(.caption).foregroundStyle(.secondary)
             }
-            if let error { ErrorLine(message: error) }
         }
         .padding(.vertical, 4)
+        .reportsError(error)
     }
 
     private func answer(_ approve: Bool) async {
@@ -1341,8 +1340,8 @@ private struct FriendTagSetting: View {
                     guard on != (current == .unmoderated) else { return }
                     Task { await save(on) }
                 }
-            if let error { ErrorLine(message: error) }
         }
+        .reportsError(error)
         .onAppear { allowsFriends = current == .unmoderated }
     }
 

@@ -256,10 +256,10 @@ fun MediaEditorDialog(target: MediaEditTarget, onChanged: (RellmMedia) -> Unit =
             },
         ) { padding ->
             val shown = draft
-            Box(Modifier.padding(padding).imePadding().fillMaxSize()) {
+            ErrorHost(Modifier.padding(padding).imePadding().fillMaxSize()) {
                 when {
                     shown != null -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        ReportError(saveError) { saveError = null }
                         EditorFields(shown, target, clip, enabled = !saving, update = { change -> draft = draft?.let(change) })
                         StoredVersions(shown.versions, deleting, { deleting = it }, enabled = !saving) { version ->
                             val media = data.deleteMediaVersion(target.item.mediaId, version.conversion)
@@ -432,7 +432,7 @@ private fun StoredVersions(versions: List<StoredVersion>, deleting: StoredVersio
                 }
             }
         }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        ReportError(error) { error = null }
         Note("Every copy counts toward the owner's storage.")
     }
     asking?.let { version ->

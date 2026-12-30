@@ -208,8 +208,8 @@ private struct NetworkWriteSheet: View {
                         Text(editing ? "Bluesky allows one edit, within five minutes of posting. Only the text changes." : "Up to \(BlueskyRules.maxLength) characters.")
                     }
                 }
-                if let error { Section { ErrorLine(message: error) } }
             }
+            .errorPopover(error)
             .navigationTitle(editing ? "Edit Post" : "Reply")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -107,9 +107,10 @@ private struct PageBarModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         if panel != nil {
-            content
+            content.errorPopoverHost()
         } else {
             content
+                .errorPopoverHost()
                 .clearingSideColumn()
                 .background(theme.background.ignoresSafeArea())
                 // (The tab's root page does this too, but can't while this one is over it: the screen may turn meanwhile.)

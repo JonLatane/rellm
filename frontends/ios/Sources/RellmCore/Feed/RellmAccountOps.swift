@@ -138,9 +138,11 @@ extension RellmDataSource {
         }
     }
 
+    /// Deletes the signed-in user's own account. The whole user is sent, as the web app does: a server from before only the ID
+    /// was read refuses one with a blank username.
     func deleteAccount(userId: String) async throws {
-        var user = Rellm_User()
-        user.id = userId
+        let user: Rellm_User = try await call("GetCurrentUser", Google_Protobuf_Empty())
+        guard user.id == userId else { throw RPCError(code: RPCError.permissionDenied, message: nil) }
         let _: Google_Protobuf_Empty = try await call("DeleteUser", user)
     }
 }

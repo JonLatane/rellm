@@ -151,26 +151,28 @@ fun ServerSettingsPage(host: String, accountId: String) {
         current == null -> if (loadFailed != null) ErrorLine("Couldn't load the settings. ${loadFailed}", onRetry = { loadFailed = null; scope.launch { load() } }) else Loading()
         !isAdmin -> ServerInfoPage(host, "Only admins can change $host's settings.")
         else -> Column(Modifier.fillMaxSize()) {
+            // (The forms share one save, so one report serves whichever of them it was for.)
+            ReportError(error) { error = null }
             // A small breadcrumb back to the list.
             if (section != SettingsSection.Home) TextButton({ section = if (section is SettingsSection.PermissionList) SettingsSection.Permissions else SettingsSection.Home; error = null; notice = null }) { Text("← ${if (section is SettingsSection.PermissionList) "Permissions" else "Server Settings"}") }
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (val s = section) {
                     SettingsSection.Home -> SettingsHome { section = it }
-                    SettingsSection.About -> AboutForm(current, saving, error, notice) { edit -> save(edit) }
-                    SettingsSection.Theme -> ThemeForm(current, account, saving, error, notice) { edit -> save(edit) }
-                    SettingsSection.Search -> SearchForm(current, saving, error, notice) { edit -> save(edit) }
-                    SettingsSection.SignIn -> SignInForm(current, { configuration ?: current }, { error }, saving, error, notice) { edit -> save(edit) }
-                    SettingsSection.Federation -> FederationForm(current, saving, error, notice) { edit -> save(edit) }
-                    SettingsSection.Cdn -> CdnForm(current, saving, error, notice) { edit -> save(edit) }
-                    SettingsSection.Cluster -> ClusterForm(current, saving, error, notice) { edit -> save(edit) }
-                    is SettingsSection.Feature -> FeatureForm(current, s.kind, saving, error, notice) { edit -> save(edit) }
+                    SettingsSection.About -> AboutForm(current, saving, notice) { edit -> save(edit) }
+                    SettingsSection.Theme -> ThemeForm(current, account, saving, notice) { edit -> save(edit) }
+                    SettingsSection.Search -> SearchForm(current, saving, notice) { edit -> save(edit) }
+                    SettingsSection.SignIn -> SignInForm(current, { configuration ?: current }, saving, notice) { edit -> save(edit) }
+                    SettingsSection.Federation -> FederationForm(current, saving, notice) { edit -> save(edit) }
+                    SettingsSection.Cdn -> CdnForm(current, saving, notice) { edit -> save(edit) }
+                    SettingsSection.Cluster -> ClusterForm(current, saving, notice) { edit -> save(edit) }
+                    is SettingsSection.Feature -> FeatureForm(current, s.kind, saving, notice) { edit -> save(edit) }
                     SettingsSection.Permissions -> {
                         Text("What each kind of visitor can do before an admin changes it for one person.", color = LocalAppTheme.current.muted, fontSize = 13.sp)
                         for (set in PermissionSet.entries) OutlinedButton({ section = SettingsSection.PermissionList(set) }, Modifier.fillMaxWidth()) { Text(set.label, Modifier.weight(1f)); Text("›") }
                     }
-                    is SettingsSection.PermissionList -> PermissionListForm(current, s.set, saving, error, notice) { edit -> save(edit) }
+                    is SettingsSection.PermissionList -> PermissionListForm(current, s.set, saving, notice) { edit -> save(edit) }
                     SettingsSection.Market -> MarketForm(
-                        current, saving, error, notice,
+                        current, saving, notice,
                         // Connecting changes the server's configuration: it is read again, so nothing saved from here afterwards undoes it.
                         setUpAppStore = { bundleId, replacing -> data.setUpAppStore(bundleId, replacing).also { if (bundleId.isNotEmpty()) load() } },
                     ) { edit -> save(edit) }
@@ -208,15 +210,14 @@ private fun SettingsHome(open: (SettingsSection) -> Unit) {
 
 /** What the last save said, and the Save button. */
 @Composable
-private fun SaveSection(dirty: Boolean, saving: Boolean, error: String?, notice: String?, onSave: suspend () -> Unit) {
+private fun SaveSection(dirty: Boolean, saving: Boolean, notice: String?, onSave: suspend () -> Unit) {
     val scope = rememberCoroutineScope()
-    error?.let { ErrorLine(it) }
     if (notice != null && !dirty) Text("✓ $notice", color = Color(0xFF2E9E5B), fontSize = 13.sp)
     Button({ scope.launch { onSave() } }, Modifier.fillMaxWidth(), enabled = dirty && !saving) { Text(if (saving) "Saving…" else "Save") }
 }
 
 @Composable
-private fun AboutForm(config: ServerConfiguration, saving: Boolean, error: String?, notice: String?, save: suspend ((ServerConfiguration.Builder) -> Unit) -> Boolean) {
+private fun AboutForm(config: ServerConfiguration, saving: Boolean, notice: String?, save: suspend ((ServerConfiguration.Builder) -> Unit) -> Boolean) {
     var draft by remember { mutableStateOf(ServerAboutDraft.of(config)) }
     var saved by remember { mutableStateOf(draft) }
     Text("About", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -226,7 +227,7 @@ private fun AboutForm(config: ServerConfiguration, saving: Boolean, error: Strin
     OutlinedTextField(draft.privacyPolicy, { draft = draft.copy(privacyPolicy = it) }, Modifier.fillMaxWidth(), label = { Text("Privacy policy (Markdown)") }, minLines = 3, maxLines = 12)
     OutlinedTextField(draft.mediaPolicy, { draft = draft.copy(mediaPolicy = it) }, Modifier.fillMaxWidth(), label = { Text("Media policy (Markdown)") }, minLines = 3, maxLines = 12)
     ToggleRow("Hide the Countabilibar", draft.disableCountabilibar) { draft = draft.copy(disableCountabilibar = it) }
-    SaveSection(draft != saved, saving, error, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
+    SaveSection(draft != saved, saving, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
 }
 
 @Composable
@@ -239,7 +240,7 @@ internal fun <T> Choice(label: String, value: T, choices: List<T>, text: (T) -> 
 }
 
 @Composable
-private fun FeatureForm(config: ServerConfiguration, kind: FeatureKind, saving: Boolean, error: String?, notice: String?, save: suspend ((ServerConfiguration.Builder) -> Unit) -> Boolean) {
+private fun FeatureForm(config: ServerConfiguration, kind: FeatureKind, saving: Boolean, notice: String?, save: suspend ((ServerConfiguration.Builder) -> Unit) -> Boolean) {
     var draft by remember(kind) { mutableStateOf(FeatureDraft.of(config, kind)) }
     var saved by remember(kind) { mutableStateOf(draft) }
     val (userText, userUnit) = remember(kind) { ByteUnit.display(draft.defaultUserAllocationBytes) }
@@ -308,17 +309,17 @@ private fun FeatureForm(config: ServerConfiguration, kind: FeatureKind, saving: 
         ToggleRow("Don't generate link preview images", draft.disableLinkPreviewImages) { draft = draft.copy(disableLinkPreviewImages = it) }
         ToggleRow("Prefer a page's own preview image", draft.preferMetadataForLinkPreviewImages) { draft = draft.copy(preferMetadataForLinkPreviewImages = it) }
     }
-    SaveSection(effective != saved && allocationsValid, saving, error, notice) { val edit = effective; if (save { edit.apply(it, kind) }) saved = edit }
+    SaveSection(effective != saved && allocationsValid, saving, notice) { val edit = effective; if (save { edit.apply(it, kind) }) saved = edit }
 }
 
 @Composable
-private fun PermissionListForm(config: ServerConfiguration, set: PermissionSet, saving: Boolean, error: String?, notice: String?, save: suspend ((ServerConfiguration.Builder) -> Unit) -> Boolean) {
+private fun PermissionListForm(config: ServerConfiguration, set: PermissionSet, saving: Boolean, notice: String?, save: suspend ((ServerConfiguration.Builder) -> Unit) -> Boolean) {
     val initial = remember(set) { set.permissions(config).toSet() }
     var chosen by remember(set) { mutableStateOf(initial) }
     var saved by remember(set) { mutableStateOf(initial) }
     Text(set.label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     for (permission in PermissionSet.grantable) ToggleRow(PermissionSet.label(permission), permission in chosen) { on -> chosen = if (on) chosen + permission else chosen - permission }
-    SaveSection(chosen != saved, saving, error, notice) {
+    SaveSection(chosen != saved, saving, notice) {
         // Keep the server's own order for what it already had, then add the rest.
         val existing = set.permissions(config).filter { it in chosen }
         val list = existing + PermissionSet.grantable.filter { it in chosen && it !in existing }
@@ -336,7 +337,7 @@ private fun FormTitle(text: String) = Text(text, style = MaterialTheme.typograph
 private fun Note(text: String) = Text(text, color = LocalAppTheme.current.muted, fontSize = 12.sp)
 
 @Composable
-private fun SearchForm(config: ServerConfiguration, saving: Boolean, error: String?, notice: String?, save: Save) {
+private fun SearchForm(config: ServerConfiguration, saving: Boolean, notice: String?, save: Save) {
     val search = config.searchSettings
     var draft by remember { mutableStateOf(SearchDraft.of(config)) }
     var saved by remember { mutableStateOf(draft) }
@@ -358,11 +359,11 @@ private fun SearchForm(config: ServerConfiguration, saving: Boolean, error: Stri
             }
         }
     }
-    SaveSection(draft != saved, saving, error, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
+    SaveSection(draft != saved, saving, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
 }
 
 @Composable
-private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accounts.RellmAccount, saving: Boolean, error: String?, notice: String?, save: Save) {
+private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accounts.RellmAccount, saving: Boolean, notice: String?, save: Save) {
     val theme = LocalAppTheme.current
     val start = remember { ServerColorField.entries.associateWith { it.argb(config.serverInfo.colors) } }
     var hexes by remember { mutableStateOf(start.mapValues { (_, v) -> v?.let { ServerColorValue.hex(it) } ?: "" }) }
@@ -381,7 +382,7 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
         }
     }
     Note("Primary tints buttons and accents; Navigation the tab bar. Author, Admin and Moderator color those badges.")
-    SaveSection(hexes != savedHexes && valid, saving, error, notice) {
+    SaveSection(hexes != savedHexes && valid, saving, notice) {
         val values = parsed
         val ok = save { configuration ->
             val themed = configuration.serverInfo.colors.toBuilder()
@@ -468,7 +469,7 @@ private fun ThemeForm(config: ServerConfiguration, account: org.rellm.core.accou
         Choice("Strip calendar view", nav.eventsStripMode, NavigationPages.calendarModes, NavigationPages::calendarLabel) { nav = nav.copy(eventsStripMode = it) }
     }
     Note("Pinned posts are chosen from a post's own page.")
-    SaveSection(nav != savedNav, saving, error, notice) { val edit = nav; if (save { edit.apply(it) }) savedNav = edit }
+    SaveSection(nav != savedNav, saving, notice) { val edit = nav; if (save { edit.apply(it) }) savedNav = edit }
     editing?.let { tab ->
         NavigationTabDialog(tab, account, onDismiss = { editing = null }) { done ->
             nav = if (done.id < 0) nav.adding(done) else nav.replacing(done)
@@ -519,7 +520,7 @@ private fun NavigationTabDialog(initial: NavigationTabDraft, account: org.rellm.
 }
 
 @Composable
-private fun SignInForm(config: ServerConfiguration, latest: () -> ServerConfiguration, latestError: () -> String?, saving: Boolean, error: String?, notice: String?, save: Save) {
+private fun SignInForm(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, notice: String?, save: Save) {
     var draft by remember { mutableStateOf(SignInDraft.of(config)) }
     var saved by remember { mutableStateOf(draft) }
     FormTitle("Sign-in and contact")
@@ -535,22 +536,20 @@ private fun SignInForm(config: ServerConfiguration, latest: () -> ServerConfigur
     Note("Used in the order they were turned on. Set up each provider's keys below.")
     SectionHeader("Email providers", Modifier)
     for (api in SignInChoices.emailApis) ToggleRow(SignInChoices.label(api), api in draft.emailApis) { draft = draft.copy(emailApis = draft.emailApis.toggled(api, it)) }
-    SaveSection(draft != saved, saving, error, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
+    SaveSection(draft != saved, saving, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
     HorizontalDivider()
     SectionHeader("Provider keys", Modifier)
     for (spec in Providers.phone + Providers.email) ProviderCard(spec, config, saving, save)
     HorizontalDivider()
     SectionHeader("Push notifications", Modifier)
     Note("The keys this server notifies the native apps' devices with (new Messages and fulfillment notes). Browsers use the Web Push keys on the web app. A private key is never shown again once saved.")
-    ApnsKeysCard(config, latest, saving, latestError, save)
-    FcmKeyCard(config, latest, saving, latestError, save)
+    ApnsKeysCard(config, latest, saving, save)
+    FcmKeyCard(config, latest, saving, save)
 }
 
 /** Apple Push (APNs): three key slots, a private key write-only (blank keeps the saved one). Saving replaces the server's `APNS_*` environment variables entirely. */
 @Composable
-private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, currentError: () -> String?, save: Save) {
-    // The server's reason for this card's own last refused save (not whatever the page says later about another save).
-    var refusal by remember { mutableStateOf<String?>(null) }
+private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, save: Save) {
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(ApnsKeysDraft.of(config)) }
@@ -581,14 +580,12 @@ private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfig
                     visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
                 )
             }
-            refusal?.let { ErrorLine(it) }
-            failure?.let { ErrorLine(it) }
+            ReportError(failure) { failure = null }
             Button({
                 val form = draft
                 scope.launch {
                     failure = null
-                    refusal = null
-                    if (!save { form.apply(it) }) { refusal = currentError() ?: "The server refused the change."; return@launch }
+                    if (!save { form.apply(it) }) return@launch
                     // The server's answer, read back: an older server accepts the call and ignores the keys, and a saved key's IDs only change with its private key.
                     val answer = latest()
                     if (form.isConfirmedBy(answer)) { val fresh = ApnsKeysDraft.of(answer); draft = fresh; saved = fresh }
@@ -601,9 +598,7 @@ private fun ApnsKeysCard(config: ServerConfiguration, latest: () -> ServerConfig
 
 /** Firebase Push (FCM): the service account key file, write-only (a blank file keeps the saved one; Remove clears it). Saving replaces the server's `FCM_SERVICE_ACCOUNT_JSON` environment variable. */
 @Composable
-private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, currentError: () -> String?, save: Save) {
-    // The server's reason for this card's own last refused save (not whatever the page says later about another save).
-    var refusal by remember { mutableStateOf<String?>(null) }
+private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfiguration, saving: Boolean, save: Save) {
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(FcmKeyDraft.of(config)) }
@@ -627,14 +622,12 @@ private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfigur
                 visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
             )
             Note("In the Firebase console: Project settings, Service accounts, Generate new private key, then paste the file's contents. The account needs the Firebase Cloud Messaging API Admin (or Firebase Admin SDK Administrator) role. Leave it blank to keep the saved one.")
-            refusal?.let { ErrorLine(it) }
-            failure?.let { ErrorLine(it) }
+            ReportError(failure) { failure = null }
             Button({
                 val form = draft
                 scope.launch {
                     failure = null
-                    refusal = null
-                    if (!save { form.apply(it) }) { refusal = currentError() ?: "The server refused the change."; return@launch }
+                    if (!save { form.apply(it) }) return@launch
                     // The server's answer, read back: an older server accepts the call and ignores the key.
                     val answer = latest()
                     if (form.isConfirmedBy(answer)) draft = FcmKeyDraft.of(answer) else failure = "The server didn't store the key. It may be too old to keep it here."
@@ -644,8 +637,7 @@ private fun FcmKeyCard(config: ServerConfiguration, latest: () -> ServerConfigur
                 TextButton({
                     scope.launch {
                         failure = null
-                        refusal = null
-                        if (!save { FcmKeyDraft.remove(it) }) { refusal = currentError() ?: "The server refused the change."; return@launch }
+                        if (!save { FcmKeyDraft.remove(it) }) return@launch
                         val answer = latest()
                         if (FcmKeyDraft.isRemovalConfirmedBy(answer)) draft = FcmKeyDraft.of(answer) else failure = "The server didn't remove the key. It may be too old to keep it here."
                     }
@@ -662,7 +654,6 @@ private fun ProviderCard(spec: ProviderSpec, config: ServerConfiguration, saving
     var expanded by remember(spec.title) { mutableStateOf(false) }
     var draft by remember(spec.title) { mutableStateOf(spec.read(config)) }
     var saved by remember(spec.title) { mutableStateOf(draft) }
-    var failure by remember(spec.title) { mutableStateOf<String?>(null) }
     val theme = LocalAppTheme.current
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(theme.surfaceVariant).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
@@ -680,12 +671,10 @@ private fun ProviderCard(spec: ProviderSpec, config: ServerConfiguration, saving
                 )
             }
             for (switch in spec.switches) ToggleRow(switch.label, draft.switch(switch.key)) { draft = draft.withSwitch(switch.key, it) }
-            failure?.let { ErrorLine(it) }
             Button({
                 val values = draft
                 scope.launch {
-                    failure = null
-                    if (save { spec.write(it, values) }) saved = values else failure = "Couldn't save ${spec.title}."
+                    if (save { spec.write(it, values) }) saved = values
                 }
             }, Modifier.fillMaxWidth(), enabled = draft != saved && !saving) { Text(if (saving) "Saving…" else "Save ${spec.title}") }
         }
@@ -694,7 +683,7 @@ private fun ProviderCard(spec: ProviderSpec, config: ServerConfiguration, saving
 
 @Composable
 private fun MarketForm(
-    config: ServerConfiguration, saving: Boolean, error: String?, notice: String?, setUpAppStore: suspend (String, Boolean) -> rellm.Market.SetUpAppStoreResponse, save: Save,
+    config: ServerConfiguration, saving: Boolean, notice: String?, setUpAppStore: suspend (String, Boolean) -> rellm.Market.SetUpAppStoreResponse, save: Save,
 ) {
     var enabled by remember { mutableStateOf(config.marketSettings.enabled) }
     var saved by remember { mutableStateOf(enabled) }
@@ -702,11 +691,11 @@ private fun MarketForm(
     ToggleRow("Open the Market", enabled) { enabled = it }
     Note(if (config.marketSettings.stripeConfigured) "Stripe is set up: the web Market can take payments." else "Stripe isn't set up yet, so the web Market can't take payments.")
     Note(if (config.marketSettings.appleConfigured) "The App Store is set up: the iOS app can sell products that have an App Store product ID (create them on the Market page). Their prices are 18% above the web price." else "The App Store isn't set up yet, so the iOS app can't sell anything.")
-    SaveSection(enabled != saved, saving, error, notice) { val on = enabled; if (save { it.marketSettings = it.marketSettings.toBuilder().setEnabled(on).build() }) saved = on }
+    SaveSection(enabled != saved, saving, notice) { val on = enabled; if (save { it.marketSettings = it.marketSettings.toBuilder().setEnabled(on).build() }) saved = on }
     HorizontalDivider()
     SectionHeader("Payment providers", Modifier)
     ProviderCard(Providers.stripe, config, saving, save)
-    AppStoreCard(config, saving, error, setUpAppStore, save)
+    AppStoreCard(config, saving, setUpAppStore, save)
 }
 
 /**
@@ -714,7 +703,7 @@ private fun MarketForm(
  * tab, the iOS app's `AppStoreSettingsSection`.)
  */
 @Composable
-private fun AppStoreCard(config: ServerConfiguration, saving: Boolean, saveError: String?, setUp: suspend (String, Boolean) -> rellm.Market.SetUpAppStoreResponse, save: Save) {
+private fun AppStoreCard(config: ServerConfiguration, saving: Boolean, setUp: suspend (String, Boolean) -> rellm.Market.SetUpAppStoreResponse, save: Save) {
     val scope = rememberCoroutineScope()
     val theme = LocalAppTheme.current
     var expanded by remember { mutableStateOf(false) }
@@ -755,7 +744,6 @@ private fun AppStoreCard(config: ServerConfiguration, saving: Boolean, saveError
             singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard,
         )
         Note(AppStoreSettingsDraft.KEY_NOTE)
-        saveError?.let { ErrorLine(it) }
         Button({
             val form = draft
             scope.launch { if (save { form.apply(it, opened) }) draft = draft.copy(privateKey = "") }
@@ -774,7 +762,7 @@ private fun AppStoreCard(config: ServerConfiguration, saving: Boolean, saveError
                     }
                 }
             }
-            failure?.let { ErrorLine(it) }
+            ReportError(failure) { failure = null }
         }
         AppStoreLinks(
             AppStoreAdmin.apiKeysLink, AppStoreAdmin.agreementsLink, AppStoreAdmin.appInfoLink(config.marketSettings.appleConfig.appleAppId),
@@ -784,7 +772,7 @@ private fun AppStoreCard(config: ServerConfiguration, saving: Boolean, saveError
 }
 
 @Composable
-private fun FederationForm(config: ServerConfiguration, saving: Boolean, error: String?, notice: String?, save: Save) {
+private fun FederationForm(config: ServerConfiguration, saving: Boolean, notice: String?, save: Save) {
     var draft by remember { mutableStateOf(FederationDraft.of(config)) }
     var saved by remember { mutableStateOf(draft) }
     val noCaps = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None)
@@ -822,14 +810,14 @@ private fun FederationForm(config: ServerConfiguration, saving: Boolean, error: 
     OutlinedTextField(draft.xClientSecret, { draft = draft.copy(xClientSecret = it) }, Modifier.fillMaxWidth(), label = { Text("Client secret (blank keeps the saved one)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard)
     ToggleRow("Allow unsecured federated sign-in from localhost", draft.allowLocalhostAuth) { draft = draft.copy(allowLocalhostAuth = it) }
     Note("For development only.")
-    SaveSection(draft != saved, saving, error, notice) {
+    SaveSection(draft != saved, saving, notice) {
         val edit = draft
         if (save { edit.apply(it) }) { draft = edit.withoutSecrets(); saved = draft }
     }
 }
 
 @Composable
-private fun CdnForm(config: ServerConfiguration, saving: Boolean, error: String?, notice: String?, save: Save) {
+private fun CdnForm(config: ServerConfiguration, saving: Boolean, notice: String?, save: Save) {
     var draft by remember { mutableStateOf(CdnDraft.of(config)) }
     var saved by remember { mutableStateOf(draft) }
     val noCaps = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None)
@@ -844,11 +832,11 @@ private fun CdnForm(config: ServerConfiguration, saving: Boolean, error: String?
     ToggleRow("Serve gRPC through the CDN", draft.cdnGrpc) { draft = draft.copy(cdnGrpc = it) }
     OutlinedTextField(draft.mediaIPv4Allowlist, { draft = draft.copy(mediaIPv4Allowlist = it) }, Modifier.fillMaxWidth(), label = { Text("Allowed IPv4 ranges") }, minLines = 2, maxLines = 6, keyboardOptions = noCaps)
     OutlinedTextField(draft.mediaIPv6Allowlist, { draft = draft.copy(mediaIPv6Allowlist = it) }, Modifier.fillMaxWidth(), label = { Text("Allowed IPv6 ranges") }, minLines = 2, maxLines = 6, keyboardOptions = noCaps)
-    SaveSection(draft != saved && !draft.hostTooLong, saving, error, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
+    SaveSection(draft != saved && !draft.hostTooLong, saving, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
 }
 
 @Composable
-private fun ClusterForm(config: ServerConfiguration, saving: Boolean, error: String?, notice: String?, save: Save) {
+private fun ClusterForm(config: ServerConfiguration, saving: Boolean, notice: String?, save: Save) {
     var draft by remember { mutableStateOf(ClusterDraft.of(config)) }
     var saved by remember { mutableStateOf(draft) }
     val noCaps = KeyboardOptions(autoCorrectEnabled = false, capitalization = KeyboardCapitalization.None)
@@ -857,5 +845,5 @@ private fun ClusterForm(config: ServerConfiguration, saving: Boolean, error: Str
     OutlinedTextField(draft.conductorHost, { draft = draft.copy(conductorHost = it) }, Modifier.fillMaxWidth(), label = { Text("Conductor host") }, singleLine = true, keyboardOptions = noCaps)
     OutlinedTextField(draft.sharedSecret, { draft = draft.copy(sharedSecret = it) }, Modifier.fillMaxWidth(), label = { Text("Shared secret") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = SecretKeyboard)
     Note("Servers in one cluster share heavy work (browsers, ffmpeg, ImageMagick) through the conductor. Needs the cluster-settings permission.")
-    SaveSection(draft != saved, saving, error, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
+    SaveSection(draft != saved, saving, notice) { val edit = draft; if (save { edit.apply(it) }) saved = edit }
 }

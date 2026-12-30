@@ -563,6 +563,7 @@ struct TopPanelCard: View {
                         case .starred: StarredPage()
                         }
                     }
+                    .errorPopoverHost()
                     // Nothing opaque inside: the glass is the card's background.
                     .scrollContentBackground(.hidden)
                     .toolbar {

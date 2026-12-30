@@ -2865,6 +2865,8 @@ sendMessage =
 
  Deletes a user by ID. *Authenticated.*
  Deleting other users requires `ADMIN` permissions.
+ Only the user's `id` is read. An account that has bought or subscribed to anything in the Market can't be deleted
+ (`FAILED_PRECONDITION`, `account_has_purchases`; nothing of it is deleted then).
 
 
 -}

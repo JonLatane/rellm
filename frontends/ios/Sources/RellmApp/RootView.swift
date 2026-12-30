@@ -861,6 +861,7 @@ private struct TabPage: View {
     var body: some View {
         NavigationStack(path: $router.path) {
             page
+                .errorPopoverHost()
                 .clearingSideColumn()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.background.ignoresSafeArea())

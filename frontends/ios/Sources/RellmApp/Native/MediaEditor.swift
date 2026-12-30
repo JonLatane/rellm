@@ -177,6 +177,9 @@ struct MediaEditorSheet: View {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
+            .reportsError(model.saveError)
+            .reportsError(model.deleteError)
+            .errorPopoverHost()
             .navigationTitle("Edit Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -225,9 +228,6 @@ struct MediaEditorSheet: View {
 
     private func form(_ draft: Binding<MediaDraft>) -> some View {
         Form {
-            if let error = model.saveError {
-                Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-            }
             Section("Name") { TextField("Name", text: draft.name) }
             credits(draft)
             Section("Description") { TextField("Description", text: draft.description, axis: .vertical).lineLimit(3...10) }
@@ -415,7 +415,6 @@ struct MediaEditorSheet: View {
                         sizeBar(versions)
                     }
                 }
-                if let error = model.deleteError { Text(error).font(.footnote).foregroundStyle(.red) }
             } header: {
                 Text("Stored Versions")
             } footer: {
