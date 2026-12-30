@@ -79,7 +79,7 @@ rellm deploy list_email_domains -n jonline-email
 rellm deploy add_email_domain -n mynamespace --domain my.domain.example.com EMAIL_NAMESPACE=jonline-email
 ```
 
-`create_email` and `update_email` refuse to start a second Stalwart on a cluster that has one in some other namespace, and `remove_email`, which deletes the whole namespace, refuses one that holds anything else.
+`create_email` and `update_email` refuse to start a second Stalwart on a cluster that has one in some other namespace, and `remove_email`, which deletes the whole namespace, refuses one without Stalwart, or with any other workload or volume in it.
 
 ## Onboarding a domain
 

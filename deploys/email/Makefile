@@ -51,11 +51,14 @@ update_email:
 restart_email:
 	kubectl rollout restart statefulset stalwart -n $(EMAIL_NAMESPACE)
 # Deletes the shared mail server's Namespace, PVC and StatefulSet (so, its stored mail), hence CONFIRM. The whole
-# namespace goes, so it is refused if anything but Stalwart runs or stores data there (e.g. `-n` named a site).
+# namespace goes, so it is refused if Stalwart isn't there, or anything else runs or stores data there (e.g. `-n` named
+# a site). Stalwart's own pods are told apart by their label, everything else by name.
 remove_email:
 	@test "$(CONFIRM)" = "$(EMAIL_NAMESPACE)" || (echo "This deletes the shared Stalwart mail server in $(EMAIL_NAMESPACE), including its data volume and the namespace itself. Re-run with CONFIRM=$(EMAIL_NAMESPACE)." >&2 && exit 1)
-	@found="$$(kubectl get deployment,statefulset,daemonset,cronjob,pvc -n $(EMAIL_NAMESPACE) -o name)" || exit 1; \
-	others="$$(printf '%s\n' "$$found" | grep -vE '^$$|/stalwart(-data)?$$')"; \
+	@found="$$(kubectl get deployment,statefulset,daemonset,cronjob,job,pvc -n $(EMAIL_NAMESPACE) -o name)" || exit 1; \
+	pods="$$(kubectl get pod -l 'app!=stalwart' -n $(EMAIL_NAMESPACE) -o name)" || exit 1; \
+	printf '%s\n' "$$found" | grep -qE '/stalwart(-data)?$$' || (echo "Not deleting $(EMAIL_NAMESPACE): Stalwart isn't in it." >&2 && exit 1) || exit 1; \
+	others="$$(printf '%s\n' "$$found" "$$pods" | grep -vE '^$$|/stalwart(-data)?$$')"; \
 	test -z "$$others" || (echo "Not deleting $(EMAIL_NAMESPACE): it also holds" $$others >&2 && exit 1)
 	$(email_manifest) | kubectl delete -f - -n $(EMAIL_NAMESPACE)
 

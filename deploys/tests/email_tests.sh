@@ -49,7 +49,8 @@ case "$*" in *" -f -"*) cat > "$STUB_LOG.fed" ;; esac
 [ -z "${STUB_FAIL:-}" ] || case "$*" in *"$STUB_FAIL"*) exit 1 ;; esac
 case "$*" in
   "get deployment,statefulset -A -l app=stalwart"*) for n in ${STUB_STALWART_IN:-}; do echo "$n"; done ;;
-  "get deployment,statefulset,daemonset,cronjob,pvc -n"*) for n in ${STUB_HOLDS:-}; do echo "$n"; done ;;
+  "get deployment,statefulset,daemonset,cronjob,job,pvc -n"*) for n in ${STUB_HOLDS:-}; do echo "$n"; done ;;
+  "get pod -l app!=stalwart -n"*) for n in ${STUB_PODS:-}; do echo "$n"; done ;;
 esac
 exit 0
 STUB
@@ -113,13 +114,25 @@ email remove_email NAMESPACE=jonline-email CONFIRM=rellm-email
 check_nonzero "remove_email -n wants that namespace as CONFIRM" "$STATUS"
 STUB_HOLDS="statefulset.apps/stalwart persistentvolumeclaim/stalwart-data" email remove_email NAMESPACE=jonline-email CONFIRM=jonline-email
 check_eq "remove_email -n --confirm deletes from that namespace" "kubectl delete -f - -n jonline-email" "$(writes)"
-STUB_HOLDS="deployment.apps/rellm deployment.apps/stalwart" email remove_email NAMESPACE=my-site CONFIRM=my-site
-check_nonzero "remove_email refuses a namespace with something else in it" "$STATUS"
-check_contains "... and says what" "$OUT" "deployment.apps/rellm"
+for other in deployment.apps/rellm job.batch/migrate; do
+  STUB_HOLDS="$other deployment.apps/stalwart" email remove_email NAMESPACE=my-site CONFIRM=my-site
+  check_nonzero "remove_email refuses a namespace that also holds $other" "$STATUS"
+  check_contains "... and says so" "$OUT" "$other"
+  check_eq "... deleting nothing" "" "$(writes)"
+done
+STUB_HOLDS="statefulset.apps/stalwart" STUB_PODS="pod/debug" email remove_email NAMESPACE=my-site CONFIRM=my-site
+check_nonzero "remove_email refuses a namespace with a pod that isn't Stalwart's" "$STATUS"
+check_contains "... and says so" "$OUT" "pod/debug"
 check_eq "... deleting nothing" "" "$(writes)"
-STUB_FAIL="get deployment" email remove_email NAMESPACE=my-site CONFIRM=my-site
-check_nonzero "remove_email stops if the cluster can't be asked" "$STATUS"
+STUB_HOLDS="" email remove_email NAMESPACE=my-site CONFIRM=my-site
+check_nonzero "remove_email refuses a namespace without Stalwart" "$STATUS"
+check_contains "... and says so" "$OUT" "Stalwart isn't in it"
 check_eq "... deleting nothing" "" "$(writes)"
+for failing in "get deployment" "get pod"; do
+  STUB_HOLDS="statefulset.apps/stalwart" STUB_FAIL="$failing" email remove_email NAMESPACE=my-site CONFIRM=my-site
+  check_nonzero "remove_email stops if '$failing' fails" "$STATUS"
+  check_eq "... deleting nothing" "" "$(writes)"
+done
 
 # The rest just act there.
 for target in restart_email deploy_email_restart deploy_email_monitor_rollout deploy_email_admin_port_forward; do
