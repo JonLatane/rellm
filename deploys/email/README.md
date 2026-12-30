@@ -64,6 +64,23 @@ Get the shared ingress's external IP (what your MX records will point at - Stalw
 make deploy_email_get_ip
 ```
 
+### Stalwart in another namespace
+
+It runs in `rellm-email` unless told otherwise (clusters set up before the rename to Rellm have it in `jonline-email`). Every command here takes `-n`/`--namespace` for that:
+
+```bash
+rellm deploy update_email -n jonline-email
+rellm deploy list_email_domains -n jonline-email
+```
+
+`add_email_domain`/`remove_email_domain` are the exception: their `-n` is the *site* the domain's mail goes to, so they take `EMAIL_NAMESPACE` for Stalwart's. (Setting that in your shell works for every command, and wins over `-n`.)
+
+```bash
+rellm deploy add_email_domain -n mynamespace --domain my.domain.example.com EMAIL_NAMESPACE=jonline-email
+```
+
+`create_email` and `update_email` refuse to start a second Stalwart on a cluster that has one in some other namespace, and `remove_email`, which deletes the whole namespace, refuses one that holds anything else.
+
 ## Onboarding a domain
 
 Unlike `deploys/ingress`'s `add_ingress_domain`, this isn't a `kubectl apply` of generated YAML - Stalwart keeps its accepted-domains list and MTA Hook definitions in its own database. `add_email_domain`/`remove_email_domain`/`list_email_domains` script that database through Stalwart's REST Management API (its JMAP-based `x:Domain`/`x:MtaHook` extension objects; see [stalw.art/docs/api/management](https://stalw.art/docs/api/management/overview/)) instead of walking the admin UI by hand.

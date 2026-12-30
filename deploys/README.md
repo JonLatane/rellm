@@ -487,6 +487,8 @@ DigitalOcean (DOKS) replaces every node in an upgrade and lists warnings first. 
   ```bash
   rellm deploy update_email
   ```
+
+  If yours isn't in `rellm-email` (it was `jonline-email` before the rename to Rellm), say where: `rellm deploy update_email -n jonline-email`.
 * **"Custom node taints will be lost if node is replaced or upgraded"**: nothing in Rellm sets or needs a node taint. See what it is:
 
   ```bash
@@ -559,7 +561,7 @@ Settings other than the namespace are `VAR=value` arguments to `rellm deploy` (e
 | `BRAND` | `native_app_links`, `native_app_links_plan` | empty (every brand) | `rellm`, `bullcity`, `oakcity` or `jonline`: name only that brand's app (a server that is that brand's own site); what `--brand <brand>` sets |
 | `GENERATE_KEYS`, `INCLUDE_UPLOAD_KEYS` | `native_app_links`, `native_app_links_plan` | empty | Any value: `--generate-keys` (make missing Android upload keystores) / `--include-upload-keys` (list upload keys beside Play's) |
 | `KEYS_DIR`, `KUBECTL_FLAGS` | `native_app_links`, `native_app_links_plan` | `~/.rellm/native-app-keys`, empty | Where the key files and the lists written to the secrets go; extra `kubectl` flags such as `--context my-cluster` (the script reads both from the environment) |
-| `CONFIRM` | `delete_backend_data_pvcs`, `delete_backend_central_data`, `remove_ingress` (`deploy_ingress_controller_delete`), `remove_email`, `delete_central_storage` | none (required) | Must equal the namespace the target deletes from -- the site's `NAMESPACE`, or for the cluster-wide ones `traefik-ingress` (`INGRESS_NAMESPACE`), `rellm-email` and `rellm-storage` (`STORAGE_NAMESPACE`) -- confirms a destructive, permanent delete; what `--confirm <namespace>` sets |
+| `CONFIRM` | `delete_backend_data_pvcs`, `delete_backend_central_data`, `remove_ingress` (`deploy_ingress_controller_delete`), `remove_email`, `delete_central_storage` | none (required) | Must equal the namespace the target deletes from -- the site's `NAMESPACE`, or for the cluster-wide ones `traefik-ingress` (`INGRESS_NAMESPACE`), `rellm-email` (`EMAIL_NAMESPACE`) and `rellm-storage` (`STORAGE_NAMESPACE`) -- confirms a destructive, permanent delete; what `--confirm <namespace>` sets |
 | `VERSION` | `set_backend_version` | required | The release to run; `rellm deploy` also takes it as a bare argument |
 | `REPO_IMAGES` | `update_internal_central_data_backend` | unset | Set to `1` to deploy the manifests' image tags instead of keeping the images currently running |
 | `BACKEND_REPLICAS` | `start_backend` | `2` | Replicas restored after a `stop_backend` maintenance window |
@@ -570,6 +572,7 @@ Settings other than the namespace are `VAR=value` arguments to `rellm deploy` (e
 | `TEST_GRPC_TARGET` | `deploy_test_be*` | `<the backend's external IP>:443` (`:80` for `deploy_test_be_unsecured`) | What the smoke tests connect to |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | `create_email_admin_secret` and the `*_email_domain` targets | `admin`; none (required) | Stalwart's admin credentials |
 | `STALWART_ADMIN_URL` | the `*_email_domain` targets | `http://localhost:8080/jmap` | Stalwart's Management API |
+| `EMAIL_NAMESPACE` | the `*_email*` targets | `rellm-email` | Where the shared Stalwart runs. `-n <namespace>` sets it too, except for `add_email_domain`/`remove_email_domain`, where `-n` is the site the mail goes to |
 | `INGRESS_NAMESPACE`, `TRAEFIK_VERSION` | ingress targets | `traefik-ingress`; pinned in `ingress/Makefile` | Where the shared Traefik runs, and its version |
 | `SOURCE`, `TARGET`, `COLUMN` | `copy_server_configuration` (and `copy_server_cluster_configuration`/`copy_server_vapid_configuration`, which don't take `COLUMN`) | none (required) | Namespaces to copy a `server_configurations` column between, and which column |
 | `--tail`, `--lines <n>` | `view_*_logs` | | Not variables, but flags (`LOG_TAIL=1`, `LOG_LINES=<n>` in `make` terms) -- see [Viewing Logs](#viewing-logs) |
