@@ -97,6 +97,11 @@ spec:
             # connection the way there is on 443's TLS ClientHellos; STARTTLS just
             # upgrades the same already-routed connection in place.
             - --entryPoints.smtp.address=:25
+            # Only for the readiness probe below (the Service doesn't expose it). `manualrouting` turns off the
+            # built-in /ping, which answers before any route is loaded.
+            - --entryPoints.traefik.address=:8080
+            - --ping=true
+            - --ping.manualrouting=true
           ports:
             - name: web
               containerPort: 80
@@ -107,6 +112,33 @@ spec:
             - name: smtp
               containerPort: 25
               protocol: TCP
+            - name: ready
+              containerPort: 8080
+              protocol: TCP
+          # A new Traefik answers every site with a 404 until it has read the routes from Kubernetes (and a CDN may
+          # cache those 404s). /ready is itself one of those routes (`traefik-ready` below), so it answers only
+          # once they are loaded.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8080
+            periodSeconds: 2
+---
+# Answers the readiness probe above.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: traefik-ready
+  namespace: traefik-ingress
+spec:
+  entryPoints:
+    - traefik
+  routes:
+    - kind: Rule
+      match: Path(`/ready`)
+      services:
+        - kind: TraefikService
+          name: ping@internal
 ---
 apiVersion: v1
 kind: Service

@@ -93,6 +93,13 @@ mk_dry update_backend NAMESPACE=my-site
 check_contains "update_backend does the manifests" "$OUT" "update_backend_manifest"
 check_contains "... then the version" "$OUT" "update_backend_version"
 
+# A server pod gets traffic only once it is listening, on the one port every server always has.
+for manifest in "$DEPLOYS_SRC"/k8s/server_*.yaml; do
+  probe="$(awk '/^---/ { server = 0 } /^  name: rellm$/ { server = 1 } server && /readinessProbe:/ { n = 4 } n-- > 0' "$manifest")"
+  check_contains "$(basename "$manifest") has a readiness probe" "$probe" "tcpSocket:"
+  check_contains "... on port 80" "$probe" "port: 80"
+done
+
 # Pods with a block storage volume must belong to a StatefulSet (DigitalOcean's pre-upgrade check warns otherwise).
 offenders="$(find "$DEPLOYS_SRC" -name '*.yaml' ! -name '*.generated.yaml' -exec awk '
   FNR == 1 || /^---/ { deployment = 0 }

@@ -226,6 +226,13 @@ spec:
             - containerPort: 27705
               protocol: TCP
               name: rellm-mail
+          # No traffic until the server is listening: it opens its ports only once its database, object storage
+          # and website are up. Port 80 because it is always served, with TLS (redirecting) or without; 443 opens
+          # only with a usable certificate, and 8000 can be turned off.
+          readinessProbe:
+            tcpSocket:
+              port: 80
+            periodSeconds: 2
 ---
 # Runs backend/background_jobs.sh (delete_expired_tokens, sync_sources,
 # delete_unowned_media, update_user_counts, convert_media_sizes -- see that file for the

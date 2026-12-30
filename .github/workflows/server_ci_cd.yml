@@ -2078,7 +2078,7 @@ jobs:
 
       - name: Warn when deploy manifests CI doesn't apply changed
         run: |-
-          changed="$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" -- deploys/k8s deploys/central_storage/k8s \
+          changed="$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" -- deploys/k8s deploys/central_storage/k8s deploys/ingress/k8s \
             ':!deploys/k8s/server_internal_central_data.yaml' ':!deploys/k8s/preview_generator_central_data.yaml' \
             ':!deploys/k8s/vector_search_service_central_data.yaml' ':!deploys/central_storage/k8s/k8s-central-embedding-service.yaml' \
             2>/dev/null | tr '\n' ' ' || true)"

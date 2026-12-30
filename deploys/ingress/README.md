@@ -48,6 +48,10 @@ rellm deploy update_ingress
 
 This covers every domain at once: it applies the current Traefik manifest and deletes, in each namespace, only the routes Rellm no longer uses. If a site's server is still too old for that, it says which one and how to update it, and changes nothing. It is safe to run again.
 
+### Sites that answer `404 page not found`
+
+A plain-text `404 page not found` comes from Traefik, not from Rellm: it has no route for that domain, or none of that site's `rellm` pods is ready (`kubectl get pods -n my_namespace`). Two readiness probes keep restarts from causing it: a new Traefik pod gets traffic only once it has read the routes (its probe, `/ready`, is itself a route), and a new `rellm` pod only once it is listening. A CDN may keep such a 404 for a few minutes after the site is back; purge its cache to end it sooner.
+
 ### Removing it
 
 To tear the shared controller back down (leaving any per-domain routes in place, harmlessly inert, and without touching the Traefik CRDs - deleting those would delete every domain's routes across the whole cluster, not just the controller):
