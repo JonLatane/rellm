@@ -396,8 +396,11 @@ first and only navigates it once registration resolves -- since that gap already
 stronger `S256` challenge instead of `plain`. Its result is an access token for a self-registered app, but
 only the authorization code for the admin's, which the Rellm server exchanges (`ExchangeMastodonCode`)
 since Mastodon requires that app's secret. The result arrives via `facebookLoginResult`.
+
+`attempt` comes back unchanged in every result, so a sign-in can tell its own from one it replaced (`"mastodon"`
+only; the others send 0). There is one popup window: opening another gives up on the one before.
 -}
-port facebookLoginPopup : { provider : String, appId : String, instanceHost : String } -> Cmd msg
+port facebookLoginPopup : { provider : String, appId : String, instanceHost : String, attempt : Int } -> Cmd msg
 
 
 {-| `{ ok : Bool, value : String, codeVerifier : String }` (the `codeVerifier` field is present

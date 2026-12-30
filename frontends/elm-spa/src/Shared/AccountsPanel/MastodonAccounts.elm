@@ -8,6 +8,7 @@ module Shared.AccountsPanel.MastodonAccounts exposing
     , isReauthError
     , mastodonAccountDecoder
     , mastodonPopupResultDecoder
+    , popupAttempt
     , performWithMastodonAccount
     , verifyMastodonCredentialsTask
     )
@@ -178,6 +179,13 @@ mastodonPopupResultDecoder rawValue =
         |> (\decoder -> Decode.decodeValue decoder rawValue)
         |> Result.mapError (\_ -> "The sign-in window sent back something unexpected.")
         |> Result.andThen identity
+
+
+{-| Which sign-in a `facebookLoginResult` payload answers: the `attempt` its `Ports.facebookLoginPopup` was sent with.
+-}
+popupAttempt : Decode.Value -> Maybe Int
+popupAttempt =
+    Decode.decodeValue (Decode.field "attempt" Decode.int) >> Result.toMaybe
 
 
 {-| What to tell the reader when `ExchangeMastodonCode` fails for `instanceHost`: the server's error codes (see that

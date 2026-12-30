@@ -1942,7 +1942,7 @@ per Mastodon instance `browsingHost`'s own admin has listed (`FederationInfo.mas
 isn't already connected (`AccountsPanel.mastodonAccounts`, see `AccountsPanel.connectableMastodonServers`).
 Nothing rendered at all if there's nothing connectable. Each button opens the OAuth popup
 (`AccountsPanel.MastodonConnectClicked`) -- never automatically, only on this explicit click --
-disabled (and shows "Connecting…") while `AccountsPanel.mastodonConnectPopupOpen` names this same
+disabled (and shows "Connecting…") while `AccountsPanel.mastodonConnect` names this same
 instance, so a slow/stuck popup can't be double-triggered. A server with no `appId` configured (per
 `MastodonServer.appId`'s own doc on that being admin-optional) shows its button disabled, with a
 small, dimmed "Auth Unavailable" notice alongside it.
@@ -1974,7 +1974,7 @@ mastodonConnectButton shared mastodonServer =
 
         connecting : Bool
         connecting =
-            shared.accounts.mastodonConnectPopupOpen == Just domain
+            Maybe.map .instanceHost shared.accounts.mastodonConnect == Just domain
 
         hasAppId : Bool
         hasAppId =
@@ -3841,7 +3841,7 @@ addAccountServerFormBusy shared activeType =
                 || (shared.accounts.addServerForm.status == AccountsPanel.Submitting)
 
         AccountsPanel.MastodonServerFormType ->
-            shared.accounts.mastodonConnectPopupOpen /= Nothing
+            shared.accounts.mastodonConnect /= Nothing
 
         AccountsPanel.BlueskyAccountFormType ->
             shared.accounts.blueskyConnectForm.status == AccountsPanel.Submitting

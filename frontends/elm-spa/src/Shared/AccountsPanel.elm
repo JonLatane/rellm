@@ -459,13 +459,11 @@ type alias Model =
     -- it short of clearing site data, an accepted first-pass limitation.
     , mastodonAccounts : List MastodonAccount
 
-    -- The instance host `MastodonConnectClicked` most recently opened a popup for, until that
-    -- popup's `Ports.facebookLoginResult` (`GotMastodonLoginResult`) settles -- `Nothing` the rest
-    -- of the time. Since only one such popup can meaningfully be open at once (mirrors
-    -- `Components.Pages.UserProfilePage`'s own single-popup-at-a-time flows), this alone is enough
-    -- to both disable every "Connect" button while one's in flight and know which `MastodonServer`
-    -- the eventual result belongs to.
-    , mastodonConnectPopupOpen : Maybe String
+    -- The Mastodon sign-in under way, from `MastodonConnectClicked` until its account is added or it fails --
+    -- `Nothing` the rest of the time. Starting another replaces it: whatever a replaced attempt still
+    -- brings back (popup, code exchange, credentials) is ignored, by its `attempt` number.
+    , mastodonConnect : Maybe MastodonConnect
+    , mastodonConnectAttempts : Int
 
     -- Why the last `MastodonConnectClicked` sign-in failed, for the Add Account form's Mastodon tab. Cleared
     -- when another one starts or the form is reopened/switched to another tab.
@@ -509,6 +507,16 @@ type alias Model =
     -- Rellm/Mastodon ones -- see `addAccountServerFormType`), but only rendered/reachable while
     -- `addAccountServerFormType == Just BlueskyAccountFormType`. See `BlueskyConnectForm`'s own doc.
     , blueskyConnectForm : BlueskyConnectForm
+    }
+
+
+{-| A Mastodon sign-in under way (`Model.mastodonConnect`). `appServer` is the Rellm server whose admin registered the
+app it uses, if any, and so the only one that can exchange its code.
+-}
+type alias MastodonConnect =
+    { attempt : Int
+    , instanceHost : String
+    , appServer : Maybe RellmServers.Connection
     }
 
 
@@ -637,8 +645,8 @@ type Msg
     | DismissFederatedSignInNotice
     | MastodonConnectClicked String
     | GotMastodonLoginResult Decode.Value
-    | GotMastodonCodeExchanged String String (Result Grpc.Error ExchangeMastodonCodeResponse)
-    | GotMastodonVerifyCredentialsResult String MastodonAccounts.MastodonLoginResult (Result Http.Error MastodonAccounts.MastodonProfile)
+    | GotMastodonCodeExchanged Int String (Result Grpc.Error ExchangeMastodonCodeResponse)
+    | GotMastodonVerifyCredentialsResult Int MastodonAccounts.MastodonLoginResult (Result Http.Error MastodonAccounts.MastodonProfile)
     | MastodonAccountRefreshed MastodonAccounts.MastodonAccount
     | MarkMastodonAccountNeedsReauth String String
     | AddAccountServerFormTypeSelected AccountOrServerFormType
@@ -1899,7 +1907,8 @@ init req flags blueskyAccountsFlags mastodonAccountsAndServersFlags =
       , pushEnableRequests = []
       , federatedSignInNotice = Nothing
       , mastodonAccounts = persistedMastodon.accounts
-      , mastodonConnectPopupOpen = Nothing
+      , mastodonConnect = Nothing
+      , mastodonConnectAttempts = 0
       , mastodonConnectError = Nothing
       , browsedMastodonInstances = persistedMastodon.browsedInstances
       , browseMastodonInstanceInput = ""
@@ -5320,94 +5329,87 @@ sendUpdate req msg model =
 
         MastodonConnectClicked instanceHost ->
             let
+                attempt : Int
+                attempt =
+                    model.mastodonConnectAttempts + 1
+
                 appId : String
                 appId =
                     mastodonServerFor model instanceHost |> Maybe.map .appId |> Maybe.withDefault ""
+
+                connect : MastodonConnect
+                connect =
+                    { attempt = attempt
+                    , instanceHost = instanceHost
+
+                    -- Remembered now, as `appId` is this server's: the main server may change while the popup is open.
+                    , appServer = RellmServers.rellmServerForHost model.servers model.mainFrontendHost |> Maybe.andThen RellmServers.connectionOf
+                    }
             in
-            ( { model | mastodonConnectPopupOpen = Just instanceHost, mastodonConnectError = Nothing }
-            , Ports.facebookLoginPopup { provider = "mastodon", appId = appId, instanceHost = instanceHost }
+            ( { model | mastodonConnect = Just connect, mastodonConnectAttempts = attempt, mastodonConnectError = Nothing }
+            , Ports.facebookLoginPopup { provider = "mastodon", appId = appId, instanceHost = instanceHost, attempt = attempt }
             )
 
         GotMastodonLoginResult value ->
-            case model.mastodonConnectPopupOpen of
+            -- Ignores another provider's popup too (this port fans out to every subscriber): only Mastodon's
+            -- attempts are numbered from 1.
+            case currentMastodonConnect (MastodonAccounts.popupAttempt value) model of
                 Nothing ->
-                    -- Not our popup (see `Ports.facebookLoginResult`'s own doc on this port fanning
-                    -- out to every subscriber) -- unreachable in practice, since nothing else in
-                    -- this module ever sets `mastodonConnectPopupOpen`, but harmless either way.
                     ( model, Cmd.none )
 
-                Just instanceHost ->
+                Just { attempt, instanceHost, appServer } ->
                     case MastodonAccounts.mastodonPopupResultDecoder value of
                         Ok (MastodonAccounts.SignedIn loginResult) ->
-                            ( model, verifyMastodonLogin instanceHost loginResult )
+                            ( model, verifyMastodonLogin attempt instanceHost loginResult )
 
                         Ok (MastodonAccounts.CodeToExchange { clientId, code, codeVerifier, redirectUri }) ->
-                            -- The app is one `mainFrontendHost`'s admin registered (`mastodonServerFor`), so that
-                            -- server is the one that can finish the sign-in.
-                            case RellmServers.rellmServerForHost model.servers model.mainFrontendHost |> Maybe.andThen RellmServers.connectionOf of
+                            case appServer of
                                 Just connection ->
                                     ( model
                                     , Grpc.new Rellm.exchangeMastodonCode
                                         { instanceHost = instanceHost, code = code, codeVerifier = codeVerifier, redirectUri = redirectUri }
                                         |> Grpc.setHost (RellmServers.connectionUrl connection)
                                         |> Grpc.toTask
-                                        |> Task.attempt (GotMastodonCodeExchanged instanceHost clientId)
+                                        |> Task.attempt (GotMastodonCodeExchanged attempt clientId)
                                     )
 
                                 Nothing ->
                                     ( mastodonConnectFailed ("Couldn't reach this server to finish connecting to " ++ instanceHost ++ ".") model, Cmd.none )
 
                         Err "cancelled" ->
-                            ( { model | mastodonConnectPopupOpen = Nothing }, Cmd.none )
+                            ( { model | mastodonConnect = Nothing }, Cmd.none )
 
                         Err message ->
                             ( mastodonConnectFailed message model, Cmd.none )
 
-        GotMastodonCodeExchanged instanceHost clientId result ->
-            case result of
-                Ok { accessToken, refreshToken } ->
+        GotMastodonCodeExchanged attempt clientId result ->
+            case ( currentMastodonConnect (Just attempt) model, result ) of
+                ( Nothing, _ ) ->
+                    ( model, Cmd.none )
+
+                ( Just { instanceHost }, Ok { accessToken, refreshToken } ) ->
                     ( model
-                    , verifyMastodonLogin instanceHost { accessToken = accessToken, refreshToken = refreshToken, clientId = clientId }
+                    , verifyMastodonLogin attempt instanceHost { accessToken = accessToken, refreshToken = refreshToken, clientId = clientId }
                     )
 
-                Err error ->
+                ( Just { instanceHost }, Err error ) ->
                     ( mastodonConnectFailed (MastodonAccounts.exchangeErrorMessage instanceHost error) model, Cmd.none )
 
-        GotMastodonVerifyCredentialsResult instanceHost loginResult (Ok { username, avatarUrl }) ->
-            let
-                -- A reconnect (`ReconnectMastodonAccountClicked`'s own use of this same
-                -- `MastodonConnectClicked` popup, see `UI.mastodonAccountRow`'s reauth button) lands
-                -- back here as a brand new OAuth result for an instance/username that may already
-                -- have a (now-stale) entry -- replace it in place rather than prepending a duplicate.
-                account : MastodonAccounts.MastodonAccount
-                account =
-                    { instanceHost = instanceHost
-                    , accessToken = loginResult.accessToken
-                    , refreshToken = loginResult.refreshToken
-                    , clientId = loginResult.clientId
-                    , username = username
-                    , sortOrder = nextFrontAccountSortOrder model
-                    , needsReauth = False
-                    , avatarUrl = avatarUrl
-                    }
+        GotMastodonVerifyCredentialsResult attempt loginResult result ->
+            case ( currentMastodonConnect (Just attempt) model, result ) of
+                ( Nothing, _ ) ->
+                    ( model, Cmd.none )
 
-                newModel : Model
-                newModel =
-                    { model
-                        | mastodonConnectPopupOpen = Nothing
-                        , addAccountServerFormType = Nothing
-                        , reauthenticatingAccount = Nothing
-                        , mastodonAccounts =
-                            account
-                                :: List.filter
-                                    (\a -> not (a.instanceHost == instanceHost && a.username == username))
-                                    model.mastodonAccounts
-                    }
-            in
-            ( newModel, Ports.persistMastodonAccountsAndServers (encodeMastodonAccountsAndServers newModel) )
+                ( Just { instanceHost }, Ok profile ) ->
+                    let
+                        newModel : Model
+                        newModel =
+                            addMastodonAccount instanceHost loginResult profile model
+                    in
+                    ( newModel, Ports.persistMastodonAccountsAndServers (encodeMastodonAccountsAndServers newModel) )
 
-        GotMastodonVerifyCredentialsResult instanceHost _ (Err _) ->
-            ( mastodonConnectFailed ("Signed in to " ++ instanceHost ++ ", but couldn't read your account there. Please try again.") model, Cmd.none )
+                ( Just { instanceHost }, Err _ ) ->
+                    ( mastodonConnectFailed ("Signed in to " ++ instanceHost ++ ", but couldn't read your account there. Please try again.") model, Cmd.none )
 
         MastodonAccountRefreshed refreshedAccount ->
             -- `MastodonAccounts.performWithMastodonAccount` rotated `refreshedAccount`'s tokens (see
@@ -6026,7 +6028,7 @@ opened for it, as a reconnect starts from an account's row with the form closed.
 mastodonConnectFailed : String -> Model -> Model
 mastodonConnectFailed message model =
     { model
-        | mastodonConnectPopupOpen = Nothing
+        | mastodonConnect = Nothing
         , mastodonConnectError = Just message
         , addAccountServerFormType = Just MastodonServerFormType
         , reauthenticatingAccount = Nothing
@@ -6035,10 +6037,52 @@ mastodonConnectFailed message model =
 
 {-| The last step of a Mastodon sign-in, however its token was obtained: whose account it is.
 -}
-verifyMastodonLogin : String -> MastodonAccounts.MastodonLoginResult -> Cmd Msg
-verifyMastodonLogin instanceHost loginResult =
-    Task.attempt (GotMastodonVerifyCredentialsResult instanceHost loginResult)
+verifyMastodonLogin : Int -> String -> MastodonAccounts.MastodonLoginResult -> Cmd Msg
+verifyMastodonLogin attempt instanceHost loginResult =
+    Task.attempt (GotMastodonVerifyCredentialsResult attempt loginResult)
         (MastodonAccounts.verifyMastodonCredentialsTask instanceHost loginResult.accessToken)
+
+
+{-| The sign-in under way, if it is `attempt` -- `Nothing` for an answer to one since replaced or ended.
+-}
+currentMastodonConnect : Maybe Int -> Model -> Maybe MastodonConnect
+currentMastodonConnect attempt model =
+    case model.mastodonConnect of
+        Just connect ->
+            if attempt == Just connect.attempt then
+                Just connect
+
+            else
+                Nothing
+
+        Nothing ->
+            Nothing
+
+
+{-| Ends the sign-in under way with its account at the front of the list. A reconnect (`UI.mastodonAccountRow`'s
+reauth button) lands here too, as a brand new OAuth result for an instance/username that already has a (now-stale)
+entry -- which this replaces rather than duplicating.
+-}
+addMastodonAccount : String -> MastodonAccounts.MastodonLoginResult -> MastodonAccounts.MastodonProfile -> Model -> Model
+addMastodonAccount instanceHost loginResult { username, avatarUrl } model =
+    { model
+        | mastodonConnect = Nothing
+        , addAccountServerFormType = Nothing
+        , reauthenticatingAccount = Nothing
+        , mastodonAccounts =
+            { instanceHost = instanceHost
+            , accessToken = loginResult.accessToken
+            , refreshToken = loginResult.refreshToken
+            , clientId = loginResult.clientId
+            , username = username
+            , sortOrder = nextFrontAccountSortOrder model
+            , needsReauth = False
+            , avatarUrl = avatarUrl
+            }
+                :: List.filter
+                    (\a -> not (a.instanceHost == instanceHost && a.username == username))
+                    model.mastodonAccounts
+    }
 
 
 {-| The admin-registered `MastodonServer` entry for `instanceHost`, if one exists -- what

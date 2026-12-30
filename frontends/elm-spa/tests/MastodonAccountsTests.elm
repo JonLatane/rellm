@@ -41,6 +41,11 @@ suite =
             \_ ->
                 decode [ ( "ok", Encode.bool True ), ( "value", Encode.string "token" ) ]
                     |> Expect.err
+        , test "a result says which attempt it answers" <|
+            \_ ->
+                Encode.object [ ( "ok", Encode.bool False ), ( "attempt", Encode.int 3 ) ]
+                    |> MastodonAccounts.popupAttempt
+                    |> Expect.equal (Just 3)
         ]
 
 

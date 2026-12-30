@@ -835,7 +835,16 @@
         });
     }
 
+    // Every login popup is the one window named "rellm-oauth-login", so opening another takes over the last
+    // one's: that login must stop listening first, or it would take the new one's result for its own.
+    var abandonLoginPopup = null;
+
     app.ports.facebookLoginPopup.subscribe(function (payload) {
+      if (abandonLoginPopup) { abandonLoginPopup(); }
+      function sendResult(result) {
+        result.attempt = payload.attempt;
+        app.ports.facebookLoginResult.send(result);
+      }
       var redirectUri = window.location.origin + "/oauth-callback.html";
       var width = 600, height = 700;
       var left = window.screenX + Math.max(0, (window.outerWidth - width) / 2);
@@ -886,7 +895,7 @@
       );
 
       if (!popup) {
-        app.ports.facebookLoginResult.send({ ok: false, value: "Couldn't open the login popup. Please allow popups for this site." });
+        sendResult({ ok: false, value: "Couldn't open the login popup. Please allow popups for this site." });
         return;
       }
 
@@ -897,7 +906,7 @@
           if (!settled) {
             settled = true;
             window.removeEventListener("message", onMessage);
-            app.ports.facebookLoginResult.send({ ok: false, value: "cancelled" });
+            sendResult({ ok: false, value: "cancelled" });
           }
         }
       }, 500);
@@ -909,12 +918,12 @@
         window.removeEventListener("message", onMessage);
         clearInterval(poll);
         if (!e.data.accessToken) {
-          app.ports.facebookLoginResult.send({ ok: false, value: e.data.error || "Login failed." });
+          sendResult({ ok: false, value: e.data.error || "Login failed." });
         } else if (payload.provider === "mastodon") {
           // `e.data.accessToken` here is still just the authorization `code`.
           if (!mastodonClientSecret) {
             // The admin's app: Elm has the Rellm server exchange it (see `mastodonExchangeCode`).
-            app.ports.facebookLoginResult.send({
+            sendResult({
               ok: true,
               value: e.data.accessToken,
               codeVerifier: mastodonCodeVerifier,
@@ -929,7 +938,7 @@
               // variable's own doc) -- Mastodon's refresh grant needs it again later (just
               // `client_id` + `refresh_token`, no PKCE/`client_secret`), and it's otherwise only
               // ever known inside this popup's own closure.
-              app.ports.facebookLoginResult.send({
+              sendResult({
                 ok: true,
                 value: tokens.accessToken,
                 refreshToken: tokens.refreshToken,
@@ -937,15 +946,20 @@
               });
             })
             .catch(function (err) {
-              app.ports.facebookLoginResult.send({ ok: false, value: err.message || "Couldn't finish connecting." });
+              sendResult({ ok: false, value: err.message || "Couldn't finish connecting." });
             });
         } else {
           var result = { ok: true, value: e.data.accessToken };
           if (xTwitterCodeVerifier) { result.codeVerifier = xTwitterCodeVerifier; }
-          app.ports.facebookLoginResult.send(result);
+          sendResult(result);
         }
       }
       window.addEventListener("message", onMessage);
+      abandonLoginPopup = function () {
+        settled = true;
+        window.removeEventListener("message", onMessage);
+        clearInterval(poll);
+      };
 
       if (payload.provider === "mastodon") {
         generateMastodonCodeChallenge()
@@ -971,15 +985,16 @@
             });
           })
           .then(function (authorizeUrl) {
-            if (popup.closed) { return; }
+            if (settled || popup.closed) { return; }
             popup.location.href = authorizeUrl;
           })
           .catch(function (err) {
+            if (settled) { return; }
             settled = true;
             window.removeEventListener("message", onMessage);
             clearInterval(poll);
             popup.close();
-            app.ports.facebookLoginResult.send({ ok: false, value: err.message || "Couldn't connect to that Mastodon instance." });
+            sendResult({ ok: false, value: err.message || "Couldn't connect to that Mastodon instance." });
           });
       }
     });

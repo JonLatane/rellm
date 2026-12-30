@@ -3598,7 +3598,7 @@ updateInner shared msg model =
             case facebookAppId shared model.resolver.targetHost of
                 Just appId ->
                     ( setSyncDestinationsThreads ThreadsConnectPopupOpen model
-                    , Ports.facebookLoginPopup { provider = "threads", appId = appId, instanceHost = "" } |> Effect.fromCmd
+                    , Ports.facebookLoginPopup { provider = "threads", appId = appId, instanceHost = "", attempt = 0 } |> Effect.fromCmd
                     )
 
                 Nothing ->
@@ -3676,7 +3676,7 @@ updateInner shared msg model =
             case xTwitterAppId shared model.resolver.targetHost of
                 Just clientId ->
                     ( setSyncDestinationsXTwitter XTwitterConnectPopupOpen model
-                    , Ports.facebookLoginPopup { provider = "x_twitter", appId = clientId, instanceHost = "" } |> Effect.fromCmd
+                    , Ports.facebookLoginPopup { provider = "x_twitter", appId = clientId, instanceHost = "", attempt = 0 } |> Effect.fromCmd
                     )
 
                 Nothing ->
@@ -4991,7 +4991,7 @@ startFacebookLogin shared model platform =
     case facebookAppId shared model.resolver.targetHost of
         Just appId ->
             ( setSyncDestinationsLogin (FacebookLoginPopupOpen platform) model
-            , Ports.facebookLoginPopup { provider = "facebook", appId = appId, instanceHost = "" } |> Effect.fromCmd
+            , Ports.facebookLoginPopup { provider = "facebook", appId = appId, instanceHost = "", attempt = 0 } |> Effect.fromCmd
             )
 
         Nothing ->
