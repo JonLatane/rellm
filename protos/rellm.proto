@@ -1558,6 +1558,16 @@ service Rellm {
   rpc FederateProfile(FederatedAccount) returns (FederatedAccount) {}
   // *Authenticated*.
   rpc DefederateProfile(FederatedAccount) returns (google.protobuf.Empty) {}
+
+  // Finishes a sign-in to a Mastodon instance through the app this server's admin registered there
+  // ([`MastodonServer`](#rellm-MastodonServer)): exchanges the authorization code for an access token, adding the
+  // app's secret, which clients never see and Mastodon requires. *Publicly accessible* - connecting a Mastodon account
+  // needs no Rellm account - but only for the instances in `mastodon_servers`. Nothing is stored. Fails with
+  // `mastodon_server_not_configured` (no app registered for the instance), `mastodon_app_secret_missing`,
+  // `mastodon_app_rejected` (the instance refused the app ID/secret), `mastodon_code_rejected` (the code is expired or
+  // used, or doesn't match the verifier or redirect URI), `mastodon_request_failed`, or `too_many_mastodon_sign_ins`
+  // (too many at once; try again).
+  rpc ExchangeMastodonCode(ExchangeMastodonCodeRequest) returns (ExchangeMastodonCodeResponse) {}
   
 
   // Configure the server (i.e. the response to

@@ -3375,12 +3375,11 @@ updateInner shared msg model =
             startFacebookLogin shared model ConnectInstagram
 
         -- Guarded on `login` actually being `FacebookLoginPopupOpen` -- `Ports.facebookLoginResult`
-        -- is one shared port subscribed to by both this Msg and `GotThreadsLoginResult` (see
-        -- `Ports.facebookLoginPopup`'s own doc), so a result meant for the Threads flow arrives
-        -- here too and must be ignored rather than misrouted into this state machine.
+        -- is one shared port subscribed to by every provider's flow, so a result meant for another
+        -- arrives here too and must be ignored rather than misrouted into this state machine.
         GotFacebookLoginResult value ->
-            case model.syncDestinations.login of
-                FacebookLoginPopupOpen platform ->
+            case ( Ports.isLoginResultFrom "facebook" value, model.syncDestinations.login ) of
+                ( True, FacebookLoginPopupOpen platform ) ->
                     case facebookLoginResultDecoder value of
                         Ok accessToken ->
                             ( setSyncDestinationsLogin (FacebookLoginFetchingPages platform accessToken) model
@@ -3598,7 +3597,7 @@ updateInner shared msg model =
             case facebookAppId shared model.resolver.targetHost of
                 Just appId ->
                     ( setSyncDestinationsThreads ThreadsConnectPopupOpen model
-                    , Ports.facebookLoginPopup { provider = "threads", appId = appId, instanceHost = "" } |> Effect.fromCmd
+                    , Ports.facebookLoginPopup { provider = "threads", appId = appId, instanceHost = "", attempt = 0 } |> Effect.fromCmd
                     )
 
                 Nothing ->
@@ -3609,8 +3608,8 @@ updateInner shared msg model =
         -- Unlike Facebook/Instagram, a successful result goes straight to building the create
         -- request -- there's no page-picker step to land on first.
         GotThreadsLoginResult value ->
-            case model.syncDestinations.threads of
-                ThreadsConnectPopupOpen ->
+            case ( Ports.isLoginResultFrom "threads" value, model.syncDestinations.threads ) of
+                ( True, ThreadsConnectPopupOpen ) ->
                     case facebookLoginResultDecoder value of
                         Ok code ->
                             let
@@ -3676,7 +3675,7 @@ updateInner shared msg model =
             case xTwitterAppId shared model.resolver.targetHost of
                 Just clientId ->
                     ( setSyncDestinationsXTwitter XTwitterConnectPopupOpen model
-                    , Ports.facebookLoginPopup { provider = "x_twitter", appId = clientId, instanceHost = "" } |> Effect.fromCmd
+                    , Ports.facebookLoginPopup { provider = "x_twitter", appId = clientId, instanceHost = "", attempt = 0 } |> Effect.fromCmd
                     )
 
                 Nothing ->
@@ -3685,8 +3684,8 @@ updateInner shared msg model =
         -- Guarded on `xTwitter` actually being `XTwitterConnectPopupOpen` -- see
         -- `GotFacebookLoginResult`'s own doc on why this shared port needs a guard on both sides.
         GotXTwitterLoginResult value ->
-            case model.syncDestinations.xTwitter of
-                XTwitterConnectPopupOpen ->
+            case ( Ports.isLoginResultFrom "x_twitter" value, model.syncDestinations.xTwitter ) of
+                ( True, XTwitterConnectPopupOpen ) ->
                     case xTwitterLoginResultDecoder value of
                         Ok ( code, codeVerifier ) ->
                             let
@@ -4991,7 +4990,7 @@ startFacebookLogin shared model platform =
     case facebookAppId shared model.resolver.targetHost of
         Just appId ->
             ( setSyncDestinationsLogin (FacebookLoginPopupOpen platform) model
-            , Ports.facebookLoginPopup { provider = "facebook", appId = appId, instanceHost = "" } |> Effect.fromCmd
+            , Ports.facebookLoginPopup { provider = "facebook", appId = appId, instanceHost = "", attempt = 0 } |> Effect.fromCmd
             )
 
         Nothing ->

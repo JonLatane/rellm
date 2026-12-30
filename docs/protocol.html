@@ -628,6 +628,8 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
         <p><a href="#federation-proto">federation.proto</a></p>
         <ul>
           <li><a href="#rellm-BlueskyServer">BlueskyServer</a></li>
+          <li><a href="#rellm-ExchangeMastodonCodeRequest">ExchangeMastodonCodeRequest</a></li>
+          <li><a href="#rellm-ExchangeMastodonCodeResponse">ExchangeMastodonCodeResponse</a></li>
           <li><a href="#rellm-FacebookAuthConfig">FacebookAuthConfig</a></li>
           <li><a href="#rellm-FederatedAccount">FederatedAccount</a></li>
           <li><a href="#rellm-FederatedServer">FederatedServer</a></li>
@@ -2912,6 +2914,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-FederatedAccount">FederatedAccount</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
           <td>Authenticated*.</td>
+        </tr>
+        <tr>
+          <td>ExchangeMastodonCode</td>
+          <td><a href="#rellm-ExchangeMastodonCodeRequest">ExchangeMastodonCodeRequest</a></td>
+          <td><a href="#rellm-ExchangeMastodonCodeResponse">ExchangeMastodonCodeResponse</a></td>
+          <td>Finishes a sign-in to a Mastodon instance through the app this server's admin registered there (<a href="#rellm-MastodonServer"><code>MastodonServer</code></a>): exchanges the authorization code for an access token, adding the app's secret, which clients never see and Mastodon requires. <em>Publicly accessible</em> - connecting a Mastodon account needs no Rellm account - but only for the instances in <code>mastodon_servers</code>. Nothing is stored. Fails with <code>mastodon_server_not_configured</code> (no app registered for the instance), <code>mastodon_app_secret_missing</code>, <code>mastodon_app_rejected</code> (the instance refused the app ID/secret), <code>mastodon_code_rejected</code> (the code is expired or used, or doesn't match the verifier or redirect URI), <code>mastodon_request_failed</code>, or <code>too_many_mastodon_sign_ins</code> (too many at once; try again).</td>
         </tr>
         <tr>
           <td>ConfigureServer</td>
@@ -11051,6 +11059,75 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-ExchangeMastodonCodeRequest"></a></p>
+    <h3 id="exchangemastodoncoderequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#exchangemastodoncoderequest"><span class="octicon octicon-link"></span></a>ExchangeMastodonCodeRequest</h3>
+    <p>
+      Request of <code>ExchangeMastodonCode</code>: finishes a sign-in to a Mastodon instance through the app this server's admin
+      registered there (<code>MastodonServer</code>).
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>instance_host</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The instance signed in to, as in <code>MastodonServer.domain</code>. Must be one of this server's <code>mastodon_servers</code>.</td>
+        </tr>
+        <tr>
+          <td>code</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The authorization code the instance's <code>/oauth/authorize</code> page handed back.</td>
+        </tr>
+        <tr>
+          <td>code_verifier</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The PKCE verifier whose challenge was sent to <code>/oauth/authorize</code>.</td>
+        </tr>
+        <tr>
+          <td>redirect_uri</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The redirect URI that was sent to <code>/oauth/authorize</code>, exactly.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-ExchangeMastodonCodeResponse"></a></p>
+    <h3 id="exchangemastodoncoderesponse"><a class="anchor" aria-hidden="true" tabindex="-1" href="#exchangemastodoncoderesponse"><span class="octicon octicon-link"></span></a>ExchangeMastodonCodeResponse</h3>
+    <p>Response of <code>ExchangeMastodonCode</code>. The server keeps neither token.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>access_token</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The user's access token at the instance.</td>
+        </tr>
+        <tr>
+          <td>refresh_token</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>Unset when the instance issued none (as Mastodon's own tokens don't expire, it normally doesn't).</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-FacebookAuthConfig"></a></p>
     <h3 id="facebookauthconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#facebookauthconfig"><span class="octicon octicon-link"></span></a>FacebookAuthConfig</h3>
     <p>Facebook authentication configuration for the server.</p>
@@ -11226,7 +11303,7 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
           <td>app_secret</td>
           <td><a href="#string">string</a></td>
           <td></td>
-          <td>The registered app's Client Secret for this instance. <em>Never serialized to the client.</em> Admins: Edit this in the database's JSONB column directly. Used server-side to exchange an authorization code for an access token once a user completes the OAuth popup.</td>
+          <td>The registered app's Client Secret for this instance. <em>Never serialized to the client.</em> Write-only: admins set it with <code>ConfigureServer</code> (a blank one keeps what is stored). Used server-side to exchange an authorization code for an access token once a user completes the OAuth popup - see <code>ExchangeMastodonCode</code>, which can't work without it.</td>
         </tr>
         <tr>
           <td>configured_by_default</td>

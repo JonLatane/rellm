@@ -1,11 +1,14 @@
 module Shared.AccountsPanel.MastodonAccounts exposing
     ( MastodonAccount
     , MastodonLoginResult
+    , MastodonPopupResult(..)
     , MastodonProfile
     , encodeMastodonAccount
+    , exchangeErrorMessage
     , isReauthError
     , mastodonAccountDecoder
-    , mastodonLoginResultDecoder
+    , mastodonPopupResultDecoder
+    , popupAttempt
     , performWithMastodonAccount
     , verifyMastodonCredentialsTask
     )
@@ -26,6 +29,7 @@ the result.
 
 -}
 
+import Grpc
 import Http
 import Json.Decode as Decode exposing (Decoder)
 import Json.Encode as Encode
@@ -40,9 +44,9 @@ import Url
 an OAuth popup Elm never directly handled (see `Ports.facebookLoginPopup`'s `"mastodon"` provider:
 app registration (the admin-registered `MastodonServer.appId`, looked up via
 `Shared.AccountsPanel.mastodonServerFor`, or -- if that instance has none -- a throwaway one
-dynamically self-registered on the spot), PKCE, and the code/token exchange all happen in
-`public/index.html`'s JS, entirely between the browser and `instanceHost` itself, `app_secret` never
-included either way), and `username` is fetched once, right after, via
+dynamically self-registered on the spot) and PKCE happen in `public/index.html`'s JS; the code/token
+exchange does too for a self-registered app, while an admin-registered one's is the Rellm server's,
+which alone has its `app_secret` -- see `MastodonPopupResult`), and `username` is fetched once, right after, via
 `GET /api/v1/accounts/verify_credentials` (see `verifyMastodonCredentialsTask`) -- just enough to
 display the connection, not a full `RellmAccount`, since a Mastodon account isn't a Rellm one.
 
@@ -110,7 +114,20 @@ mastodonAccountDecoder =
         (Decode.oneOf [ Decode.field "avatarUrl" (Decode.nullable Decode.string), Decode.succeed Nothing ])
 
 
-{-| `GotMastodonLoginResult`'s decoded payload -- `accessToken` alone is enough to call
+{-| `GotMastodonLoginResult`'s decoded payload. Mastodon never exchanges a code for a token without the app's
+secret (every app it registers is a "confidential" client), so who can finish depends on whose app it was:
+
+  - `SignedIn`: an app the browser registered itself, whose secret it was given -- already exchanged.
+  - `CodeToExchange`: the app this server's admin registered. Only the server has its secret, so the code goes to the
+    `ExchangeMastodonCode` RPC (`Shared.AccountsPanel.GotMastodonCodeExchanged`).
+
+-}
+type MastodonPopupResult
+    = SignedIn MastodonLoginResult
+    | CodeToExchange { clientId : String, code : String, codeVerifier : String, redirectUri : String }
+
+
+{-| A finished token exchange -- `accessToken` alone is enough to call
 `verifyMastodonCredentialsTask` (the next step either way), while `refreshToken`/`clientId` just ride
 along for `GotMastodonVerifyCredentialsResult` to stash directly onto the new `MastodonAccount` once
 that resolves.
@@ -122,42 +139,83 @@ type alias MastodonLoginResult =
     }
 
 
-{-| Decodes a `facebookLoginResult` payload for the `"mastodon"` provider specifically -- `{ ok :
-True, value : accessToken, refreshToken : String or null, clientId : String }` on success (see
-`public/index.html`'s `mastodonExchangeCode`/its `onMessage` handler for where `refreshToken`/
-`clientId` get attached, mirroring X Twitter's own `codeVerifier` extra field on the same port), `Err
-message` otherwise (including the "cancelled" case, same as every other provider's use of this port).
-`clientId` missing/blank despite `ok: True` is treated as a decode failure (shouldn't happen -- the
-popup always attaches it alongside a successful token) the same way
-`Components.Pages.UserProfilePage.xTwitterLoginResultDecoder` treats a missing `codeVerifier`; a
-missing/null `refreshToken` is NOT an error (see `MastodonAccount.refreshToken`'s own doc on why that's
-a legitimate, expected outcome for some instances).
+{-| Decodes a `facebookLoginResult` payload for the `"mastodon"` provider specifically -- see `public/index.html`'s
+`onMessage` handler: on success `{ ok : True, value, clientId }` plus either `refreshToken` (a string or null, for an
+app the browser registered: `value` is the access token) or `codeVerifier` and `redirectUri` (for the admin's app:
+`value` is the authorization code). `Err message` otherwise, `"cancelled"` included, same as every other provider's use
+of this port. A missing/null `refreshToken` is not an error (see `MastodonAccount.refreshToken`).
 -}
-mastodonLoginResultDecoder : Decode.Value -> Result String MastodonLoginResult
-mastodonLoginResultDecoder rawValue =
-    case
-        Decode.decodeValue
-            (Decode.map4 (\ok v refreshToken clientId -> { ok = ok, value = v, refreshToken = refreshToken, clientId = clientId })
-                (Decode.field "ok" Decode.bool)
+mastodonPopupResultDecoder : Decode.Value -> Result String MastodonPopupResult
+mastodonPopupResultDecoder rawValue =
+    let
+        codeToExchange : Decoder MastodonPopupResult
+        codeToExchange =
+            Decode.map4
+                (\clientId code codeVerifier redirectUri ->
+                    CodeToExchange { clientId = clientId, code = code, codeVerifier = codeVerifier, redirectUri = redirectUri }
+                )
+                (Decode.field "clientId" Decode.string)
+                (Decode.field "value" Decode.string)
+                (Decode.field "codeVerifier" Decode.string)
+                (Decode.field "redirectUri" Decode.string)
+
+        signedIn : Decoder MastodonPopupResult
+        signedIn =
+            Decode.map3 MastodonLoginResult
                 (Decode.field "value" Decode.string)
                 (Decode.maybe (Decode.field "refreshToken" Decode.string))
-                (Decode.maybe (Decode.field "clientId" Decode.string))
+                (Decode.field "clientId" Decode.string)
+                |> Decode.map SignedIn
+    in
+    Decode.field "ok" Decode.bool
+        |> Decode.andThen
+            (\ok ->
+                if ok then
+                    Decode.map Ok (Decode.oneOf [ codeToExchange, signedIn ])
+
+                else
+                    Decode.map Err (Decode.field "value" Decode.string)
             )
-            rawValue
-    of
-        Ok { ok, value, refreshToken, clientId } ->
-            case ( ok, clientId ) of
-                ( True, Just id ) ->
-                    Ok { accessToken = value, refreshToken = refreshToken, clientId = id }
+        |> (\decoder -> Decode.decodeValue decoder rawValue)
+        |> Result.mapError (\_ -> "The sign-in window sent back something unexpected.")
+        |> Result.andThen identity
 
-                ( True, Nothing ) ->
-                    Err "Mastodon login popup didn't return a client id."
 
-                ( False, _ ) ->
-                    Err value
+{-| Which sign-in a `facebookLoginResult` payload answers: the `attempt` its `Ports.facebookLoginPopup` was sent with.
+-}
+popupAttempt : Decode.Value -> Maybe Int
+popupAttempt =
+    Decode.decodeValue (Decode.field "attempt" Decode.int) >> Result.toMaybe
 
-        Err err ->
-            Err (Decode.errorToString err)
+
+{-| What to tell the reader when `ExchangeMastodonCode` fails for `instanceHost`: the server's error codes (see that
+RPC's doc in `protos/rellm.proto`) in words, naming what an admin can fix.
+-}
+exchangeErrorMessage : String -> Grpc.Error -> String
+exchangeErrorMessage instanceHost error =
+    case error of
+        Grpc.BadStatus { errMessage } ->
+            case errMessage of
+                "mastodon_app_secret_missing" ->
+                    "This server has no App Secret for " ++ instanceHost ++ ". An admin can set it on the server's Federation tab."
+
+                "mastodon_app_rejected" ->
+                    instanceHost ++ " refused this server's App ID or App Secret. An admin can correct them on the server's Federation tab."
+
+                "mastodon_server_not_configured" ->
+                    "This server isn't set up for sign-in from " ++ instanceHost ++ "."
+
+                "mastodon_code_rejected" ->
+                    instanceHost ++ " didn't accept the sign-in. Please try again."
+
+                "too_many_mastodon_sign_ins" ->
+                    "Too many people are signing in right now. Please try again in a moment."
+
+                _ ->
+                    "Couldn't finish connecting to " ++ instanceHost ++ "."
+
+        _ ->
+            "Couldn't reach this server to finish connecting to " ++ instanceHost ++ "."
 
 
 {-| `GET /api/v1/accounts/verify_credentials` against `instanceHost`, authenticated with the
@@ -185,10 +243,9 @@ verifyMastodonCredentialsTask instanceHost accessToken =
 
 
 {-| Mastodon's (Doorkeeper's) OAuth2 refresh grant -- `POST {instanceHost}/oauth/token` with
-`grant_type=refresh_token`, needing only `client_id` and the `refresh_token` itself (no PKCE
-`code_verifier`, no `client_secret` -- same "public client" reasoning `public/index.html`'s own
-`mastodonExchangeCode` doc already covers for the initial exchange), so unlike that initial exchange
-this can run as a pure Elm `Http.task` with no JS/port round trip at all. Doorkeeper rotates the
+`grant_type=refresh_token`, sending `client_id` and the `refresh_token` itself, with no `client_secret`:
+Mastodon's own tokens never expire and come with no refresh token, so this only runs for an instance of
+other software that issues them, and works there if it treats the app as a public client. Doorkeeper rotates the
 refresh token on a successful refresh (the response carries a new one), so the returned
 `MastodonAccount` may have a different `refreshToken` than `account` did -- same
 "always persist what this returns" contract as `Shared.AccountsPanel.BlueskyAccounts.refreshSessionTask`.
