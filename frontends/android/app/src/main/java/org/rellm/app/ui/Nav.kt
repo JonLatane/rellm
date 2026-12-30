@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import org.rellm.core.accounts.NotificationTarget
+import org.rellm.core.content.MediaLink
 import org.rellm.core.content.ProfileRef
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.SourceKind
@@ -27,6 +28,8 @@ sealed interface Route {
     data class Federated(val source: FeedSource, val id: String) : Route
     data class Event(val host: String, val id: String) : Route
     data class Profile(val ref: ProfileRef) : Route
+    /** One item of a Rellm server's media library ([MediaLink]). */
+    data class Media(val host: String, val id: String) : Route
     data class UserList(val host: String, val userId: String, val kind: UserListKind) : Route
     /** A hashtag or text search over the posts feeds. */
     data class Search(val text: String) : Route
@@ -71,6 +74,8 @@ class Nav(val tabCount: () -> Int) {
     var mainHost: String = ""
     /** Hosts of the reader's own Rellm accounts: a link to Messages is only taken from the main server or one of these. */
     var accountHosts: Set<String> = emptySet()
+    /** Every Rellm server the reader has: a link to a media item is only taken for one of these. */
+    var serverHosts: Set<String> = emptySet()
     /** What the page under the app bar pins beneath it (the Countabilibar); see [TopBarAccessory]. */
     var accessory by mutableStateOf<Pair<Any, @Composable () -> Unit>?>(null)
         private set
@@ -94,7 +99,8 @@ class Nav(val tabCount: () -> Int) {
     private class Overlay(val page: Page, val state: Any)
 
     /**
-     * What a page has laid over itself and wants back when the reader returns to it (the calendar's event preview): a page leaves the
+     * What a page has laid over itself and wants back when the reader returns to it (the calendar's event preview, what a linked media
+     * item's page has read): a page leaves the
      * composition while another is pushed over it, so this is kept here, and goes when its page is popped.
      */
     private val overlays = mutableStateListOf<Overlay>()
@@ -190,11 +196,11 @@ class Nav(val tabCount: () -> Int) {
     fun keepDraft() { waitingCompose = null }
     fun closePanel() { panel = null }
 
-    /** Opens a link: a Rellm page, post, event or profile in the app, anything else in the browser. */
+    /** Opens a link: a Rellm page, post, event, media item or profile in the app, anything else in the browser. */
     fun openLink(url: String) {
         // A page the app has a tab for (or can add one for) comes first: a server's own tab path (`/gigs`) is a page, never a profile.
         if (tabLink?.invoke(url) == true) return
-        val route = AppRoutes.parse(url, mainHost)
+        val route = MediaLink.parse(url, serverHosts + mainHost)?.let { Route.Media(it.host, it.id) } ?: AppRoutes.parse(url, mainHost)
         when {
             route != null -> push(route)
             // A link to Messages (a push notification's tap): the Messages panel, which shows every account's conversations.

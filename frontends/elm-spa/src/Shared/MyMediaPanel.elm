@@ -1,4 +1,4 @@
-module Shared.MyMediaPanel exposing (Model, Msg(..), SelectionType(..), init, isOpen, subscriptions, update, view, viewEmbedded)
+module Shared.MyMediaPanel exposing (Model, Msg(..), Request(..), SelectionType(..), applyEdit, init, isOpen, subscriptions, update, view, viewEmbedded)
 
 {-| A single, app-wide "My Media" panel -- always scoped to one specific
 server (`targetHost`, same "resolve on demand rather than cache a live
@@ -44,6 +44,7 @@ request itself is then sent as a plain `Cmd`.
 
 import Animation
 import Browser.Dom as Dom
+import Browser.Events
 import Bytes.Encode
 import Components.MediaRenderer as MediaRenderer
 import Dict exposing (Dict)
@@ -63,6 +64,7 @@ import Set exposing (Set)
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer, withAccessToken)
+import Shared.AudioPlayerPanel as AudioPlayerPanel
 import Shared.ByteFormat as ByteFormat
 import Shared.Conversions exposing (timestampToPosix)
 import Shared.MediaViewerPanel as MediaViewerPanel
@@ -71,6 +73,7 @@ import Time
 import UI.Classes exposing (classes, hostnameToCSSClass, openClosedClass)
 import UI.Drag
 import UI.Flip
+import UI.Glyph as Glyph
 
 
 type alias Model =
@@ -176,7 +179,40 @@ type alias Model =
     -- Bumped by every `SearchChanged`; `SearchDebounced` only fetches if it still
     -- matches, so only the last keystroke of a burst hits the server.
     , searchVersion : Int
+
+    -- The open "…" menu of a grid item, if any (see `MenuClicked`).
+    , menu : Maybe Menu
     }
+
+
+{-| A grid item's open "…" menu. It is drawn once, over the whole panel, rather than inside its tile: tiles clip their contents,
+and the smaller ones are narrower than the menu. `place` is where that is, in the panel's own coordinates (`Nothing` until it
+has been measured); `buttonId` is the button it belongs to, which gets the focus back.
+-}
+type alias Menu =
+    { media : Media
+    , buttonId : String
+    , place : Maybe MenuPlace
+    , copied : Bool
+    }
+
+
+type alias MenuPlace =
+    { left : Float, vertical : MenuVertical }
+
+
+{-| Below its button (the menu's top) or, where there is more room, above it (how far the menu's bottom is from the panel's).
+-}
+type MenuVertical
+    = FromTop Float
+    | FromBottom Float
+
+
+{-| Something another shared panel is to do for this one (see `update`).
+-}
+type Request
+    = ViewerRequest MediaViewerPanel.Msg
+    | PlayerRequest AudioPlayerPanel.Msg
 
 
 type Msg
@@ -209,7 +245,18 @@ type Msg
     | GotUploadCredentials File (Result Grpc.Error ( Maybe AccountsPanel.Msg, ( RellmServer, String ) ))
     | UploadProgress Http.Progress
     | GotUploadResult (Result Grpc.Error String)
-      -- The delete button on a grid item (see `mediaItemView`) -- doesn't
+      -- A grid item's "…" button (its DOM id, and the panel's): opens the menu (`menuView`), whose items are the ones below plus
+      -- `DeleteClicked`.
+    | MenuClicked Media String String
+    | GotMenuPlace String (Result Dom.Error MenuPlace)
+    | MenuFocused
+    | MenuClosed
+    | MenuEscaped
+    | MenuQueueClicked AudioPlayerPanel.Placement Media
+    | MenuEditClicked Media
+    | MenuCopyLinkClicked Media
+    | MenuCopyTimeout String
+      -- "Delete" in a grid item's menu (see `menuView`) -- doesn't
       -- delete anything itself, just bubbles `media` up through `update`'s
       -- own extra return value for `Shared.update` to turn into a
       -- `Shared.RequestDelete`, the same shared "are you sure?" flow
@@ -361,6 +408,7 @@ init =
     , pendingUploadSelection = Nothing
     , searchText = ""
     , searchVersion = 0
+    , menu = Nothing
     }
 
 
@@ -391,13 +439,29 @@ subscriptions model =
                 (List.map .flip (Dict.values model.mediaAnimations) ++ Dict.values model.selectedMediaAnimations)
             , UI.Flip.moveSubscription AnimateSelectedMediaMove (Dict.values model.selectedMediaMoveAnimations)
             , Sub.map SelectedMediaDragMsg (UI.Drag.subscriptions model.selectedMediaDrag)
+            , if model.menu /= Nothing then
+                Browser.Events.onKeyDown
+                    (Decode.field "key" Decode.string
+                        |> Decode.andThen
+                            (\key ->
+                                if key == "Escape" then
+                                    Decode.succeed MenuEscaped
+
+                                else
+                                    Decode.fail "not Escape"
+                            )
+                    )
+
+              else
+                Sub.none
             ]
 
     else
         Sub.none
 
 
-{-| Wraps `sendUpdate` to also compute a `Maybe MediaViewerPanel.Msg` --
+{-| Wraps `sendUpdate` to also compute a `Maybe Request`: what the "…" menu's Play Next / Add to Queue / Copy Link
+(the audio player's queue, and the app's address it knows) and Edit Details (the media viewer) need from other panels, and --
 `MediaItemClicked` while Browse mode (`model.selectionType == Nothing`)
 doesn't touch this panel's own state at all (see `sendUpdate`'s `Nothing`
 branch), it just needs `Shared.update` to open `Shared.MediaViewerPanel` on
@@ -409,22 +473,40 @@ involved). `browseMediaReferences model`, not `model.status`'s raw `Fetched`
 list, so the viewer's own paging order (and its item count) matches the grid
 exactly -- see that function's own doc.
 -}
-update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, ( Maybe AccountsPanel.Msg, Maybe Media, Maybe MediaViewerPanel.Msg ) )
+update : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, ( Maybe AccountsPanel.Msg, Maybe Media, Maybe Request ) )
 update accountsPanelModel msg model =
     let
         ( newModel, cmd, ( maybeAccountsPanelMsg, maybeDeleteRequest ) ) =
             sendUpdate accountsPanelModel msg model
 
-        maybeMediaViewerPanelMsg : Maybe MediaViewerPanel.Msg
-        maybeMediaViewerPanelMsg =
+        -- (Only from the menu that is open: a page handing this panel's message back to `Shared` must not queue a track twice.)
+        fromMenu : Media -> Maybe Request -> Maybe Request
+        fromMenu media request =
+            if Maybe.map (.media >> .id) model.menu == Just media.id then
+                request
+
+            else
+                Nothing
+
+        maybeRequest : Maybe Request
+        maybeRequest =
             case ( msg, model.selectionType ) of
+                ( MenuQueueClicked placement media, _ ) ->
+                    fromMenu media (queueMsg accountsPanelModel model.targetHost placement media |> Maybe.map PlayerRequest)
+
+                ( MenuEditClicked media, _ ) ->
+                    fromMenu media (Just (ViewerRequest (MediaViewerPanel.OpenForEditing (toMediaReference media) model.targetHost)))
+
+                ( MenuCopyLinkClicked media, _ ) ->
+                    fromMenu media (Just (PlayerRequest (AudioPlayerPanel.CopyMediaLink model.targetHost (toMediaReference media))))
+
                 ( MediaItemClicked mediaId, Nothing ) ->
                     -- Only while actually open: a chooser's pick is delivered a second time (forwarded to
                     -- the page, then back through `Shared.update`) after it has already closed itself, and
                     -- a closed panel's `selectionType` is `Nothing` too -- that echo must not open the
                     -- viewer (on an empty list, closing whatever was already showing).
                     if isOpen model then
-                        Just (MediaViewerPanel.Open (browseMediaReferences model) Nothing mediaId model.targetHost)
+                        Just (ViewerRequest (MediaViewerPanel.Open (browseMediaReferences model) Nothing mediaId model.targetHost))
 
                     else
                         Nothing
@@ -432,7 +514,65 @@ update accountsPanelModel msg model =
                 _ ->
                     Nothing
     in
-    ( newModel, cmd, ( maybeAccountsPanelMsg, maybeDeleteRequest, maybeMediaViewerPanelMsg ) )
+    ( newModel, cmd, ( maybeAccountsPanelMsg, maybeDeleteRequest, maybeRequest ) )
+
+
+{-| What queues `media` (on `host`) in the app's one queue, if it is a track or a video.
+-}
+queueMsg : AccountsPanel.Model -> String -> AudioPlayerPanel.Placement -> Media -> Maybe AudioPlayerPanel.Msg
+queueMsg accountsPanelModel host placement media =
+    let
+        reference : MediaReference
+        reference =
+            toMediaReference media
+    in
+    if String.startsWith "audio/" (MediaRenderer.contentTypeOf media) then
+        Just (AudioPlayerPanel.Enqueue placement reference host)
+
+    else
+        MediaViewerPanel.videoSource accountsPanelModel host reference
+            |> Maybe.map
+                (\video ->
+                    AudioPlayerPanel.EnqueueVideo placement
+                        { src = video.src
+                        , poster = video.poster
+                        , aspectRatio = video.aspectRatio
+
+                        -- `Shared.update` fills in the page it was queued from.
+                        , returnUrl = ""
+                        , mediaId = Just video.mediaId
+                        , host = video.host
+                        , downloads = video.downloads
+                        , postUrl = Nothing
+                        }
+                        (Just video.title)
+                )
+
+
+{-| An item's details were edited (in the media viewer) on `host`: the grid shows the saved copy.
+-}
+applyEdit : String -> Media -> Model -> Model
+applyEdit host updated model =
+    case ( model.targetHost == host, model.status ) of
+        ( True, Fetched media ) ->
+            syncMediaAnimations
+                { model
+                    | status =
+                        Fetched
+                            (List.map
+                                (\item ->
+                                    if item.id == updated.id then
+                                        updated
+
+                                    else
+                                        item
+                                )
+                                media
+                            )
+                }
+
+        _ ->
+            model
 
 
 {-| Needs `AccountsPanel.Model` (to resolve `targetHost` to a connected
@@ -499,6 +639,7 @@ sendUpdate accountsPanelModel msg model =
                     , pendingUploadSelection = Nothing
                     , searchText = ""
                     , searchVersion = 0
+                    , menu = Nothing
                     }
             in
             case resolve accountsPanelModel host of
@@ -754,8 +895,69 @@ sendUpdate accountsPanelModel msg model =
                 _ ->
                     ( model, Cmd.none, ( Nothing, Nothing ) )
 
+        MenuClicked media buttonId panelId ->
+            ( { model | menu = Just { media = media, buttonId = buttonId, place = Nothing, copied = False } }
+            , Task.map3 menuPlace (Dom.getElement buttonId) (Dom.getElement panelId) Dom.getViewport
+                |> Task.attempt (GotMenuPlace media.id)
+            , ( Nothing, Nothing )
+            )
+
+        GotMenuPlace mediaId result ->
+            case ( model.menu, result ) of
+                ( Just menu, Ok place ) ->
+                    if menu.media.id == mediaId then
+                        ( { model | menu = Just { menu | place = Just place } }
+                        , Dom.focus menuDomId |> Task.attempt (\_ -> MenuFocused)
+                        , ( Nothing, Nothing )
+                        )
+
+                    else
+                        ( model, Cmd.none, ( Nothing, Nothing ) )
+
+                _ ->
+                    ( { model | menu = Nothing }, Cmd.none, ( Nothing, Nothing ) )
+
+        MenuFocused ->
+            ( model, Cmd.none, ( Nothing, Nothing ) )
+
+        MenuClosed ->
+            ( { model | menu = Nothing }, Cmd.none, ( Nothing, Nothing ) )
+
+        MenuEscaped ->
+            ( { model | menu = Nothing }
+            , model.menu
+                |> Maybe.map (\menu -> Dom.focus menu.buttonId |> Task.attempt (\_ -> MenuFocused))
+                |> Maybe.withDefault Cmd.none
+            , ( Nothing, Nothing )
+            )
+
+        MenuQueueClicked _ _ ->
+            ( { model | menu = Nothing }, Cmd.none, ( Nothing, Nothing ) )
+
+        MenuEditClicked _ ->
+            ( { model | menu = Nothing }, Cmd.none, ( Nothing, Nothing ) )
+
+        -- The menu stays a moment to say it was copied, then closes.
+        MenuCopyLinkClicked media ->
+            ( { model | menu = model.menu |> Maybe.map (\menu -> { menu | copied = True }) }
+            , Process.sleep 1200 |> Task.perform (\_ -> MenuCopyTimeout media.id)
+            , ( Nothing, Nothing )
+            )
+
+        MenuCopyTimeout mediaId ->
+            case model.menu of
+                Just menu ->
+                    if menu.copied && menu.media.id == mediaId then
+                        ( { model | menu = Nothing }, Cmd.none, ( Nothing, Nothing ) )
+
+                    else
+                        ( model, Cmd.none, ( Nothing, Nothing ) )
+
+                Nothing ->
+                    ( model, Cmd.none, ( Nothing, Nothing ) )
+
         DeleteClicked media ->
-            ( model, Cmd.none, ( Nothing, Just media ) )
+            ( { model | menu = Nothing }, Cmd.none, ( Nothing, Just media ) )
 
         DeleteConfirmed media ->
             case resolve accountsPanelModel model.targetHost of
@@ -1365,6 +1567,7 @@ viewWith embedded windowWidth accountsPanelModel model =
                         []
                    )
             )
+            :: id (panelDomId embedded)
             :: dropTargetAttributes
         )
         [ div [ class "my-media-panel-header" ]
@@ -1399,13 +1602,159 @@ viewWith embedded windowWidth accountsPanelModel model =
                 []
             ]
         , selectedMediaStripView accountsPanelModel model
-        , div [ class "my-media-panel-content" ] (contentView accountsPanelModel model)
+        , div [ class "my-media-panel-content" ] (contentView embedded accountsPanelModel model)
         , if hasMedia model then
             zoomSliderView windowWidth model
 
           else
             text ""
         , multiSelectActionsView model
+        , Maybe.map (menuView model.selectionType) model.menu |> Maybe.withDefault (text "")
+        ]
+
+
+{-| The panel's own DOM id (the overlay and `/media`'s embedded copy can both be in the page).
+-}
+panelDomId : Bool -> String
+panelDomId embedded =
+    if embedded then
+        "my-media-page"
+
+    else
+        "my-media-panel"
+
+
+menuDomId : String
+menuDomId =
+    "my-media-menu"
+
+
+{-| The menu's width (`.my-media-panel-menu` sets the same), and about how tall its five items are: enough to tell whether it
+fits under its button.
+-}
+menuSize : { width : Float, height : Float }
+menuSize =
+    { width = 192, height = 232 }
+
+
+{-| Where a menu goes for a button in a panel: right-aligned with the button but never past the panel's sides, and under it
+unless what is visible of the panel there is too short and there is more above.
+-}
+menuPlace : Dom.Element -> Dom.Element -> Dom.Viewport -> MenuPlace
+menuPlace button panel viewport =
+    let
+        margin : Float
+        margin =
+            8
+
+        buttonBottom : Float
+        buttonBottom =
+            button.element.y + button.element.height
+
+        panelBottom : Float
+        panelBottom =
+            panel.element.y + panel.element.height
+
+        roomBelow : Float
+        roomBelow =
+            min panelBottom (viewport.viewport.y + viewport.viewport.height) - buttonBottom
+
+        roomAbove : Float
+        roomAbove =
+            button.element.y - max panel.element.y viewport.viewport.y
+    in
+    { left =
+        (button.element.x + button.element.width - panel.element.x - menuSize.width)
+            |> min (panel.element.width - menuSize.width - margin)
+            |> max margin
+    , vertical =
+        if roomBelow >= menuSize.height || roomBelow >= roomAbove then
+            FromTop (buttonBottom - panel.element.y + 4)
+
+        else
+            FromBottom (panelBottom - button.element.y + 4)
+    }
+
+
+{-| A grid item's menu, as in the native apps: queueing a track or video, editing its details, copying its link, deleting it.
+While choosing media (`selectionType`), what would leave the chooser -- playing, editing -- isn't offered.
+-}
+menuView : Maybe SelectionType -> Menu -> Html Msg
+menuView selectionType menu =
+    let
+        browsing : Bool
+        browsing =
+            selectionType == Nothing
+
+        contentType : String
+        contentType =
+            MediaRenderer.contentTypeOf menu.media
+
+        item : List String -> Html Msg -> String -> Msg -> Html Msg
+        item extraClasses icon label msg =
+            button
+                [ classes ("my-media-panel-menu-item" :: extraClasses), attribute "role" "menuitem", type_ "button", onClick msg ]
+                [ span [ class "my-media-panel-menu-icon", attribute "aria-hidden" "true" ] [ icon ], text label ]
+
+        queueItems : List (Html Msg)
+        queueItems =
+            if browsing && (String.startsWith "audio/" contentType || String.startsWith "video/" contentType) then
+                [ item [] (text Glyph.play) "Play Next" (MenuQueueClicked AudioPlayerPanel.PlayNext menu.media)
+                , item [] AudioPlayerPanel.queueIcon "Add to Queue" (MenuQueueClicked AudioPlayerPanel.PlayLast menu.media)
+                ]
+
+            else
+                []
+
+        editItems : List (Html Msg)
+        editItems =
+            if browsing then
+                [ item [] (text "✎") "Edit Details" (MenuEditClicked menu.media) ]
+
+            else
+                []
+
+        copyLabel : String
+        copyLabel =
+            if menu.copied then
+                "Link Copied!"
+
+            else
+                "Copy Link"
+
+        placement : List (Html.Attribute Msg)
+        placement =
+            case menu.place of
+                Just place ->
+                    [ style "left" (String.fromFloat place.left ++ "px")
+                    , case place.vertical of
+                        FromTop top ->
+                            style "top" (String.fromFloat top ++ "px")
+
+                        FromBottom bottom ->
+                            style "bottom" (String.fromFloat bottom ++ "px")
+                    ]
+
+                Nothing ->
+                    [ style "visibility" "hidden" ]
+    in
+    div []
+        [ div [ classes [ "popover-backdrop", "is-open" ], onClick MenuClosed ] []
+        , div
+            ([ class "my-media-panel-menu"
+             , id menuDomId
+             , attribute "role" "menu"
+             , attribute "tabindex" "-1"
+             , attribute "aria-label" (Maybe.withDefault "Untitled" menu.media.name)
+             ]
+                ++ placement
+            )
+            (queueItems
+                ++ editItems
+                ++ [ item [] (text "\u{2398}") copyLabel (MenuCopyLinkClicked menu.media)
+                   , item [ "is-danger" ] (text "✕") "Delete" (DeleteClicked menu.media)
+                   ]
+            )
         ]
 
 
@@ -1604,8 +1953,8 @@ avatarOrInitial servers account =
             div [ classes [ "my-media-panel-avatar", "placeholder" ] ] [ text (RellmServers.initialLetter account.username) ]
 
 
-contentView : AccountsPanel.Model -> Model -> List (Html Msg)
-contentView accountsPanelModel model =
+contentView : Bool -> AccountsPanel.Model -> Model -> List (Html Msg)
+contentView embedded accountsPanelModel model =
     case resolve accountsPanelModel model.targetHost of
         Err err ->
             [ div [ class "my-media-panel-message" ] [ text err ] ]
@@ -1655,7 +2004,7 @@ contentView accountsPanelModel model =
                     -- doesn't show up anywhere else in this codebase.
                     , attribute "style" ("--my-media-zoom-size: " ++ String.fromFloat model.zoom ++ "px;")
                     ]
-                    (List.map (mediaAnimationView resolved.server resolved.account model) orderedAnimations)
+                    (List.map (mediaAnimationView embedded resolved.server resolved.account model) orderedAnimations)
                 ]
 
             else
@@ -1726,8 +2075,8 @@ mediaTimestamp media =
 left-to-right, wrap-to-next-row flow (see `flip.css`'s `.flip-animated-grid`
 doc). Mirrors `UI.serverChipFlip` -- see its own doc.
 -}
-mediaAnimationView : RellmServer -> RellmAccount -> Model -> ( String, MediaAnimation ) -> ( String, Html Msg )
-mediaAnimationView server account model ( mediaId, anim ) =
+mediaAnimationView : Bool -> RellmServer -> RellmAccount -> Model -> ( String, MediaAnimation ) -> ( String, Html Msg )
+mediaAnimationView embedded server account model ( mediaId, anim ) =
     let
         pointerEventsAttr : List (Html.Attribute Msg)
         pointerEventsAttr =
@@ -1743,7 +2092,7 @@ mediaAnimationView server account model ( mediaId, anim ) =
     in
     ( mediaId
     , div (UI.Flip.itemAttributes UI.Flip.Horizontal anim.flip False)
-        [ div pointerEventsAttr [ mediaItemView server account model.targetHost model.deletingIds model.zoom selected anim.media ] ]
+        [ div pointerEventsAttr [ mediaItemView embedded server account model selected anim.media ] ]
     )
 
 
@@ -1768,23 +2117,31 @@ thin padding (`my_media_panel.css`) dead to the touch. Firing the same
 `MediaItemClicked` from both is harmless: `update`'s `MultiSelect` branch
 already no-ops re-adding an already-selected id, and `SingleSelect` already
 closes the panel on the first of the two, making the second (bubbled) dispatch
-land back in `selectionType == Nothing` -- also a no-op. The delete button
+land back in `selectionType == Nothing` -- also a no-op. The "…" button
 still needs `stopPropagationOn` -- without it, a click there would bubble up
-into this same handler and select/re-add the very item just deleted.
+into this same handler and open or select the item.
 
 -}
-mediaItemView : RellmServer -> RellmAccount -> String -> Set String -> Float -> Bool -> Media -> Html Msg
-mediaItemView server account targetHost deletingIds zoom selected media =
+mediaItemView : Bool -> RellmServer -> RellmAccount -> Model -> Bool -> Media -> Html Msg
+mediaItemView embedded server account model selected media =
     let
         deleting : Bool
         deleting =
-            Set.member media.id deletingIds
+            Set.member media.id model.deletingIds
+
+        menuButtonId : String
+        menuButtonId =
+            panelDomId embedded ++ "-more-" ++ media.id
+
+        menuOpen : Bool
+        menuOpen =
+            Maybe.map (.media >> .id) model.menu == Just media.id
 
         itemClasses : List String
         itemClasses =
             "my-media-panel-item"
                 :: (if selected then
-                        [ hostnameToCSSClass targetHost, "background-color-primary" ]
+                        [ hostnameToCSSClass model.targetHost, "background-color-primary" ]
 
                     else
                         []
@@ -1792,14 +2149,25 @@ mediaItemView server account targetHost deletingIds zoom selected media =
     in
     div [ classes itemClasses, onClick (MediaItemClicked media.id) ]
         [ div [ class "my-media-panel-item-preview" ]
-            [ MediaRenderer.viewWithResolution (resolutionTierForZoom zoom) MediaRenderer.ExtraSmall MediaRenderer.ToWidthAndHeight server (Just account) False MediaRenderer.init MediaItemClicked MediaItemClicked (toMediaReference media)
+            [ MediaRenderer.viewWithResolution (resolutionTierForZoom model.zoom) MediaRenderer.ExtraSmall MediaRenderer.ToWidthAndHeight server (Just account) False MediaRenderer.init MediaItemClicked MediaItemClicked (toMediaReference media)
             , button
-                [ classes [ "remove-btn", "my-media-panel-item-delete" ]
-                , stopPropagationOn "click" (Decode.succeed ( DeleteClicked media, True ))
+                [ classes [ "remove-btn", "my-media-panel-item-more" ]
+                , id menuButtonId
+                , type_ "button"
+                , stopPropagationOn "click" (Decode.succeed ( MenuClicked media menuButtonId (panelDomId embedded), True ))
                 , disabled deleting
-                , title "Delete this media"
+                , title "More"
+                , attribute "aria-label" ("More options for " ++ Maybe.withDefault "Untitled" media.name)
+                , attribute "aria-haspopup" "menu"
+                , attribute "aria-expanded"
+                    (if menuOpen then
+                        "true"
+
+                     else
+                        "false"
+                    )
                 ]
-                [ text "╳" ]
+                [ text "⋯" ]
             ]
         , div [ class "my-media-panel-item-name" ] [ text (Maybe.withDefault "Untitled" media.name) ]
         , div [ class "my-media-panel-item-type" ]

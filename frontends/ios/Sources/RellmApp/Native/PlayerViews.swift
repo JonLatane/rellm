@@ -393,12 +393,20 @@ struct QueueActions: View {
 
     var body: some View {
         if PlaybackQueue.accepts(item), playback.queue.currentId != item.id {
-            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
-                playback.enqueue(item, .next, accountId: accountId, authorizer: authorizer)
+            Group {
+                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                    playback.enqueue(item, .next, accountId: accountId, authorizer: authorizer)
+                }
+                Button("Add to Queue", systemImage: "text.badge.plus") {
+                    playback.enqueue(item, .last, accountId: accountId, authorizer: authorizer)
+                }
             }
-            Button("Add to Queue", systemImage: "text.badge.plus") {
-                playback.enqueue(item, .last, accountId: accountId, authorizer: authorizer)
-            }
+            .menuGlyphs()
         }
     }
+}
+
+extension View {
+    /// A menu's glyphs in the color of its words: the text's, or `color` (a destructive item's red). Without it they take the page's tint.
+    func menuGlyphs(_ color: Color = .primary) -> some View { tint(color) }
 }

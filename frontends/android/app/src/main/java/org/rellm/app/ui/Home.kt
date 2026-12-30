@@ -291,6 +291,7 @@ fun RouteContent(route: Route) {
         is Route.Federated -> FederatedPostPage(route.source, route.id)
         is Route.Event -> EventDetailPage(route.host, route.id)
         is Route.Profile -> ProfilePage(route.ref)
+        is Route.Media -> MediaItemPage(route)
         is Route.UserList -> UserListPage(route)
         is Route.Search -> PostsPage("search:${route.text}", initialSearch = route.text)
         Route.MyMedia -> MyMediaPage()

@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
@@ -76,7 +80,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.rellm.app.AppModel
+import org.rellm.core.content.MediaLink
 import org.rellm.core.feed.ByteFormat
+import org.rellm.core.feed.FeedFailure
+import org.rellm.core.feed.MediaAdapter
 import org.rellm.core.feed.Countabilibar
 import org.rellm.core.feed.FeedAuthor
 import org.rellm.core.feed.FeedLoader
@@ -464,21 +471,30 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
 @Composable
 private fun ManageMenu(item: RellmMedia, management: Management, modifier: Modifier = Modifier, tint: Color = androidx.compose.material3.LocalContentColor.current) {
     val nav = LocalNav.current
+    val context = LocalContext.current
     // (Not in My Media, where everything is the reader's own.)
     val profile = item.author?.profile?.takeIf { item.accountId == null }
-    if (!PlaybackQueue.accepts(item) && item.postRoute == null && profile == null && management.edit == null && management.delete == null) return
+    // What "Copy Link" copies: the item's own address on its server (none for a file from another network's post).
+    val link = MediaLink.url(item)
+    if (!PlaybackQueue.accepts(item) && item.postRoute == null && profile == null && link == null && management.edit == null && management.delete == null) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         IconButton({ open = true }, Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, "More", tint = tint) }
         DropdownMenu(open, { open = false }) {
             QueueMenuItems(item) { open = false }
-            item.postRoute?.let { route -> DropdownMenuItem(text = { Text("View Post") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Article, null) }, onClick = { open = false; nav.push(route) }) }
-            profile?.let { ref -> DropdownMenuItem(text = { Text("View Profile") }, leadingIcon = { Icon(Icons.Filled.Person, null) }, onClick = { open = false; nav.push(Route.Profile(ref)) }) }
-            management.edit?.let { edit -> DropdownMenuItem(text = { Text("Edit Details") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { open = false; edit() }) }
-            management.delete?.let { delete -> DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { open = false; delete() }) }
+            item.postRoute?.let { route -> DropdownMenuItem(text = { Text("View Post") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Article, null) }, colors = menuItemColors(), onClick = { open = false; nav.push(route) }) }
+            profile?.let { ref -> DropdownMenuItem(text = { Text("View Profile") }, leadingIcon = { Icon(Icons.Filled.Person, null) }, colors = menuItemColors(), onClick = { open = false; nav.push(Route.Profile(ref)) }) }
+            management.edit?.let { edit -> DropdownMenuItem(text = { Text("Edit Details") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, colors = menuItemColors(), onClick = { open = false; edit() }) }
+            link?.let { url -> DropdownMenuItem(text = { Text("Copy Link") }, leadingIcon = { Icon(Icons.Filled.Link, null) }, colors = menuItemColors(), onClick = { open = false; copyAndToast(context, url) }) }
+            management.delete?.let { delete -> DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, colors = menuItemColors(androidx.compose.material3.MaterialTheme.colorScheme.error), onClick = { open = false; delete() }) }
         }
     }
 }
+
+/** A menu item whose glyph and words are one color: the text's, or a destructive item's red. */
+@Composable
+private fun menuItemColors(color: Color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface) =
+    androidx.compose.material3.MenuDefaults.itemColors(textColor = color, leadingIconColor = color)
 
 /** "Play Next" and "Add to Queue" in a track's or video's menu (nothing for anything else, or for what is playing). */
 @Composable
@@ -492,8 +508,8 @@ private fun QueueMenuItems(item: RellmMedia, onDone: () -> Unit) {
         if (playback.current != null) android.widget.Toast.makeText(context, said, android.widget.Toast.LENGTH_SHORT).show()
         playback.enqueue(item, placement)
     }
-    DropdownMenuItem(text = { Text("Play Next") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) }, onClick = { enqueue(PlaybackQueue.Placement.NEXT, "Plays next") })
-    DropdownMenuItem(text = { Text("Add to Queue") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) }, onClick = { enqueue(PlaybackQueue.Placement.LAST, "Added to the queue") })
+    DropdownMenuItem(text = { Text("Play Next") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistPlay, null) }, colors = menuItemColors(), onClick = { enqueue(PlaybackQueue.Placement.NEXT, "Plays next") })
+    DropdownMenuItem(text = { Text("Add to Queue") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null) }, colors = menuItemColors(), onClick = { enqueue(PlaybackQueue.Placement.LAST, "Added to the queue") })
 }
 
 /** A tile of a post's track or video: a tap plays it, a long press opens its queue menu. */
@@ -588,6 +604,90 @@ private fun ImageCell(item: RellmMedia, showsServer: Boolean, management: Manage
         }
         if (licensed) Text("Licensed", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.Black, modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.8f)).padding(horizontal = 6.dp, vertical = 2.dp))
         ManageMenu(item, management, Modifier.align(Alignment.TopEnd), tint = Color.White)
+    }
+}
+
+/** What a [MediaItemPage] has read, for as long as the page is in a tab's stack (it leaves the composition while another is pushed over it). */
+internal class MediaItemState {
+    var item by mutableStateOf<RellmMedia?>(null)
+    var failure by mutableStateOf<String?>(null)
+    /** Whether it has opened by itself (once: coming back to the page doesn't start it again). */
+    var opened = false
+    /** Who [item] was read as (null: a guest). */
+    var readAs: String? = null
+}
+
+/**
+ * The page a link to one media item ([MediaLink]) opens: the item with its menu, which opens by itself once it has been read -- a video or photo
+ * over the whole screen, a track in the player. (Any other file is a tap away: opening it means downloading it.)
+ */
+@Composable
+fun MediaItemPage(route: Route.Media) {
+    val model = LocalModel.current
+    val book by model.accounts.bookFlow.collectAsState()
+    val admins by model.adminAccountIds.collectAsState()
+    val nav = LocalNav.current
+    val account = book.activeRellmAccount(route.host)?.id
+    // Kept with this page of the stack, not by the item: the same link can be open twice, and each page opens it once.
+    val page = remember { nav.page() }
+    val state = remember { nav.overlay(page) as? MediaItemState ?: MediaItemState() }
+    LaunchedEffect(Unit) { if (nav.isOnScreen(page)) nav.setOverlay(page, state) }
+    var attempt by remember { mutableStateOf(0) }
+    var viewing by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<MediaEditTarget?>(null) }
+    fun open(item: RellmMedia) {
+        when (item.kind) {
+            MediaKind.VIDEO -> model.video.open(item)
+            MediaKind.AUDIO -> if (model.playback.isCurrent(item.id)) model.playback.toggle() else model.playback.play(listOf(item), 0)
+            MediaKind.IMAGE -> viewing = true
+            MediaKind.OTHER -> Unit
+        }
+    }
+    // (Read again as someone else when the account in use changes: a private item may only now be readable, or no longer.)
+    LaunchedEffect(route, account, attempt) {
+        state.failure = null
+        // What another account could see isn't this one's: only the same reader's copy stays up while it is read again.
+        if (state.readAs != account) { state.item = null; viewing = false; editing = null }
+        state.readAs = account
+        try {
+            val data = model.dataSource(route.host)
+            val item = data.mediaToEdit(route.id)?.let(MediaAdapter(data.endpoint)::item)
+            state.item = item
+            if (item == null) { viewing = false; editing = null; state.failure = "It may have been deleted, or you may not be allowed to see it." }
+            else if (!state.opened && item.kind != MediaKind.OTHER) {
+                state.opened = true
+                // (A track that is already in the player plays on from where it is.)
+                if (item.kind == MediaKind.AUDIO && model.playback.isCurrent(item.id)) model.playback.choose(item.id) else open(item)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (state.item == null) state.failure = FeedFailure.message(e)
+        }
+    }
+    SourceThemed(FeedSource(SourceKind.RELLM, route.host)) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val item = state.item
+            val failure = state.failure
+            when {
+                item != null -> Box(Modifier.widthIn(max = 700.dp)) {
+                    val management = Management(mediaEditTarget(book, admins, item)?.let { target -> { editing = target } }, null)
+                    when (item.kind) {
+                        MediaKind.VIDEO -> VideoCard(item, false, management) { open(item) }
+                        MediaKind.IMAGE -> ImageCell(item, false, management) { open(item) }
+                        MediaKind.AUDIO, MediaKind.OTHER -> MediaRow(item, false, management) { open(item) }
+                    }
+                }
+                failure != null -> { EmptyState("Can't open this media", failure); OutlinedButton({ attempt++ }) { Text("Try Again") } }
+                else -> Loading()
+            }
+        }
+        val photo = state.item?.takeIf { viewing }
+        if (photo != null) MediaGallery(listOf(photo), 0, 0, false, {}, { state.item = it }) { viewing = false }
+        editing?.let { target -> MediaEditorDialog(target, onChanged = { state.item = it }, onClose = { editing = null }) }
     }
 }
 

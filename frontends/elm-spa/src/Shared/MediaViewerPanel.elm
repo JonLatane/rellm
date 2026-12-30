@@ -102,13 +102,17 @@ type alias Model =
     , edit : Maybe MediaEdit
 
     -- Whether audio/video starts playing on its own when shown (the default). `Open` always resets it
-    -- to `True`; `OpenedForEditing` turns it off for that session -- used when `Shared.AudioPlayerPanel`
+    -- to `True`; `OpenForEditing` turns it off for that session -- used when `Shared.AudioPlayerPanel`
     -- hands a track over for editing, since that panel is already playing it.
     , autoplay : Bool
 
-    -- Opened just to edit (see `OpenedForEditing`), so there's no view mode to cancel back to: the form
+    -- Opened just to edit (see `OpenForEditing`), so there's no view mode to cancel back to: the form
     -- has no Cancel button. `Open` resets it.
     , editOnly : Bool
+
+    -- Opened from the audio player's Edit button (see `OpenForEditingInPlayer`): the track is the player's, so the viewer shows
+    -- no second `<audio>` and the form's preview sliders use the player's. `Open` resets it.
+    , playerHasTrack : Bool
 
     -- While the cover art chooser (`Shared.MyMediaPanel`, which sits beneath this panel) is open, this
     -- panel steps aside -- see `ChooseCoverArtClicked`.
@@ -658,9 +662,11 @@ type
       -- Esc: leave edit mode (or, when opened just to edit from the audio player, close the panel back
       -- to it); otherwise close the panel.
     | EscapePressed
-    | -- From `Shared.update` when `Shared.AudioPlayerPanel` hands a track over for editing: no autoplay (that
-      -- panel is already playing it) and no Cancel (nothing to go back to).
-      OpenedForEditing
+      -- Opens the viewer on just this item (on this host) with its edit form up -- `Shared.AudioPlayerPanel`'s Edit button, or
+      -- "Edit Details" in `Shared.MyMediaPanel`'s menu: no autoplay and no Cancel (there is no view mode to go back to: `editOnly`).
+    | OpenForEditing MediaReference String
+      -- The audio player's Edit button: the same for the track it is playing (`playerHasTrack`).
+    | OpenForEditingInPlayer MediaReference String
       -- Opens `Shared.MyMediaPanel` as a single-image chooser (`Shared.update` does that part) and steps
       -- this panel aside until it closes.
     | ChooseCoverArtClicked
@@ -698,7 +704,7 @@ type Direction
 
 init : Model
 init =
-    { media = [], currentMediaReference = Nothing, maybePost = Nothing, postLinks = Dict.empty, targetHost = "", direction = Entering, touchStart = Nothing, preloadFor = Nothing, edit = Nothing, autoplay = True, editOnly = False, choosingCoverArt = False }
+    { media = [], currentMediaReference = Nothing, maybePost = Nothing, postLinks = Dict.empty, targetHost = "", direction = Entering, touchStart = Nothing, preloadFor = Nothing, edit = Nothing, autoplay = True, editOnly = False, playerHasTrack = False, choosingCoverArt = False }
 
 
 {-| Left/right arrow keys page `Prev`/`Next`, same as the toolbar's `‹`/`›`
@@ -742,6 +748,23 @@ update accountsPanelModel msg model =
             RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts model.targetHost
     in
     case msg of
+        OpenForEditing media host ->
+            let
+                ( opened, openCmd ) =
+                    updatePure (Open [ media ] Nothing media.id host) model
+
+                ( editing, editCmd, _ ) =
+                    update accountsPanelModel EditClicked { opened | autoplay = False, editOnly = True }
+            in
+            ( editing, Cmd.batch [ openCmd, editCmd ], Nothing )
+
+        OpenForEditingInPlayer media host ->
+            let
+                ( editing, cmd, accountsPanelMsg ) =
+                    update accountsPanelModel (OpenForEditing media host) model
+            in
+            ( { editing | playerHasTrack = True }, cmd, accountsPanelMsg )
+
         EditClicked ->
             case currentMedia of
                 Just media ->
@@ -1194,6 +1217,7 @@ updatePure msg model =
               , edit = Nothing
               , autoplay = True
               , editOnly = False
+              , playerHasTrack = False
               , choosingCoverArt = False
               }
             , schedulePreload newCurrent
@@ -1219,9 +1243,6 @@ updatePure msg model =
 
                     Nothing ->
                         ( init, Cmd.none )
-
-        OpenedForEditing ->
-            ( { model | autoplay = False, editOnly = True }, Cmd.none )
 
         ChooseCoverArtClicked ->
             ( { model | choosingCoverArt = True }, Cmd.none )
@@ -1891,7 +1912,7 @@ view audioPlayerActive accountsPanelModel model =
             [ case
                 ( -- Opened just to edit an audio file from the audio player: no second player/waveform up top --
                   -- the player bar is already there (the form's preview sliders use *its* `<audio>`).
-                  currentMedia |> Maybe.andThen (\m -> if model.editOnly && isAudio m then Nothing else Just m)
+                  currentMedia |> Maybe.andThen (\m -> if model.playerHasTrack && isAudio m then Nothing else Just m)
                 , maybeServer
                 )
               of

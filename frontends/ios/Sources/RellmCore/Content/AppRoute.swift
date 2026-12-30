@@ -39,6 +39,8 @@ enum AppRoute: Hashable, Sendable {
     /// A post of a Rellm server (a thread, with its replies).
     case post(host: String, id: String)
     case event(host: String, id: String)
+    /// One item of a Rellm server's media library (`MediaLink`).
+    case media(host: String, id: String)
     /// A post of Mastodon (`id` is the status ID on the instance `source.host`) or Bluesky (`id` is the post's `at://` URI):
     /// each network has its own page and way of loading, as in the web app.
     case federatedPost(source: FeedSource, id: String)
@@ -57,11 +59,15 @@ enum AppRoute: Hashable, Sendable {
     /// Every signed-in account's sessions together (the web app's `/sessions` page), with the Admin tab for an admin.
     case sessions
 
-    /// Where a link points inside the app, if it does: a profile mention (`rellm-profile:`), or a link to a post or an
-    /// event on one of `knownHosts` (the servers the reader has -- a link to any other host is never fetched by the app).
+    /// Where a link points inside the app, if it does: a profile mention (`rellm-profile:`), or a link to a post, an event or a
+    /// media item (`MediaLink`) on one of `knownHosts` (the servers the reader has -- a link to any other host is never fetched by the app).
     init?(url: URL, knownHosts: Set<String>) {
         if let profile = ProfileRef(url: url) {
             self = .profile(profile)
+            return
+        }
+        if let media = MediaLink(url: url, knownHosts: knownHosts) {
+            self = .media(host: media.host, id: media.id)
             return
         }
         guard url.scheme == "https" || url.scheme == "http", let host = url.host?.lowercased() else { return nil }

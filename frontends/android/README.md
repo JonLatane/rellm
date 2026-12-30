@@ -246,7 +246,7 @@ notification arrives within seconds, and tapping it opens Messages.
 
 ## App Links (opening the server's links in the app)
 
-The manifest claims `https://<serverHost>/post/*`, `/event/*`, `/auth/app/*` (the end of a browser sign-in, below), `/messages`, the home page and the app's top-level pages (`/events`, `/posts`, `/people`, `/about`, `/market`, `/media`, `/video`, `/videos`, `/audio`, `/images`) with `android:autoVerify="true"`. (An intent filter can't exclude a query, so the app lets a link to one of those pages that carries a query or fragment -- `/events?display=calendar` -- go on to the browser itself: `TabLinks.resolve` doesn't take it.) For Android to make the app the
+The manifest claims `https://<serverHost>/post/*`, `/event/*`, `/auth/app/*` (the end of a browser sign-in, below), `/messages`, the home page and the app's top-level pages (`/events`, `/posts`, `/people`, `/about`, `/market`, `/media`, `/video`, `/videos`, `/audio`, `/images`) with `android:autoVerify="true"`. (An intent filter can't exclude a query, so the app lets a link to one of those pages that carries a query or fragment -- `/events?display=calendar` -- go on to the browser itself: `TabLinks.resolve` doesn't take it. A link to one media item -- `/#video-<id>`, `/#track-<id>`, `/#image-<id>`, `/#media-<id>` -- is the exception: `MediaLink` opens it on a page of its own.) For Android to make the app the
 default handler (and so skip the "Open with" chooser) the **server** must prove the app is its own: it serves `/.well-known/assetlinks.json` built
 from the `ANDROID_APP_LINKS` environment variable -- comma-separated `<package name>:<SHA-256 signing certificate fingerprint>` entries (repeat a
 package to list several certificates), on Kubernetes the optional secret `rellm-android-app`, key `app-links`:
@@ -307,7 +307,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   merged by rank), Video also the videos in Mastodon and Bluesky posts and Audio the tracks in Mastodon ones (`FederatedMedia`), under a
   Countabilibar; the Media tab has Video / Audio / Images / My Media sections; image tiles are captioned (title, author, server); the photo
   gallery has a details panel and loads more as the end nears; a file is fetched by the app and handed to the share sheet -- the account's
-  token never goes into a link given to the browser; My Media has upload, kind filter and per-item *Edit Details* / *Delete*.
+  token never goes into a link given to the browser; My Media has upload, kind filter and per-item *Play Next* / *Add to Queue* / *Edit Details* / *Copy Link* / *Delete*.
 * **Calendar preview**: tapping an event in the calendar opens its card between its neighbors' (`EventCalendar.previewWindow`), with
   previous / next and a slider.
   A swipe down from a card scrolled to its top pulls the preview down and closes it past 110 dp or a flick.

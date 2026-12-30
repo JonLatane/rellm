@@ -310,11 +310,19 @@
   height: calc(var(--my-media-zoom-size, 238px) * 4 / 3);
 }
 
-/* Reuses `.remove-btn` (accounts_panel.css) for the same circular,
-   danger-colored "✕" look `serverChip`/`accountRow` use for their own
-   deletes. Positioned over the preview's own top-right corner, same spot a
-   typical media-gallery delete overlay sits in. */
-.my-media-panel-item-delete {
+/* A tile's "…" button, opening its menu (below). Reuses `.remove-btn` (accounts_panel.css) for the same small round shape,
+   in the text color rather than the danger one. Positioned over the preview's own top-right corner. */
+.my-media-panel-item-more,
+.my-media-panel-item-more:hover:not(:disabled) {
+  color: var(--fg);
+  font-weight: 700;
+}
+
+.my-media-panel-item-more:hover:not(:disabled) {
+  background: var(--border);
+}
+
+.my-media-panel-item-more {
   position: absolute;
   top: 0.25rem;
   right: 0.25rem;
@@ -324,15 +332,66 @@
 
 /* Below this tile width (~zoom slider value under 120, since the tile's
    width tracks `--my-media-zoom-size` 1:1 -- see `.my-media-panel-item`'s
-   own doc) the "✕" overlay is too cramped to hit reliably and mostly just
+   own doc) the "…" overlay is too cramped to hit reliably and mostly just
    obscures the shrunken preview, so fade it out of the way rather than
    forcing a minimum tile size. `pointer-events: none` (not `display: none`)
    keeps the opacity transition itself intact instead of snapping instantly. */
 @container my-media-item (max-width: 119px) {
-  .my-media-panel-item-delete {
+  .my-media-panel-item-more {
     pointer-events: none;
     opacity: 0;
   }
+}
+
+/* The menu of a tile's "…" button: one, over the whole panel (which is what its inline `left`/`top`/`bottom` are measured
+   from), since tiles clip what is in them. `menuSize` in MyMediaPanel.elm has to agree with the width, and roughly with the
+   height. Above its own `.popover-backdrop` (90, popover.css). */
+.my-media-panel-menu {
+  position: absolute;
+  z-index: 91;
+  width: 192px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 0.35rem;
+  background: var(--panel-bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  outline: none;
+}
+
+.my-media-panel-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 2.6rem;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+}
+
+.my-media-panel-menu-item:hover,
+.my-media-panel-menu-item:focus-visible {
+  background: rgba(127, 127, 127, 0.2);
+}
+
+/* Icon and label alike. */
+.my-media-panel-menu-item.is-danger {
+  color: var(--danger);
+}
+
+.my-media-panel-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 1.25rem;
 }
 
 .my-media-panel-item-name {
