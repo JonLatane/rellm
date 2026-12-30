@@ -227,7 +227,9 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     fun open(media: RellmMedia, inline: Boolean = false, host: String? = null, from: Rect? = null) {
         val current = player
         if (item?.id == media.id && current != null) {
-            if (inline) { handedFrom = null; inlineHost = host; hostVisible = true; current.play() } else expand(from)
+            // In the small window, and tapped in a page: the window grows into the viewer. (A gallery's page is full screen already, so it goes there.)
+            if (inline && showsMini && host?.startsWith(GALLERY_HOST_PREFIX) != true) { current.play(); expand() }
+            else if (inline) { handedFrom = null; inlineHost = host; hostVisible = true; current.play() } else expand(from)
             return
         }
         if (media.fileUrl == null) return

@@ -793,13 +793,17 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPictureIn
         from frame: CGRect? = nil, keepsWindow: Bool = false, autoplay: Bool = true
     ) {
         if self.item?.id == item.id, player != nil {
-            if inline {
+            // In Picture in Picture, and tapped in another place than it floated from: its window grows into the viewer. (The place it
+            // floated from offers to take it back; a gallery's page is full screen already, so the window goes there.)
+            if inline, isPictureInPicture, host?.hasPrefix("gallery|") != true {
+                player?.play()
+                expand(from: frame)
+            } else if inline {
                 inlineItemId = item.id
                 inlineHost = host
                 hostHidden = false
                 postOrigin = nil
                 player?.play()
-                // (Tapped in another place than it floated from: the window goes there.)
                 if isPictureInPicture { returnFromPictureInPicture() }
             } else {
                 expand(from: frame)
