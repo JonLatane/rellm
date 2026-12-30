@@ -221,8 +221,9 @@ nonisolated struct Rellm_MastodonServer: Sendable {
   var appID: String = String()
 
   /// The registered app's Client Secret for this instance. *Never serialized to the client.*
-  /// Admins: Edit this in the database's JSONB column directly. Used server-side to exchange an
-  /// authorization code for an access token once a user completes the OAuth popup.
+  /// Write-only: admins set it with `ConfigureServer` (a blank one keeps what is stored). Used server-side
+  /// to exchange an authorization code for an access token once a user completes the OAuth popup - see
+  /// `ExchangeMastodonCode`, which can't work without it.
   var appSecret: String = String()
 
   /// Indicates to UI clients that they should browse the indicated instance's public timeline by
@@ -258,6 +259,56 @@ nonisolated struct Rellm_MastodonServer: Sendable {
 
   fileprivate var _configuredByDefault: Bool? = nil
   fileprivate var _pinnedByDefault: Bool? = nil
+}
+
+/// Request of `ExchangeMastodonCode`: finishes a sign-in to a Mastodon instance through the app this server's admin
+/// registered there (`MastodonServer`).
+nonisolated struct Rellm_ExchangeMastodonCodeRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The instance signed in to, as in `MastodonServer.domain`. Must be one of this server's `mastodon_servers`.
+  var instanceHost: String = String()
+
+  /// The authorization code the instance's `/oauth/authorize` page handed back.
+  var code: String = String()
+
+  /// The PKCE verifier whose challenge was sent to `/oauth/authorize`.
+  var codeVerifier: String = String()
+
+  /// The redirect URI that was sent to `/oauth/authorize`, exactly.
+  var redirectUri: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Response of `ExchangeMastodonCode`. The server keeps neither token.
+nonisolated struct Rellm_ExchangeMastodonCodeResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The user's access token at the instance.
+  var accessToken: String = String()
+
+  /// Unset when the instance issued none (as Mastodon's own tokens don't expire, it normally doesn't).
+  var refreshToken: String {
+    get {_refreshToken ?? String()}
+    set {_refreshToken = newValue}
+  }
+  /// Returns true if `refreshToken` has been explicitly set.
+  var hasRefreshToken: Bool {self._refreshToken != nil}
+  /// Clears the value of `refreshToken`. Subsequent reads from it will return its default value.
+  mutating func clearRefreshToken() {self._refreshToken = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _refreshToken: String? = nil
 }
 
 /// A Bluesky/AT Protocol AppView clients may read public posts from anonymously. See `FederationInfo.bluesky_servers`.
@@ -614,6 +665,90 @@ nonisolated extension Rellm_MastodonServer: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.appSecret != rhs.appSecret {return false}
     if lhs._configuredByDefault != rhs._configuredByDefault {return false}
     if lhs._pinnedByDefault != rhs._pinnedByDefault {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_ExchangeMastodonCodeRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ExchangeMastodonCodeRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}instance_host\0\u{1}code\0\u{3}code_verifier\0\u{3}redirect_uri\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.instanceHost) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.code) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.codeVerifier) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.redirectUri) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.instanceHost.isEmpty {
+      try visitor.visitSingularStringField(value: self.instanceHost, fieldNumber: 1)
+    }
+    if !self.code.isEmpty {
+      try visitor.visitSingularStringField(value: self.code, fieldNumber: 2)
+    }
+    if !self.codeVerifier.isEmpty {
+      try visitor.visitSingularStringField(value: self.codeVerifier, fieldNumber: 3)
+    }
+    if !self.redirectUri.isEmpty {
+      try visitor.visitSingularStringField(value: self.redirectUri, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_ExchangeMastodonCodeRequest, rhs: Rellm_ExchangeMastodonCodeRequest) -> Bool {
+    if lhs.instanceHost != rhs.instanceHost {return false}
+    if lhs.code != rhs.code {return false}
+    if lhs.codeVerifier != rhs.codeVerifier {return false}
+    if lhs.redirectUri != rhs.redirectUri {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_ExchangeMastodonCodeResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ExchangeMastodonCodeResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}access_token\0\u{3}refresh_token\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.accessToken) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self._refreshToken) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.accessToken.isEmpty {
+      try visitor.visitSingularStringField(value: self.accessToken, fieldNumber: 1)
+    }
+    try { if let v = self._refreshToken {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_ExchangeMastodonCodeResponse, rhs: Rellm_ExchangeMastodonCodeResponse) -> Bool {
+    if lhs.accessToken != rhs.accessToken {return false}
+    if lhs._refreshToken != rhs._refreshToken {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

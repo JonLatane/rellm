@@ -836,12 +836,14 @@
     }
 
     // Every login popup is the one window named "rellm-oauth-login", so opening another takes over the last
-    // one's: that login must stop listening first, or it would take the new one's result for its own.
+    // one's: that login must stop listening first, or it would take the new one's result for its own. It is told
+    // it was cancelled, unless the new one is the same provider's, whose page has already moved on to it.
     var abandonLoginPopup = null;
 
     app.ports.facebookLoginPopup.subscribe(function (payload) {
-      if (abandonLoginPopup) { abandonLoginPopup(); }
+      if (abandonLoginPopup) { abandonLoginPopup(payload.provider); }
       function sendResult(result) {
+        result.provider = payload.provider;
         result.attempt = payload.attempt;
         app.ports.facebookLoginResult.send(result);
       }
@@ -955,10 +957,12 @@
         }
       }
       window.addEventListener("message", onMessage);
-      abandonLoginPopup = function () {
+      abandonLoginPopup = function (newProvider) {
+        if (settled) { return; }
         settled = true;
         window.removeEventListener("message", onMessage);
         clearInterval(poll);
+        if (newProvider !== payload.provider) { sendResult({ ok: false, value: "cancelled" }); }
       };
 
       if (payload.provider === "mastodon") {
