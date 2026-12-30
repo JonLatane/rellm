@@ -301,6 +301,8 @@ struct MediaItemPage: View {
     @State private var attempt = 0
     /// Whether it has opened by itself (once: coming back to the page doesn't start it again).
     @State private var opened = false
+    /// Who `item` was read as (nil: a guest).
+    @State private var readAs: String?
     @State private var viewing: MediaItem?
     @State private var editing: MediaEditTarget?
 
@@ -348,21 +350,31 @@ struct MediaItemPage: View {
 
     private func load() async {
         failure = nil
+        // What another account could see isn't this one's: only the same reader's copy stays up while it is read again.
+        let account = session.book.activeRellmAccount(on: host)?.id
+        if readAs != account { forget() }
+        readAs = account
         guard let data = session.dataSource(host: host) else { failure = "This server can't be asked."; return }
         do {
             let media = try await data.mediaToEdit(id: mediaId)
             guard !Task.isCancelled else { return }
             item = media.map(MediaAdapter(endpoint: data.endpoint).item)
-            guard let item else { failure = "It may have been deleted, or you may not be allowed to see it."; return }
+            guard let item else { forget(); failure = "It may have been deleted, or you may not be allowed to see it."; return }
             if !opened, tabIsFront, item.kind != .other {
                 opened = true
-                // (A track that is already playing plays on.)
-                if playback.current?.id != item.id { open(item) }
+                // (A track that is already in the player plays on from where it is.)
+                if playback.current?.id != item.id { open(item) } else if !playback.isPlaying { playback.toggle() }
             }
         } catch {
             guard !Task.isCancelled else { return }
             if item == nil { failure = FeedFailure.message(for: error) }
         }
+    }
+
+    private func forget() {
+        item = nil
+        viewing = nil
+        editing = nil
     }
 
     private func open(_ item: MediaItem) {

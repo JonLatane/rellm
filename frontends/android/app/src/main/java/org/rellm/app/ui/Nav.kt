@@ -99,7 +99,8 @@ class Nav(val tabCount: () -> Int) {
     private class Overlay(val page: Page, val state: Any)
 
     /**
-     * What a page has laid over itself and wants back when the reader returns to it (the calendar's event preview): a page leaves the
+     * What a page has laid over itself and wants back when the reader returns to it (the calendar's event preview, what a linked media
+     * item's page has read): a page leaves the
      * composition while another is pushed over it, so this is kept here, and goes when its page is popped.
      */
     private val overlays = mutableStateListOf<Overlay>()

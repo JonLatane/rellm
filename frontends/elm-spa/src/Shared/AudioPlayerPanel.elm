@@ -285,9 +285,9 @@ type Msg
       -- The link text to copy (built in `view`, which knows the main server).
     | CopyLinkClicked String
     | CopyLinkTimeout Int
-      -- Copies the link a fragment makes (`mediaFragment`) with this app's own address: a media menu's "Copy Link", which says
-      -- so itself (the popover's "Copied!" is not this one's).
-    | CopyFragmentLink String
+      -- Copies the link to a media item on a server (`mediaFragment`, with this app's own address): a media menu's "Copy Link",
+      -- which says so itself (the popover's "Copied!" is not this one's).
+    | CopyMediaLink String MediaReference
     | NoticeShown String
     | NoticeTimeout Int
     | NoticeDismissed
@@ -783,9 +783,17 @@ linkFragment mainHost model =
 
 {-| The shareable link to `media`'s track: this app's own origin plus its (federated) track fragment.
 -}
-shareLink : String -> Model -> MediaReference -> String
-shareLink mainHost model media =
-    model.origin ++ "/#" ++ trackFragment mainHost model.targetHost media.id
+shareLink : Model -> MediaReference -> String
+shareLink model media =
+    model.origin ++ "/#" ++ trackFragment (originHost model) model.targetHost media.id
+
+
+{-| The host in this app's own address, which is the server a copied link means when it names none. Not `mainFrontendHost`: the
+reader can pick another main server without leaving this address, and whoever they send the link to hasn't.
+-}
+originHost : Model -> String
+originHost model =
+    model.origin |> String.split "://" |> List.drop 1 |> String.concat
 
 
 slotSource : Slot -> Model -> Maybe Source
@@ -1412,8 +1420,8 @@ updateHelp msg model =
                 ]
             )
 
-        CopyFragmentLink fragment ->
-            ( model, Ports.copyToClipboard (model.origin ++ "/#" ++ fragment) )
+        CopyMediaLink host media ->
+            ( model, Ports.copyToClipboard (model.origin ++ "/#" ++ mediaFragment (originHost model) host media) )
 
         NoticeShown message ->
             ( { model | notice = Just message, noticeGeneration = model.noticeGeneration + 1 }
@@ -1823,7 +1831,7 @@ view viewerOpen accountsPanelModel model =
             let
                 link : String
                 link =
-                    shareLink accountsPanelModel.mainFrontendHost model media
+                    shareLink model media
 
                 downloads : List ( String, String )
                 downloads =
@@ -1876,7 +1884,7 @@ view viewerOpen accountsPanelModel model =
                                     "Original"
                     in
                     sharePopoverWith
-                        (model.origin ++ "/#" ++ videoFragment accountsPanelModel.mainFrontendHost video.host id)
+                        (model.origin ++ "/#" ++ videoFragment (originHost model) video.host id)
                         (video.downloads
                             |> List.map
                                 (\sizeParam ->

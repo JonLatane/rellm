@@ -608,15 +608,14 @@ private fun ImageCell(item: RellmMedia, showsServer: Boolean, management: Manage
 }
 
 /** What a [MediaItemPage] has read, for as long as the page is in a tab's stack (it leaves the composition while another is pushed over it). */
-private class MediaItemState {
+internal class MediaItemState {
     var item by mutableStateOf<RellmMedia?>(null)
     var failure by mutableStateOf<String?>(null)
     /** Whether it has opened by itself (once: coming back to the page doesn't start it again). */
     var opened = false
+    /** Who [item] was read as (null: a guest). */
+    var readAs: String? = null
 }
-
-/** Where a [MediaItemPage]'s state is kept ([AppModel.pageModel]); the root drops it when the page is closed. */
-fun mediaItemKey(route: Route.Media): String = "media-item:${route.host}/${route.id}"
 
 /**
  * The page a link to one media item ([MediaLink]) opens: the item with its menu, which opens by itself once it has been read -- a video or photo
@@ -627,7 +626,12 @@ fun MediaItemPage(route: Route.Media) {
     val model = LocalModel.current
     val book by model.accounts.bookFlow.collectAsState()
     val admins by model.adminAccountIds.collectAsState()
-    val state = remember(route) { model.pageModel(mediaItemKey(route)) { MediaItemState() } }
+    val nav = LocalNav.current
+    val account = book.activeRellmAccount(route.host)?.id
+    // Kept with this page of the stack, not by the item: the same link can be open twice, and each page opens it once.
+    val page = remember { nav.page() }
+    val state = remember { nav.overlay(page) as? MediaItemState ?: MediaItemState() }
+    LaunchedEffect(Unit) { if (nav.isOnScreen(page)) nav.setOverlay(page, state) }
     var attempt by remember { mutableStateOf(0) }
     var viewing by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<MediaEditTarget?>(null) }
@@ -640,17 +644,20 @@ fun MediaItemPage(route: Route.Media) {
         }
     }
     // (Read again as someone else when the account in use changes: a private item may only now be readable, or no longer.)
-    LaunchedEffect(route, book.activeRellmAccount(route.host)?.id, attempt) {
+    LaunchedEffect(route, account, attempt) {
         state.failure = null
+        // What another account could see isn't this one's: only the same reader's copy stays up while it is read again.
+        if (state.readAs != account) { state.item = null; viewing = false; editing = null }
+        state.readAs = account
         try {
             val data = model.dataSource(route.host)
             val item = data.mediaToEdit(route.id)?.let(MediaAdapter(data.endpoint)::item)
             state.item = item
-            if (item == null) state.failure = "It may have been deleted, or you may not be allowed to see it."
+            if (item == null) { viewing = false; editing = null; state.failure = "It may have been deleted, or you may not be allowed to see it." }
             else if (!state.opened && item.kind != MediaKind.OTHER) {
                 state.opened = true
-                // (A track that is already playing plays on.)
-                if (!(item.kind == MediaKind.AUDIO && model.playback.isCurrent(item.id))) open(item)
+                // (A track that is already in the player plays on from where it is.)
+                if (item.kind == MediaKind.AUDIO && model.playback.isCurrent(item.id)) model.playback.choose(item.id) else open(item)
             }
         } catch (e: CancellationException) {
             throw e

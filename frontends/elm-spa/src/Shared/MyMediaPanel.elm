@@ -498,7 +498,7 @@ update accountsPanelModel msg model =
                     fromMenu media (Just (ViewerRequest (MediaViewerPanel.OpenForEditing (toMediaReference media) model.targetHost)))
 
                 ( MenuCopyLinkClicked media, _ ) ->
-                    fromMenu media (Just (PlayerRequest (AudioPlayerPanel.CopyFragmentLink (AudioPlayerPanel.mediaFragment accountsPanelModel.mainFrontendHost model.targetHost media))))
+                    fromMenu media (Just (PlayerRequest (AudioPlayerPanel.CopyMediaLink model.targetHost (toMediaReference media))))
 
                 ( MediaItemClicked mediaId, Nothing ) ->
                     -- Only while actually open: a chooser's pick is delivered a second time (forwarded to

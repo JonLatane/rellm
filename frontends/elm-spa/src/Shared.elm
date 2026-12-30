@@ -184,7 +184,7 @@ type Msg
       -- The same for a `#video-<id>` link.
     | GotLinkedVideo String Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
       -- And for an `#image-<id>` or `#media-<id>` one, which opens in the media viewer.
-    | GotLinkedMedia String Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
+    | GotLinkedMedia ( String, AudioPlayerPanel.TrackLink ) String Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
       -- A post card's audio moving to the audio bar (`Ports.audioHandoffRequested`); `Nothing` is a malformed one.
     | AudioHandoffRequested (Maybe AudioPlayerPanel.Handoff)
       -- The `selectionGeneration` the request was made at: a reply is dropped if the user has started something else (or closed
@@ -1066,10 +1066,10 @@ trackLinkFetch model =
 
         ( Nothing, Nothing ) ->
             case player.pendingViewerLink of
-                Just ( _, link ) ->
+                Just (( _, link ) as viewerLink) ->
                     if ready link then
                         ( { model | panels = { panels | audioPlayerPanel = { player | pendingViewerLink = Nothing } } }
-                        , fetchTrack model (hostOf link) link.id (GotLinkedMedia (hostOf link) player.selectionGeneration)
+                        , fetchTrack model (hostOf link) link.id (GotLinkedMedia viewerLink (hostOf link) player.selectionGeneration)
                         )
 
                     else
@@ -1646,22 +1646,31 @@ sharedUpdate req msg model =
                 panels =
                     model.panels
 
+                current : AudioPlayerPanel.Model
+                current =
+                    panels.audioPlayerPanel
+
+                -- (An image or file link still waiting for its server is not the address's any more.)
                 player : AudioPlayerPanel.Model
                 player =
-                    panels.audioPlayerPanel
+                    { current | pendingViewerLink = Nothing }
+
+                unchanged : Model
+                unchanged =
+                    { model | panels = { panels | audioPlayerPanel = player } }
             in
             case ( AudioPlayerPanel.trackLinkFromFragment fragment, AudioPlayerPanel.videoLinkFromFragment fragment ) of
                 -- Our own `replaceUrl` after expanding/changing track echoes back here: nothing to do.
                 ( Just link, _ ) ->
                     if player.currentId == Just link.id && player.targetHost == Maybe.withDefault model.accounts.mainFrontendHost link.host then
-                        ( model, Cmd.none )
+                        ( unchanged, Cmd.none )
 
                     else
                         ( { model | panels = { panels | audioPlayerPanel = { player | pendingTrackLink = Just link } } }, Cmd.none )
 
                 ( Nothing, Just link ) ->
                     if AudioPlayerPanel.linkFragment model.accounts.mainFrontendHost player == fragment then
-                        ( model, Cmd.none )
+                        ( unchanged, Cmd.none )
 
                     else
                         ( { model | panels = { panels | audioPlayerPanel = { player | pendingVideoLink = Just link } } }, Cmd.none )
@@ -1669,14 +1678,20 @@ sharedUpdate req msg model =
                 ( Nothing, Nothing ) ->
                     case AudioPlayerPanel.viewerLinkFromFragment fragment of
                         Just link ->
-                            ( { model | panels = { panels | audioPlayerPanel = { player | pendingViewerLink = Just link } } }, Cmd.none )
+                            ( { model | panels = { panels | audioPlayerPanel = { player | pendingTrackLink = Nothing, pendingVideoLink = Nothing, pendingViewerLink = Just link } } }, Cmd.none )
 
                         Nothing ->
-                            ( model, Cmd.none )
+                            ( unchanged, Cmd.none )
 
         -- An `#image-<id>` or `#media-<id>` link's media arrived: it opens in the viewer -- or, if it is really a track or a
-        -- video, as a link to one does.
-        GotLinkedMedia host generation result ->
+        -- video, as a link to one does. Only while the address is still that link: the reader may have followed another, or gone
+        -- back, before it arrived.
+        GotLinkedMedia link host generation result ->
+            let
+                isCurrent : Bool
+                isCurrent =
+                    AudioPlayerPanel.viewerLinkFromFragment req.url.fragment == Just link
+            in
             case result of
                 Ok ( maybeAccountsPanelMsg, response ) ->
                     let
@@ -1698,30 +1713,32 @@ sharedUpdate req msg model =
                             { model | accounts = accountsPanelModel }
 
                         ( opened, openCmd ) =
-                            case ( kind, List.head response.media ) of
-                                ( _, Nothing ) ->
+                            case ( isCurrent, kind, List.head response.media ) of
+                                ( False, _, _ ) ->
+                                    ( withAccounts, Cmd.none )
+
+                                ( True, _, Nothing ) ->
                                     linkedMediaNotice withAccounts
 
-                                ( Just "audio", _ ) ->
+                                ( True, Just "audio", _ ) ->
                                     sharedUpdate req (GotLinkedTrack host generation (Ok ( Nothing, response ))) withAccounts
 
-                                ( Just "video", _ ) ->
+                                ( True, Just "video", _ ) ->
                                     sharedUpdate req (GotLinkedVideo host generation (Ok ( Nothing, response ))) withAccounts
 
-                                ( _, Just media ) ->
-                                    -- (A reply for a link the user has since moved on from opens nothing.)
-                                    if generation == model.panels.audioPlayerPanel.selectionGeneration then
-                                        sharedUpdate req
-                                            (MediaViewerPanelMsg (MediaViewerPanel.Open [ MediaViewerPanel.mediaToReference media ] Nothing media.id host))
-                                            withAccounts
-
-                                    else
-                                        ( withAccounts, Cmd.none )
+                                ( True, _, Just media ) ->
+                                    sharedUpdate req
+                                        (MediaViewerPanelMsg (MediaViewerPanel.Open [ MediaViewerPanel.mediaToReference media ] Nothing media.id host))
+                                        withAccounts
                     in
                     ( opened, Cmd.batch [ Cmd.map AccountsPanelMsg accountsPanelCmd, openCmd ] )
 
                 Err _ ->
-                    linkedMediaNotice model
+                    if isCurrent then
+                        linkedMediaNotice model
+
+                    else
+                        ( model, Cmd.none )
 
         -- A `#video-<id>` link's media arrived: it becomes the (paused) current video in the expanded player.
         GotLinkedVideo host generation result ->
@@ -1943,7 +1960,7 @@ sharedUpdate req msg model =
                             let
                                 ( editing, editCmd, _ ) =
                                     MediaViewerPanel.update model.accounts
-                                        (MediaViewerPanel.OpenForEditing media subModel.targetHost)
+                                        (MediaViewerPanel.OpenForEditingInPlayer media subModel.targetHost)
                                         panels.mediaViewerPanel
                             in
                             ( editing, Cmd.map MediaViewerPanelMsg editCmd )
