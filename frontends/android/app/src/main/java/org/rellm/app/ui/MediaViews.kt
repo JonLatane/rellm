@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.provider.Settings
 import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -31,7 +32,9 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
 import kotlinx.coroutines.Job
@@ -86,7 +89,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -98,6 +103,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -106,8 +112,10 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import org.rellm.app.R
+import org.rellm.app.media.GALLERY_HOST_PREFIX
 import org.rellm.app.media.PLAYER_HOST
 import org.rellm.app.media.VideoCenter
+import org.rellm.core.feed.VideoExpansion
 import org.rellm.core.feed.VideoPull
 import org.rellm.core.feed.MediaKind
 import org.rellm.core.feed.MediaItem as RellmMedia
@@ -138,10 +146,15 @@ fun Modifier.reportsVisibleFraction(report: (Float) -> Unit): Modifier = onGloba
     report((c.boundsInWindow().height.coerceAtLeast(0f) / c.size.height).coerceIn(0f, 1f))
 }
 
+/** Where this is in the window, all of it (also what is scrolled out of sight). */
+internal fun LayoutCoordinates.placeInWindow(): Rect? = if (isAttached && size.width > 0) Rect(positionInWindow(), Size(size.width.toFloat(), size.height.toFloat())) else null
+
 /** The picture of a player: a texture view (so it scrolls, clips and moves between a post, the viewer and the mini player like any other view). */
 @Composable
 fun VideoSurface(
-    player: ExoPlayer?, modifier: Modifier = Modifier, zoom: Boolean = false, rebindKey: Any? = null,
+    player: ExoPlayer?, modifier: Modifier = Modifier, zoom: Boolean = false,
+    /** Whether the player draws here now. While it doesn't, the last picture it drew here stays. */
+    holds: Boolean = true,
     /** No black beside the picture: what is behind it shows. */
     clear: Boolean = false,
 ) {
@@ -153,16 +166,11 @@ fun VideoSurface(
         },
         update = { view ->
             view.resizeMode = if (zoom) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
-            // The player draws into one surface at a time: another view (the mini player) may have taken it while this one stayed composed
-            // and still holds the same player, so when a non-null [rebindKey] is new -- the post came back into view -- attach it again.
-            if (rebindKey == null) {
-                view.tag = null
-                if (view.player !== player) view.player = player
-            } else if (view.tag != rebindKey || view.player !== player) {
-                view.tag = rebindKey
-                view.player = null
-                view.player = player
-            }
+            // The player draws into one view at a time: another (the viewer, the mini player) may have taken it while this one stayed and still has
+            // the same player, so it takes it back when it is its turn again -- without letting go first, which would black it out.
+            if (view.player !== player && (holds || player == null)) view.player = player
+            else if (holds && view.tag == false) (view.videoSurfaceView as? android.view.TextureView)?.let { player?.setVideoTextureView(it) }
+            view.tag = holds
         },
         onRelease = { it.player = null },
         modifier = modifier,
@@ -194,21 +202,26 @@ fun InlineVideo(
     val center = LocalModel.current.video
     val playback = LocalModel.current.playback
     val current = center.inlineHost == hostKey && center.item?.id == item.id
+    // Handed on to another player (the gallery's page, or back from it): the last picture stays here.
+    val kept = !current && center.handedFrom == hostKey && center.item?.id == item.id && center.hasPicture
     var fraction by remember { mutableFloatStateOf(1f) }
     val visible = fraction >= 0.35f
     // In view = in the scroll view's window; a player that leaves composition (its page or tab went) is out of view as well.
     // (Reported even while another player has the video, so handing it back knows whether this one is in view.)
     LaunchedEffect(visible, current) { center.inlineVisibility(hostKey, visible) }
-    DisposableEffect(hostKey) { onDispose { center.inlineVisibility(hostKey, false) } }
+    DisposableEffect(hostKey) { onDispose { center.inlineVisibility(hostKey, false); center.hostBounds -= hostKey } }
     // On screen for a moment and not started: the server is asked for its beginning ahead.
     LaunchedEffect(visible, current, item.id) { if (visible && !current) { delay(400); center.warm(item) } }
-    Box(modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp)).background(Color.Black).reportsVisibleFraction { fraction = it }) {
+    Box(modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp)).background(Color.Black).onGloballyPositioned { c -> c.placeInWindow()?.let { center.hostBounds[hostKey] = it } }.reportsVisibleFraction { fraction = it }) {
         when {
-            !current -> QueueMenuBox(item, Modifier.fillMaxSize().semantics { contentDescription = "Play video ${item.title}" }, onClick = { center.open(item, inline = true, host = hostKey) }) { Poster(item, Modifier.fillMaxSize()) }
-            center.inSystemPip || center.presented || center.inPlayerSheet -> Box(Modifier.fillMaxSize().background(Color.Black))
+            !current && !kept -> QueueMenuBox(item, Modifier.fillMaxSize().semantics { contentDescription = "Play video ${item.title}" }, onClick = { center.open(item, inline = true, host = hostKey) }) { Poster(item, Modifier.fillMaxSize()) }
             else -> {
-                VideoSurface(center.player, Modifier.fillMaxSize(), rebindKey = if (visible) "in view" else null)
-                InlineControls(center, if (inGallery) null else (onExpand ?: { center.expand() }), if (inGallery) null else ({ playback.showsFullPlayer = true }))
+                val away = center.inSystemPip || center.inPlayerSheet || (center.presented && !center.handingBack)
+                if (!center.hasPicture) Poster(item, Modifier.fillMaxSize(), play = false)
+                VideoSurface(center.player, Modifier.fillMaxSize(), holds = current && visible && !away, clear = true)
+                if (current && !away) InlineControls(center, if (inGallery) null else (onExpand ?: { center.expand() }), if (inGallery) null else ({ playback.showsFullPlayer = true }))
+                // (A picture left behind still plays the video here when tapped.)
+                else if (kept) Box(Modifier.fillMaxSize().clickable(onClickLabel = "Play") { center.open(item, inline = true, host = hostKey) })
             }
         }
     }
@@ -311,12 +324,14 @@ private fun Modifier.pullsDown(enabled: () -> Boolean, onPull: (from: Offset, mo
         }
     }
 
-/** Where a full-screen video is under a pulling finger, and on its way from there to the small window (or back to where it was). */
+/** Where a full-screen picture is: under a pulling finger, and on its way from and to its place on the page. */
 private class VideoPullState {
     var moved by mutableStateOf(Offset.Zero)
     private var from by mutableStateOf(Offset.Zero)
-    /** 0 under the finger, 1 in the small window. */
-    var arrival by mutableFloatStateOf(0f)
+    /** 0 at [home], 1 full screen (or under the finger). */
+    var grown by mutableFloatStateOf(0f)
+    /** Its place on the page, in the window's pixels: null where it has none (it fades). */
+    var home by mutableStateOf<Rect?>(null)
     var leaving by mutableStateOf(false)
     /** Settles a released pull: a new one cancels it, or it would overwrite the finger. */
     var settling: Job? = null
@@ -329,19 +344,47 @@ private class VideoPullState {
 
     suspend fun putBack() = animate(Offset.VectorConverter, moved, Offset.Zero, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> moved = v }
 
-    /** Moves and shrinks the picture (this layer is as big as the screen); [window]: the small window's place, in the same coordinates. */
-    fun place(layer: GraphicsLayerScope, aspect: Float, window: Rect?) = with(layer) {
-        val held = VideoPull.scale(moved.y, size.height)
-        val middle = Offset(size.width / 2, size.height / 2)
-        // (It shrinks about the finger, so what is under the finger stays there.)
-        val shift = moved + (from - middle) * (1f - held)
-        // The picture itself is fitted into the screen: that, not the screen, is what comes down to the window's size.
-        val shown = minOf(size.width, size.height * aspect)
-        val scale = if (window == null) held else held + (window.width / shown - held) * arrival
-        val target = window?.let { shift + (it.center - middle - shift) * arrival } ?: shift
-        scaleX = scale; scaleY = scale
-        translationX = target.x; translationY = target.y
+    suspend fun grow() = animate(grown, 1f, animationSpec = spring(dampingRatio = 0.9f, stiffness = 300f)) { v, _ -> grown = v }
+
+    suspend fun shrinkTo(home: Rect?) {
+        settling?.cancel(); settling = null
+        this.home = home
+        animate(grown, 0f, animationSpec = tween(260)) { v, _ -> grown = v }
     }
+
+    /** Moves and shrinks the picture, [aspect] wide for its height and fitted into this layer, which is as big as the screen. */
+    fun place(layer: GraphicsLayerScope, aspect: Float) = with(layer) {
+        val held = VideoPull.scale(moved.y, size.height)
+        // (It shrinks about the finger, so what is under the finger stays there.)
+        put(held, moved + (from - Offset(size.width / 2, size.height / 2)) * (1f - held), aspect)
+    }
+
+    /** The same for what a finger has brought to [scale] and [shift]. */
+    fun GraphicsLayerScope.put(scale: Float, shift: Offset, aspect: Float) {
+        val spot = home?.let { VideoExpansion.place(it.left, it.top, it.width, it.height, 0f, 0f, size.width, size.height, aspect) }
+        val small = spot?.scale ?: (scale * 0.85f)
+        val there = spot?.let { Offset(it.x, it.y) } ?: shift
+        val now = small + (scale - small) * grown
+        scaleX = now; scaleY = now
+        val at = there + (shift - there) * grown
+        translationX = at.x; translationY = at.y
+        alpha = if (spot == null) grown.coerceIn(0f, 1f) else 1f
+    }
+}
+
+/** Takes the system's own dimming and animation off a dialog that fades and moves by itself. */
+@Composable
+private fun PlainDialogWindow() {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    SideEffect { window.setDimAmount(0f); window.setWindowAnimations(0) }
+}
+
+/** The small window's place on the page, in the window's pixels. */
+private fun miniWindow(center: VideoCenter, density: Density): Rect? = with(density) {
+    val corner = center.miniCorner?.takeIf { !center.inPlayerSheet } ?: return null
+    val margin = MINI_MARGIN.toPx()
+    val width = MINI_WIDTH.toPx()
+    Rect(corner.x - margin - width, corner.y - margin - width / miniAspect(center), corner.x - margin, corner.y - margin)
 }
 
 /** The small window's width; its height follows the video's shape ([miniAspect]). */
@@ -350,7 +393,7 @@ private val MINI_MARGIN = 12.dp
 private fun miniAspect(center: VideoCenter): Float = (center.aspect ?: (16f / 9f)).coerceIn(0.6f, 2.2f)
 
 /**
- * The video, full screen: the same player, carrying on from the same moment. Pull it down and it follows the finger, shrinking over the page behind it:
+ * The video, full screen: the same player, carrying on from the same moment, grown from wherever it was and shrinking back there when it closes. Pull it down and it follows the finger, shrinking over the page behind it:
  * let go and it goes on in the small window (a paused one closes), or push it back up. The system's Picture in Picture keeps it playing over other apps.
  */
 @Composable
@@ -365,50 +408,67 @@ fun VideoViewer() {
     val activity = LocalContext.current.findActivity()
     var controls by remember { mutableStateOf(true) }
     var scrubbing by remember { mutableStateOf<Float?>(null) }
-    val pull = remember { VideoPullState() }
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val pull = remember {
+        VideoPullState().apply {
+            home = if (center.openedFromMini) miniWindow(center, density) else center.openedFrom
+            if (center.opensWhole) grown = 1f
+        }
+    }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(controls, progress.isPlaying, scrubbing) { if (controls && progress.isPlaying && scrubbing == null) { delay(3500); controls = false } }
-    Dialog(onDismissRequest = { center.dismissViewer() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    fun close(then: () -> Unit = {}) {
+        if (pull.leaving) return
+        pull.leaving = true
+        scope.launch {
+            val (place, toMini) = center.closesTo()
+            pull.shrinkTo(if (toMini) miniWindow(center, density) else place)
+            // (First: the viewer's own scope ends as it goes.)
+            then()
+            center.handBack()
+        }
+    }
+    Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PlainDialogWindow()
+        LaunchedEffect(Unit) {
+            // (Not before there is a picture here: until then the one it grows from is still on the page.)
+            center.awaitPicture()
+            if (!pull.leaving) pull.grow()
+        }
         fun putBack() { pull.settling = scope.launch { pull.putBack() } }
         fun released(dragged: Float, velocity: Float, height: Float) {
             if (!VideoPull.floats(dragged / density.density, velocity / density.density, height / density.density)) return putBack()
             // (Nothing playing to carry on: the same as the close button.)
-            if (!center.isUnderWay) return center.dismissViewer()
+            if (!center.isUnderWay) return close()
             pull.leaving = true
             scope.launch {
-                animate(0f, 1f, animationSpec = tween(220)) { v, _ -> pull.arrival = v }
+                pull.shrinkTo(miniWindow(center, density))
                 center.floatOut()
+                center.handBack()
             }
         }
         Box(
             Modifier.fillMaxSize()
-                .drawBehind { drawRect(Color.Black, alpha = VideoPull.backdrop(pull.moved.y / density.density) * (1f - pull.arrival)) }
+                .drawBehind { drawRect(Color.Black, alpha = VideoPull.backdrop(pull.moved.y / density.density) * pull.grown.coerceIn(0f, 1f)) }
+                .onGloballyPositioned { center.viewerBounds = it.placeInWindow() }
                 .pullsDown({ !pull.leaving }, pull::follow, ::released, ::putBack),
         ) {
-            VideoSurface(
-                center.player,
-                Modifier.fillMaxSize().graphicsLayer {
-                    val corner = center.miniCorner?.takeIf { !center.inPlayerSheet }
-                    val margin = MINI_MARGIN.toPx()
-                    val width = MINI_WIDTH.toPx()
-                    val window = corner?.let { Rect(it.x - margin - width, it.y - margin - width / miniAspect(center), it.x - margin, it.y - margin) }
-                    pull.place(this, center.aspect ?: (16f / 9f), window)
-                },
-                clear = true,
-            )
+            Box(Modifier.fillMaxSize().graphicsLayer { pull.place(this, center.aspect ?: (16f / 9f)) }) {
+                if (!center.hasPicture) item.thumbnailUrl?.let { AsyncImage(LocalModel.current.authorize(item, it), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                VideoSurface(center.player, Modifier.fillMaxSize(), holds = !center.handingBack, clear = true)
+            }
             // (The controls go as soon as the video is pulled.)
-            val pulled by remember { derivedStateOf { pull.moved.y > 0f || pull.leaving } }
+            val pulled by remember { derivedStateOf { pull.moved.y > 0f || pull.leaving || pull.grown < 0.98f } }
             Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onTap = { controls = !controls }) })
             if (center.failed) Text("Couldn't play this", color = Color.White, modifier = Modifier.align(Alignment.Center))
             else if (progress.isBuffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
             AnimatedVisibility(controls && !pulled, Modifier.align(Alignment.TopStart), enter = fadeIn() + slideInVertically { -it }, exit = fadeOut() + slideOutVertically { -it }) {
                 // (The title and close sit above the player's own controls, so the close button can't land on one of them.)
                 Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ center.dismissViewer() }) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
+                    IconButton({ close() }) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
                     Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     item.postRoute?.let { route ->
-                        IconButton({ center.dismissViewer(); playback.showsFullPlayer = false; nav.push(route) }) { Icon(Icons.AutoMirrored.Filled.Article, "View post", tint = Color.White) }
+                        IconButton({ close { playback.showsFullPlayer = false; nav.push(route) } }) { Icon(Icons.AutoMirrored.Filled.Article, "View post", tint = Color.White) }
                     }
                     IconButton({ showsQueue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = Color.White) }
                     if (center.canPictureInPicture && activity != null) IconButton({ center.enterSystemPip(activity) }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
@@ -448,9 +508,11 @@ fun VideoMiniPlayer(modifier: Modifier = Modifier) {
     val playback = LocalModel.current.playback
     val center = LocalModel.current.video
     val item = center.item
-    AnimatedVisibility(center.showsMini && item != null, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
+    AnimatedVisibility(center.showsMini && item != null, modifier,
+        // (A video that has just flown there is there already.)
+        enter = if (center.handingBack || center.handedFrom?.startsWith(GALLERY_HOST_PREFIX) == true) EnterTransition.None else fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
         Box(Modifier.padding(MINI_MARGIN).width(MINI_WIDTH).aspectRatio(miniAspect(center)).shadow(8.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(Color.Black).clickable { center.expand() }) {
-            VideoSurface(center.player, Modifier.fillMaxSize())
+            VideoSurface(center.player, Modifier.fillMaxSize(), holds = center.showsMini)
             Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ center.togglePlay() }, Modifier.size(32.dp)) { Icon(if (center.progress.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (center.progress.isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(20.dp)) }
                 Text(item?.title.orEmpty(), color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -557,7 +619,9 @@ fun ImageGallery(
     details: (@Composable (Int) -> Unit)? = null,
     /** A page that is a video (the item, and the key of the player that draws it) rather than a photo -- a post's gallery pages through both. */
     videoAt: ((Int) -> Pair<RellmMedia, String>?)? = null,
-    onClose: () -> Unit,
+    /** Where on the page a video of the gallery is, in the window's pixels: it grows from there and shrinks back. */
+    tileOf: (Int) -> Rect? = { null },
+    onClose: suspend () -> Unit,
 ) {
     val model = LocalModel.current
     val center = model.video
@@ -566,43 +630,54 @@ fun ImageGallery(
         LaunchedEffect(Unit) { onClose() }
         return
     }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    var page by remember { mutableIntStateOf(start) }
+    val stage = remember { VideoPullState().apply { home = tileOf(start) } }
+    val leaving = rememberCoroutineScope()
+    val closeNow by rememberUpdatedState(onClose)
+    /** Shrinks what is on show to [home] (or fades it), then goes. */
+    fun close(home: Rect? = tileOf(page), first: () -> Unit = {}) {
+        if (stage.leaving) return
+        stage.leaving = true
+        leaving.launch { stage.shrinkTo(home); first(); closeNow() }
+    }
+    Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        PlainDialogWindow()
+        LaunchedEffect(Unit) {
+            // (Not before a video has its picture here: until then the one it grows from is still on the page.)
+            if (videoAt?.invoke(start)?.second?.let { it == center.inlineHost } == true) center.awaitPicture()
+            if (!stage.leaving) stage.grow()
+        }
         val density = LocalDensity.current
         val scope = rememberCoroutineScope()
         /** How far the photo has followed a closing swipe (px). */
         var closeDrag by remember { mutableFloatStateOf(0f) }
-        var closing by remember { mutableStateOf(false) }
         /** The spring that settles a released swipe: a new drag cancels it, or it would overwrite the finger. */
         var springBack by remember { mutableStateOf<Job?>(null) }
         val closeDistance = with(density) { 110.dp.toPx() }
         val fadeBlack = 1f - (abs(closeDrag) / with(density) { 300.dp.toPx() }).coerceIn(0f, 1f) * 0.75f
         val fadeChrome = 1f - (abs(closeDrag) / with(density) { 120.dp.toPx() }).coerceIn(0f, 1f)
         Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = fadeBlack))
-                .semantics { dismiss { onClose(); true } },
+            Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = fadeBlack * stage.grown.coerceIn(0f, 1f)) }
+                .semantics { dismiss { close(); true } },
         ) {
             val pager = rememberPagerState(initialPage = start.coerceIn(0, urls.lastIndex)) { urls.size }
             var showDetails by remember { mutableStateOf(false) }
             var showsQueue by remember { mutableStateOf(false) }
-            LaunchedEffect(pager.currentPage) { onPage(pager.currentPage) }
+            LaunchedEffect(pager.currentPage) { page = pager.currentPage; onPage(pager.currentPage) }
             // The queue went on to another video (what was playing was taken out): it plays in the small window over the page, not behind this.
-            val closeNow by rememberUpdatedState(onClose)
-            LaunchedEffect(Unit) { snapshotFlow { center.inlineHost }.drop(1).collect { if (it == PLAYER_HOST && !closing) { closing = true; closeNow() } } }
+            LaunchedEffect(Unit) { snapshotFlow { center.inlineHost }.drop(1).collect { if (it == PLAYER_HOST) close(null) } }
             val shownVideo = videoAt?.invoke(pager.currentPage)
             val videoShown by rememberUpdatedState(shownVideo)
-            fun putBack() { if (!closing) springBack = scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } } }
+            fun putBack() { if (!stage.leaving) springBack = scope.launch { animate(closeDrag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMedium)) { v, _ -> closeDrag = v } } }
             // A video page is pulled down as the full-screen viewer is: one that is playing goes on in the small window, a paused one goes back to its post.
             Box(
                 Modifier.fillMaxSize().pullsDown(
-                    { videoShown != null && !closing },
-                    onPull = { _, moved -> if (!closing) { springBack?.cancel(); springBack = null; closeDrag = moved.y.coerceAtLeast(0f) } },
+                    { videoShown != null && !stage.leaving },
+                    onPull = { _, moved -> if (!stage.leaving) { springBack?.cancel(); springBack = null; closeDrag = moved.y.coerceAtLeast(0f) } },
                     onEnd = { dragged, velocity, height ->
-                        if (closing || !VideoPull.floats(dragged / density.density, velocity / density.density, height / density.density)) putBack()
-                        else {
-                            closing = true
-                            if (center.inlineHost == videoShown?.second && center.isUnderWay) center.floatOut()
-                            closeNow()
-                        }
+                        if (stage.leaving || !VideoPull.floats(dragged / density.density, velocity / density.density, height / density.density)) putBack()
+                        else if (center.inlineHost == videoShown?.second && center.isUnderWay) close(miniWindow(center, density)) { center.floatOut() }
+                        else close()
                     },
                     onCancel = ::putBack,
                 ),
@@ -610,28 +685,28 @@ fun ImageGallery(
                 pager,
                 Modifier.fillMaxSize().graphicsLayer {
                     val shrink = 1f - (abs(closeDrag) / (1500f * density.density)).coerceAtMost(0.15f)
-                    scaleX = shrink; scaleY = shrink; translationY = closeDrag
+                    with(stage) { put(shrink, Offset(0f, closeDrag), (center.aspect?.takeIf { videoShown != null }) ?: (16f / 9f)) }
                 },
             ) { page ->
                 val video = videoAt?.invoke(page)
                 if (video != null) GalleryVideoPage(video.first, video.second, page == pager.currentPage)
                 else ZoomablePhoto(
                     model.authorize(urls[page]), alts.getOrNull(page)?.ifEmpty { null },
-                    onCloseDrag = { dy -> if (!closing) { springBack?.cancel(); springBack = null; closeDrag += dy } },
+                    onCloseDrag = { dy -> if (!stage.leaving) { springBack?.cancel(); springBack = null; closeDrag += dy } },
                     onCloseDragCancel = ::putBack,
                     onCloseDragEnd = { velocity ->
                         // Past a distance, or a flick the same way: close; otherwise it springs back.
                         val away = abs(closeDrag) > closeDistance || (abs(velocity) > 1500f && velocity * closeDrag > 0f)
-                        if (away && !closing) { closing = true; onClose() }
+                        if (away) close()
                         else putBack()
                     },
                 )
             } }
             Row(
-                Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).alpha(fadeChrome),
+                Modifier.statusBarsPadding().fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).graphicsLayer { alpha = fadeChrome * stage.grown.coerceIn(0f, 1f) },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                GalleryDisc(onClose, "Close") { Icon(Icons.Filled.Close, null, tint = Color.White) }
+                GalleryDisc({ close() }, "Close") { Icon(Icons.Filled.Close, null, tint = Color.White) }
                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                 if (urls.size > 1) Text(
                     "${pager.currentPage + 1} / ${urls.size}", color = Color.White, fontSize = 13.sp,
@@ -643,10 +718,10 @@ fun ImageGallery(
                 if (details != null) GalleryDisc({ showDetails = !showDetails }, "Details") { Icon(Icons.Filled.Info, null, tint = if (showDetails) Color(0xFFFFD54F) else Color.White) }
             }
             // (Something else to play, a track or a video, isn't in the gallery: choosing it leaves.)
-            if (showsQueue) QueueSheet(onChoose = { if (!closing) { closing = true; closeNow() } }) { showsQueue = false }
+            if (showsQueue) QueueSheet(onChoose = { close(null) }) { showsQueue = false }
             if (showDetails && details != null) Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { details(pager.currentPage) }
             if (!showDetails) alts.getOrNull(pager.currentPage)?.takeIf { it.isNotEmpty() }?.let {
-                Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.BottomStart).alpha(fadeChrome).padding(16.dp).padding(bottom = 28.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp)).padding(8.dp))
+                Text(it, color = Color.White, fontSize = 13.sp, modifier = Modifier.align(Alignment.BottomStart).graphicsLayer { alpha = fadeChrome * stage.grown.coerceIn(0f, 1f) }.padding(16.dp).padding(bottom = 28.dp).background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(6.dp)).padding(8.dp))
             }
         }
     }

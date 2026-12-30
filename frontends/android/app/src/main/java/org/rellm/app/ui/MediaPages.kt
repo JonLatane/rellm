@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -61,7 +60,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -423,12 +424,12 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
             media.error?.let { error -> item(span = { GridItemSpan(maxLineSpan) }) { ErrorLine(error, onRetry = media::reload) } }
             items(media.items, key = { it.id }, contentType = { it.kind }) { item ->
                 when (item.kind) {
-                    MediaKind.VIDEO if fixedKind == MediaKind.VIDEO -> VideoCard(item, showsServers, management(item)) { model.video.open(item) }
+                    MediaKind.VIDEO if fixedKind == MediaKind.VIDEO -> VideoCard(item, showsServers, management(item))
                     MediaKind.IMAGE if fixedKind == MediaKind.IMAGE -> ImageCell(item, showsServers, management(item)) { viewing = item }
-                    else -> MediaRow(item, showsServers, management(item)) {
+                    else -> MediaRow(item, showsServers, management(item)) { from ->
                         when (item.kind) {
                             MediaKind.IMAGE -> viewing = item
-                            MediaKind.VIDEO -> model.video.open(item)
+                            MediaKind.VIDEO -> model.video.open(item, from = from)
                             MediaKind.AUDIO -> if (model.playback.isCurrent(item.id)) model.playback.toggle() else {
                                 val audio = media.items.filter { it.kind == MediaKind.AUDIO }
                                 model.playback.play(audio, audio.indexOfFirst { it.id == item.id }.coerceAtLeast(0))
@@ -569,13 +570,14 @@ private fun MediaByline(item: RellmMedia, showsServer: Boolean) {
     if (showsServer) Text(item.source.title, fontSize = 12.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
+/** Names a [VideoCard]'s player ([InlineVideo]). */
+private fun videoCardKey(scope: String, item: RellmMedia) = "$scope/media/${item.id}"
+
+/** A video on the Video page: it plays right there, as in a post, and grows to full screen from there. */
 @Composable
-private fun VideoCard(item: RellmMedia, showsServer: Boolean, management: Management, open: () -> Unit) {
+private fun VideoCard(item: RellmMedia, showsServer: Boolean, management: Management) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Play ${item.title}", onClick = open)) {
-            Thumbnail(item, Modifier.fillMaxSize())
-            Icon(Icons.Filled.PlayCircle, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.align(Alignment.Center).size(48.dp))
-        }
+        InlineVideo(item, videoCardKey(LocalMediaScope.current, item))
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -627,6 +629,7 @@ fun MediaItemPage(route: Route.Media) {
     val book by model.accounts.bookFlow.collectAsState()
     val admins by model.adminAccountIds.collectAsState()
     val nav = LocalNav.current
+    val mediaScope = LocalMediaScope.current
     val account = book.activeRellmAccount(route.host)?.id
     // Kept with this page of the stack, not by the item: the same link can be open twice, and each page opens it once.
     val page = remember { nav.page() }
@@ -637,7 +640,8 @@ fun MediaItemPage(route: Route.Media) {
     var editing by remember { mutableStateOf<MediaEditTarget?>(null) }
     fun open(item: RellmMedia) {
         when (item.kind) {
-            MediaKind.VIDEO -> model.video.open(item)
+            // (Closing it leaves it in its card.)
+            MediaKind.VIDEO -> model.video.open(item, host = videoCardKey(mediaScope, item))
             MediaKind.AUDIO -> if (model.playback.isCurrent(item.id)) model.playback.toggle() else model.playback.play(listOf(item), 0)
             MediaKind.IMAGE -> viewing = true
             MediaKind.OTHER -> Unit
@@ -676,7 +680,7 @@ fun MediaItemPage(route: Route.Media) {
                 item != null -> Box(Modifier.widthIn(max = 700.dp)) {
                     val management = Management(mediaEditTarget(book, admins, item)?.let { target -> { editing = target } }, null)
                     when (item.kind) {
-                        MediaKind.VIDEO -> VideoCard(item, false, management) { open(item) }
+                        MediaKind.VIDEO -> VideoCard(item, false, management)
                         MediaKind.IMAGE -> ImageCell(item, false, management) { open(item) }
                         MediaKind.AUDIO, MediaKind.OTHER -> MediaRow(item, false, management) { open(item) }
                     }
@@ -693,11 +697,13 @@ fun MediaItemPage(route: Route.Media) {
 
 /** Audio, and every kind mixed (My Media): a row with the title, byline, kind and size. Files are fetched by the app and handed to the share sheet. */
 @Composable
-private fun MediaRow(item: RellmMedia, showsServer: Boolean, management: Management, open: () -> Unit) {
+private fun MediaRow(item: RellmMedia, showsServer: Boolean, management: Management, open: (from: Rect?) -> Unit) {
     val model = LocalModel.current
     val theme = LocalAppTheme.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    /** Where the thumbnail is, for what opens to grow from. */
+    val place = remember { arrayOfNulls<Rect>(1) }
     var downloading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val current = model.playback.current?.id == item.id
@@ -711,9 +717,9 @@ private fun MediaRow(item: RellmMedia, showsServer: Boolean, management: Managem
                     if (uri == null) failed = true else MediaShare.share(context, uri, item.contentType)
                 }
             }
-        } else open()
+        } else open(place[0])
     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(54.dp).clip(RoundedCornerShape(8.dp))) {
+        Box(Modifier.size(54.dp).onGloballyPositioned { place[0] = it.placeInWindow() }.clip(RoundedCornerShape(8.dp))) {
             Thumbnail(item, Modifier.fillMaxSize())
             if (current) Icon(if (model.playback.isPlaying) Icons.Filled.VolumeUp else Icons.Filled.Audiotrack, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).padding(6.dp))
         }

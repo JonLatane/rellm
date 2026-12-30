@@ -42,3 +42,28 @@ object VideoPull {
     /** How opaque the black behind the video still is. */
     fun backdrop(dragged: Float): Float = if (!dragged.isFinite()) 1f else 1f - (dragged / FADE_DISTANCE).coerceIn(0f, 1f)
 }
+
+/**
+ * Growing a video from the player it is in (a post's tile, the small window) to the whole screen, and back into it. The picture is laid out full size
+ * from the start and drawn smaller and moved, so its shape never changes on the way. The twin of the iOS app's `VideoExpansion`.
+ */
+object VideoExpansion {
+    /** [x], [y]: from the middle of the screen. */
+    data class Place(val scale: Float, val x: Float, val y: Float)
+
+    /** The part of a box this size that a picture of this shape (width over height) takes up when all of it is shown. */
+    fun fittedWidth(aspect: Float, width: Float, height: Float): Float = minOf(width, height * aspect)
+
+    /** How the full-size picture has to be drawn to lie exactly over the one in the tile. Null if either has no size. */
+    fun place(
+        tileX: Float, tileY: Float, tileWidth: Float, tileHeight: Float,
+        screenX: Float, screenY: Float, screenWidth: Float, screenHeight: Float, aspect: Float,
+    ): Place? {
+        if (tileWidth <= 0f || tileHeight <= 0f || screenWidth <= 0f || screenHeight <= 0f || !aspect.isFinite() || aspect <= 0f) return null
+        return Place(
+            fittedWidth(aspect, tileWidth, tileHeight) / fittedWidth(aspect, screenWidth, screenHeight),
+            tileX + tileWidth / 2 - (screenX + screenWidth / 2),
+            tileY + tileHeight / 2 - (screenY + screenHeight / 2),
+        )
+    }
+}

@@ -238,50 +238,53 @@ fun LinkCard(url: String, title: String, summary: String, imageUrl: String?) {
 }
 
 /** What a post's gallery pages through: its photos and its (non-looping) videos, in the post's order, each file once. A GIF stays a looping tile. */
-private fun galleryMedia(post: FeedPost): List<org.rellm.core.feed.FeedMedia> =
-    post.media.filter { it.kind == FeedMediaKind.IMAGE || (it.kind == FeedMediaKind.VIDEO && !it.isLooping) }.distinctBy { it.url }
+private fun galleryMedia(media: List<org.rellm.core.feed.FeedMedia>): List<org.rellm.core.feed.FeedMedia> =
+    media.filter { it.kind == FeedMediaKind.IMAGE || (it.kind == FeedMediaKind.VIDEO && !it.isLooping) }.distinctBy { it.url }
 
 /** A post's attachments: photos in a grid, videos that play in the post, GIFs that loop, audio that plays in the mini player -- photos and videos open one swipeable gallery. */
 @Composable
-fun MediaGrid(post: FeedPost) {
+fun MediaGrid(post: FeedPost) = MediaGrid(post.id, post.media, post.source, post.author.name, post.sensitive)
+
+/** The same for whatever has attachments (an event's card): [id] names it, and a video or lone photo is at least [minAspect] wide for its height. */
+@Composable
+fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, source: org.rellm.core.feed.FeedSource, authorName: String, sensitive: Boolean = false, minAspect: Float = 0.5f) {
     val model = LocalModel.current
     val center = model.video
     val scope = LocalMediaScope.current
-    val images = post.media.filter { it.kind == FeedMediaKind.IMAGE }
-    val pages = remember(post) { galleryMedia(post) }
+    val images = attachments.filter { it.kind == FeedMediaKind.IMAGE }
+    val pages = remember(attachments) { galleryMedia(attachments) }
     var gallery by remember { mutableStateOf<Int?>(null) }
-    val sensitive = post.sensitive
-    var revealed by remember(post.id) { mutableStateOf(!sensitive) }
-    fun tileKey(media: org.rellm.core.feed.FeedMedia) = "$scope/${post.id}/${post.media.indexOf(media)}"
+    var revealed by remember(id) { mutableStateOf(!sensitive) }
+    fun tileKey(media: org.rellm.core.feed.FeedMedia) = "$scope/$id/${attachments.indexOf(media)}"
     fun galleryKey(media: org.rellm.core.feed.FeedMedia) = "$GALLERY_HOST_PREFIX${tileKey(media)}"
     /** Opens the gallery on a page, handing a video that is playing in its tile over to the page (it carries on from the same moment). */
     fun openGallery(media: org.rellm.core.feed.FeedMedia) {
         val index = pages.indexOfFirst { it.url == media.url }.takeIf { it >= 0 } ?: return
-        if (media.kind == FeedMediaKind.VIDEO && center.inlineHost == tileKey(media) && center.item?.id == MediaItem.ofAttachment(media, post.source).id) center.moveInline(galleryKey(media))
+        if (media.kind == FeedMediaKind.VIDEO && center.inlineHost == tileKey(media) && center.item?.id == MediaItem.ofAttachment(media, source).id) center.moveInline(galleryKey(media))
         gallery = index
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (images.isNotEmpty()) {
             Box {
-                ImageTiles(images, blurred = !revealed) { openGallery(images[it]) }
+                ImageTiles(images, blurred = !revealed, minAspect = minAspect) { openGallery(images[it]) }
                 if (!revealed) Box(Modifier.matchParentSizeCompat().clickable { revealed = true }, Alignment.Center) {
                     Text("Sensitive media — tap to show", color = Color.White, modifier = Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(10.dp))
                 }
             }
         }
-        for (media in post.media) when (media.kind) {
+        for (media in attachments) when (media.kind) {
             FeedMediaKind.VIDEO -> {
-                val item = MediaItem.ofAttachment(media, post.source)
+                val item = MediaItem.ofAttachment(media, source)
                 if (revealed) {
-                    val aspect = (media.aspectRatio ?: 16.0 / 9.0).toFloat().coerceIn(0.5f, 2.4f)
+                    val aspect = (media.aspectRatio ?: 16.0 / 9.0).toFloat().coerceIn(minAspect, 2.4f)
                     if (item.isLoopingClip) GifvPlayer(item, aspect = aspect, concealed = !revealed)
                     else InlineVideo(item, tileKey(media), aspect = aspect, onExpand = { openGallery(media) })
                 }
             }
             FeedMediaKind.AUDIO -> {
-                val item = MediaItem.ofAttachment(media, post.source).copy(authorName = post.author.name)
-                val audio = post.media.filter { it.kind == FeedMediaKind.AUDIO }
-                AudioTile(media, item, audio.map { MediaItem.ofAttachment(it, post.source).copy(authorName = post.author.name) }, single = post.media.size == 1)
+                val item = MediaItem.ofAttachment(media, source).copy(authorName = authorName)
+                val audio = attachments.filter { it.kind == FeedMediaKind.AUDIO }
+                AudioTile(media, item, audio.map { MediaItem.ofAttachment(it, source).copy(authorName = authorName) }, single = attachments.size == 1)
             }
             FeedMediaKind.OTHER -> {
                 val nav = LocalNav.current
@@ -293,16 +296,18 @@ fun MediaGrid(post: FeedPost) {
     gallery?.let { i ->
         fun videoItems() = pages.filter { it.kind == FeedMediaKind.VIDEO }
         /** Closing hands a video that is open in the gallery back to its tile: it keeps playing there if the tile is in view, else the mini player carries it on. */
-        fun close() {
+        suspend fun close() {
             val open = center.item?.id
             val inGallery = center.inlineHost?.startsWith(GALLERY_HOST_PREFIX) == true
-            if (inGallery && open != null) videoItems().firstOrNull { MediaItem.ofAttachment(it, post.source).id == open }?.let { center.moveInline(tileKey(it)) }
+            if (inGallery && open != null) videoItems().firstOrNull { MediaItem.ofAttachment(it, source).id == open }?.let { center.moveInline(tileKey(it)); center.awaitPicture() }
             gallery = null
         }
         ImageGallery(
             pages.map { it.url }, pages.map { if (it.kind == FeedMediaKind.IMAGE) it.alt else "" }, i,
-            videoAt = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { MediaItem.ofAttachment(it, post.source) to galleryKey(it) } },
-            actions = { page -> pages.getOrNull(page)?.let { GalleryEditButton(MediaItem.ofAttachment(it, post.source)) } },
+            videoAt = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { MediaItem.ofAttachment(it, source) to galleryKey(it) } },
+            actions = { page -> pages.getOrNull(page)?.let { GalleryEditButton(MediaItem.ofAttachment(it, source)) } },
+            // (Out of its tile and back into it.)
+            tileOf = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { center.hostBounds[tileKey(it)] } },
             onClose = ::close,
         )
     }
@@ -337,7 +342,7 @@ private fun AudioTile(media: org.rellm.core.feed.FeedMedia, item: MediaItem, que
 private fun Modifier.matchParentSizeCompat(): Modifier = this.then(Modifier.fillMaxSize())
 
 @Composable
-private fun ImageTiles(images: List<org.rellm.core.feed.FeedMedia>, blurred: Boolean, onOpen: (Int) -> Unit) {
+private fun ImageTiles(images: List<org.rellm.core.feed.FeedMedia>, blurred: Boolean, minAspect: Float, onOpen: (Int) -> Unit) {
     val theme = LocalAppTheme.current
     val model = LocalModel.current
     val blur = if (blurred) Modifier.then(Modifier.androidxBlur()) else Modifier
@@ -345,7 +350,7 @@ private fun ImageTiles(images: List<org.rellm.core.feed.FeedMedia>, blurred: Boo
     when (images.size) {
         1 -> {
             val m = images[0]
-            val ratio = (m.aspectRatio ?: 1.5).toFloat().coerceIn(0.6f, 2.2f)
+            val ratio = (m.aspectRatio ?: 1.5).toFloat().coerceIn(maxOf(0.6f, minAspect), 2.2f)
             AsyncImage(model.authorize(m.previewUrl ?: m.url), m.alt.ifEmpty { null }, Modifier.fillMaxWidth().aspectRatio(ratio).heightIn(max = 420.dp).clip(RoundedCornerShape(10.dp)).background(theme.surfaceVariant).then(blur).clickable { onOpen(0) }, contentScale = ContentScale.Crop)
         }
         else -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -46,4 +46,16 @@ class VideoPullTests {
         assertEquals(0.5f, VideoPull.backdrop(150f), 0.0001f)
         assertEquals(0f, VideoPull.backdrop(900f))
     }
+
+    @Test fun aVideoGrowsFromExactlyOverItsTile() {
+        // A 16:9 tile the width of a 400 dp screen, less margins.
+        val wide = VideoExpansion.place(20f, 100f, 320f, 180f, 0f, 0f, 400f, 800f, 16f / 9f)!!
+        assertEquals(0.8f, wide.scale, 0.0001f)
+        assertEquals(-20f, wide.x, 0.0001f)
+        assertEquals(-210f, wide.y, 0.0001f)
+        // A tall video in a wide tile: its height is what fits, in the tile and on the screen.
+        assertEquals(180f / 800f, VideoExpansion.place(0f, 0f, 320f, 180f, 0f, 0f, 400f, 800f, 0.5f)!!.scale, 0.0001f)
+        assertEquals(null, VideoExpansion.place(0f, 0f, 0f, 180f, 0f, 0f, 400f, 800f, 1f))
+        assertEquals(null, VideoExpansion.place(0f, 0f, 10f, 10f, 0f, 0f, 400f, 800f, Float.NaN))
+    }
 }
