@@ -93,4 +93,11 @@ mk_dry update_backend NAMESPACE=my-site
 check_contains "update_backend does the manifests" "$OUT" "update_backend_manifest"
 check_contains "... then the version" "$OUT" "update_backend_version"
 
+# Pods with a block storage volume must belong to a StatefulSet (DigitalOcean's pre-upgrade check warns otherwise).
+offenders="$(find "$DEPLOYS_SRC" -name '*.yaml' ! -name '*.generated.yaml' -exec awk '
+  FNR == 1 || /^---/ { deployment = 0 }
+  /^kind: Deployment/ { deployment = 1 }
+  deployment && /^ +(- )?persistentVolumeClaim:/ { print FILENAME }' {} +)"
+check_eq "no Deployment mounts a PersistentVolumeClaim" "" "$offenders"
+
 finish

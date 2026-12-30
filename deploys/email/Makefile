@@ -1,20 +1,30 @@
 .NOTPARALLEL:
 
-# create_email: boots the shared Stalwart controller (Namespace, PVC, Deployment, two ClusterIP
+# create_email: boots the shared Stalwart controller (Namespace, PVC, StatefulSet, two ClusterIP
 # Services, and an IngressRouteTCP on the shared Traefik ingress's `smtp` entrypoint -- see
 # k8s/stalwart.yaml's comments). Requires deploys/ingress's shared controller to already be
 # installed (`make create_ingress`) -- Stalwart has no external IP of its own; port 25 reaches
 # it through Traefik, same LoadBalancer your other domains already share. Run once per cluster.
 #
 # Run create_email_admin_secret (below) FIRST if you want add_email_domain/etc. to work --
-# Stalwart's Deployment picks up STALWART_RECOVERY_ADMIN from that Secret on first boot only.
+# Stalwart's StatefulSet picks up STALWART_RECOVERY_ADMIN from that Secret on first boot only.
+#
+# On a cluster whose Stalwart is still a Deployment (see update_email), `kubectl create` would start a second one on the
+# same volume, so that is refused.
 create_email:
+	@old="$$(kubectl get deployment stalwart -n rellm-email --ignore-not-found -o name)" || exit 1; \
+	test -z "$$old" || (echo "Stalwart is already installed, as a Deployment from an older version. Run update_email instead." >&2 && exit 1)
 	kubectl create -f k8s/stalwart.yaml --save-config -n rellm-email
+# Stalwart was a Deployment before it was a StatefulSet. An old Deployment (and its pod: foreground deletion waits
+# for it) must be gone before the StatefulSet starts, or two Stalwarts would share the data volume. The PVC is left alone.
+# The dry run comes first so a manifest the cluster refuses doesn't leave it with no mail server.
 update_email:
+	kubectl apply -f k8s/stalwart.yaml -n rellm-email --dry-run=server
+	kubectl delete deployment stalwart -n rellm-email --ignore-not-found --cascade=foreground
 	kubectl apply -f k8s/stalwart.yaml -n rellm-email
 restart_email:
-	kubectl rollout restart deployment stalwart -n rellm-email
-# Deletes the shared mail server's Namespace, PVC and Deployment (so, its stored mail), hence CONFIRM.
+	kubectl rollout restart statefulset stalwart -n rellm-email
+# Deletes the shared mail server's Namespace, PVC and StatefulSet (so, its stored mail), hence CONFIRM.
 remove_email:
 	@test "$(CONFIRM)" = "rellm-email" || (echo "This deletes the shared Stalwart mail server in rellm-email, including its data volume. Re-run with CONFIRM=rellm-email." >&2 && exit 1)
 	kubectl delete -f k8s/stalwart.yaml -n rellm-email
@@ -43,9 +53,9 @@ deploy_email_get_ip:
 	@$(MAKE) -C ../ingress get_ingress_external_ip
 
 deploy_email_restart:
-	kubectl rollout restart deployment stalwart -n rellm-email
+	kubectl rollout restart statefulset stalwart -n rellm-email
 deploy_email_monitor_rollout:
-	kubectl rollout status deployment/stalwart -n rellm-email --timeout 2m
+	kubectl rollout status statefulset/stalwart -n rellm-email --timeout 2m
 
 # Reaches the setup wizard / admin UI at http://localhost:8080 -- this is *never* exposed
 # publicly (see k8s/stalwart.yaml), so this is the only way in.

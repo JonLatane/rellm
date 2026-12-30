@@ -28,10 +28,10 @@ they already exist) and the manifests are applied. Nothing needs `kubectl` by ha
 
    ```bash
    rellm deploy create_central_embedding
-   rellm deploy wait_central_embedding_ready      # the first start downloads the model (~300MB)
+   rellm deploy wait_central_embedding_ready      # every new pod downloads the model (~360MB)
    ```
 
-   This creates the `rellm-central-embedding-credentials` Secret (a random shared secret), the model-cache PVC, the Service and
+   This creates the `rellm-central-embedding-credentials` Secret (a random shared secret), the Service and
    the Deployment (`../central_storage/k8s/k8s-central-embedding-service.yaml`). Also: `update_central_embedding` (re-apply the
    manifest), `restart_central_embedding`, and `delete_central_embedding CONFIRM=<storage namespace>`.
 2. **Per namespace** that should use it — copies the shared secret into the namespace's `rellm-embedding` Secret and
@@ -67,6 +67,17 @@ replicas are never written). The embedding manifest rolls out with a surge (the 
 search has no gap. The manifests carry the release's base version, which is what `update_central_embedding` /
 `update_backend_vector` apply by hand. Bump the manifests' tags together with `backend/Cargo.toml`'s version: the image is only
 published under the current version, so a stale tag in a manifest means `ImagePullBackOff` the next time you apply it by hand.
+
+The model cache is an `emptyDir`, so every new pod downloads the model again (~360MB) before it is Ready. It used to be a
+PersistentVolumeClaim; on a cluster set up back then, delete the leftover once the new Deployment is running (it counts
+towards the provider's volume limit and bill). This deletes nothing unless the live Deployment has moved to the `emptyDir`
+and finished rolling out:
+
+```bash
+kubectl get deployment rellm-central-embedding -n rellm-storage -o jsonpath='{.spec.template.spec.volumes}' | grep emptyDir \
+  && kubectl rollout status deployment/rellm-central-embedding -n rellm-storage \
+  && kubectl delete pvc rellm-central-embedding-models -n rellm-storage
+```
 
 ## Running locally
 

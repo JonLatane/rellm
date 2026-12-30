@@ -769,8 +769,18 @@
 
 .accounts-list .flip-animated-item.flip-collapsed {
   grid-template-rows: 0fr;
-  margin-top: -5px;
-  margin-bottom: -5px;
+}
+
+/* A `0fr` row still keeps its clip box's own padding (flip.css: spacing below, hover headroom above), and
+   `overflow: hidden` clips at the padding's outer edge -- so a collapsed row went on showing a sliver of its card. */
+.accounts-list > .flip-animated-item > div {
+  transition: padding 0.25s ease, margin 0.25s ease;
+}
+
+.accounts-list > .flip-animated-item.flip-collapsed > div:not([class]) {
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-top: 0;
 }
 
 /* .accounts-list .reorder-buttons {

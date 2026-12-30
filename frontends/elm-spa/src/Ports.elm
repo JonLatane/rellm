@@ -17,6 +17,7 @@ port module Ports exposing
     , elementsMeasured
     , facebookLoginPopup
     , facebookLoginResult
+    , isLoginResultFrom
     , federatedAuthDecrypt
     , federatedAuthDecrypted
     , federatedAuthEncrypt
@@ -56,6 +57,7 @@ port module Ports exposing
     , unsubscribeFromPush
     )
 
+import Json.Decode as Decode
 import Json.Encode as Encode
 
 
@@ -393,9 +395,14 @@ than the stronger `S256` for exactly that reason -- computing a SHA-256 challeng
 `crypto.subtle`, which is only ever available asynchronously. Mastodon's popup can't avoid an async
 gap at all (the app registration itself is an async fetch), so it opens a blank popup synchronously
 first and only navigates it once registration resolves -- since that gap already exists, it uses the
-stronger `S256` challenge instead of `plain`. The result arrives via `facebookLoginResult`.
+stronger `S256` challenge instead of `plain`. Its result is an access token for a self-registered app, but
+only the authorization code for the admin's, which the Rellm server exchanges (`ExchangeMastodonCode`)
+since Mastodon requires that app's secret. The result arrives via `facebookLoginResult`.
+
+`attempt` comes back unchanged in every result, so a sign-in can tell its own from one it replaced (`"mastodon"`
+only; the others send 0). There is one popup window: opening another gives up on the one before.
 -}
-port facebookLoginPopup : { provider : String, appId : String, instanceHost : String } -> Cmd msg
+port facebookLoginPopup : { provider : String, appId : String, instanceHost : String, attempt : Int } -> Cmd msg
 
 
 {-| `{ ok : Bool, value : String, codeVerifier : String }` (the `codeVerifier` field is present
@@ -407,17 +414,23 @@ for the `"threads"`/`"x_twitter"` flow -- the backend exchanges either server-si
 stores/returns it as given. For `"x_twitter"` specifically, `codeVerifier` is the PKCE verifier the
 popup generated before sending its paired `code_challenge` to X's authorize endpoint (see
 `facebookLoginPopup`'s own doc) -- the server needs this alongside the code to complete X's token
-exchange (`XTwitterAccount.codeVerifier`), so it has to travel back through this port too; no other
-provider sets this field. Otherwise the same payload shape for every provider; from Elm's
-perspective it's just "the short-lived credential(s)," so which flow a given result belongs to has
-to be tracked by the caller (see `Components.Pages.UserProfilePage`'s
-`GotFacebookLoginResult`/`GotThreadsLoginResult`/`GotXTwitterLoginResult`, which all subscribe to
-this one port and each no-op unless their own flow is the one currently waiting on a popup). On
-failure, `value` is either `"cancelled"` (the user closed the popup without finishing) or a
+exchange (`XTwitterAccount.codeVerifier`), so it has to travel back through this port too.
+Every result also carries the `provider` and `attempt` its popup was opened with: all the flows subscribe to
+this one port, so each must ignore another's (`isLoginResultFrom`), as well as anything that arrives when it
+isn't waiting on a popup. On
+failure, `value` is either `"cancelled"` (the user closed the popup without finishing, or opened another
+provider's in its place) or a
 human-readable error message -- callers should treat `"cancelled"` as "silently go back to
 not-logged-in," not as an error to display.
 -}
 port facebookLoginResult : (Encode.Value -> msg) -> Sub msg
+
+
+{-| Whether a `facebookLoginResult` payload answers `provider`'s popup.
+-}
+isLoginResultFrom : String -> Encode.Value -> Bool
+isLoginResultFrom provider value =
+    Decode.decodeValue (Decode.field "provider" Decode.string) value == Ok provider
 
 
 

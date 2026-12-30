@@ -67,6 +67,7 @@ mod market_renewal_tests;
 mod market_subscription_push_tests;
 mod market_rpc_tests;
 mod market_subscription_state_tests;
+mod mastodon_oauth_tests;
 mod mastodon_sync_tests;
 mod post_sync_rpc_tests;
 mod push_subscription_tests;

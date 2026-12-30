@@ -1020,6 +1020,25 @@ impl Rellm for RellmService {
         authenticated_rpc!(self, rpcs::defederate_profile, request)
     }
 
+    async fn exchange_mastodon_code(
+        &self,
+        request: Request<ExchangeMastodonCodeRequest>,
+    ) -> Result<Response<ExchangeMastodonCodeResponse>, Status> {
+        // Not `unauthenticated_rpc!`: that logs the request, which here is a sign-in's code and verifier, and would hold a
+        // connection while the instance answers.
+        let request = request.into_inner();
+        let app = {
+            let mut conn = get_connection(&self.pool)?;
+            rpcs::registered_mastodon_app(&request.instance_host, &mut conn)
+        };
+        let result = match app {
+            Ok(app) => crate::logic::mastodon_oauth::exchange_code(app, request).await,
+            Err(status) => Err(status),
+        };
+        log::info!("Unauthenticated RPC: exchange_mastodon_code {}", rpc_outcome(&result));
+        result.map(Response::new)
+    }
+
     type StreamRepliesStream = ReplyStream;
     async fn stream_replies(
         &self,
