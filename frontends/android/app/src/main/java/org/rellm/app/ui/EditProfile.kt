@@ -168,7 +168,7 @@ fun EditProfilePage(accountId: String) {
             ContactSection("Email", "mailto:", email, base.email, KeyboardType.Email, data, { email = it }, { notice = it }, { error = it }) { scope.launch { reloadContact() } }
             ContactSection("Phone", "tel:", phone, base.phone, KeyboardType.Phone, data, { phone = it }, { notice = it }, { error = it }) { scope.launch { reloadContact() } }
             notice?.let { Text("✓ $it", fontSize = 13.sp) }
-            error?.let { ErrorLine(it) }
+            ReportError(error) { error = null }
 
             SectionHeader("Security", Modifier)
             OutlinedButton({ changingPassword = true }, Modifier.fillMaxWidth()) { Text("Change Password") }
@@ -205,7 +205,7 @@ fun EditProfilePage(accountId: String) {
         onDismissRequest = { confirmingDelete = false }, title = { Text("Delete your account?") }, text = { Text("This can't be undone.") },
         confirmButton = {
             TextButton({
-                confirmingDelete = false
+                confirmingDelete = false; error = null; notice = null
                 scope.launch {
                     try { data.deleteAccount(account.userId); model.accounts.forgetRellm(account.id); nav.pop() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e) }
                 }

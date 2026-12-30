@@ -32,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -199,13 +198,10 @@ private fun FederatedStarButton(post: FeedPost) {
     ) {
         Text(if (count > 0 || account != null) "${if (liked) "♥" else "♡"} $count" else if (liked) "♥" else "♡", fontSize = 13.sp, color = if (liked) theme.primary else theme.muted)
     }
-    if (starred.serverStarError?.first == post.id) {
-        AlertDialog(
-            onDismissRequest = { starred.serverStarError = null }, title = { Text("Couldn't save the star") }, text = { Text(starred.serverStarError?.second.orEmpty()) },
-            confirmButton = { if (starred.hasFailedStar(post)) TextButton({ starred.retryFailedStar(post) }) { Text("Try Again") } else TextButton({ starred.serverStarError = null }) { Text("OK") } },
-            dismissButton = if (starred.hasFailedStar(post)) ({ TextButton({ starred.serverStarError = null }) { Text("OK") } }) else null,
-        )
-    }
+    ReportError(
+        starred.serverStarError?.takeIf { it.first == post.id }?.second,
+        retry = if (starred.hasFailedStar(post)) ({ starred.retryFailedStar(post) }) else null,
+    ) { starred.serverStarError = null }
 }
 
 @Composable

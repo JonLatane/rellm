@@ -12,7 +12,7 @@ use crate::models;
 use crate::protos::*;
 use crate::rpcs::delete_user;
 use crate::schema::{
-    occasions, events, media, post_sync_destinations, sync_destinations, sync_sources, users,
+    ai_providers, occasions, events, media, post_sync_destinations, sync_destinations, sync_sources, users,
 };
 use crate::tests::factories::*;
 
@@ -247,4 +247,98 @@ fn delete_cascades_events_posts_media_and_sync_config() {
 
         Ok(())
     });
+}
+
+/// The native apps send only the ID (which used to be refused for its blank username).
+#[test]
+fn only_the_id_of_the_request_is_needed() {
+    let tb = test_bucket();
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "dut_id_only");
+        let request = User { id: user.id.to_proto_id(), ..Default::default() };
+        tb.block_on(delete_user(request, &user, conn, &tb.bucket)).expect("an ID alone should do");
+        assert_eq!(remaining(user.id, conn), 0);
+        Ok(())
+    });
+}
+
+/// Rows that refer to a user without `ON DELETE CASCADE` must not stop the deletion: a profile picture, a browser's push
+/// subscription, a linked profile, and AI providers with the access given to and by the user.
+#[test]
+fn delete_clears_everything_that_refers_to_the_user() {
+    let tb = test_bucket();
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "dut_refs");
+        let other = create_user(conn, "dut_refs_other");
+        let picture = create_media(conn, Some(&user), &unique_path("avatar"));
+        diesel::update(users::table.find(user.id))
+            .set(users::avatar_media_id.eq(Some(picture.id)))
+            .execute(conn)
+            .unwrap();
+        diesel::sql_query(format!(
+            "INSERT INTO push_subscriptions (user_id, endpoint, p256dh_key, auth_key) VALUES ({}, 'https://push.example/1', 'k', 'a')",
+            user.id
+        ))
+        .execute(conn)
+        .unwrap();
+        diesel::sql_query(format!(
+            "WITH f AS (INSERT INTO federated_users (remote_user_id, server_host) VALUES ('dut1', 'dut.example') RETURNING id)
+             INSERT INTO federated_profiles (user_id, federated_user_id) SELECT {}, id FROM f",
+            user.id
+        ))
+        .execute(conn)
+        .unwrap();
+        for (owner, grantee) in [(user.id, other.id), (other.id, user.id)] {
+            diesel::sql_query(format!(
+                "WITH p AS (INSERT INTO ai_providers (user_id, name, configuration) VALUES ({owner}, 'p', '{{}}') RETURNING id)
+                 INSERT INTO ai_provider_grants (ai_provider_id, grantee_id, model_names, tokens_remaining) SELECT id, {grantee}, '{{}}', 1 FROM p"
+            ))
+            .execute(conn)
+            .unwrap();
+        }
+
+        let request = User { id: user.id.to_proto_id(), ..Default::default() };
+        tb.block_on(delete_user(request, &user, conn, &tb.bucket)).expect("delete should succeed");
+
+        assert_eq!(remaining(user.id, conn), 0);
+        let providers: Vec<i64> = ai_providers::table
+            .filter(ai_providers::user_id.eq_any([user.id, other.id]))
+            .select(ai_providers::user_id)
+            .load(conn)
+            .unwrap();
+        assert_eq!(providers, vec![other.id], "another user's provider stays");
+        Ok(())
+    });
+}
+
+/// Purchases are billing records that keep their buyer: such an account is refused before anything of it is deleted.
+#[test]
+fn an_account_with_purchases_is_refused_untouched() {
+    let tb = test_bucket();
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "dut_buyer");
+        let post = create_post(conn, Some(&user), PostOpts::default());
+        diesel::sql_query(format!(
+            "WITH p AS (INSERT INTO market_products (product_type, period, amount, currency, details) VALUES ('MEDIA_STORAGE', 'MONTHLY', 500, 840, '{{}}') RETURNING id)
+             INSERT INTO market_subscriptions (buyer_id, product_id, product_type, period, amount, currency, details)
+             SELECT {}, id, 'MEDIA_STORAGE', 'MONTHLY', 500, 840, '{{}}' FROM p",
+            user.id
+        ))
+        .execute(conn)
+        .unwrap();
+
+        let request = User { id: user.id.to_proto_id(), ..Default::default() };
+        let err = tb.block_on(delete_user(request, &user, conn, &tb.bucket)).unwrap_err();
+        assert_eq!((err.code(), err.message()), (Code::FailedPrecondition, "account_has_purchases"));
+        assert_eq!(remaining(user.id, conn), 1);
+        assert_eq!(models::get_post(post.id, conn).unwrap().user_id, Some(user.id), "their posts are untouched");
+        Ok(())
+    });
+}
+
+fn remaining(user_id: i64, conn: &mut crate::db_connection::PgPooledConnection) -> i64 {
+    users::table.filter(users::id.eq(user_id)).count().get_result(conn).unwrap()
 }

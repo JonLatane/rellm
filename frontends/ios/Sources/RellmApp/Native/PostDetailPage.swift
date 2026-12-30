@@ -212,7 +212,6 @@ private struct PostDetailContent: View {
             VStack(alignment: .leading, spacing: 12) {
                 PostCard(post: thread.post, opens: false)
                 actions(thread)
-                if let error = model.actionError { ErrorLine(message: error) }
                 HStack {
                     Text(thread.replyTotal == 1 ? "1 reply" : "\(thread.replyTotal) replies").font(.headline)
                     Spacer()
@@ -225,10 +224,12 @@ private struct PostDetailContent: View {
         }
         .reportsScroll()
         .refreshable { await model.load(force: true) }
-        .sheet(item: $editing) { edited in
+        .reportsError(model.actionError)
+        // (What a sheet was refused is said in the sheet, and goes with it.)
+        .sheet(item: $editing, onDismiss: { model.actionError = nil }) { edited in
             EditPostSheet(post: edited, error: model.actionError) { await model.save($0) }
         }
-        .sheet(item: $tagging) { thread in
+        .sheet(item: $tagging, onDismiss: { model.actionError = nil }) { thread in
             TagEditorSheet(thread: thread, model: model)
         }
     }
@@ -355,8 +356,8 @@ struct EditPostSheet: View {
                         .autocorrectionDisabled()
                 }
                 VisibilitySection(visibility: $visibility)
-                if let error { Section { ErrorLine(message: error) } }
             }
+            .errorPopover(error)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -391,6 +392,7 @@ private struct TagEditorSheet: View {
         if let account = model.account {
             NavigationStack {
                 UserPickerList(account: account, excluding: [thread.editable.authorId], selected: $tagged)
+                    .errorPopover(model.actionError)
                     .navigationTitle("Edit Tags")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {

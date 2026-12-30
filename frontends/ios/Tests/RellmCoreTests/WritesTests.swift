@@ -744,6 +744,25 @@ final class AccountOpsTests: XCTestCase {
         XCTAssertEqual(request.deviceName, "Jon's iPhone")
     }
 
+    func testDeletingTheAccountSendsTheWholeUser() async throws {
+        let (fake, data) = harness()
+        var me = Rellm_User()
+        me.id = "u1"
+        me.username = "me"
+        let stored = me
+        fake.on("GetCurrentUser") { _ in stored }
+        fake.on("DeleteUser") { _ in Google_Protobuf_Empty() }
+        try await data.deleteAccount(userId: "u1")
+        XCTAssertEqual(try Rellm_User(serializedBytes: fake.calls("DeleteUser")[0].body), stored)
+        do {
+            try await data.deleteAccount(userId: "someone else")
+            XCTFail("only the account that was asked about is deleted")
+        } catch let error as RPCError {
+            XCTAssertEqual(error.code, RPCError.permissionDenied)
+        }
+        XCTAssertEqual(fake.calls("DeleteUser").count, 1)
+    }
+
     func testPasswordChangeOutcomes() async throws {
         let (fake, data) = harness()
         nonisolated(unsafe) var answer: Result<[UInt8], RPCError> = .success([])

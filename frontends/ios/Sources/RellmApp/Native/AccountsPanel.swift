@@ -1382,6 +1382,7 @@ private struct MyMediaSheet: View {
         NavigationStack {
             MyMediaView(accountId: account.id)
                 .environment(\.barInset, 12)
+                .errorPopoverHost()
                 .navigationTitle("My Media")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", action: done) } }

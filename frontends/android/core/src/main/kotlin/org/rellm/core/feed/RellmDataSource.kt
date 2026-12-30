@@ -639,8 +639,14 @@ class RellmDataSource(
         }
     }
 
+    /**
+     * Deletes the signed-in user's own account. The whole user is sent, as the web app does: a server from before only the ID was read refuses one
+     * with a blank username.
+     */
     suspend fun deleteAccount(userId: String) {
-        call("DeleteUser", Users.User.newBuilder().setId(userId).build()) { }
+        val user = currentUser()
+        if (user.id != userId) throw RpcException(RpcException.PERMISSION_DENIED, null)
+        call("DeleteUser", user) { }
     }
 
     /** Whether friends (mutual follows) may tag the signed-in user without asking: `UNMODERATED` is yes, `PENDING` asks first. */

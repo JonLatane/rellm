@@ -401,6 +401,7 @@ final class StarredModel: ObservableObject {
         guard !starsInFlight.contains(key) else { return }
         let starring = desired ?? !isServerStarred(post, accountId: accountId)
         failedStarWrites[key] = nil
+        if serverStarError?.postId == post.id { serverStarError = nil }
         let before = (override: serverStarOverrides[key], delta: serverStarDeltas[key], count: serverStarCounts[key])
         starsInFlight.insert(key)
         defer { starsInFlight.remove(key) }

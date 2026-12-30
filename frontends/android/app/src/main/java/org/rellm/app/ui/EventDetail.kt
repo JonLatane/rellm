@@ -184,7 +184,7 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
                 }
                 if (occasion != null && d.rsvpsOpen(occasion)) item("rsvp") {
                     RsvpSection(
-                        d, occasion, rsvps, signedIn = account != null, busy = busy, error = actionError,
+                        d, occasion, rsvps, signedIn = account != null, busy = busy,
                         onSignIn = { nav.open(Panel.ACCOUNTS) },
                         onAnswer = { choice, guests, note -> scope.launch { act { it.setRsvp(occasion.id, occasion.myRsvp, choice, guests, privateNote = note) } } },
                         onRemove = { occasion.myRsvp?.let { mine -> scope.launch { act { it.deleteRsvp(mine) } } } },
@@ -193,7 +193,6 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
                 }
                 if (canEdit) item("manage") {
                     ManageSection(d, occasion, busy, { dialog = it }, Modifier.padding(horizontal = 12.dp))
-                    actionError?.let { ErrorLine(it) }
                 }
                 if (canModerate) item("moderate") {
                     Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -213,7 +212,6 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
                                 }
                             }
                         }
-                        actionError?.let { ErrorLine(it) }
                     }
                 }
                 item("end") { Box(Modifier.padding(40.dp)) }
@@ -224,6 +222,8 @@ fun EventDetailPage(host: String, eventId: String, linkedOccasionId: String? = n
         else -> Loading()
     }
 
+    // (What an open dialog was refused is said in the dialog.)
+    ReportError(actionError.takeIf { dialog == null }) { actionError = null }
     if (d != null) when (val open = dialog) {
         ManageDialog.EditEvent -> PostEditDialog(d.editable, "Edit event", onDismiss = { dialog = null }) { edited ->
             data.updatePost(edited); model.contentChanged(); dialog = null; load()
@@ -345,7 +345,7 @@ private fun EventLinks(host: String, detail: RellmDataSource.EventDetail, occasi
 @Composable
 private fun RsvpSection(
     detail: RellmDataSource.EventDetail, occasion: RellmDataSource.OccasionDetail, summary: RellmDataSource.RsvpSummary?, signedIn: Boolean, busy: Boolean,
-    error: String?, onSignIn: () -> Unit, onAnswer: (RellmDataSource.RsvpChoice, Int, String) -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier,
+    onSignIn: () -> Unit, onAnswer: (RellmDataSource.RsvpChoice, Int, String) -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier,
 ) {
     val theme = LocalAppTheme.current
     val mine = occasion.myRsvp
@@ -376,7 +376,6 @@ private fun RsvpSection(
             OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Private note for the host (optional)") }, singleLine = true)
             if (mine != null) TextButton(onClick = onRemove, enabled = !busy) { Text("Remove my RSVP", color = MaterialTheme.colorScheme.error) }
             if (mine?.requested == true) Text("⏳︎ Waiting for the host to approve", color = theme.muted, fontSize = 13.sp)
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
         }
         if (summary != null) {
             val going = summary.items.filter { it.choice == RellmDataSource.RsvpChoice.GOING && !it.requested }
