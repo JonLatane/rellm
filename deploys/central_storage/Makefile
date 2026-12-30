@@ -150,14 +150,15 @@ create_central_embedding: deploy_central_storage_ensure_namespace create_central
 	kubectl create -f k8s/k8s-central-embedding-service.yaml --save-config -n $(STORAGE_NAMESPACE)
 update_central_embedding:
 	kubectl apply -f k8s/k8s-central-embedding-service.yaml -n $(STORAGE_NAMESPACE)
-# Removes the service (and its model-cache PVC, which just re-downloads) -- semantic search stops cluster-wide until it
+# Removes the service (and the model-cache PVC of clusters set up when it had one) -- semantic search stops cluster-wide until it
 # is created again. The credentials Secret is kept so namespaces' copies stay valid.
 check_delete_central_embedding_confirmed:
 	@test "$(CONFIRM)" = "$(STORAGE_NAMESPACE)" || (echo "This deletes the cluster's embedding service in $(STORAGE_NAMESPACE) -- semantic search stops for EVERY site on the cluster. Re-run with CONFIRM=$(STORAGE_NAMESPACE)." >&2 && exit 1)
 delete_central_embedding: check_delete_central_embedding_confirmed
 	- kubectl delete -f k8s/k8s-central-embedding-service.yaml -n $(STORAGE_NAMESPACE)
+	- kubectl delete pvc rellm-central-embedding-models -n $(STORAGE_NAMESPACE) --ignore-not-found
 restart_central_embedding:
 	kubectl rollout restart deployment rellm-central-embedding -n $(STORAGE_NAMESPACE)
-# The first start downloads the model (~300MB), so allow it time.
+# Every new pod downloads the model (~360MB), so allow it time.
 wait_central_embedding_ready:
 	kubectl rollout status deployment/rellm-central-embedding -n $(STORAGE_NAMESPACE) --timeout=10m

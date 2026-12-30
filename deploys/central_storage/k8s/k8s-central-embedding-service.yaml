@@ -11,28 +11,17 @@
 #   namespaces' private text is sent to it -- only point namespaces you operate at it.
 # - replicas stays 1 in steady state: a second pod would load a second copy of the model, defeating the point. Rollouts
 #   (CI applies this file on every deploy) are RollingUpdate with maxSurge 1 / maxUnavailable 0, so for a moment there
-#   are two pods and the old one keeps serving until the new one is Ready -- no gap in semantic search. The surge pod
-#   shares the ReadWriteOnce model-cache volume with the old one, which only works on the same node, hence the
-#   required podAffinity to itself below (a Recreate strategy was the alternative: simpler, but a gap on every deploy).
+#   are two pods and the old one keeps serving until the new one is Ready -- no gap in semantic search.
+# - The model cache is an emptyDir, not a PersistentVolumeClaim: every new pod downloads the model again (~360MB), but
+#   the surge pod can run on any node, and no block storage volume is held by a Deployment (which DigitalOcean's
+#   pre-upgrade check warns about; a StatefulSet can't surge, so it would leave a gap on every deploy). If the download
+#   fails during a rollout, the old pod keeps serving. Clusters set up before this have a leftover
+#   rellm-central-embedding-models PVC: see SEMANTIC_SEARCH.md for deleting it.
 #
 # Create the secret once:
 #   kubectl -n rellm-storage create secret generic rellm-central-embedding-credentials \
 #     --from-literal=secret="$(openssl rand -hex 24)"
 # Namespaces reach it at http://rellm-central-embedding.rellm-storage:8090 (adjust for your storage namespace).
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  labels:
-    app: rellm-central-embedding
-  name: rellm-central-embedding-models
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      # Holds the downloaded model so a restart doesn't download it again (~0.3GB).
-      storage: 2Gi
----
 apiVersion: v1
 kind: Service
 metadata:
@@ -69,19 +58,11 @@ spec:
       labels:
         app: rellm-central-embedding
     spec:
-      # Keep the rollout's surge pod on the old pod's node, because the model-cache PVC is ReadWriteOnce (see the
-      # header). The very first pod, with no peer yet, is exempt from this rule and schedules anywhere.
-      affinity:
-        podAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - topologyKey: kubernetes.io/hostname
-              labelSelector:
-                matchLabels:
-                  app: rellm-central-embedding
       volumes:
+        # Holds the downloaded model (~0.4GB). Survives a container restart, not a new pod (see the header).
         - name: models
-          persistentVolumeClaim:
-            claimName: rellm-central-embedding-models
+          emptyDir:
+            sizeLimit: 2Gi
       containers:
         - name: embedding
           image: docker.io/jonlatane/rellm_embeddings:0.5.555
@@ -123,7 +104,7 @@ spec:
           # cache, shared by both copies), ~750MiB peak in total. It ran under a 768Mi limit with no margin, so: request
           # 768Mi, limit 1Gi. Without the query copy (RELLM_EMBEDDING_QUERY_THREADS=0) it is ~270MiB + weights, ~510MiB.
           # (EmbeddingGemma, a previous default, needed ~1.2GiB once it had embedded anything: the ~330MB in its registry
-          # entry was its idle figure.) The first start also downloads ~360MB, so give the readiness probe time.
+          # entry was its idle figure.) Each pod's start also downloads ~360MB, so give the readiness probe time.
           resources:
             requests:
               memory: 768Mi
@@ -132,7 +113,7 @@ spec:
               cpu: 1000m
             limits:
               memory: 1Gi
-          # The port opens only after the model has downloaded (first start) and loaded, so liveness checks must wait
+          # The port opens only after the model has downloaded and loaded, so liveness checks must wait
           # for that: up to 10 minutes here (120 x 5s), after which the container is restarted.
           startupProbe:
             tcpSocket:
