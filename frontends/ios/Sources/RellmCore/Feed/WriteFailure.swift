@@ -26,6 +26,7 @@ enum WriteFailure {
 
     private static let known: [String: String] = [
         "cannot_publish_globally": "You can't make things globally public on this server.",
+        "account_has_purchases": "This account has purchases or subscriptions, so it can't be deleted here. Ask the server's admin to delete it.",
         "cannot_tag_self": "You can't tag yourself.",
         "duplicate_username": "That username is taken.",
         "not_authorized": "You don't have permission to do that.",

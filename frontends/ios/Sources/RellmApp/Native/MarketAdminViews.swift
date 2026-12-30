@@ -338,13 +338,13 @@ struct ProductFormSheet: View {
                 priceSection
                 detailsSection
                 Section {
-                    if let error { ErrorLine(message: error) }
                     if let problem = draft.problem { Text(problem).font(.footnote).foregroundStyle(.secondary) }
                     Button(action: save) { BusyLabel(title: existing == nil ? "Add Product" : "Save", systemImage: "checkmark", busy: saving) }
                         .disabled(saving || draft.problem != nil)
                 }
             }
             .disabled(saving)
+            .errorPopover(error)
             .navigationTitle(existing == nil ? "New Product" : "Edit Product")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) } }
@@ -524,7 +524,6 @@ struct AppStoreSettingsSection: View {
                 SecureField(model.current.appStoreConnectConfig.connectPrivateKeySet ? "Private key (.p8), saved; paste to replace" : "Private key (.p8 file's contents)", text: $draft.privateKey)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 note(AppStoreSettingsDraft.keyNote)
-                if let error = model.error { ErrorLine(message: error) }
                 Button {
                     Task {
                         let form = draft, from = opened
@@ -572,6 +571,7 @@ struct AppStoreSettingsSection: View {
                 BusyLabel(title: asking ? "Asking App Store Connect…" : "Connect to App Store Connect", systemImage: "link", busy: asking)
             }
             .disabled(asking || model.saving)
+            .reportsError(error)
             if let listed {
                 if listed.apps.isEmpty { note("The API key's team has no apps in App Store Connect.") }
                 ForEach(listed.apps, id: \.appID) { app in
@@ -587,7 +587,6 @@ struct AppStoreSettingsSection: View {
                 }
             }
         }
-        if let error { ErrorLine(message: error) }
     }
 
     private func ask(_ bundleId: String = "", replacing: Bool = false) async {
@@ -662,7 +661,6 @@ struct ProfileMarketSection: View {
     var body: some View {
         DisclosureGroup("Subscriptions", isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 12) {
-                if let error = model.error { ErrorLine(message: error) }
                 if let market = model.market {
                     if market.subscriptions.isEmpty { Text("No subscriptions.").font(.subheadline).foregroundStyle(.secondary) }
                     ForEach(market.subscriptions) { subscription($0) }
@@ -680,6 +678,7 @@ struct ProfileMarketSection: View {
             .padding(.top, 8)
         }
         .font(.subheadline)
+        .reportsError(model.error)
         // Read only once it is opened, and again when something was bought.
         .task(id: "\(expanded) \(actor.id) \(userId) \(session.marketRevision)") { if expanded { await model.load(data, userId: userId) } }
         .confirmationDialog(

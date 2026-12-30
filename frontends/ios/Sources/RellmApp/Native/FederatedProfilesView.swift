@@ -129,7 +129,6 @@ struct FederatedProfilesSection: View {
                     }
                 }
                 if canEdit { editControls }
-                if let error = model.error { ErrorLine(message: error) }
                 if !model.profiles.accounts.isEmpty {
                     Toggle(isOn: Binding(get: { model.profiles.isEnabled }, set: { model.setIncluded($0) })) {
                         Text("Include events and posts from federated profiles").font(.subheadline)
@@ -146,6 +145,7 @@ struct FederatedProfilesSection: View {
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
             .padding(.horizontal, 12)
             .animation(Motion.smooth(duration: 0.25), value: model.profiles)
+            .reportsError(model.error)
         }
     }
 

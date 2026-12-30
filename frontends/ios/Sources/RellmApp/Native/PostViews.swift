@@ -200,16 +200,10 @@ struct FederatedStarButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(starred ? "Starred, \(count) \(noun)" : "Star, \(count) \(noun)")
         .accessibilityHint(accountId == nil ? "Keeps this post in your Starred list on this device" : "Saves this to your account on \(network) and to your Starred list")
-        .alert(
-            "Couldn't save the star",
-            isPresented: Binding(
-                get: { model.serverStarError?.postId == post.id }, set: { if !$0 { model.serverStarError = nil } })
-        ) {
-            if model.hasFailedStar(post) { Button("Try Again") { Task { await model.retryFailedStar(post) } } }
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.serverStarError?.message ?? "")
-        }
+        .reportsError(
+            model.serverStarError.flatMap { $0.postId == post.id ? $0.message : nil },
+            retry: model.hasFailedStar(post) ? { _ = Task { await model.retryFailedStar(post) } } : nil,
+            onDismiss: { model.serverStarError = nil })
     }
 }
 

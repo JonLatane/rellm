@@ -284,7 +284,7 @@ private fun RequestAnswer(host: String, ownerId: String, user: FeedUser, users: 
             Button({ answer(true) }, enabled = !busy) { Text("✓ Approve") }
             OutlinedButton({ answer(false) }, enabled = !busy) { Text("✕ Reject", color = MaterialTheme.colorScheme.error) }
         }
-        error?.let { ErrorLine(it) }
+        ReportError(error) { error = null }
     }
 }
 
@@ -368,7 +368,7 @@ fun ProfilePage(ref: ProfileRef) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (profile.canFollow && profile.userId != null) {
                         fun act(work: suspend (org.rellm.core.feed.RellmDataSource, String) -> Unit): () -> Unit = {
-                            busy = true
+                            busy = true; error = null
                             scope.launch {
                                 try {
                                     // As the account the details were read as, even if the server's active account has changed since.
@@ -420,7 +420,7 @@ fun ProfilePage(ref: ProfileRef) {
                     val actor = own ?: profile.readAs?.takeIf { it in adminIds }
                     if (actor != null) ProfileMarketSection(host, profile.userId, actor, isSelf = own != null, isAdmin = actor in adminIds)
                 }
-                error?.let { ErrorLine(it) }
+                ReportError(error) { error = null }
             }
             if (federated != null) FederatedProfilesSection(federated)
             // A person's events, then their posts, one under the other as in the web app (a Mastodon or Bluesky profile has no events).

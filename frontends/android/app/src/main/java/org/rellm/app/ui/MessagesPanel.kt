@@ -424,7 +424,9 @@ private fun MessageThreadPage(account: RellmAccount, thread: MessageThread, inbo
                 MessageBubble(message, mine, unread = !message.read, toggleRead = { scope.launch { if (message.read) tm.markUnread(message.id) else tm.markReadNow(message.id) } }, Modifier.animateItem())
             }
         }
-        (error ?: tm.markError ?: tm.error)?.let { ErrorLine(it, Modifier.padding(horizontal = 12.dp)) }
+        tm.error?.let { ErrorLine(it, Modifier.padding(horizontal = 12.dp)) }
+        ReportError(error) { error = null }
+        ReportError(tm.markError) { tm.markError = null }
         HorizontalDivider()
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(reply, { reply = it }, Modifier.weight(1f), placeholder = { Text("Message") }, maxLines = 5)
@@ -546,7 +548,7 @@ private fun TagRow(tag: TagItem, account: RellmAccount, inbox: InboxModel) {
             OutlinedButton({ answer(false) }, enabled = !busy) { Icon(Icons.Filled.Close, null, Modifier.size(18.dp)); Text(" Reject") }
             if (busy) CircularProgressIndicator(Modifier.size(18.dp))
         } else Text(when (tag.moderation) { VisibilityModeration.Moderation.APPROVED -> "Approved"; VisibilityModeration.Moderation.REJECTED -> "Rejected"; else -> "Pending" }, fontSize = 12.sp, color = theme.muted)
-        error?.let { ErrorLine(it) }
+        ReportError(error) { error = null }
     }
 }
 
@@ -568,6 +570,6 @@ private fun FriendTagSetting(account: RellmAccount, current: VisibilityModeratio
                 }
             })
         }
-        error?.let { ErrorLine(it) }
+        ReportError(error) { error = null }
     }
 }
