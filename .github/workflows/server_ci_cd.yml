@@ -999,7 +999,7 @@ jobs:
         id: apply
         run: .github/workflows/scripts/apply_backend_manifests.sh embedding rellm-storage "${{ steps.vars.outputs.be_version }}-${{ steps.vars.outputs.dated_sha_short }}" "${{ secrets.DOCKERHUB_USERNAME }}"
 
-      # The first start of a new pod may re-download the model if the PVC was recreated (~300MB).
+      # Every new pod downloads the model (~360MB) before it is Ready.
       - name: Verify Embedding deployment
         if: steps.newer.outputs.superseded != 'true' && steps.apply.outputs.superseded != 'true'
         run: |

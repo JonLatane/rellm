@@ -25,7 +25,10 @@ spec:
       storage: 2Gi
 ---
 apiVersion: apps/v1
-kind: Deployment
+# A StatefulSet, not a Deployment, because it mounts a block storage volume: it never runs a second
+# pod while the first may still be using the volume, whatever evicts it (e.g. a node being replaced in
+# a cluster upgrade). It was a Deployment before; `update_email` deletes that one first.
+kind: StatefulSet
 metadata:
   name: stalwart
   namespace: rellm-email
@@ -36,8 +39,7 @@ spec:
   # stalwart-data above is ReadWriteOnce, so start at 1 until you've moved that PVC to something
   # that supports concurrent writers (or split config/queue storage from a shared backend).
   replicas: 1
-  strategy:
-    type: Recreate
+  serviceName: stalwart
   selector:
     matchLabels:
       app: stalwart

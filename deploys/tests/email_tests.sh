@@ -38,7 +38,36 @@ check_contains "remove_email_domain without DOMAIN says so" "$OUT" "DOMAIN is re
 
 # Rollouts/port-forward target the shared rellm-email namespace.
 run bash -c 'cd "$1" && make -n -C email deploy_email_restart deploy_email_admin_port_forward' _ "$SANDBOX/deploys"
-check_contains "deploy_email_restart restarts stalwart in rellm-email" "$OUT" "kubectl rollout restart deployment stalwart -n rellm-email"
+check_contains "deploy_email_restart restarts stalwart in rellm-email" "$OUT" "kubectl rollout restart statefulset stalwart -n rellm-email"
 check_contains "deploy_email_admin_port_forward forwards the admin UI to localhost:8080" "$OUT" "kubectl port-forward service/stalwart-admin -n rellm-email 8080:8080"
+
+# update_email moves a cluster from the old stalwart Deployment to the StatefulSet: the old one is gone (its pod too)
+# before the new one is applied, and nothing is deleted if the cluster would refuse the manifest.
+reset_stub_log
+mk update_email
+check_status "update_email" 0 "$STATUS"
+check_eq "update_email checks the manifest, deletes the old Deployment and waits for its pod, then applies" \
+"kubectl apply -f k8s/stalwart.yaml -n rellm-email --dry-run=server
+kubectl delete deployment stalwart -n rellm-email --ignore-not-found --cascade=foreground
+kubectl apply -f k8s/stalwart.yaml -n rellm-email" "$(stub_calls)"
+printf '#!/bin/bash\necho "kubectl $*" >> "$STUB_LOG"\ncase "$*" in *--dry-run=server*) exit 1 ;; esac\n' > "$SANDBOX/bin/kubectl"
+reset_stub_log
+mk update_email
+check_nonzero "update_email fails when the cluster refuses the manifest" "$STATUS"
+check_not_contains "... without deleting the running mail server" "$(stub_calls)" "kubectl delete"
+
+# create_email would put a second Stalwart on the volume of one that is still a Deployment.
+stub_kubectl
+reset_stub_log
+mk create_email
+check_status "create_email on a new cluster" 0 "$STATUS"
+check_contains "... installs Stalwart" "$(stub_calls)" "kubectl create -f k8s/stalwart.yaml"
+for answer in "echo deployment.apps/stalwart" "exit 1"; do
+  printf '#!/bin/bash\necho "kubectl $*" >> "$STUB_LOG"\ncase "$*" in "get deployment stalwart"*) %s ;; esac\n' "$answer" > "$SANDBOX/bin/kubectl"
+  reset_stub_log
+  mk create_email
+  check_nonzero "create_email refuses if the old Deployment exists or can't be looked up ($answer)" "$STATUS"
+  check_not_contains "... creating nothing" "$(stub_calls)" "kubectl create"
+done
 
 finish

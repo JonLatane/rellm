@@ -309,10 +309,10 @@ Semantic search (finding posts, events, media and people by meaning, not just ma
 
    ```bash
    rellm deploy create_central_embedding
-   rellm deploy wait_central_embedding_ready      # the first start downloads the model (~300MB)
+   rellm deploy wait_central_embedding_ready      # every new pod downloads the model (~360MB)
    ```
 
-   This creates a random shared secret (`rellm-central-embedding-credentials`, never regenerated if it exists), the model-cache PVC, the Service and the Deployment. The model is chosen by the cluster (`RELLM_EMBEDDING_SERVICE_MODEL` in the manifest); every namespace uses it.
+   This creates a random shared secret (`rellm-central-embedding-credentials`, never regenerated if it exists), the Service and the Deployment. The model is chosen by the cluster (`RELLM_EMBEDDING_SERVICE_MODEL` in the manifest); every namespace uses it.
 2. **Per namespace** that should use it: **`create_backend_embedding`** copies the shared secret and service URL into the namespace's `rellm-embedding` Secret and restarts its `rellm` and `rellm-jobs` Deployments.
 
    ```bash
@@ -403,7 +403,7 @@ Do these once per cluster, in this order.
       ```bash
       rellm deploy deploy_email_admin_port_forward     # then open http://localhost:8080
       ```
-      On a fresh volume Stalwart boots into the wizard. Choose **RocksDB** for storage (its PVC holds only Stalwart's own config and queue - never user mailboxes) and send logging to the **console** so `kubectl logs -n rellm-email deployment/stalwart` shows something. Stop the port-forward when done.
+      On a fresh volume Stalwart boots into the wizard. Choose **RocksDB** for storage (its PVC holds only Stalwart's own config and queue - never user mailboxes) and send logging to the **console** so `kubectl logs -n rellm-email statefulset/stalwart` shows something. Stop the port-forward when done.
    4. Confirm your provider lets inbound traffic reach port 25 (some block it by default and need a ticket), and that the Traefik LoadBalancer forwards TCP `:25`. `rellm deploy deploy_email_get_ip` prints the IP your MX records resolve to - it's the same ingress IP.
    5. Smoke test, bypassing DNS: `openssl s_client -connect <ingress-ip>:25 -crlf` should show Stalwart's `220 ... ESMTP` banner. Full details and troubleshooting: [`email/README.md`](./email/README.md).
 5. **Embedding service (optional)** - the shared model behind semantic search. Do it any time; sites opt in individually (see [Adding a site](#adding-a-site), step 6):
@@ -460,7 +460,7 @@ Per site (shown for namespace `my-site` and domain `my-site.example.com`; the na
 
    ```bash
    swaks --to <username>@my-site.example.com --server "$(rellm deploy get_ingress_external_ip)" --header "Subject: Test" --body "Test message."
-   kubectl logs -f deployment/stalwart -n rellm-email      # accepted, hook fired?
+   kubectl logs -f statefulset/stalwart -n rellm-email      # accepted, hook fired?
    rellm deploy view_server_logs -n my-site --tail         # POST /email arrived?
    ```
 
@@ -478,6 +478,26 @@ Per site (shown for namespace `my-site` and domain `my-site.example.com`; the na
 - **Deploys:** push to `main`; CI bumps each site's image tags. Manifest changes are rolled out deliberately - see [Rolling out manifest changes](#rolling-out-manifest-changes).
 - **Capacity:** `rellm deploy get_central_postgres_pvc_size get_central_object_storage_pvc_size`, and grow with the `resize_central_*_pvc` targets. The central Postgres and Silo are shared by every site and have no backup or upgrade path yet (see [Central Storage](#central-storage-sharing-postgresobject-storage-across-many-namespaces)).
 - **Retiring a site:** delete its namespace (that removes its `rellm-embedding` Secret and vector index with it), then `rellm deploy delete_backend_central_data -n my-site --confirm my-site` to permanently remove its database, bucket and credentials. `rellm deploy remove_ingress_domain -n my-site --domain my-site.example.com` and `rellm deploy remove_email_domain -n my-site --domain my-site.example.com` take it out of Traefik and Stalwart.
+
+### Upgrading the Kubernetes cluster
+DigitalOcean (DOKS) replaces every node in an upgrade and lists warnings first. The ones Rellm clusters have seen:
+
+* **"Pod referencing DOBS volumes must be owned by StatefulSet"** for `stalwart` or `rellm-central-embedding`: they were Deployments with a volume. CI (or `rellm deploy update_central_embedding`) moves the embedding service off its volume; [delete the leftover PVC](./k8s/SEMANTIC_SEARCH.md) afterwards. CI doesn't touch Stalwart, so update it yourself. Its data volume is kept, and mail is down for the moment between the two pods (sending servers retry):
+
+  ```bash
+  rellm deploy update_email
+  ```
+* **"Custom node taints will be lost if node is replaced or upgraded"**: nothing in Rellm sets or needs a node taint. See what it is:
+
+  ```bash
+  kubectl get nodes -o custom-columns='NODE:.metadata.name,TAINTS:.spec.taints'
+  ```
+
+  A `node.kubernetes.io/...` taint (`unschedulable`, `not-ready`, ...) is Kubernetes' own: a cordoned node (`kubectl uncordon <node>`) or an unhealthy one. One somebody set by hand can be left to disappear, or removed with `kubectl taint node <node> <key>-`. To keep it, put it on the node pool instead, which new nodes inherit. `--taint` replaces the pool's whole list, so repeat it for every taint to keep:
+
+  ```bash
+  doctl kubernetes cluster node-pool update <cluster> <pool> --taint "key=value:NoSchedule"
+  ```
 
 ### Updating a namespace
 To apply the current manifests *and* the latest release, however the namespace was set up:
