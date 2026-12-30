@@ -64,6 +64,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -83,6 +84,7 @@ import kotlinx.coroutines.delay
 import org.rellm.core.CalendarSpan
 import org.rellm.core.feed.EventLayout
 import org.rellm.core.feed.FeedEvent
+import org.rellm.core.feed.FeedMediaKind
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.SourceKind
 import org.rellm.core.feed.TimeGridDay
@@ -234,7 +236,10 @@ private fun EventList(events: EventsModel) {
     LazyColumn(Modifier.fillMaxSize()) {
         for ((day, list) in agenda) {
             item("day:$day") { Text(format.format(day), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontWeight = FontWeight.SemiBold, color = LocalAppTheme.current.muted) }
-            items(list, key = { "$day:${it.id}" }) { EventCard(it, events.calendar) }
+            items(list, key = { "$day:${it.id}" }) {
+                // (An event of several days is here once for each, and each has a player of its own.)
+                CompositionLocalProvider(LocalMediaScope provides "${LocalMediaScope.current}/$day") { EventCard(it, events.calendar) }
+            }
         }
         item("end") { Box(Modifier.padding(32.dp)) }
     }
@@ -252,12 +257,15 @@ private fun EventRow(events: EventsModel) {
     val list = events.upcoming
     if (list.isEmpty()) { EmptyState(if (events.loading) "Loading events…" else "No upcoming events"); return }
     LazyRow(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
-        items(list, key = { it.id }) { Box(Modifier.width(300.dp)) { EventCard(it, events.calendar) } }
+        items(list, key = { it.id }) { Box(Modifier.width(300.dp)) { EventCard(it, events.calendar, compact = true) } }
     }
 }
 
 @Composable
-fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = org.rellm.core.feed.EventCalendar(), onClick: (() -> Unit)? = null) {
+fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = org.rellm.core.feed.EventCalendar(), onClick: (() -> Unit)? = null,
+    /** In a row of cards, where height is short: only the first photo or video, and not a tall one. */
+    compact: Boolean = false,
+) {
     val nav = LocalNav.current
     val actions = rememberRichActions()
     SourceCard(event.source, onClick = onClick ?: { nav.push(routeOf(event)) }) { theme ->
@@ -268,6 +276,8 @@ fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = or
             Text("${DateTimeFormatter.ofPattern("EEE, MMM d").format(calendar.dayOf(event.startsAt))} · ${calendar.timeRange(event)}", color = theme.tint, fontSize = 14.sp)
             event.location?.takeIf { it.isNotBlank() }?.let { Text("📍︎ $it", fontSize = 13.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             if (event.content.isNotEmpty()) RichText(event.content, actions, maxBlocks = 2, textStyle = MaterialTheme.typography.bodyMedium)
+            val media = if (compact) event.media.filter { it.kind == FeedMediaKind.IMAGE || it.kind == FeedMediaKind.VIDEO }.take(1) else event.media
+            if (media.isNotEmpty()) MediaGrid("event:${event.id}", media, event.source, event.author.name, minAspect = if (compact) 16f / 9f else 0.5f)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(event.author, 20.dp)
                 Text(event.author.name, fontSize = 12.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -390,7 +400,9 @@ private fun EventPreview(events: List<FeedEvent>, state: PreviewState, calendar:
                     ) {
                         // The preview is its own window, over the app: it is not drawn while the event's page is over this one, and
                         // is back as it was when that page is left.
-                        EventCard(event, calendar, onClick = { nav.push(routeOf(event)) })
+                        CompositionLocalProvider(LocalMediaScope provides "${LocalMediaScope.current}/event-preview") {
+                            EventCard(event, calendar, onClick = { nav.push(routeOf(event)) })
+                        }
                     }
                 }
             }

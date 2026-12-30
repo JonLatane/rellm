@@ -144,6 +144,7 @@ struct EventTile: View {
     let event: FeedEvent
     let calendar: EventCalendar
     @Environment(\.openURL) private var openURL
+    @Environment(\.mediaScope) private var location
     @Environment(\.openRoute) private var openRoute
 
     var body: some View {
@@ -152,7 +153,33 @@ struct EventTile: View {
     }
 
     private func tile(_ style: SourceStyle) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            // A video plays right here, as in a post. (Not in the tile's button: a button can't sit inside another.)
+            if case .video? = picture?.kind, let picture {
+                InlineVideoPlayer(
+                    item: MediaItem(attachment: picture, source: event.source), hostKey: "\(location)|eventTile/\(event.id)", alt: picture.alt)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            details(style)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
+        .sourceCard(style, radius: 14)
+        .unverifiedWarning(for: event.author)
+        // (Beside the tile's button, not in it, as well.)
+        .overlay(alignment: .bottomTrailing) {
+            if let export = EventExportButton(event: event, compact: true) { export.padding(6) }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The event's first photo or video.
+    private var picture: FeedMedia? { event.media.first { $0.kind == .image || ($0.kind == .video && !$0.isLooping) } }
+
+    /// The rest of the tile, which opens the event.
+    private func details(_ style: SourceStyle) -> some View {
         Button {
+            guard !TabSwipeGuard.swallowsTap else { return }
             if event.source.kind == .rellm {
                 openRoute(.event(host: event.source.host, id: event.eventId))
             } else if let link = event.permalink {
@@ -160,7 +187,7 @@ struct EventTile: View {
             }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                if let media = event.media.first(where: { $0.kind == .image }), let url = media.previewURL ?? Optional(media.url) {
+                if let media = picture, media.kind == .image, let url = media.previewURL ?? Optional(media.url) {
                     MediaImage(url: url) { phase in
                         switch phase {
                         case .success(let image): image.filling()
@@ -185,17 +212,10 @@ struct EventTile: View {
                     Text(event.author.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
-            .sourceCard(style, radius: 14)
-            .unverifiedWarning(for: event.author)
-            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // (Beside the tile's button, not in it: a button can't sit inside another.)
-        .overlay(alignment: .bottomTrailing) {
-            if let export = EventExportButton(event: event, compact: true) { export.padding(6) }
-        }
         .accessibilityElement(children: .combine)
         .accessibilityHint(event.permalink == nil ? "" : "Opens the event")
     }

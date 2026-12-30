@@ -320,7 +320,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
 * **My Media choosers**: the profile picture, server logos and a navigation tab's icon are picked from the account's images in one single-select
   dialog (`MediaChooserDialog`, rules in `MediaChoice`: logos and tab icons must be public); several photos can be picked to upload at once, all go to My Media and the reader taps the one to use (one photo picked is chosen by itself). A tab holds an emoji *or* an image.
 * **Tab scrub**: press and hold the bottom bar for ~0.16 s, slide to preview a tab (the page follows) and lift to open it.
-* **Playback**: one `VideoCenter` / `PlaybackCenter` for the whole app -- inline players that move to a mini player when scrolled away and
+* **Playback**: one `VideoCenter` / `PlaybackCenter` for the whole app -- inline players (in posts, on event cards and on the Video page) that grow to full screen and move to a mini player when scrolled away and
   to system Picture in Picture when the app is left, one queue for audio and video (reorder, remove, Play Next, Add to Queue) with notification and lock-screen controls for the audio, and silent looping
   `gifv` clips.
 * **Home** is one page: a single search, one merged Countabilibar (mixed event / post / person counts), pinned posts, the events strip
