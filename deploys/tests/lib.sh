@@ -116,6 +116,7 @@ case "$1" in
       *"get namespaces"*)
         printf 'default\nmy-site\nmy-other-site\nrellm\n'
         ;;
+      "get deployment,statefulset,daemonset,cronjob,job,pvc -n rellm-email"*) echo statefulset.apps/stalwart ;;
       *"get service"*)
         printf 'NAME    TYPE         CLUSTER-IP   EXTERNAL-IP   PORT(S)   AGE\nrellm   LoadBalancer 10.0.0.1     203.0.113.7   443/TCP   1d\n'
         ;;

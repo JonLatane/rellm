@@ -29,7 +29,7 @@ check_gated() {
 
 check_gated "remove_ingress" traefik-ingress "kubectl delete -f k8s/traefik.yaml -n traefik-ingress" remove_ingress
 check_gated "deploy_ingress_controller_delete" traefik-ingress "kubectl delete -f k8s/traefik.yaml" deploy_ingress_controller_delete
-check_gated "remove_email" rellm-email "kubectl delete -f k8s/stalwart.yaml -n rellm-email" remove_email
+check_gated "remove_email" rellm-email "kubectl delete -f - -n rellm-email" remove_email
 check_gated "delete_central_embedding" rellm-storage "kubectl delete pvc rellm-central-embedding-models -n rellm-storage --ignore-not-found" delete_central_embedding
 check_gated "delete_central_storage" rellm-storage "-n rellm-storage" delete_central_storage
 
