@@ -47,12 +47,13 @@ struct MarkButtons: View {
             let canStar = starred || model.canMark(.star, item)
             HStack(spacing: spacing) {
                 // (Media can only be starred with an account: without one its stars are just a number, if it has any.)
-                if canStar || count > 0 {
-                    button(.star, on: starred) {
-                        Label("\(count)", systemImage: starred ? "star.fill" : "star").labelStyle(.titleAndIcon).lineLimit(1).fixedSize()
-                    }
-                    .disabled(!canStar)
-                    .accessibilityLabel("\(starred ? "Starred" : "Star"), \(count == 1 ? "1 star" : "\(count) stars")")
+                if canStar {
+                    button(.star, on: starred) { starCount(count, on: starred) }
+                        .accessibilityLabel("\(starred ? "Starred" : "Star"), \(count == 1 ? "1 star" : "\(count) stars")")
+                } else if count > 0 {
+                    starCount(count, on: false).foregroundStyle(color(on: false))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(count == 1 ? "1 star" : "\(count) stars")
                 }
                 if saved || model.canMark(.save, item) {
                     button(.save, on: saved) { Image(systemName: saved ? "bookmark.fill" : "bookmark") }
@@ -65,11 +66,17 @@ struct MarkButtons: View {
                 onDismiss: { model.failure = nil })
         }
 
+        private func starCount(_ count: Int, on: Bool) -> some View {
+            Label("\(count)", systemImage: on ? "star.fill" : "star").labelStyle(.titleAndIcon).lineLimit(1).fixedSize()
+        }
+
+        private func color(on: Bool) -> Color { style == .onDark ? .white : (on ? Color(hex: theme.theme.primaryAnchorColor) : .secondary) }
+
         private func button<Content: View>(_ mark: Mark, on: Bool, @ViewBuilder label: () -> Content) -> some View {
             Button {
                 if !TabSwipeGuard.swallowsTap { model.toggle(mark, item, post: post) }
             } label: {
-                label().foregroundStyle(style == .onDark ? Color.white : (on ? Color(hex: theme.theme.primaryAnchorColor) : Color.secondary))
+                label().foregroundStyle(color(on: on))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

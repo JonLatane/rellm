@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -72,11 +73,13 @@ fun MarkButtons(item: Markable, modifier: Modifier = Modifier, post: FeedPost? =
     LaunchedEffect(item.id) { model.shown(item) }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         // (Media can only be starred with an account: without one its stars are just a number, if it has any.)
-        if (canStar || count > 0) MarkButton(starred, onDark, "${if (starred) "Starred" else "Star"}, ${if (count == 1) "1 star" else "$count stars"}", canStar, { model.toggle(Mark.STAR, item, post) }) { tint ->
-            Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarBorder, null, Modifier.size(20.dp), tint = tint)
-            Text("$count", color = tint, fontSize = 13.sp, maxLines = 1, softWrap = false)
-        }
-        if (saved || model.canMark(Mark.SAVE, item)) MarkButton(saved, onDark, if (saved) "Saved" else "Save", true, { model.toggle(Mark.SAVE, item, post) }) { tint ->
+        val stars = if (count == 1) "1 star" else "$count stars"
+        if (canStar) MarkButton(starred, onDark, "${if (starred) "Starred" else "Star"}, $stars", { model.toggle(Mark.STAR, item, post) }) { StarCount(count, starred, it) }
+        else if (count > 0) Row(
+            Modifier.padding(horizontal = 8.dp, vertical = 8.dp).clearAndSetSemantics { contentDescription = stars },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) { StarCount(count, false, if (onDark) Color.White else LocalAppTheme.current.muted) }
+        if (saved || model.canMark(Mark.SAVE, item)) MarkButton(saved, onDark, if (saved) "Saved" else "Save", { model.toggle(Mark.SAVE, item, post) }) { tint ->
             Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, null, Modifier.size(20.dp), tint = tint)
         }
     }
@@ -92,10 +95,16 @@ fun MarkErrors(item: Markable) {
 }
 
 @Composable
-private fun MarkButton(on: Boolean, onDark: Boolean, description: String, enabled: Boolean, onClick: () -> Unit, content: @Composable (Color) -> Unit) {
+private fun StarCount(count: Int, starred: Boolean, tint: Color) {
+    Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarBorder, null, Modifier.size(20.dp), tint = tint)
+    Text("$count", color = tint, fontSize = 13.sp, maxLines = 1, softWrap = false)
+}
+
+@Composable
+private fun MarkButton(on: Boolean, onDark: Boolean, description: String, onClick: () -> Unit, content: @Composable (Color) -> Unit) {
     val theme = LocalAppTheme.current
     Row(
-        Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp)
+        Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp)
             .semantics(mergeDescendants = true) { contentDescription = description },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) { content(if (onDark) Color.White else if (on) theme.tint else theme.muted) }
