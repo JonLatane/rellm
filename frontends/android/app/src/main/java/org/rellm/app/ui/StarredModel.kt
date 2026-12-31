@@ -260,6 +260,8 @@ class StarredModel(private val app: AppModel) {
         val host: String,
         /** As whom the server was asked (`AccountBook.context`): it names only people that reader may see. */
         val context: List<String>,
+        /** The account of [context] that asks; null: nobody. */
+        val account: String?,
         val people: List<StarredBy> = emptyList(), val page: Int = 0, val hasMore: Boolean = false, val loading: Boolean = true, val failed: Boolean = false,
     )
 
@@ -275,7 +277,9 @@ class StarredModel(private val app: AppModel) {
     }
 
     private fun unreadStarredBy(): List<StarredByServer> =
-        (app.accounts.book.shownRellmServers(main) - stars.unsupported).map { StarredByServer(it, app.accounts.book.context(FeedSource(SourceKind.RELLM, it))) }
+        (app.accounts.book.shownRellmServers(main) - stars.unsupported).map { StarredByServer(it, starredByContext(it), app.accounts.book.activeRellmAccount(it)?.id) }
+
+    private fun starredByContext(host: String): List<String> = app.accounts.book.context(FeedSource(SourceKind.RELLM, host))
 
     /** The open lists follow the accounts: a server that is now asked as someone else is read again, one that was switched off goes. */
     private fun rereadStarredBy() {
@@ -303,11 +307,12 @@ class StarredModel(private val app: AppModel) {
         starredBy = starredBy + (id to servers.map { if (it.host == known.host && it.context == known.context && it.page == known.page) change(it) else it })
     }
 
-    /** Reads the page after what [known] has. */
+    /** Reads the page after what [known] has, as its reader and nobody else. An answer that comes once that reader has changed isn't shown. */
     private fun loadStarredBy(id: String, known: StarredByServer) {
         scope.launch {
             try {
-                val found = app.dataSource(known.host).starredBy(id, known.page)
+                val found = app.dataSource(known.host, known.account, anonymous = known.account == null).starredBy(id, known.page)
+                check(starredByContext(known.host) == known.context) { "Read for someone else" }
                 updateStarredBy(id, known) { list ->
                     // (Someone who starred it meanwhile moves the pages along: nobody is listed twice.)
                     list.copy(people = (list.people + found.people).distinctBy { it.id }, page = list.page + 1, hasMore = found.hasMore, loading = false)

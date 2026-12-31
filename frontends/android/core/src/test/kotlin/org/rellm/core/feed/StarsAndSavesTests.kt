@@ -205,6 +205,17 @@ class StarsStateTests {
         assertEquals(4, state.count(before))
         assertEquals(6, state.count(markable("p", count = 6, starred = true)))
     }
+
+    @Test fun aCopyReadSinceAnUnauthenticatedStarCountsForItself() {
+        val state = StarsState()
+        state.sync(book(), MAIN)
+        val before = markable("p", count = 3)
+        state.apply(Mark.STAR, true, before, MarkPlace.Device)
+        state.answer(MarkSay(4), before, MarkPlace.Device)
+        assertEquals(4, state.count(before))
+        assertEquals(4, state.count(markable("p", count = 4)))
+        assertEquals(6, state.count(markable("p", count = 6)), "others have starred it since")
+    }
 }
 
 class MarkedListTests {

@@ -232,8 +232,9 @@ struct StarsState: Equatable, Sendable {
 
     private struct Own: Equatable, Sendable {
         var say: MarkSay
-        /// The star was given (or taken back) as nobody, which no copy of the post tells about itself.
-        var anonymous = false
+        /// The star was given (or taken back) as nobody, which no copy of the post tells about itself: the stars that the copy it was put on
+        /// was read with. A copy with another number was read at another time, and counts for itself.
+        var anonymousOver: Int?
     }
     /// Servers from before accounts could star or save.
     private(set) var unsupported: Set<String> = []
@@ -300,7 +301,7 @@ struct StarsState: Equatable, Sendable {
     private func ownSay(_ item: Markable) -> MarkSay {
         guard let known = own[item.id] else { return MarkSay(count: item.count, starred: item.starred, saved: item.saved) }
         // A copy read since then has the star (or its absence) in its count already, and maybe other people's.
-        if !known.anonymous, known.say.starred == item.starred { return MarkSay(count: item.count, starred: known.say.starred, saved: known.say.saved) }
+        if known.anonymousOver.map({ $0 != item.count }) ?? (known.say.starred == item.starred) { return MarkSay(count: item.count, starred: known.say.starred, saved: known.say.saved) }
         return known.say
     }
 
@@ -336,7 +337,7 @@ struct StarsState: Equatable, Sendable {
             // An unauthenticated star is only a number to the server.
             var say = ownSay(item)
             say.count = max(0, say.count + (on ? 1 : -1))
-            own[item.id] = Own(say: say, anonymous: true)
+            own[item.id] = Own(say: say, anonymousOver: item.count)
         case .otherServer(let account, let host):
             guard servers[host]?.account == account else { return }
             let say = (servers[host]?.says[item.id] ?? MarkSay()).with(mark, on)
@@ -354,7 +355,7 @@ struct StarsState: Equatable, Sendable {
         case .device:
             // Asked as nobody, so it says nothing about the reader's own marks.
             let before = ownSay(item)
-            own[item.id] = Own(say: MarkSay(count: say.count, starred: before.starred, saved: before.saved), anonymous: true)
+            own[item.id] = Own(say: MarkSay(count: say.count, starred: before.starred, saved: before.saved), anonymousOver: item.count)
         case .otherServer(let account, let host):
             record([item.id: say], from: host, as: account)
         case .network:

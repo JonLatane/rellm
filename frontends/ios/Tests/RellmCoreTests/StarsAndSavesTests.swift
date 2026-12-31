@@ -212,6 +212,17 @@ final class StarsStateTests: XCTestCase {
         XCTAssertEqual(state.count(before), 4)
         XCTAssertEqual(state.count(markable("p", count: 6, starred: true)), 6)
     }
+
+    func testACopyReadSinceAnUnauthenticatedStarCountsForItself() {
+        var state = StarsState()
+        state.sync(book: book([]), main: main)
+        let before = markable("p", count: 3)
+        state.apply(.star, true, before, at: .device)
+        state.answer(MarkSay(count: 4), before, at: .device)
+        XCTAssertEqual(state.count(before), 4)
+        XCTAssertEqual(state.count(markable("p", count: 4)), 4)
+        XCTAssertEqual(state.count(markable("p", count: 6)), 6, "others have starred it since")
+    }
 }
 
 final class MarkedListTests: XCTestCase {

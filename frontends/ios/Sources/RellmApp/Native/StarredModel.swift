@@ -227,6 +227,8 @@ final class StarredModel: ObservableObject {
         var host: String
         /// As whom the server was asked (`AccountBook.context(for:)`): it names only people that reader may see.
         var context: [String]
+        /// The account of `context` that asks; nil: nobody.
+        var account: String?
         var people: [StarredBy] = []
         var page = 0
         var hasMore = false
@@ -247,8 +249,10 @@ final class StarredModel: ObservableObject {
 
     private func unreadStarredBy() -> [StarredByServer] {
         session.book.shownRellmServers(main: session.mainHost).filter { !stars.unsupported.contains($0) }
-            .map { StarredByServer(host: $0, context: session.book.context(for: FeedSource(kind: .rellm, host: $0))) }
+            .map { StarredByServer(host: $0, context: starredByContext($0), account: session.book.activeRellmAccount(on: $0)?.id) }
     }
+
+    private func starredByContext(_ host: String) -> [String] { session.book.context(for: FeedSource(kind: .rellm, host: host)) }
 
     /// The open lists follow the accounts: a server that is now asked as someone else is read again, one that was switched off goes.
     private func rereadStarredBy() {
@@ -274,12 +278,13 @@ final class StarredModel: ObservableObject {
         change(&starredBy[id]![index])
     }
 
-    /// Reads the page after what `known` has.
+    /// Reads the page after what `known` has, as its reader and nobody else. An answer that comes once that reader has changed isn't shown.
     private func loadStarredBy(_ id: String, _ known: StarredByServer) {
         Task {
             do {
-                guard let data = session.dataSource(host: known.host) else { throw AccountError.unknownAccount }
+                guard let data = session.dataSource(host: known.host, account: known.account, anonymous: known.account == nil) else { throw AccountError.unknownAccount }
                 let (people, hasMore) = try await data.starredBy(id, page: known.page)
+                guard starredByContext(known.host) == known.context else { throw AccountError.unknownAccount }
                 updateStarredBy(id, known) { list in
                     // (Someone who starred it meanwhile moves the pages along: nobody is listed twice.)
                     let listed = Set(list.people.map(\.id))

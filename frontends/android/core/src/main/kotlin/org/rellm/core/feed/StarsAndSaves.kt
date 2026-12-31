@@ -207,8 +207,11 @@ class StarsState {
     /** [account]: who it was asked as (null: nobody). What it told one account says nothing to another. */
     private class Server(val account: String?, val asked: MutableSet<String> = mutableSetOf(), val says: MutableMap<String, MarkSay> = mutableMapOf())
 
-    /** [anonymous]: the star was given (or taken back) as nobody, which no copy of the post tells about itself. */
-    private data class Own(val say: MarkSay, val anonymous: Boolean = false)
+    /**
+     * [anonymousOver]: the star was given (or taken back) as nobody, which no copy of the post tells about itself: the stars that the copy it was
+     * put on was read with. A copy with another number was read at another time, and counts for itself.
+     */
+    private data class Own(val say: MarkSay, val anonymousOver: Int? = null)
 
     data class Request(val host: String, val account: String?, val ids: List<String>)
 
@@ -275,7 +278,7 @@ class StarsState {
     private fun ownSay(item: Markable): MarkSay {
         val known = own[item.id] ?: return MarkSay(item.count, item.starred, item.saved)
         // A copy read since then has the star (or its absence) in its count already, and maybe other people's.
-        if (!known.anonymous && known.say.starred == item.starred) return known.say.copy(count = item.count)
+        if (known.anonymousOver?.let { it != item.count } ?: (known.say.starred == item.starred)) return known.say.copy(count = item.count)
         return known.say
     }
 
@@ -303,7 +306,7 @@ class StarsState {
             // An unauthenticated star is only a number to the server.
             MarkPlace.Device -> if (item.source.kind == SourceKind.RELLM && mark == Mark.STAR) {
                 val say = ownSay(item)
-                own[item.id] = Own(say.copy(count = maxOf(0, say.count + if (on) 1 else -1)), anonymous = true)
+                own[item.id] = Own(say.copy(count = maxOf(0, say.count + if (on) 1 else -1)), anonymousOver = item.count)
             }
             is MarkPlace.OtherServer -> servers[at.host]?.takeIf { it.account == at.accountId }?.let {
                 it.says[item.id] = (it.says[item.id] ?: MarkSay()).with(mark, on)
@@ -317,7 +320,7 @@ class StarsState {
         when (at) {
             is MarkPlace.OwnServer -> own[item.id] = Own(say)
             // Asked as nobody, so it says nothing about the reader's own marks.
-            MarkPlace.Device -> own[item.id] = Own(ownSay(item).copy(count = say.count), anonymous = true)
+            MarkPlace.Device -> own[item.id] = Own(ownSay(item).copy(count = say.count), anonymousOver = item.count)
             is MarkPlace.OtherServer -> record(mapOf(item.id to say), at.host, at.accountId)
             is MarkPlace.Network -> {}
         }
