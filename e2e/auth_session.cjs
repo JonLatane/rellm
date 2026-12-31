@@ -26,7 +26,7 @@
 //
 // Usage: HOSTS=127.0.0.2,127.0.0.3 node e2e/auth_session.cjs   (HOSTS defaults to those two)
 
-const { PASSWORD, GRPC_PORT, call, decode, text, createAccountTokens, loginTokens, loginForCode, redeemSignInCode, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, grantAdmin } = require("./grpc_web.cjs");
+const { PASSWORD, GRPC_PORT, call, decode, text, createAccountTokens, loginTokens, loginForCode, redeemSignInCode, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshTokens, updateRefreshToken, listSessions, getAccountSessions, grantAdmin } = require("./grpc_web.cjs");
 
 const HOSTS = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",");
 const UNAUTHENTICATED = "16";
@@ -149,15 +149,15 @@ async function sessionManagement(host, run) {
   const stranger = await createAccountTokens(host, `${username}_stranger`);
   const strangerSees = await listSessions(host, stranger.access.token);
   check(host, "another account's sessions are not listed", strangerSees.sessions.length === 1 && !strangerSees.sessions.some((s) => others.some((o) => o.id === s.id)));
-  const foreign = await deleteRefreshToken(host, stranger.access.token, { id: others[0].id });
+  const foreign = await deleteRefreshTokens(host, stranger.access.token, { ids: [others[0].id] });
   check(host, "another account can't sign this one's session out", !foreign.ok && foreign.statusMessage === "refresh_token_not_found", describe(foreign));
   check(host, "...it is still signed in", (await accessTokenRpc(host, created.refresh.token)).ok && (await accessTokenRpc(host, third.refresh.token)).ok);
 
-  const both = await deleteRefreshToken(host, second.access.token, { id: others[0].id, others: true });
-  check(host, "an id together with 'others' is refused", !both.ok && both.statusMessage === "id_and_others_are_mutually_exclusive", describe(both));
+  const both = await deleteRefreshTokens(host, second.access.token, { ids: [others[0].id], others: true });
+  check(host, "IDs together with 'others' are refused", !both.ok && both.statusMessage === "ids_and_others_are_mutually_exclusive", describe(both));
 
   // Sign one device out by id.
-  const byId = await deleteRefreshToken(host, second.access.token, { id: others[0].id });
+  const byId = await deleteRefreshTokens(host, second.access.token, { ids: [others[0].id] });
   check(host, "a session can be signed out by id", byId.ok, describe(byId));
   const after = await listSessions(host, second.access.token);
   check(host, "...and drops off the list", after.sessions.length === 2 && !after.sessions.some((s) => s.id === others[0].id));
@@ -167,14 +167,14 @@ async function sessionManagement(host, run) {
   check(host, "...exactly one of the other two devices was signed out", stillSignedIn === 1, `${stillSignedIn} still signed in`);
 
   // Every other device at once.
-  const rest = await deleteRefreshToken(host, second.access.token, { others: true });
+  const rest = await deleteRefreshTokens(host, second.access.token, { others: true });
   check(host, "'sign out other devices' succeeds", rest.ok, describe(rest));
   check(host, "...leaving only this device", (await listSessions(host, second.access.token)).sessions.length === 1);
   check(host, "...whose session still works", (await accessTokenRpc(host, second.refresh.token)).ok);
   check(host, "...while the others' tokens are refused", !(await accessTokenRpc(host, created.refresh.token)).ok && !(await accessTokenRpc(host, third.refresh.token)).ok);
 
   // Signing out: the copy of the tokens a client had stops working, access token included.
-  const out = await deleteRefreshToken(host, second.access.token);
+  const out = await deleteRefreshTokens(host, second.access.token);
   check(host, "signing out succeeds", out.ok, describe(out));
   const refused = await accessTokenRpc(host, second.refresh.token);
   check(host, "...and the refresh token is dead", !refused.ok && refused.statusMessage === "not_authorized", describe(refused));

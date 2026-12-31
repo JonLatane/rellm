@@ -1035,11 +1035,11 @@ fn delete_tokens(
     conn: &mut Conn,
     user: &crate::models::User,
     session: Option<i64>,
-    id: Option<i64>,
+    ids: &[i64],
     others: bool,
 ) -> Result<(), Status> {
-    crate::rpcs::delete_refresh_token(
-        DeleteRefreshTokenRequest { id: id.map(|id| id as u64), others },
+    crate::rpcs::delete_refresh_tokens(
+        DeleteRefreshTokensRequest { ids: ids.iter().map(|id| *id as u64).collect(), others },
         user,
         session,
         conn,
@@ -1083,7 +1083,7 @@ fn signing_out_ends_this_session_and_only_this_one() {
         let elsewhere = login(conn, user.id, None);
         let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
 
-        delete_tokens(conn, &user, Some(here_id), None, false).unwrap();
+        delete_tokens(conn, &user, Some(here_id), &[], false).unwrap();
 
         // The copy of this session's tokens -- the point of signing out -- is dead, refresh and access alike.
         assert_eq!(refresh(conn, &here.refresh_token.as_ref().unwrap().token).unwrap_err().message(), "not_authorized");
@@ -1106,14 +1106,43 @@ fn a_session_can_be_ended_by_id_but_only_your_own() {
         let target_id = refresh_token_id(conn, &target.refresh_token.as_ref().unwrap().token);
         let theirs_id = refresh_token_id(conn, &theirs.refresh_token.as_ref().unwrap().token);
 
-        let error = delete_tokens(conn, &user, Some(here_id), Some(theirs_id), false).unwrap_err();
+        let error = delete_tokens(conn, &user, Some(here_id), &[theirs_id], false).unwrap_err();
         assert_eq!((error.code(), error.message()), (Code::NotFound, "refresh_token_not_found"));
         assert!(session_alive(conn, &theirs.refresh_token.as_ref().unwrap().token));
-        assert_eq!(delete_tokens(conn, &user, Some(here_id), Some(i64::MAX), false).unwrap_err().code(), Code::NotFound);
+        assert_eq!(delete_tokens(conn, &user, Some(here_id), &[i64::MAX], false).unwrap_err().code(), Code::NotFound);
 
-        delete_tokens(conn, &user, Some(here_id), Some(target_id), false).unwrap();
+        delete_tokens(conn, &user, Some(here_id), &[target_id], false).unwrap();
         assert!(!session_alive(conn, &target.refresh_token.as_ref().unwrap().token));
         assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
+        Ok(())
+    });
+}
+
+#[test]
+fn several_sessions_can_be_ended_in_one_call() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let user = create_user(conn, "sign_out_several");
+        let stranger = create_user(conn, "sign_out_several_stranger");
+        let sessions: Vec<_> = (0..4).map(|_| login(conn, user.id, None)).collect();
+        let theirs = login(conn, stranger.id, None);
+        let ids: Vec<i64> = sessions.iter().map(|s| refresh_token_id(conn, &s.refresh_token.as_ref().unwrap().token)).collect();
+        let theirs_id = refresh_token_id(conn, &theirs.refresh_token.as_ref().unwrap().token);
+        let alive = |conn: &mut Conn| -> Vec<bool> {
+            sessions.iter().map(|s| session_alive(conn, &s.refresh_token.as_ref().unwrap().token)).collect()
+        };
+
+        delete_tokens(conn, &user, Some(ids[0]), &[ids[1], ids[2]], false).unwrap();
+        assert_eq!(alive(conn), [true, false, false, true], "those two and no others");
+
+        // One that is already gone and one that is someone else's don't stop the rest, and theirs is untouched.
+        delete_tokens(conn, &user, Some(ids[0]), &[ids[1], theirs_id, ids[3]], false).unwrap();
+        assert_eq!(alive(conn), [true, false, false, false]);
+        assert!(session_alive(conn, &theirs.refresh_token.as_ref().unwrap().token));
+
+        let none = delete_tokens(conn, &user, Some(ids[0]), &[ids[1], theirs_id], false).unwrap_err();
+        assert_eq!((none.code(), none.message()), (Code::NotFound, "refresh_token_not_found"));
+        assert_eq!(alive(conn), [true, false, false, false], "never taken to mean the caller's own");
         Ok(())
     });
 }
@@ -1130,7 +1159,7 @@ fn every_other_session_can_be_ended_at_once() {
         let theirs = login(conn, stranger.id, None);
         let here_id = refresh_token_id(conn, &here.refresh_token.as_ref().unwrap().token);
 
-        delete_tokens(conn, &user, Some(here_id), None, true).unwrap();
+        delete_tokens(conn, &user, Some(here_id), &[], true).unwrap();
 
         assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
         assert!(!session_alive(conn, &a.refresh_token.as_ref().unwrap().token));
@@ -1138,9 +1167,9 @@ fn every_other_session_can_be_ended_at_once() {
         assert!(session_alive(conn, &theirs.refresh_token.as_ref().unwrap().token));
 
         // Asking for both at once is a mistake, and nothing happens; nor does "others" without knowing which one is "this".
-        let both = delete_tokens(conn, &user, Some(here_id), Some(here_id as i64), true).unwrap_err();
-        assert_eq!((both.code(), both.message()), (Code::InvalidArgument, "id_and_others_are_mutually_exclusive"));
-        assert_eq!(delete_tokens(conn, &user, None, None, true).unwrap_err().code(), Code::FailedPrecondition);
+        let both = delete_tokens(conn, &user, Some(here_id), &[here_id], true).unwrap_err();
+        assert_eq!((both.code(), both.message()), (Code::InvalidArgument, "ids_and_others_are_mutually_exclusive"));
+        assert_eq!(delete_tokens(conn, &user, None, &[], true).unwrap_err().code(), Code::FailedPrecondition);
         assert!(session_alive(conn, &here.refresh_token.as_ref().unwrap().token));
         Ok(())
     });
@@ -1152,7 +1181,7 @@ fn signing_out_without_knowing_which_session_is_an_error_not_a_silent_no_op() {
     conn.test_transaction::<_, Status, _>(|conn| {
         let user = create_user(conn, "sign_out_unknown");
         let session = login(conn, user.id, None);
-        let error = delete_tokens(conn, &user, None, None, false).unwrap_err();
+        let error = delete_tokens(conn, &user, None, &[], false).unwrap_err();
         assert_eq!((error.code(), error.message()), (Code::FailedPrecondition, "current_session_unknown"));
         assert!(session_alive(conn, &session.refresh_token.as_ref().unwrap().token));
         Ok(())
@@ -1198,7 +1227,7 @@ fn signing_out_while_the_session_is_being_renewed_ends_it_cleanly() {
         };
         std::thread::sleep(Duration::from_millis(30));
         let mut conn = test_conn();
-        delete_tokens(&mut conn, &user, Some(session_id), None, false).unwrap();
+        delete_tokens(&mut conn, &user, Some(session_id), &[], false).unwrap();
         done.store(true, Ordering::SeqCst);
         renewals.join().expect("renewing never panicked, even as the session was signed out under it");
 

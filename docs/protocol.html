@@ -131,7 +131,7 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-CreateThirdPartyRefreshTokenRequest">CreateThirdPartyRefreshTokenRequest</a></p>
           </li>
           <li>
-            <p><a href="#rellm-DeleteRefreshTokenRequest">DeleteRefreshTokenRequest</a></p>
+            <p><a href="#rellm-DeleteRefreshTokensRequest">DeleteRefreshTokensRequest</a></p>
           </li>
           <li>
             <p><a href="#rellm-EmailLoginRequest">EmailLoginRequest</a></p>
@@ -2177,7 +2177,7 @@ directory</a> is (<code>{name}</code> denotes a
     <p>
       The signed-in user's sessions -- one per device they're signed in on, as listed by
       <a href="#grpc-api-GetCurrentUserRefreshTokens"><code>GetCurrentUserRefreshTokens</code></a> -- with the current one marked. Each can be renamed
-      (<a href="#grpc-api-UpdateRefreshToken"><code>UpdateRefreshToken</code></a>) or signed out (<a href="#grpc-api-DeleteRefreshToken"><code>DeleteRefreshToken</code></a>), as
+      (<a href="#grpc-api-UpdateRefreshToken"><code>UpdateRefreshToken</code></a>) or signed out (<a href="#grpc-api-DeleteRefreshTokens"><code>DeleteRefreshTokens</code></a>), as
       can every other at once; each shows when it was last active. An admin also gets an Admin tab listing every account's sessions
       (<a href="#grpc-api-GetAccountSessions"><code>GetAccountSessions</code></a>), most recently active first. <code>sessions</code> is reserved, so it can't be a
       username or custom tab path.
@@ -2339,7 +2339,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>ResetPassword</td>
           <td><a href="#rellm-ResetPasswordRequest">ResetPasswordRequest</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
-          <td>Resets the current user's - or, for admins, a given user's - password. <em>Authenticated.</em> Setting one's own password requires the current one (<code>current_password</code>) when the account has one, and then signs the user out of every <em>other</em> session (see <code>DeleteRefreshToken</code>) -- so changing a password after a leak ends the leaker's access. Setting a <em>first</em> password (no current one to present) needs a code sent to a verified sign-in contact method instead (<code>verification_code</code>). An Admin resetting someone else's signs that user out everywhere.</td>
+          <td>Resets the current user's - or, for admins, a given user's - password. <em>Authenticated.</em> Setting one's own password requires the current one (<code>current_password</code>) when the account has one, and then signs the user out of every <em>other</em> session (see <code>DeleteRefreshTokens</code>) -- so changing a password after a leak ends the leaker's access. Setting a <em>first</em> password (no current one to present) needs a code sent to a verified sign-in contact method instead (<code>verification_code</code>). An Admin resetting someone else's signs that user out everywhere.</td>
         </tr>
         <tr>
           <td>GetCurrentUserRefreshTokens</td>
@@ -2348,10 +2348,10 @@ directory</a> is (<code>{name}</code> denotes a
           <td>Lists the current user's sessions -- their refresh tokens, one per signed-in device, without the tokens themselves. <em>Authenticated.</em></td>
         </tr>
         <tr>
-          <td>DeleteRefreshToken</td>
-          <td><a href="#rellm-DeleteRefreshTokenRequest">DeleteRefreshTokenRequest</a></td>
+          <td>DeleteRefreshTokens</td>
+          <td><a href="#rellm-DeleteRefreshTokensRequest">DeleteRefreshTokensRequest</a></td>
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
-          <td>Signs out of a session: deletes one of the current user's refresh tokens (and the access tokens minted from it), the current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of them stops working -- or every other session. <em>Authenticated.</em></td>
+          <td>Signs out of sessions: deletes some of the current user's refresh tokens by ID (and the access tokens minted from them), the current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of them stops working -- or every other session's. <em>Authenticated.</em></td>
         </tr>
         <tr>
           <td>UpdateRefreshToken</td>
@@ -3278,9 +3278,9 @@ directory</a> is (<code>{name}</code> denotes a
         </tr>
       </tbody>
     </table>
-    <p><a name="rellm-DeleteRefreshTokenRequest"></a></p>
-    <h3 id="deleterefreshtokenrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#deleterefreshtokenrequest"><span class="octicon octicon-link"></span></a>DeleteRefreshTokenRequest</h3>
-    <p>Request to sign out of one session, or of every other one.</p>
+    <p><a name="rellm-DeleteRefreshTokensRequest"></a></p>
+    <h3 id="deleterefreshtokensrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#deleterefreshtokensrequest"><span class="octicon octicon-link"></span></a>DeleteRefreshTokensRequest</h3>
+    <p>Request to sign out of some of the current user's sessions, or of every other one.</p>
     <table>
       <thead>
         <tr>
@@ -3292,16 +3292,16 @@ directory</a> is (<code>{name}</code> denotes a
       </thead>
       <tbody>
         <tr>
-          <td>id</td>
+          <td>ids</td>
           <td><a href="#uint64">uint64</a></td>
-          <td>optional</td>
-          <td>The refresh token (<code>RefreshTokenMetadata.id</code>) to delete, signing that device out. If neither this nor <code>others</code> is set, the <em>current</em> session's refresh token is deleted: the caller signs themself out.</td>
+          <td>repeated</td>
+          <td>The refresh tokens (<code>RefreshTokenMetadata.id</code>) to delete, signing those devices out. Ones that are already gone (or aren't the caller's) are skipped; if none is left, the call fails with <code>refresh_token_not_found</code>. If neither this nor <code>others</code> is set, the <em>current</em> session's refresh token is deleted: the caller signs themself out. So never send an empty list meaning "nothing to sign out".</td>
         </tr>
         <tr>
           <td>others</td>
           <td><a href="#bool">bool</a></td>
           <td></td>
-          <td>Delete every refresh token of the current user except the one making the request ("sign out of all other devices"). Mutually exclusive with <code>id</code>.</td>
+          <td>Delete every refresh token of the current user except the one making the request ("sign out of all other devices"). Mutually exclusive with <code>ids</code>.</td>
         </tr>
       </tbody>
     </table>

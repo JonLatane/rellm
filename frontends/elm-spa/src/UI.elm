@@ -6,6 +6,7 @@ import Components.FulfillmentThreads as Fulfillment
 import Components.Markdown as Markdown
 import Components.MediaRenderer as MediaRenderer
 import Components.Posts as Posts
+import Components.SignOut as SignOut
 import Components.ServerDependentView as ServerDependentView
 import Components.SyncSources as SyncSources
 import Components.Users as Users
@@ -3373,6 +3374,7 @@ accountRow shared count mainCount index account =
                     avatarAndLabel
             , button
                 [ class "remove-btn"
+                , title "Sign Out"
                 , onClick (Shared.RequestDelete (Shared.ConfirmAccountDelete account))
                 ]
                 [ text "╳" ]
@@ -3500,7 +3502,8 @@ blueskyAccountRow shared count mainCount index blueskyAccount =
                 ]
             , button
                 [ class "remove-btn"
-                , onClick (Shared.AccountsPanelMsg (AccountsPanel.RemoveBlueskyAccountClicked blueskyAccount.handle))
+                , title "Disconnect"
+                , onClick (Shared.RequestDelete (Shared.ConfirmBlueskyDisconnect blueskyAccount.handle))
                 , title ("Disconnect " ++ blueskyAccount.handle)
                 ]
                 [ text "╳" ]
@@ -4835,17 +4838,25 @@ deleteConfirmationModal shared =
 
         Just confirmation ->
             let
+                signOutTexts : SignOut.Question -> ( String, String, String )
+                signOutTexts question =
+                    ( question.heading, question.message, "Sign Out" )
+
                 ( heading, message, deleteButtonText ) =
                     case confirmation of
                         Shared.ConfirmAccountDelete account ->
-                            ( "Remove Account?"
-                            , "Remove "
-                                ++ RellmAccounts.rellmAccountDisplayName account
-                                ++ " ("
-                                ++ account.server
-                                ++ ")? You'll need to log in again to use it."
-                            , "Delete"
-                            )
+                            signOutTexts (SignOut.accountQuestion (account.username ++ "@" ++ account.server))
+
+                        Shared.ConfirmSessionSignOut request ->
+                            signOutTexts (SignOut.question request)
+
+                        Shared.ConfirmBlueskyDisconnect handle ->
+                            let
+                                question : SignOut.Question
+                                question =
+                                    SignOut.disconnectQuestion ("@" ++ handle)
+                            in
+                            ( question.heading, question.message, "Disconnect" )
 
                         Shared.ConfirmServerDelete server ->
                             ( "Remove Server?"

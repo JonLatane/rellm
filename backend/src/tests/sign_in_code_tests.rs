@@ -12,7 +12,7 @@ use tonic::{Code, Request, Status};
 use crate::auth::{generate_refresh_and_access_token, get_auth_user_and_session, get_auth_user_id};
 use crate::logic::sign_in_codes::{issue, redeem as redeem_code, prune_expired, CODE_LIFETIME};
 use crate::protos::*;
-use crate::rpcs::{delete_refresh_token, login, redeem_sign_in_code, reset_password_keeping_session};
+use crate::rpcs::{delete_refresh_tokens, login, redeem_sign_in_code, reset_password_keeping_session};
 use crate::schema::{sign_in_codes, user_access_tokens, user_refresh_tokens, users};
 use crate::tests::factories::*;
 
@@ -215,7 +215,7 @@ fn resetting_the_password_or_signing_out_other_devices_revokes_codes() {
         let (_, session) = get_auth_user_and_session(&request, conn)?.unwrap();
 
         let code = code_for(conn, "code_revoked");
-        delete_refresh_token(DeleteRefreshTokenRequest { id: None, others: true }, &user, Some(session), conn)?;
+        delete_refresh_tokens(DeleteRefreshTokensRequest { ids: vec![], others: true }, &user, Some(session), conn)?;
         assert_invalid(redeem(conn, &code, VERIFIER));
 
         let code = code_for(conn, "code_revoked");

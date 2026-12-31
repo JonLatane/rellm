@@ -756,8 +756,6 @@ struct MediaGallery: View {
     var zoomSpace: Namespace.ID?
     /// Names the player a video page draws its video with (`InlineVideoPlayer.hostKey`), by the item's ID.
     var videoHostKey: (String) -> String = { "gallery|\($0)" }
-    /// A video's own proportions (width over height) by item ID, where the network said.
-    var aspectRatios: [String: Double] = [:]
     @EnvironmentObject private var video: VideoCenter
     @EnvironmentObject private var playback: PlaybackCenter
     @EnvironmentObject private var session: NativeSession
@@ -773,6 +771,7 @@ struct MediaGallery: View {
     @State private var demand = 0
     @State var selection: String
     @State private var showsDetails = false
+    @State private var detailsHeight: CGFloat = 0
     /// The photos pinched in past 1x: a drag on one of those pans it, so it doesn't close the gallery.
     @State private var zoomed: Set<String> = []
     /// How far the photo has followed a closing swipe. Held in an object only `GalleryDragStyle`/`GalleryDragFade` observe, so a touch
@@ -792,13 +791,12 @@ struct MediaGallery: View {
 
     init(
         items: [MediaItem], start: MediaItem, hasMore: Bool = false, zoomSpace: Namespace.ID? = nil,
-        videoHostKey: @escaping (String) -> String = { "gallery|\($0)" }, aspectRatios: [String: Double] = [:],
+        videoHostKey: @escaping (String) -> String = { "gallery|\($0)" },
         onEdited: @escaping (MediaItem) -> Void = { _ in }, loadMore: @escaping () async -> Void = {}
     ) {
         self.onEdited = onEdited
         self.items = items
         self.videoHostKey = videoHostKey
-        self.aspectRatios = aspectRatios
         self.hasMore = hasMore
         self.loadMore = loadMore
         self.zoomSpace = zoomSpace
@@ -806,14 +804,37 @@ struct MediaGallery: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        // (Read out here: the pages reach the edges of the screen, the iPhone Duo's control strip included, and their controls don't.)
+        GeometryReader { safe in content(insets: safe.safeAreaInsets) }
+        // The black is faded by the swipe, so the cover itself has none (what's behind shows through as it goes).
+        .presentationBackground(.clear)
+        // The swipe above is the way out (the system's own, on the zoom transition, would race it).
+        .interactiveDismissDisabled()
+        .imageZoomTransition(sourceID: selection, in: zoomSpace)
+        .accessibilityAction(.escape) { dismiss() }
+        // (Something else to play, a track or a video, isn't in the gallery: choosing it leaves.)
+        .sheet(isPresented: $showsQueue, onDismiss: { if leavesAfterQueue { dismiss() } }) { QueueSheet(playback: playback, onChoose: leave) }
+        .sheet(item: $editing) { target in
+            MediaEditorSheet(target: target) { item in
+                edited[item.id] = item
+                onEdited(item)
+            }
+        }
+    }
+
+    private func content(insets: EdgeInsets) -> some View {
+        // (A video's controls move up over the details.)
+        var controls = insets
+        if showsDetails { controls.bottom += detailsHeight }
+        return ZStack(alignment: .top) {
             Color.black.ignoresSafeArea().modifier(GalleryDragFade(offset: closeDrag, floor: 0.25, distance: 300)).opacity(isLeaving ? 0 : 1)
             TabView(selection: $selection) {
                 ForEach(items) { item in
+                    // (Each page says so too: the system lays it out inside the safe area again.)
                     if item.kind == .video {
-                        GalleryVideoPage(item: item, hostKey: videoHostKey(item.id), aspectRatio: aspectRatios[item.id]).tag(item.id)
+                        GalleryVideoPage(item: item, hostKey: videoHostKey(item.id), insets: controls).ignoresSafeArea().tag(item.id)
                     } else {
-                        ZoomableImage(item: item, isZoomed: zoomedBinding(for: item.id)).tag(item.id)
+                        ZoomableImage(item: item, isZoomed: zoomedBinding(for: item.id)).ignoresSafeArea().tag(item.id)
                     }
                 }
             }
@@ -851,20 +872,10 @@ struct MediaGallery: View {
             chrome.modifier(GalleryDragFade(offset: closeDrag, floor: 0, distance: 120)).opacity(isLeaving ? 0 : 1)
         }
         .overlay(alignment: .bottom) {
-            if showsDetails, let current { MediaDetails(item: current).transition(.move(edge: .bottom)) }
-        }
-        // The black is faded by the swipe, so the cover itself has none (what's behind shows through as it goes).
-        .presentationBackground(.clear)
-        // The swipe above is the way out (the system's own, on the zoom transition, would race it).
-        .interactiveDismissDisabled()
-        .imageZoomTransition(sourceID: selection, in: zoomSpace)
-        .accessibilityAction(.escape) { dismiss() }
-        // (Something else to play, a track or a video, isn't in the gallery: choosing it leaves.)
-        .sheet(isPresented: $showsQueue, onDismiss: { if leavesAfterQueue { dismiss() } }) { QueueSheet(playback: playback, onChoose: leave) }
-        .sheet(item: $editing) { target in
-            MediaEditorSheet(target: target) { item in
-                edited[item.id] = item
-                onEdited(item)
+            if showsDetails, let current {
+                MediaDetails(item: current)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { detailsHeight = SettledMeasurement.settled(detailsHeight, measured: $0) }
+                    .transition(.move(edge: .bottom))
             }
         }
     }
@@ -985,12 +996,10 @@ struct MediaGallery: View {
 private struct GalleryVideoPage: View {
     let item: MediaItem
     let hostKey: String
-    let aspectRatio: Double?
+    let insets: EdgeInsets
 
     var body: some View {
-        InlineVideoPlayer(item: item, hostKey: hostKey, aspectRatio: aspectRatio, alt: item.title, inGallery: true)
-            .frame(maxHeight: .infinity)
-            // The player is at most a screen wide; it sits in the middle of the black page.
+        InlineVideoPlayer(item: item, hostKey: hostKey, alt: item.title, inGallery: true, controlInsets: insets)
             .accessibilityLabel(item.title)
     }
 }

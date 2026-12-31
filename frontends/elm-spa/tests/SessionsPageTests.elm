@@ -70,14 +70,14 @@ suite =
                 \_ -> SessionsPage.orderedSessions [] |> Expect.equal []
             ]
         , describe "ordering by activity"
-            [ test "sessionsByActivity puts the most recently active first, whatever the server's order" <|
+            [ test "the most recently active come first, whatever the server's order" <|
                 \_ ->
-                    SessionsPage.sessionsByActivity [ activeAt 1 100, activeAt 2 300, activeAt 3 200 ]
+                    SessionsPage.orderedSessions [ activeAt 1 100, activeAt 2 300, activeAt 3 200 ]
                         |> idsOf
                         |> Expect.equal [ 2, 3, 1 ]
             , test "a tie is settled by id, newest first, so the order never flickers between polls" <|
                 \_ ->
-                    SessionsPage.sessionsByActivity [ activeAt 1 100, activeAt 2 100, activeAt 3 100 ]
+                    SessionsPage.orderedSessions [ activeAt 1 100, activeAt 2 100, activeAt 3 100 ]
                         |> idsOf
                         |> Expect.equal [ 3, 2, 1 ]
             , test "orderedSessions puts this device first, then the most recently active" <|
@@ -93,6 +93,55 @@ suite =
             , test "...and nothing for an account with no sessions" <|
                 \_ -> SessionsPage.latestActivity [] |> Expect.equal Nothing
             ]
+        , describe "the rows of an account's sessions"
+            (let
+                now : Time.Posix
+                now =
+                    Time.millisToPosix (100 * 24 * 60 * 60 * 1000)
+
+                daysAgo : Int -> Int -> RefreshTokenMetadata
+                daysAgo id days =
+                    activeAt id ((100 - days) * 24 * 60 * 60)
+
+                rowsOf : List RefreshTokenMetadata -> List String
+                rowsOf =
+                    SessionsPage.sessionListRows now >> List.map SessionsPage.sessionListRowKey
+             in
+             [ test "this device, the button for all the others, those, and the button for the inactive ones above them" <|
+                \_ ->
+                    rowsOf [ daysAgo 1 60, daysAgo 2 1, thisDevice (daysAgo 3 90), daysAgo 4 45, daysAgo 5 2 ]
+                        |> Expect.equal [ "3", "sign-out-elsewhere", "2", "5", "sign-out-inactive", "4", "1" ]
+             , test "no button for inactive ones when there are none" <|
+                \_ -> rowsOf [ thisDevice (daysAgo 1 0), daysAgo 2 1 ] |> Expect.equal [ "1", "sign-out-elsewhere", "2" ]
+             , test "no button at all when this is the only device, however long ago" <|
+                \_ -> rowsOf [ thisDevice (daysAgo 1 60) ] |> Expect.equal [ "1" ]
+             ]
+            )
+        , describe "isInactive"
+            (let
+                day : Int
+                day =
+                    24 * 60 * 60
+
+                now : Time.Posix
+                now =
+                    Time.millisToPosix (100 * day * 1000)
+             in
+             [ test "is a session last active more than 30 days ago" <|
+                \_ ->
+                    [ activeAt 1 (99 * day), activeAt 2 (70 * day), activeAt 3 (70 * day - 1), activeAt 4 day ]
+                        |> List.filter (SessionsPage.isInactive now)
+                        |> idsOf
+                        |> Expect.equal [ 3, 4 ]
+             , test "...never this device" <|
+                \_ -> SessionsPage.isInactive now (thisDevice (activeAt 1 day)) |> Expect.equal False
+             , test "...nor one whose server doesn't say when it was last active" <|
+                \_ ->
+                    { defaultRefreshTokenMetadata | createdAt = Just { seconds = Int64.fromInts 0 day, nanos = 0 } }
+                        |> SessionsPage.isInactive now
+                        |> Expect.equal False
+             ]
+            )
         , describe "list replies (a poll can arrive after the change it predates)"
             [ test "a reply for the current generation is applied" <|
                 \_ ->
@@ -132,6 +181,12 @@ suite =
                     SessionsPage.applyListReply "token" 1 (Ok [ session 1 Nothing False ]) signingOut
                         |> (\card -> ( card.signingOut, card.load ))
                         |> Expect.equal ( False, Loaded [ session 1 Nothing False ] )
+            , test "the reload after a refused sign-out shows what is left, and still says what was refused" <|
+                \_ ->
+                    { loadedCard | signingOut = True, refused = Just "Nope" }
+                        |> SessionsPage.applyListReply "token" 0 (Ok [ session 1 Nothing False ])
+                        |> (\card -> ( card.signingOut, card.load, card.refused ))
+                        |> Expect.equal ( False, Loaded [ session 1 Nothing False ], Just "Nope" )
             , test "one for another session of the account (another token) is dropped" <|
                 \_ ->
                     loadedCard

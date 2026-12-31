@@ -38,8 +38,10 @@ import Components.Markdown as Markdown
 import Components.Market as Market
 import Components.Pages.EventsPage as EventsPage
 import Components.Pages.PostsPage as PostsPage
+import Components.Pages.SessionsPage as SessionsPage
 import Components.Posts as Posts
 import Components.ServerDependentView as ServerDependentView
+import Components.SignOut as SignOut
 import Components.SyncDestinations as SyncDestinations
 import Components.SyncSources as SyncSources
 import Components.Users as Users
@@ -54,13 +56,13 @@ import Grpc
 import Html exposing (Html, a, button, div, h2, h3, hr, input, label, li, option, p, select, span, text, ul)
 import Html.Attributes exposing (attribute, checked, class, classList, disabled, href, id, name, novalidate, placeholder, readonly, rel, selected, style, tabindex, target, title, type_, value)
 import Html.Events exposing (onCheck, onClick, onInput, onSubmit)
+import Html.Keyed
 import Http
 import Json.Decode as Decode
 import Ports
 import Process
 import Proto.Google.Protobuf
-import Protobuf.Types.Int64
-import Proto.Rellm exposing (AIProvider, AIProviderGrant, ContactConsentChange, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, MarketPurchase_, MarketSubscription, RefreshTokenMetadata, SubdomainSettings, SyncDestination, SyncSource, User, UserSubdomain, defaultAIProvider, defaultDigitalOceanCredentials, defaultGeminiCredentials, defaultMediaReference, defaultOpenAICredentials, defaultSubdomainSettings, defaultSyncDestination, defaultSyncSource, unwrapMarketPurchase)
+import Proto.Rellm exposing (AIProvider, AIProviderGrant, ContactConsentChange, ContactMethod, FederatedAccount, MarketPurchase_, MarketSubscription, RefreshTokenMetadata, SubdomainSettings, SyncDestination, SyncSource, User, UserSubdomain, defaultAIProvider, defaultDigitalOceanCredentials, defaultGeminiCredentials, defaultMediaReference, defaultOpenAICredentials, defaultSubdomainSettings, defaultSyncDestination, defaultSyncSource, unwrapMarketPurchase)
 import Proto.Rellm.AIProvider.Provider as AIProviderProvider
 import Proto.Rellm.ContactConsentState exposing (ContactConsentState(..))
 import Proto.Rellm.MarketSubscriptionState exposing (MarketSubscriptionState(..))
@@ -82,8 +84,10 @@ import Shared.MarkdownPanel as MarkdownPanel
 import Shared.MyMediaPanel as MyMediaPanel
 import Shared.Time as SharedTime
 import Task
+import Time
 import UI
 import UI.Classes exposing (classes, hostnameToCSSClass, openClosedClass)
+import UI.FlipTracker as Flip
 import UI.HtmlEvents exposing (stopPropagationAndPreventDefaultOnClick)
 import Url
 
@@ -127,6 +131,10 @@ type alias Model =
     , passwordResetEdit : Maybe PasswordResetEdit
     , sessions : SessionsState
     , sessionsExpanded : Bool
+
+    -- The rows of "Signed-In Devices", animated (`sessionsFlip`), and whether a sign-out of some is on its way: they stay up meanwhile.
+    , sessionsList : Flip.Tracker SessionsPage.SessionListRow
+    , signingOutSessions : Bool
     , syncSources : SyncSourcesState
     , syncSourcesExpanded : Bool
     , syncDestinations : SyncDestinationsState
@@ -350,9 +358,9 @@ type Msg
     | GotPasswordResetSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
     | SessionsExpandedToggled
     | SessionsRetryClicked
-    | GotSessions (Result Grpc.Error ( Maybe AccountsPanel.Msg, List RefreshTokenMetadata ))
-    | SignOutSessionClicked Protobuf.Types.Int64.Int64
-    | SignOutOtherSessionsClicked
+    | GotSessions (Result Grpc.Error ( Maybe AccountsPanel.Msg, { tokens : List RefreshTokenMetadata, now : Time.Posix } ))
+    | SignOutSessionsClicked SignOut.Sessions
+    | SessionsFlipMsg Flip.Msg
     | GotSessionSignedOut (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
     | DeleteUserClicked
     | ScrollToProfileSectionAttempted
@@ -423,7 +431,8 @@ the section is opened, and again after each sign-out.
 type SessionsState
     = SessionsNotLoaded
     | SessionsLoading
-    | SessionsLoaded (List RefreshTokenMetadata)
+      -- Shown from `Model.sessionsList`.
+    | SessionsLoaded
     | SessionsFailed String
 
 
@@ -1217,6 +1226,8 @@ init shared pageIsSecure targetHost lookup navKey path query fragment =
             , passwordResetEdit = Nothing
             , sessions = SessionsNotLoaded
             , sessionsExpanded = False
+            , sessionsList = Flip.init
+            , signingOutSessions = False
             , syncSources = initSyncSources
             , syncSourcesExpanded = fragment == Just "sync-sources"
             , syncDestinations = initSyncDestinations
@@ -1261,6 +1272,7 @@ subscriptions model =
         [ Sub.map ResolverMsg (Resolver.subscriptions model.resolver)
         , model.posts |> Maybe.map (PostsPage.subscriptions >> Sub.map PostsMsg) |> Maybe.withDefault Sub.none
         , model.events |> Maybe.map (EventsPage.subscriptions >> Sub.map EventsMsg) |> Maybe.withDefault Sub.none
+        , Sub.map SessionsFlipMsg (Flip.subscriptions model.sessionsList)
         , Ports.facebookLoginResult GotFacebookLoginResult
         , Ports.facebookLoginResult GotThreadsLoginResult
         , Ports.facebookLoginResult GotXTwitterLoginResult
@@ -1735,6 +1747,9 @@ updateInner shared msg model =
 
         EnableClicked ->
             ( model, Effect.fromShared (Shared.AccountsPanelMsg (AccountsPanel.ToggleServerEnabled model.resolver.targetHost)) )
+
+        SharedMsg (Shared.SessionSignOutConfirmed request) ->
+            signOutSessions shared model request
 
         SharedMsg subMsg ->
             let
@@ -4233,31 +4248,62 @@ updateInner shared msg model =
                     else
                         ( { model | sessionsExpanded = True, sessions = SessionsLoading }, loadSessionsEffect shared model )
 
-                _ ->
+                -- Opening it again brings the list up to date, in place.
+                SessionsLoaded ->
+                    if model.sessionsExpanded then
+                        ( { model | sessionsExpanded = False }, Effect.none )
+
+                    else
+                        ( { model | sessionsExpanded = True }, loadSessionsEffect shared model )
+
+                SessionsLoading ->
                     ( { model | sessionsExpanded = not model.sessionsExpanded }, Effect.none )
 
         SessionsRetryClicked ->
             ( { model | sessions = SessionsLoading }, loadSessionsEffect shared model )
 
-        GotSessions (Ok ( maybeAccountsPanelMsg, tokens )) ->
-            ( { model | sessions = SessionsLoaded tokens }, accountsPanelEffect maybeAccountsPanelMsg )
+        GotSessions (Ok ( maybeAccountsPanelMsg, { tokens, now } )) ->
+            let
+                items : List (Flip.Item SessionsPage.SessionListRow)
+                items =
+                    SessionsPage.sessionListRows now tokens
+                        |> List.map (\row -> { key = SessionsPage.sessionListRowKey row, level = sessionsLevel, parent = Nothing, data = row })
+
+                ( sessionsList, cmd ) =
+                    Flip.reconcile sessionsFlip items model.sessionsList
+            in
+            ( { model | sessions = SessionsLoaded, sessionsList = sessionsList, signingOutSessions = False }
+            , Effect.batch [ accountsPanelEffect maybeAccountsPanelMsg, Effect.fromCmd (Cmd.map SessionsFlipMsg cmd) ]
+            )
 
         GotSessions (Err err) ->
-            ( { model | sessions = SessionsFailed (AccountsPanel.grpcErrorToString err) }, Effect.none )
+            ( { model | sessions = SessionsFailed (AccountsPanel.grpcErrorToString err), signingOutSessions = False }, Effect.none )
 
-        SignOutSessionClicked id ->
-            signOutSessions shared model { id = Just id, others = False }
+        SessionsFlipMsg flipMsg ->
+            Flip.update sessionsFlip flipMsg model.sessionsList
+                |> Tuple.mapBoth (\sessionsList -> { model | sessionsList = sessionsList }) (Cmd.map SessionsFlipMsg >> Effect.fromCmd)
 
-        SignOutOtherSessionsClicked ->
-            signOutSessions shared model { id = Nothing, others = True }
+        -- Asks first (the app's shared confirmation dialog, with the answer in `Shared.SessionSignOutConfirmed`).
+        SignOutSessionsClicked sessions ->
+            case serverAndAccount shared model of
+                Just ( _, account ) ->
+                    ( model
+                    , { cardKey = signOutKey account, account = account.username ++ "@" ++ account.server, sessions = sessions }
+                        |> Shared.ConfirmSessionSignOut
+                        |> Shared.RequestDelete
+                        |> Effect.fromShared
+                    )
+
+                Nothing ->
+                    ( model, Effect.none )
 
         GotSessionSignedOut (Ok ( maybeAccountsPanelMsg, _ )) ->
-            ( { model | sessions = SessionsLoading }
+            ( model
             , Effect.batch [ accountsPanelEffect maybeAccountsPanelMsg, loadSessionsEffect shared model ]
             )
 
         GotSessionSignedOut (Err err) ->
-            ( { model | sessions = SessionsFailed (AccountsPanel.grpcErrorToString err) }, Effect.none )
+            ( { model | sessions = SessionsFailed (AccountsPanel.grpcErrorToString err), signingOutSessions = False }, Effect.none )
 
         PasswordResetEditClicked ->
             ( { model | passwordResetEdit = Just { input = "", currentInput = "", codeSent = False, codeInput = "", status = Idle } }, Effect.none )
@@ -4434,7 +4480,8 @@ loadSessionsEffect shared model =
     case serverAndAccount shared model of
         Just ( server, account ) ->
             Users.getRefreshTokens shared.accounts ( Just account.userId, server.frontendHost )
-                |> Task.map (Tuple.mapSecond .refreshTokens)
+                -- (With the time as of now: `shared.time.now` is when the app started, which can be days ago.)
+                |> Task.andThen (\( msg, { refreshTokens } ) -> Task.map (\now -> ( msg, { tokens = refreshTokens, now = now } )) Time.now)
                 |> attemptInActingEpoch model GotSessions
                 |> Effect.fromCmd
 
@@ -4442,15 +4489,41 @@ loadSessionsEffect shared model =
             Effect.none
 
 
-signOutSessions : Shared.Model -> Model -> DeleteRefreshTokenRequest -> ( Model, Effect Msg )
-signOutSessions shared model request =
+{-| What a confirmed sign-out finds its account by: the one the reader was asked about, not whoever is acting by then.
+-}
+signOutKey : RellmAccount -> String
+signOutKey account =
+    account.server ++ "/" ++ account.userId
+
+
+signOutSessions : Shared.Model -> Model -> SignOut.Request -> ( Model, Effect Msg )
+signOutSessions shared model { cardKey, sessions } =
     case serverAndAccount shared model of
         Just ( server, account ) ->
-            ( { model | sessions = SessionsLoading }
-            , Users.deleteRefreshToken shared.accounts ( Just account.userId, server.frontendHost ) request
-                |> attemptInActingEpoch model GotSessionSignedOut
-                |> Effect.fromCmd
-            )
+            if signOutKey account /= cardKey then
+                ( model, Effect.none )
+
+            else
+                let
+                    target : AccountsPanel.MaybeAccountServer
+                    target =
+                        ( Just account.userId, server.frontendHost )
+                in
+                ( { model | signingOutSessions = True }
+                , (case sessions of
+                    SignOut.OneSession { id } ->
+                        Users.deleteRefreshTokens shared.accounts target { ids = [ id ], others = False }
+
+                    SignOut.EverywhereElse ->
+                        Users.deleteRefreshTokens shared.accounts target { ids = [], others = True }
+
+                    SignOut.InactiveSessions ->
+                        Time.now
+                            |> Task.andThen (\now -> Users.deleteRefreshTokensWhere (SessionsPage.isInactive now) shared.accounts target)
+                  )
+                    |> attemptInActingEpoch model GotSessionSignedOut
+                    |> Effect.fromCmd
+                )
 
         Nothing ->
             ( model, Effect.none )
@@ -4865,6 +4938,8 @@ clearViewerSpecificState model =
         , passwordResetEdit = Nothing
         , sessions = SessionsNotLoaded
         , sessionsExpanded = False
+        , sessionsList = Flip.init
+        , signingOutSessions = False
         , syncSources = initSyncSources
         , syncDestinations = initSyncDestinations
         , aiProviders = initAIProviders
@@ -5499,7 +5574,7 @@ profileDetail shared model server maybeAccount user =
         , subdomainSection shared.accounts.mainFrontendHost (maybeAccount |> Maybe.map .server) (connectedToSubdomain shared (maybeAccount |> Maybe.map .server)) isAdmin (isOwnProfile maybeAccount user) model.subdomainExpanded model.subdomainStatus model.subdomainHostEdit user
         , permissionsSection isAdmin model.permissionsExpanded model.permissionsEdit user
         , accountActionsSection canEdit (requiresCurrentPassword maybeAccount user) model.passwordResetEdit user
-        , sessionsSection shared.time.browserTimeZone (isOwnProfile maybeAccount user) model.sessionsExpanded model.sessions
+        , sessionsSection shared.time.browserTimeZone (isOwnProfile maybeAccount user) model
         ]
 
 
@@ -7216,11 +7291,11 @@ accountActionsSection canEdit needsCurrentPassword maybePasswordResetEdit user =
 
 {-| "Signed-In Devices" -- the profile owner's own sessions, one per device that has signed in, so a device
 that shouldn't be (or one they've lost) can be signed out. Collapsed until opened, which is also what loads it.
-Signing out is final for that device: its tokens stop working at once (`DeleteRefreshToken`). Naming devices, and
+Signing out is final for that device: its tokens stop working at once (`DeleteRefreshTokens`). Naming devices, and
 every other signed-in account's sessions, are on the `/sessions` page (`Pages.Sessions`), which this links to.
 -}
-sessionsSection : SharedTime.BrowserTimeZone -> Bool -> Bool -> SessionsState -> Html Msg
-sessionsSection timeZone isOwn expanded state =
+sessionsSection : SharedTime.BrowserTimeZone -> Bool -> Model -> Html Msg
+sessionsSection timeZone isOwn model =
     if not isOwn then
         text ""
 
@@ -7229,9 +7304,9 @@ sessionsSection timeZone isOwn expanded state =
             "profile-sessions-section"
             "Signed-In Devices"
             Nothing
-            expanded
+            model.sessionsExpanded
             SessionsExpandedToggled
-            [ case state of
+            [ case model.sessions of
                 SessionsNotLoaded ->
                     text ""
 
@@ -7249,30 +7324,61 @@ sessionsSection timeZone isOwn expanded state =
                             [ text "Try Again" ]
                         ]
 
-                SessionsLoaded tokens ->
+                SessionsLoaded ->
                     div [ class "profile-sessions" ]
-                        (List.map (sessionRow timeZone) tokens
-                            ++ (if List.length tokens > 1 then
-                                    [ button
-                                        [ type_ "button"
-                                        , classes [ "profile-edit-button", "profile-sessions-others" ]
-                                        , onClick SignOutOtherSessionsClicked
-                                        ]
-                                        [ text "Sign Out Other Devices" ]
-                                    ]
-
-                                else
-                                    []
-                               )
-                            ++ [ a [ class "profile-sessions-manage", href (Gen.Route.toHref Gen.Route.Sessions) ]
-                                    [ text "Name devices and manage every account's sessions" ]
-                               ]
-                        )
+                        [ Html.Keyed.node "div"
+                            [ class "flip-animated-column" ]
+                            (Flip.levelEntries sessionsLevel model.sessionsList
+                                |> List.map (\entry -> ( entry.item.key, sessionListEntry timeZone model.signingOutSessions entry ))
+                            )
+                        , a [ class "profile-sessions-manage", href (Gen.Route.toHref Gen.Route.Sessions) ]
+                            [ text "Name devices and manage every account's sessions" ]
+                        ]
             ]
 
 
-sessionRow : SharedTime.BrowserTimeZone -> RefreshTokenMetadata -> Html Msg
-sessionRow timeZone token =
+sessionsFlip : Flip.Config
+sessionsFlip =
+    { owner = "profile-sessions" }
+
+
+sessionsLevel : String
+sessionsLevel =
+    "sessions"
+
+
+sessionListEntry : SharedTime.BrowserTimeZone -> Bool -> Flip.Entry SessionsPage.SessionListRow -> Html Msg
+sessionListEntry timeZone signingOut entry =
+    let
+        signOutButton : String -> SignOut.Sessions -> Html Msg
+        signOutButton label sessions =
+            button
+                [ type_ "button"
+                , classes [ "profile-edit-button", "profile-sessions-sign-out" ]
+                , disabled signingOut
+                , onClick (SignOutSessionsClicked sessions)
+                ]
+                [ text label ]
+    in
+    div (Flip.wrapperAttributes entry)
+        [ div []
+            [ div (Flip.innerAttributes sessionsFlip entry)
+                [ case entry.item.data of
+                    SessionsPage.ListedSession token ->
+                        sessionRow timeZone signingOut token
+
+                    SessionsPage.SignOutButton SignOut.InactiveSessions ->
+                        signOutButton SignOut.inactiveLabel SignOut.InactiveSessions
+
+                    SessionsPage.SignOutButton _ ->
+                        signOutButton SignOut.everywhereElseLabel SignOut.EverywhereElse
+                ]
+            ]
+        ]
+
+
+sessionRow : SharedTime.BrowserTimeZone -> Bool -> RefreshTokenMetadata -> Html Msg
+sessionRow timeZone signingOut token =
     div [ class "profile-session-row" ]
         [ span [ class "profile-session-description" ]
             [ text (Maybe.withDefault "Signed in" (Maybe.map (\name -> name ++ " · signed in") token.deviceName))
@@ -7292,7 +7398,8 @@ sessionRow timeZone token =
             button
                 [ type_ "button"
                 , classes [ "profile-edit-cancel", "profile-session-sign-out" ]
-                , onClick (SignOutSessionClicked token.id)
+                , disabled signingOut
+                , onClick (SignOutSessionsClicked (SignOut.OneSession { id = token.id, name = SessionsPage.deviceLabel token }))
                 ]
                 [ text "Sign Out" ]
         ]

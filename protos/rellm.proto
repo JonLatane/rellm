@@ -1027,7 +1027,7 @@ import "contact_integrations.proto";
 // #### `/sessions`: Sessions
 // The signed-in user's sessions -- one per device they're signed in on, as listed by
 // [`GetCurrentUserRefreshTokens`](#grpc-api-GetCurrentUserRefreshTokens) -- with the current one marked. Each can be renamed
-// ([`UpdateRefreshToken`](#grpc-api-UpdateRefreshToken)) or signed out ([`DeleteRefreshToken`](#grpc-api-DeleteRefreshToken)), as
+// ([`UpdateRefreshToken`](#grpc-api-UpdateRefreshToken)) or signed out ([`DeleteRefreshTokens`](#grpc-api-DeleteRefreshTokens)), as
 // can every other at once; each shows when it was last active. An admin also gets an Admin tab listing every account's sessions
 // ([`GetAccountSessions`](#grpc-api-GetAccountSessions)), most recently active first. `sessions` is reserved, so it can't be a
 // username or custom tab path.
@@ -1144,17 +1144,17 @@ service Rellm {
   rpc AcceptPolicies(AcceptPoliciesRequest) returns (User) {}
   // Resets the current user's - or, for admins, a given user's - password. *Authenticated.*
   // Setting one's own password requires the current one (`current_password`) when the account has one, and then signs the user
-  // out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker's access.
+  // out of every *other* session (see `DeleteRefreshTokens`) -- so changing a password after a leak ends the leaker's access.
   // Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead
   // (`verification_code`). An Admin resetting someone else's signs that user out everywhere.
   rpc ResetPassword(ResetPasswordRequest) returns (google.protobuf.Empty) {}
   // Lists the current user's sessions -- their refresh tokens, one per signed-in device, without the tokens themselves.
   // *Authenticated.*
   rpc GetCurrentUserRefreshTokens(google.protobuf.Empty) returns (UserRefreshTokensResponse) {}
-  // Signs out of a session: deletes one of the current user's refresh tokens (and the access tokens minted from it), the
+  // Signs out of sessions: deletes some of the current user's refresh tokens by ID (and the access tokens minted from them), the
   // current session's own by default -- what a client's "Sign Out" should call before it forgets its tokens, so a copy of
-  // them stops working -- or every other session. *Authenticated.*
-  rpc DeleteRefreshToken(DeleteRefreshTokenRequest) returns (google.protobuf.Empty) {}
+  // them stops working -- or every other session's. *Authenticated.*
+  rpc DeleteRefreshTokens(DeleteRefreshTokensRequest) returns (google.protobuf.Empty) {}
   // Renames a session's device (`RefreshTokenMetadata.device_name`): the current session's by default, or another of the
   // caller's own by `id`. Returns the updated session. *Authenticated.*
   rpc UpdateRefreshToken(UpdateRefreshTokenRequest) returns (RefreshTokenMetadata) {}

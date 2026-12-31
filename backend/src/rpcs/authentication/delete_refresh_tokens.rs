@@ -9,10 +9,10 @@ use crate::schema::users;
 
 /// Signs out of sessions: deletes refresh tokens of the current user (their access tokens go with
 /// them, by `ON DELETE CASCADE`). By default the *current* session's -- what a client's "Sign Out"
-/// calls so a copy of its tokens stops working; with `id`, that one (it must be the caller's own);
-/// with `others`, every one but the current session's.
-pub fn delete_refresh_token(
-    request: DeleteRefreshTokenRequest,
+/// calls so a copy of its tokens stops working; with `ids`, those of them that are the caller's own
+/// (it is an error only if none is); with `others`, every one but the current session's.
+pub fn delete_refresh_tokens(
+    request: DeleteRefreshTokensRequest,
     user: &models::User,
     current_refresh_token_id: Option<i64>,
     conn: &mut PgPooledConnection,
@@ -26,25 +26,26 @@ pub fn delete_refresh_token(
     };
     // Which sessions? Settled before touching the database, so a bad request changes nothing.
     enum Target {
-        One(i64),
+        These(Vec<i64>),
         AllBut(i64),
     }
-    let target = match (request.id, request.others, current_refresh_token_id) {
-        (Some(_), true, _) => {
+    let by_id = !request.ids.is_empty();
+    let target = match (by_id, request.others, current_refresh_token_id) {
+        (true, true, _) => {
             return Err(Status::new(
                 Code::InvalidArgument,
-                "id_and_others_are_mutually_exclusive",
+                "ids_and_others_are_mutually_exclusive",
             ))
         }
-        (Some(id), false, _) => match i64::try_from(id) {
-            Ok(id) => Target::One(id),
-            Err(_) => return Err(Status::new(Code::NotFound, "refresh_token_not_found")),
-        },
-        (None, true, Some(current)) => Target::AllBut(current),
-        (None, false, Some(current)) => Target::One(current),
+        // (An ID too big for the database is nobody's.)
+        (true, false, _) => Target::These(
+            request.ids.iter().filter_map(|id| i64::try_from(*id).ok()).collect(),
+        ),
+        (false, true, Some(current)) => Target::AllBut(current),
+        (false, false, Some(current)) => Target::These(vec![current]),
         // The caller's own session couldn't be resolved: say so rather than report a sign-out that
         // deleted nothing, or sign them out of everything else unasked.
-        (None, _, None) => {
+        (false, _, None) => {
             return Err(Status::new(
                 Code::FailedPrecondition,
                 "current_session_unknown",
@@ -65,7 +66,9 @@ pub fn delete_refresh_token(
             let own = user_refresh_tokens::user_refresh_tokens
                 .filter(user_refresh_tokens::user_id.eq(user.id));
             match target {
-                Target::One(id) => delete(own.filter(user_refresh_tokens::id.eq(id))).execute(conn),
+                Target::These(ids) => {
+                    delete(own.filter(user_refresh_tokens::id.eq_any(ids))).execute(conn)
+                },
                 Target::AllBut(current) => {
                     // A sign-in on its way to another device counts as one.
                     crate::logic::sign_in_codes::revoke_all(user.id, conn)?;
@@ -75,11 +78,11 @@ pub fn delete_refresh_token(
         })
         .map_err(internal)?;
 
-    // Asked for one specific session that isn't there (or isn't theirs); "everyone else" finding nobody
+    // Asked for specific sessions, none of which is there (or theirs); "everyone else" finding nobody
     // is fine.
-    if request.id.is_some() && deleted == 0 {
+    if by_id && deleted == 0 {
         return Err(Status::new(Code::NotFound, "refresh_token_not_found"));
     }
-    log::info!("DeleteRefreshToken: signed out {} session(s)", deleted);
+    log::info!("DeleteRefreshTokens: signed out {} session(s)", deleted);
     Ok(())
 }

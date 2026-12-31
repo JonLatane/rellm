@@ -1,5 +1,6 @@
 module Components.Pages.SessionsPage exposing
-    ( Card
+    ( SessionListRow(..)
+    , Card
     , Load(..)
     , Model
     , Msg
@@ -11,10 +12,12 @@ module Components.Pages.SessionsPage exposing
     , freshCard
     , fromShared
     , init
+    , isInactive
     , keepCurrent
     , latestActivity
     , orderedSessions
-    , sessionsByActivity
+    , sessionListRowKey
+    , sessionListRows
     , sessionsQuery
     , subscriptions
     , tabFromQuery
@@ -28,7 +31,9 @@ module Components.Pages.SessionsPage exposing
 **Personal.** For each of your accounts (disabled ones too, see `sessionAccounts`), the sessions it has on its server
 (`GetCurrentUserRefreshTokens`: one per device that has signed in, see `Components.Users.getRefreshTokens`), the one this
 browser is using marked "This device" and listed first. Every session's device can be renamed (`UpdateRefreshToken`,
-inline); every *other* one can be signed out (`DeleteRefreshToken`), singly or all at once. This browser's own session has
+inline); every *other* one can be signed out (`DeleteRefreshTokens`), singly, all at once (a button right below this browser's), or
+just those not active for a month (`isInactive`: a button above the first of them, when there are any), each after the app's shared
+confirmation dialog (`Components.SignOut` has the words, the same in every client). This browser's own session has
 no "Sign Out" here -- signing out of an account is the Accounts panel's job, which also forgets the tokens locally (see
 `Shared.AccountsPanel`'s `FinishRemoveAccount`). Accounts open to start with.
 
@@ -63,6 +68,7 @@ account is fetched afresh. Tokens never go in a DOM `id` (the animation keys are
 
 import Components.Pages.ServerInformationPage.SignInAndContact.Status as Status
 import Components.SessionPushRegistrations as SessionPushRegistrations
+import Components.SignOut as SignOut
 import Components.Users as Users
 import Browser.Navigation as Nav
 import Dict exposing (Dict)
@@ -82,7 +88,7 @@ import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccoun
 import Shared.AccountsPanel.RellmServers as RellmServers
 import Shared.Conversions exposing (int64ToInt, timestampToPosix)
 import Shared.Time as SharedTime
-import Task
+import Task exposing (Task)
 import Time
 import UI
 import Url.Builder
@@ -183,8 +189,11 @@ type alias Card =
     -- after it, and would otherwise put the old names, or the device just signed out, back until the next refresh.
     , generation : Int
 
-    -- The last thing that went wrong for this account that isn't a rename form's own error (a sign-out, or a refresh).
+    -- Why the list couldn't be read again; the next read that works clears it.
     , error : Maybe String
+
+    -- What the last sign-out was refused for. Kept through the reload that follows it, until another try.
+    , refused : Maybe String
     }
 
 
@@ -222,6 +231,14 @@ type alias Rename =
 type Row
     = AccountRow AccountRowData
     | SessionRow SessionRowData
+      -- "Sign Out Everywhere Else" or "Sign Out Sessions Inactive For A Month" (Personal only, see `personalSessionItems`).
+    | SignOutRow SignOutRowData
+
+
+type alias SignOutRowData =
+    { cardKey : String
+    , sessions : SignOut.Sessions
+    }
 
 
 type alias AccountRowData =
@@ -273,8 +290,7 @@ type Msg
     | RenameCancelled String Int64
     | RenameSubmitted String Int64
     | GotRename String Int64 (Result Grpc.Error ( Maybe AccountsPanel.Msg, RefreshTokenMetadata ))
-    | SignOutClicked String Int64
-    | SignOutOthersClicked String
+    | SignOutClicked String SignOut.Sessions
     | GotSignOut String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
     | FlipMsg Tab Flip.Msg
     | SharedMsgReceived Shared.Msg
@@ -314,7 +330,19 @@ sessionKey id =
 
 freshCard : String -> Card
 freshCard token =
-    { forToken = token, load = Loading, renames = Dict.empty, signingOut = False, generation = 0, error = Nothing }
+    { forToken = token, load = Loading, renames = Dict.empty, signingOut = False, generation = 0, error = Nothing, refused = Nothing }
+
+
+{-| What went wrong, for the card to say: what a sign-out was refused for before why the list couldn't be read again.
+-}
+shownError : Card -> Maybe String
+shownError card =
+    case card.refused of
+        Just _ ->
+            card.refused
+
+        Nothing ->
+            card.error
 
 
 {-| Marks a change to the account's sessions as started (or finished): list requests sent before now are out of date.
@@ -843,11 +871,17 @@ orderedSessions sessions =
         sessions
 
 
-{-| Most recently active first, whoever's they are (the Admin tab: no session is "yours" to put first).
+{-| Whether a session has not been active for a month (30 days). Never this browser's own, nor one whose server doesn't say when it was
+last active: when it signed in says nothing about whether it is still in use.
 -}
-sessionsByActivity : List RefreshTokenMetadata -> List RefreshTokenMetadata
-sessionsByActivity sessions =
-    List.sortBy (\session -> ( negate (activityMillis session), negate (createdMillis session), negate (int64ToInt session.id) )) sessions
+isInactive : Time.Posix -> RefreshTokenMetadata -> Bool
+isInactive now session =
+    case session.lastActiveAt of
+        Just at ->
+            not session.isThisDevice && Time.posixToMillis now - Time.posixToMillis (timestampToPosix at) > 30 * 24 * 60 * 60 * 1000
+
+        Nothing ->
+            False
 
 
 {-| When an account was last active: the latest of its sessions' times.
@@ -954,7 +988,7 @@ personalItems shared model =
                                         BodyFailed err
 
                                     Loaded _ ->
-                                        BodyReady c.error c.signingOut
+                                        BodyReady (shownError c) c.signingOut
                 in
                 { key = key
                 , level = accountsLevel
@@ -980,7 +1014,7 @@ personalItems shared model =
                         , sessionCount = List.length sessions
                         }
                 }
-                    :: List.map (sessionItem key ck) sessions
+                    :: personalSessionItems model.now key ck sessions
             )
 
 
@@ -991,6 +1025,75 @@ ifToken account card =
 
     else
         Nothing
+
+
+{-| One row of an account's sessions: a session, or a button that signs out those below it.
+-}
+type SessionListRow
+    = ListedSession RefreshTokenMetadata
+    | SignOutButton SignOut.Sessions
+
+
+{-| Your account's sessions as every list of them shows them: this device's first, "Sign Out Everywhere Else" right under it, the other
+ones, and the button that signs out the inactive ones above the first of those. A button is there only while it has any to sign out.
+-}
+sessionListRows : Time.Posix -> List RefreshTokenMetadata -> List SessionListRow
+sessionListRows now sessions =
+    let
+        ( here, elsewhere ) =
+            List.partition .isThisDevice (orderedSessions sessions)
+
+        ( inactive, active ) =
+            List.partition (isInactive now) elsewhere
+
+        buttonFor : SignOut.Sessions -> List RefreshTokenMetadata -> List SessionListRow
+        buttonFor which these =
+            if List.isEmpty these then
+                []
+
+            else
+                [ SignOutButton which ]
+    in
+    List.concat
+        [ List.map ListedSession here
+        , buttonFor SignOut.EverywhereElse elsewhere
+        , List.map ListedSession active
+        , buttonFor SignOut.InactiveSessions inactive
+        , List.map ListedSession inactive
+        ]
+
+
+{-| What `UI.FlipTracker` knows such a row by, within its account.
+-}
+sessionListRowKey : SessionListRow -> String
+sessionListRowKey row =
+    case row of
+        ListedSession { id } ->
+            String.fromInt (int64ToInt id)
+
+        SignOutButton SignOut.InactiveSessions ->
+            "sign-out-inactive"
+
+        SignOutButton _ ->
+            "sign-out-elsewhere"
+
+
+personalSessionItems : Time.Posix -> String -> String -> List RefreshTokenMetadata -> List (Flip.Item Row)
+personalSessionItems now parentKey ck sessions =
+    sessionListRows now sessions
+        |> List.map
+            (\row ->
+                case row of
+                    ListedSession session ->
+                        sessionItem parentKey ck session
+
+                    SignOutButton which ->
+                        { key = parentKey ++ "|" ++ sessionListRowKey row
+                        , level = parentKey
+                        , parent = Just parentKey
+                        , data = SignOutRow { cardKey = ck, sessions = which }
+                        }
+            )
 
 
 sessionItem : String -> String -> RefreshTokenMetadata -> Flip.Item Row
@@ -1058,7 +1161,7 @@ adminAccountItems shared host admin response =
 
                             sessions : List RefreshTokenMetadata
                             sessions =
-                                sessionsByActivity a.sessions
+                                orderedSessions a.sessions
                         in
                         { key = key
                         , level = adminLevel host
@@ -1232,7 +1335,7 @@ updateData shared msg model =
         RetryClicked key ->
             case findAccount shared key of
                 Just account ->
-                    ( { model | refreshing = model.refreshing + 1 } |> updateCard key (\card -> { card | load = Loading, error = Nothing })
+                    ( { model | refreshing = model.refreshing + 1 } |> updateCard key (\card -> { card | load = Loading, error = Nothing, refused = Nothing })
                     , fetchCard shared account (generationOf model account)
                     )
 
@@ -1346,34 +1449,67 @@ updateData shared msg model =
                 (\reloadEffect -> Effect.batch [ accountsPanelEffect (AccountsPanel.tokenRefreshOf result), reloadEffect ])
                 reload
 
-        SignOutClicked key id ->
-            signOut shared key { id = Just id, others = False } model
+        -- Asks first (the app's shared confirmation dialog); `SharedMsgReceived` has the answer.
+        SignOutClicked key sessions ->
+            case findAccount shared key of
+                Just account ->
+                    ( model
+                    , { cardKey = key, account = account.username ++ "@" ++ account.server, sessions = sessions }
+                        |> Shared.ConfirmSessionSignOut
+                        |> Shared.RequestDelete
+                        |> Effect.fromShared
+                    )
 
-        SignOutOthersClicked key ->
-            signOut shared key { id = Nothing, others = True } model
+                Nothing ->
+                    ( model, Effect.none )
 
         GotSignOut key result ->
-            case ( result, findAccount shared key ) of
-                -- Reload to see what is left (the list is the server's to say, not a guess of ours).
-                ( Ok _, Just account ) ->
+            let
+                refused : Maybe String
+                refused =
+                    case result of
+                        Ok _ ->
+                            Nothing
+
+                        Err err ->
+                            Just (AccountsPanel.grpcErrorToString err)
+
+                answered : Model
+                answered =
+                    updateCard key (\card -> { card | refused = refused } |> bumpGeneration) model
+            in
+            case findAccount shared key of
+                -- Reload to see what is left (the list is the server's to say, not a guess of ours) -- after a failure too: some of
+                -- several sessions may have been signed out before it.
+                Just account ->
                     let
                         bumped : Model
                         bumped =
-                            updateCard key bumpGeneration { model | refreshing = model.refreshing + 1 }
+                            { answered | refreshing = answered.refreshing + 1 }
                     in
                     ( bumped
                     , Effect.batch [ accountsPanelEffect (AccountsPanel.tokenRefreshOf result), fetchCard shared account (generationOf bumped account) ]
                     )
 
-                ( Ok _, Nothing ) ->
-                    ( model, accountsPanelEffect (AccountsPanel.tokenRefreshOf result) )
-
-                ( Err err, _ ) ->
-                    ( model
-                        |> updateCard key (\card -> { card | signingOut = False, error = Just (AccountsPanel.grpcErrorToString err) })
-                        |> updateCard key bumpGeneration
-                    , Effect.none
+                Nothing ->
+                    ( updateCard key (\card -> { card | signingOut = False }) answered
+                    , accountsPanelEffect (AccountsPanel.tokenRefreshOf result)
                     )
+
+        SharedMsgReceived (Shared.SessionSignOutConfirmed request) ->
+            signOut shared
+                request.cardKey
+                (case request.sessions of
+                    SignOut.OneSession { id } ->
+                        deleteSessions { ids = [ id ], others = False }
+
+                    SignOut.EverywhereElse ->
+                        deleteSessions { ids = [], others = True }
+
+                    SignOut.InactiveSessions ->
+                        Users.deleteRefreshTokensWhere (isInactive model.now)
+                )
+                model
 
         SharedMsgReceived subMsg ->
             let
@@ -1383,14 +1519,25 @@ updateData shared msg model =
             ( synced, Effect.batch [ Effect.fromShared subMsg, syncEffect ] )
 
 
-signOut : Shared.Model -> String -> { id : Maybe Int64, others : Bool } -> Model -> ( Model, Effect Msg )
+{-| A sign-out of some of an account's sessions, as `Users.deleteRefreshTokens` and `Users.deleteRefreshTokensWhere` make it.
+-}
+type alias SignOut =
+    AccountsPanel.Model -> AccountsPanel.MaybeAccountServer -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty )
+
+
+deleteSessions : { ids : List Int64, others : Bool } -> SignOut
+deleteSessions request accounts server =
+    Users.deleteRefreshTokens accounts server request
+
+
+signOut : Shared.Model -> String -> SignOut -> Model -> ( Model, Effect Msg )
 signOut shared key request model =
     case findAccount shared key of
         Just account ->
             ( model
-                |> updateCard key (\card -> { card | signingOut = True, error = Nothing })
+                |> updateCard key (\card -> { card | signingOut = True, error = Nothing, refused = Nothing })
                 |> updateCard key bumpGeneration
-            , Users.deleteRefreshToken shared.accounts (accountServer account) request
+            , request shared.accounts (accountServer account)
                 |> Task.attempt (GotSignOut key)
                 |> Effect.fromCmd
             )
@@ -1684,7 +1831,7 @@ accountsColumn shared model tab config tracker accounts =
                     AccountRow row ->
                         Just ( entry.item.key, accountView shared model tab config tracker entry row )
 
-                    SessionRow _ ->
+                    _ ->
                         Nothing
             )
             accounts
@@ -1802,6 +1949,9 @@ accountBody shared model tab config tracker key row =
                                 SessionRow sessionRow ->
                                     Just ( entry.item.key, sessionEntryView shared model tab config entry sessionRow )
 
+                                SignOutRow signOutRow ->
+                                    Just ( entry.item.key, signOutRowView config entry signingOut signOutRow )
+
                                 AccountRow _ ->
                                     Nothing
                         )
@@ -1813,18 +1963,37 @@ accountBody shared model tab config tracker key row =
 
                     Nothing ->
                         text ""
-                , if tab == Personal && row.sessionCount > 1 then
-                    button
-                        [ type_ "button"
-                        , class "profile-edit-button sessions-sign-out-others"
-                        , disabled signingOut
-                        , onClick (SignOutOthersClicked row.cardKey)
-                        ]
-                        [ text "Sign Out All Other Devices" ]
-
-                  else
-                    text ""
                 ]
+
+
+{-| A row that is only a button: what it signs out is the sessions below it.
+-}
+signOutRowView : Flip.Config -> Flip.Entry Row -> Bool -> SignOutRowData -> Html Msg
+signOutRowView config entry signingOut row =
+    let
+        ( name, label ) =
+            case row.sessions of
+                SignOut.InactiveSessions ->
+                    ( "sessions-sign-out-inactive", SignOut.inactiveLabel )
+
+                _ ->
+                    ( "sessions-sign-out-others", SignOut.everywhereElseLabel )
+    in
+    div (Flip.wrapperAttributes entry)
+        [ div []
+            [ div (Flip.innerAttributes config entry)
+                [ div [ class "sessions-sign-out-row" ]
+                    [ button
+                        [ type_ "button"
+                        , classes [ "profile-edit-button", name ]
+                        , disabled signingOut
+                        , onClick (SignOutClicked row.cardKey row.sessions)
+                        ]
+                        [ text label ]
+                    ]
+                ]
+            ]
+        ]
 
 
 sessionEntryView : Shared.Model -> Model -> Tab -> Flip.Config -> Flip.Entry Row -> SessionRowData -> Html Msg
@@ -1917,7 +2086,7 @@ sessionView timeZone now tab maybeCard row =
                             [ type_ "button"
                             , class "profile-edit-cancel"
                             , disabled (maybeCard |> Maybe.map .signingOut |> Maybe.withDefault False)
-                            , onClick (SignOutClicked row.cardKey session.id)
+                            , onClick (SignOutClicked row.cardKey (SignOut.OneSession { id = session.id, name = deviceLabel session }))
                             ]
                             [ text "Sign Out" ]
                     ]

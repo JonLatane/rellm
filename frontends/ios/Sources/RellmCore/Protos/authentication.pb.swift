@@ -1010,32 +1010,25 @@ nonisolated struct Rellm_SessionPushRegistration: Sendable {
   fileprivate var _createdAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
-/// Request to sign out of one session, or of every other one.
-nonisolated struct Rellm_DeleteRefreshTokenRequest: Sendable {
+/// Request to sign out of some of the current user's sessions, or of every other one.
+nonisolated struct Rellm_DeleteRefreshTokensRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// The refresh token (`RefreshTokenMetadata.id`) to delete, signing that device out. If neither this nor `others` is set,
-  /// the *current* session's refresh token is deleted: the caller signs themself out.
-  var id: UInt64 {
-    get {_id ?? 0}
-    set {_id = newValue}
-  }
-  /// Returns true if `id` has been explicitly set.
-  var hasID: Bool {self._id != nil}
-  /// Clears the value of `id`. Subsequent reads from it will return its default value.
-  mutating func clearID() {self._id = nil}
+  /// The refresh tokens (`RefreshTokenMetadata.id`) to delete, signing those devices out. Ones that are already gone (or aren't
+  /// the caller's) are skipped; if none is left, the call fails with `refresh_token_not_found`. If neither this nor `others` is
+  /// set, the *current* session's refresh token is deleted: the caller signs themself out. So never send an empty list meaning
+  /// "nothing to sign out".
+  var ids: [UInt64] = []
 
   /// Delete every refresh token of the current user except the one making the request ("sign out of all other devices").
-  /// Mutually exclusive with `id`.
+  /// Mutually exclusive with `ids`.
   var others: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
-
-  fileprivate var _id: UInt64? = nil
 }
 
 /// Request to rename a session's device.
@@ -2129,9 +2122,9 @@ nonisolated extension Rellm_SessionPushRegistration.Channel: SwiftProtobuf._Prot
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0CHANNEL_UNKNOWN\0\u{1}WEB\0\u{1}APNS\0\u{1}FCM\0")
 }
 
-nonisolated extension Rellm_DeleteRefreshTokenRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
-  static let protoMessageName: String = _protobuf_package + ".DeleteRefreshTokenRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}others\0")
+nonisolated extension Rellm_DeleteRefreshTokensRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".DeleteRefreshTokensRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ids\0\u{1}others\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -2139,7 +2132,7 @@ nonisolated extension Rellm_DeleteRefreshTokenRequest: SwiftProtobuf.Message, Sw
       // allocates stack space for every case branch when no optimizations are
       // enabled. https://github.com/apple/swift-protobuf/issues/1034
       switch fieldNumber {
-      case 1: try { try decoder.decodeSingularUInt64Field(value: &self._id) }()
+      case 1: try { try decoder.decodeRepeatedUInt64Field(value: &self.ids) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.others) }()
       default: break
       }
@@ -2147,21 +2140,17 @@ nonisolated extension Rellm_DeleteRefreshTokenRequest: SwiftProtobuf.Message, Sw
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
-    // The use of inline closures is to circumvent an issue where the compiler
-    // allocates stack space for every if/case branch local when no optimizations
-    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
-    // https://github.com/apple/swift-protobuf/issues/1182
-    try { if let v = self._id {
-      try visitor.visitSingularUInt64Field(value: v, fieldNumber: 1)
-    } }()
+    if !self.ids.isEmpty {
+      try visitor.visitPackedUInt64Field(value: self.ids, fieldNumber: 1)
+    }
     if self.others != false {
       try visitor.visitSingularBoolField(value: self.others, fieldNumber: 2)
     }
     try unknownFields.traverse(visitor: &visitor)
   }
 
-  static func ==(lhs: Rellm_DeleteRefreshTokenRequest, rhs: Rellm_DeleteRefreshTokenRequest) -> Bool {
-    if lhs._id != rhs._id {return false}
+  static func ==(lhs: Rellm_DeleteRefreshTokensRequest, rhs: Rellm_DeleteRefreshTokensRequest) -> Bool {
+    if lhs.ids != rhs.ids {return false}
     if lhs.others != rhs.others {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true

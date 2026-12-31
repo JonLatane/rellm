@@ -386,12 +386,12 @@ final class AccountServiceTests: XCTestCase {
     func testSignOutDeletesTheSessionOnTheServerAndForgetsTheAccountEvenIfThatFails() async throws {
         let fake = FakeRellm()
         fake.on("Login") { _ in Self.tokenResponse(access: "a", expires: Date().addingTimeInterval(900)) }
-        fake.on("DeleteRefreshToken") { _ in .failure(RPCError(code: 14, message: "down")) }
+        fake.on("DeleteRefreshTokens") { _ in .failure(RPCError(code: 14, message: "down")) }
         let accounts = service(fake)
         let account = try await accounts.signIn(host: "rellm.org", username: "jon", password: "x")
         await accounts.signOut(accountId: account.id)
-        XCTAssertEqual(fake.calls("DeleteRefreshToken").count, 1)
-        XCTAssertEqual(fake.calls("DeleteRefreshToken")[0].authorization, "a")
+        XCTAssertEqual(fake.calls("DeleteRefreshTokens").count, 1)
+        XCTAssertEqual(fake.calls("DeleteRefreshTokens")[0].authorization, "a")
         let isEmpty = await accounts.book.isEmpty
         XCTAssertTrue(isEmpty)
     }
@@ -404,7 +404,7 @@ final class AccountServiceTests: XCTestCase {
         let account = try await accounts.signIn(host: "rellm.org", username: "jon", password: "x")
         _ = try? await accounts.accessToken(for: account.id)
         await accounts.signOut(accountId: account.id)
-        XCTAssertEqual(fake.calls("DeleteRefreshToken").count, 0)
+        XCTAssertEqual(fake.calls("DeleteRefreshTokens").count, 0)
         let isEmpty = await accounts.book.isEmpty
         XCTAssertTrue(isEmpty)
     }

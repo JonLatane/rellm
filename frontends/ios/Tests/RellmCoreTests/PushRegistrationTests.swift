@@ -98,7 +98,7 @@ final class PushSyncTests: XCTestCase {
         }
         fake.on("RegisterApnsDevice") { _ in .success([]) }
         fake.on("UnregisterApnsDevice") { _ in .success([]) }
-        fake.on("DeleteRefreshToken") { _ in .success([]) }
+        fake.on("DeleteRefreshTokens") { _ in .success([]) }
         let accounts = AccountService(store: store, rpc: RellmRPC(transport: fake), deviceName: "Test Phone", now: now)
         _ = try await accounts.signIn(host: "one.example", username: "a", password: "x")
         _ = try await accounts.signIn(host: "two.example", username: "b", password: "x")
@@ -325,7 +325,7 @@ final class PushSyncTests: XCTestCase {
             response.accessToken.expiresAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: clock.date.addingTimeInterval(900))
             return .success(try response.serializedBytes())
         }
-        fake.on("DeleteRefreshToken") { _ in .success([]) }
+        fake.on("DeleteRefreshTokens") { _ in .success([]) }
         // Each unregister "takes" 20 minutes: past the cleanup budget, and past the access token's life.
         fake.on("UnregisterApnsDevice") { _ in clock.advance(by: 1200); return .success([]) }
         let accounts = AccountService(
@@ -336,7 +336,7 @@ final class PushSyncTests: XCTestCase {
         }
         await accounts.signOut(accountId: account.id)
         XCTAssertEqual(fake.calls("UnregisterApnsDevice").count, 1, "the budget ran out after the first: the rest are left for a later sign-in")
-        let delete = fake.calls("DeleteRefreshToken")
+        let delete = fake.calls("DeleteRefreshTokens")
         XCTAssertEqual(delete.count, 1, "the session still ended")
         XCTAssertEqual(delete[0].authorization, "access-2", "with a token that is still good, not the one the cleanup outlived")
         let left = await accounts.pushRetirements
@@ -372,7 +372,7 @@ final class PushSyncTests: XCTestCase {
             order.add("unregister:" + ((try? Rellm_UnregisterApnsDeviceRequest(serializedBytes: call.body).deviceToken.prefix(2)).map(String.init) ?? "?"))
             return .success([])
         }
-        fake.on("DeleteRefreshToken") { _ in order.add("delete"); return .success([]) }
+        fake.on("DeleteRefreshTokens") { _ in order.add("delete"); return .success([]) }
         await accounts.syncPush(device: device, enabled: true)
         await accounts.settlePushRemovals()
         order.reset()
@@ -462,7 +462,7 @@ final class PushSyncTests: XCTestCase {
         }
         release.set(true)
         await signingOut.value
-        let delete = fake.calls("DeleteRefreshToken")
+        let delete = fake.calls("DeleteRefreshTokens")
         XCTAssertEqual(delete.count, 1)
         XCTAssertEqual(delete[0].authorization, "access", "the session being signed out was the one revoked, not the newer one")
         let book = await accounts.book
@@ -594,7 +594,7 @@ final class PushSyncTests: XCTestCase {
         let (accounts, rellm) = try await signedIn(fake)
         await accounts.setSignOutCleanupBudget(0.3, tokenBudget: 0.3)
         let release = Flag()
-        fake.on("DeleteRefreshToken") { _ in .failure(RPCError(code: RPCError.unauthenticated, message: "invalid_auth_token")) }
+        fake.on("DeleteRefreshTokens") { _ in .failure(RPCError(code: RPCError.unauthenticated, message: "invalid_auth_token")) }
         fake.on("AccessToken") { _ in
             while !release.isSet { Thread.sleep(forTimeInterval: 0.01) }
             return .failure(RPCError(code: 14, message: "unavailable"))
@@ -626,7 +626,7 @@ final class PushSyncTests: XCTestCase {
         let took = Date().timeIntervalSince(began)
         release.set(true)
         XCTAssertLessThan(took, 3, "the budget was 0.3 s: the stuck call was abandoned, not waited for")
-        XCTAssertEqual(fake.calls("DeleteRefreshToken").count, 1, "and the session still ended")
+        XCTAssertEqual(fake.calls("DeleteRefreshTokens").count, 1, "and the session still ended")
         let left = await accounts.pushRetirements
         XCTAssertEqual(left.removals.count, 1, "the unconfirmed removal stays queued")
     }
@@ -670,7 +670,7 @@ final class PushSyncTests: XCTestCase {
         let (accounts, rellm) = try await signedIn(fake)
         let order = Order()
         fake.on("UnregisterApnsDevice") { _ in order.add("unregister"); return .success([]) }
-        fake.on("DeleteRefreshToken") { _ in order.add("delete"); return .success([]) }
+        fake.on("DeleteRefreshTokens") { _ in order.add("delete"); return .success([]) }
         await accounts.syncPush(device: device, enabled: true)
         await accounts.signOut(accountId: rellm[0].id)
         XCTAssertEqual(order.values, ["unregister", "delete"])

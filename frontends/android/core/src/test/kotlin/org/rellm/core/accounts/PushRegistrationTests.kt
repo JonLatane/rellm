@@ -70,7 +70,7 @@ class PushRegistrationTests {
         assertEquals(listOf(PushAction.Unregister(a.id)), PushRegistrations().didUnregister(a.id).forget(a.id).plan(listOf(a.copy(enabled = false)), device, true))
     }
 
-    /** Answers the push RPCs over gRPC-Web and records them (and `DeleteRefreshToken`), in order. */
+    /** Answers the push RPCs over gRPC-Web and records them (and `DeleteRefreshTokens`), in order. */
     private class Server : HttpTransport {
         val calls = mutableListOf<String>()
         var failRegister = false
@@ -102,7 +102,7 @@ class PushRegistrationTests {
                         .setAccessToken(Authentication.ExpirableToken.newBuilder().setToken("access-of-the-old-session")).build()
                     HttpResponse(200, mapOf("content-type" to "application/grpc-web+proto"), frame(0, answer.toByteArray()) + frame(0x80, "grpc-status: 0\r\n".toByteArray()))
                 }
-                "DeleteRefreshToken" -> { calls += "delete-session"; ok() }
+                "DeleteRefreshTokens" -> { calls += "delete-session"; ok() }
                 else -> HttpResponse(404, emptyMap(), ByteArray(0))
             }
         }
