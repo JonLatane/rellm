@@ -203,6 +203,12 @@
   font-size: 0.85rem;
 }
 
+/* The button above the first session not active for a month: set off like a row of the list it stands in. */
+.sessions-inactive {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
 .sessions-sign-out-others {
   margin-top: 0.8rem;
 }

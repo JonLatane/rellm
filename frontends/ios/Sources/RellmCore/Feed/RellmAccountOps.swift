@@ -27,6 +27,13 @@ struct SessionItem: Identifiable, Equatable, Sendable {
         push = token.pushRegistrations.map(SessionPush.init)
     }
 
+    /// Whether it has not been active for a month (30 days). Never this device, nor one whose server doesn't say when it was last
+    /// active: when it signed in says nothing about whether it is still in use.
+    func isInactive(now: Date = Date()) -> Bool {
+        guard !isThisDevice, let lastActiveAt else { return false }
+        return now.timeIntervalSince(lastActiveAt) > 30 * 24 * 60 * 60
+    }
+
     /// This device first, then the most recently active.
     static func ordered(_ items: [SessionItem]) -> [SessionItem] {
         items.sorted {
@@ -102,6 +109,18 @@ extension RellmDataSource {
         var request = Rellm_DeleteRefreshTokenRequest()
         request.others = true
         let _: Google_Protobuf_Empty = try await call("DeleteRefreshToken", request)
+    }
+
+    /// Signs out the devices not active for a month. The list is read again first, so it goes by what the server says now, not by one
+    /// that may have been on screen for a while; a device that is already gone counts as signed out.
+    func signOutInactiveSessions(now: Date = Date()) async throws {
+        for item in try await sessions() where item.isInactive(now: now) {
+            do {
+                try await signOutSession(id: item.id)
+            } catch let error as RPCError where error.code == RPCError.notFound {
+                continue
+            }
+        }
     }
 
     /// Sends a code to the phone (`tel:`) or email (`mailto:`) saved on the profile.

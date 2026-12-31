@@ -11,6 +11,7 @@ module Components.Pages.SessionsPage exposing
     , freshCard
     , fromShared
     , init
+    , isInactive
     , keepCurrent
     , latestActivity
     , orderedSessions
@@ -28,7 +29,8 @@ module Components.Pages.SessionsPage exposing
 **Personal.** For each of your accounts (disabled ones too, see `sessionAccounts`), the sessions it has on its server
 (`GetCurrentUserRefreshTokens`: one per device that has signed in, see `Components.Users.getRefreshTokens`), the one this
 browser is using marked "This device" and listed first. Every session's device can be renamed (`UpdateRefreshToken`,
-inline); every *other* one can be signed out (`DeleteRefreshToken`), singly or all at once. This browser's own session has
+inline); every *other* one can be signed out (`DeleteRefreshToken`), singly, all at once, or just those not active for a month
+(`isInactive`: a button above the first of them, when there are any). This browser's own session has
 no "Sign Out" here -- signing out of an account is the Accounts panel's job, which also forgets the tokens locally (see
 `Shared.AccountsPanel`'s `FinishRemoveAccount`). Accounts open to start with.
 
@@ -82,7 +84,7 @@ import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccoun
 import Shared.AccountsPanel.RellmServers as RellmServers
 import Shared.Conversions exposing (int64ToInt, timestampToPosix)
 import Shared.Time as SharedTime
-import Task
+import Task exposing (Task)
 import Time
 import UI
 import Url.Builder
@@ -222,6 +224,8 @@ type alias Rename =
 type Row
     = AccountRow AccountRowData
     | SessionRow SessionRowData
+      -- "Sign Out Sessions Inactive For A Month", above the first of them (Personal only); the account's `cardKey`.
+    | SignOutInactiveRow String
 
 
 type alias AccountRowData =
@@ -275,6 +279,7 @@ type Msg
     | GotRename String Int64 (Result Grpc.Error ( Maybe AccountsPanel.Msg, RefreshTokenMetadata ))
     | SignOutClicked String Int64
     | SignOutOthersClicked String
+    | SignOutInactiveClicked String
     | GotSignOut String (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
     | FlipMsg Tab Flip.Msg
     | SharedMsgReceived Shared.Msg
@@ -850,6 +855,19 @@ sessionsByActivity sessions =
     List.sortBy (\session -> ( negate (activityMillis session), negate (createdMillis session), negate (int64ToInt session.id) )) sessions
 
 
+{-| Whether a session has not been active for a month (30 days). Never this browser's own, nor one whose server doesn't say when it was
+last active: when it signed in says nothing about whether it is still in use.
+-}
+isInactive : Time.Posix -> RefreshTokenMetadata -> Bool
+isInactive now session =
+    case session.lastActiveAt of
+        Just at ->
+            not session.isThisDevice && Time.posixToMillis now - Time.posixToMillis (timestampToPosix at) > 30 * 24 * 60 * 60 * 1000
+
+        Nothing ->
+            False
+
+
 {-| When an account was last active: the latest of its sessions' times.
 -}
 latestActivity : List RefreshTokenMetadata -> Maybe Time.Posix
@@ -980,7 +998,7 @@ personalItems shared model =
                         , sessionCount = List.length sessions
                         }
                 }
-                    :: List.map (sessionItem key ck) sessions
+                    :: personalSessionItems model.now key ck sessions
             )
 
 
@@ -991,6 +1009,28 @@ ifToken account card =
 
     else
         Nothing
+
+
+{-| Your account's sessions (ordered already), with the button that signs out the inactive ones above the first of those.
+-}
+personalSessionItems : Time.Posix -> String -> String -> List RefreshTokenMetadata -> List (Flip.Item Row)
+personalSessionItems now parentKey ck sessions =
+    let
+        firstInactive : Maybe Int64
+        firstInactive =
+            sessions |> List.filter (isInactive now) |> List.head |> Maybe.map .id
+    in
+    sessions
+        |> List.concatMap
+            (\session ->
+                if Just session.id == firstInactive then
+                    [ { key = parentKey ++ "|sign-out-inactive", level = parentKey, parent = Just parentKey, data = SignOutInactiveRow ck }
+                    , sessionItem parentKey ck session
+                    ]
+
+                else
+                    [ sessionItem parentKey ck session ]
+            )
 
 
 sessionItem : String -> String -> RefreshTokenMetadata -> Flip.Item Row
@@ -1347,10 +1387,13 @@ updateData shared msg model =
                 reload
 
         SignOutClicked key id ->
-            signOut shared key { id = Just id, others = False } model
+            signOut shared key (deleteSessions { id = Just id, others = False }) model
 
         SignOutOthersClicked key ->
-            signOut shared key { id = Nothing, others = True } model
+            signOut shared key (deleteSessions { id = Nothing, others = True }) model
+
+        SignOutInactiveClicked key ->
+            signOut shared key (Users.deleteRefreshTokensWhere (isInactive model.now)) model
 
         GotSignOut key result ->
             case ( result, findAccount shared key ) of
@@ -1383,14 +1426,25 @@ updateData shared msg model =
             ( synced, Effect.batch [ Effect.fromShared subMsg, syncEffect ] )
 
 
-signOut : Shared.Model -> String -> { id : Maybe Int64, others : Bool } -> Model -> ( Model, Effect Msg )
+{-| A sign-out of some of an account's sessions, as `Users.deleteRefreshToken` and `Users.deleteRefreshTokensWhere` make it.
+-}
+type alias SignOut =
+    AccountsPanel.Model -> AccountsPanel.MaybeAccountServer -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty )
+
+
+deleteSessions : { id : Maybe Int64, others : Bool } -> SignOut
+deleteSessions request accounts server =
+    Users.deleteRefreshToken accounts server request
+
+
+signOut : Shared.Model -> String -> SignOut -> Model -> ( Model, Effect Msg )
 signOut shared key request model =
     case findAccount shared key of
         Just account ->
             ( model
                 |> updateCard key (\card -> { card | signingOut = True, error = Nothing })
                 |> updateCard key bumpGeneration
-            , Users.deleteRefreshToken shared.accounts (accountServer account) request
+            , request shared.accounts (accountServer account)
                 |> Task.attempt (GotSignOut key)
                 |> Effect.fromCmd
             )
@@ -1684,7 +1738,7 @@ accountsColumn shared model tab config tracker accounts =
                     AccountRow row ->
                         Just ( entry.item.key, accountView shared model tab config tracker entry row )
 
-                    SessionRow _ ->
+                    _ ->
                         Nothing
             )
             accounts
@@ -1802,6 +1856,9 @@ accountBody shared model tab config tracker key row =
                                 SessionRow sessionRow ->
                                     Just ( entry.item.key, sessionEntryView shared model tab config entry sessionRow )
 
+                                SignOutInactiveRow ck ->
+                                    Just ( entry.item.key, signOutInactiveView config entry signingOut ck )
+
                                 AccountRow _ ->
                                     Nothing
                         )
@@ -1825,6 +1882,25 @@ accountBody shared model tab config tracker key row =
                   else
                     text ""
                 ]
+
+
+signOutInactiveView : Flip.Config -> Flip.Entry Row -> Bool -> String -> Html Msg
+signOutInactiveView config entry signingOut ck =
+    div (Flip.wrapperAttributes entry)
+        [ div []
+            [ div (Flip.innerAttributes config entry)
+                [ div [ class "sessions-inactive" ]
+                    [ button
+                        [ type_ "button"
+                        , class "profile-edit-button sessions-sign-out-inactive"
+                        , disabled signingOut
+                        , onClick (SignOutInactiveClicked ck)
+                        ]
+                        [ text "Sign Out Sessions Inactive For A Month" ]
+                    ]
+                ]
+            ]
+        ]
 
 
 sessionEntryView : Shared.Model -> Model -> Tab -> Flip.Config -> Flip.Entry Row -> SessionRowData -> Html Msg

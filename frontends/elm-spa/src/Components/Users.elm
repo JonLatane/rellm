@@ -31,6 +31,7 @@ module Components.Users exposing
     , resetPassword
     , getRefreshTokens
     , deleteRefreshToken
+    , deleteRefreshTokensWhere
     , updateRefreshToken
     , getAccountSessions
     , startContactMethodVerification
@@ -462,6 +463,57 @@ deleteRefreshToken accountsPanelModel maybeAccountServer request =
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask
+        )
+
+
+{-| Signs out of every one of the caller's *other* sessions that `matches`, one `DeleteRefreshToken` each. The sessions are read again
+first, so it goes by what the server says now, not by a list that may have been on screen for a while. One that is already gone counts as
+signed out.
+-}
+deleteRefreshTokensWhere :
+    (RefreshTokenMetadata -> Bool)
+    -> AccountsPanel.Model
+    -> AccountsPanel.MaybeAccountServer
+    -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty )
+deleteRefreshTokensWhere matches accountsPanelModel maybeAccountServer =
+    performWithAccountServer
+        accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            let
+                delete : RefreshTokenMetadata -> Task Grpc.Error ()
+                delete session =
+                    Grpc.new Rellm.deleteRefreshToken { id = Just session.id, others = False }
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> withAccessToken (Just token)
+                        |> Grpc.toTask
+                        |> Task.map (always ())
+                        |> Task.onError
+                            (\error ->
+                                case error of
+                                    Grpc.BadStatus { status } ->
+                                        if status == Grpc.NotFound then
+                                            Task.succeed ()
+
+                                        else
+                                            Task.fail error
+
+                                    _ ->
+                                        Task.fail error
+                            )
+            in
+            Grpc.new Rellm.getCurrentUserRefreshTokens {}
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> withAccessToken (Just token)
+                |> Grpc.toTask
+                |> Task.andThen
+                    (\response ->
+                        response.refreshTokens
+                            |> List.filter (\session -> not session.isThisDevice && matches session)
+                            |> List.map delete
+                            |> Task.sequence
+                    )
+                |> Task.map (always {})
         )
 
 

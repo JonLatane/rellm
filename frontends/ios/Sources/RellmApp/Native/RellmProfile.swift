@@ -877,8 +877,12 @@ final class SessionsModel: ObservableObject {
     @Published private(set) var loading = false
     /// Why the list couldn't be read (the page reads it again and again, so this stays a line in the list).
     @Published var error: String?
-    /// What the last rename or sign-out was refused for, and the device it was about (nil: all the others).
-    @Published private(set) var refused: (item: SessionItem.ID?, message: String)?
+    /// What a rename or sign-out is about.
+    enum Target: Equatable { case device(SessionItem.ID), others, inactive }
+    /// What the last rename or sign-out was refused for, and what it was about.
+    @Published private(set) var refused: (target: Target, message: String)?
+    /// The inactive devices are being signed out, one after another: the button waits.
+    @Published private(set) var signingOutInactive = false
     private let session: NativeSession
     let account: RellmAccount
 
@@ -919,23 +923,29 @@ final class SessionsModel: ObservableObject {
         }
     }
 
-    private func run(_ item: SessionItem?, _ work: (RellmDataSource) async throws -> Void) async {
+    private func run(_ target: Target, _ work: (RellmDataSource) async throws -> Void) async {
         guard let data else { return }
         refused = nil
         do {
             try await work(data)
             await load()
         } catch {
-            refused = (item?.id, WriteFailure.message(for: error))
+            refused = (target, WriteFailure.message(for: error))
         }
     }
 
-    /// `refused`, if it was about this device (nil: about signing out all the others).
-    func refusal(of item: SessionItem?) -> String? { refused.flatMap { $0.item == item?.id ? $0.message : nil } }
+    /// `refused`, if it was about this.
+    func refusal(of target: Target) -> String? { refused.flatMap { $0.target == target ? $0.message : nil } }
 
-    func rename(_ item: SessionItem, to name: String) async { await run(item) { try await $0.renameSession(id: item.isThisDevice ? nil : item.id, to: name) } }
-    func signOut(_ item: SessionItem) async { await run(item) { try await $0.signOutSession(id: item.id) } }
-    func signOutOthers() async { await run(nil) { try await $0.signOutOtherSessions() } }
+    func rename(_ item: SessionItem, to name: String) async { await run(.device(item.id)) { try await $0.renameSession(id: item.isThisDevice ? nil : item.id, to: name) } }
+    func signOut(_ item: SessionItem) async { await run(.device(item.id)) { try await $0.signOutSession(id: item.id) } }
+    func signOutOthers() async { await run(.others) { try await $0.signOutOtherSessions() } }
+    func signOutInactive() async {
+        guard !signingOutInactive else { return }
+        signingOutInactive = true
+        defer { signingOutInactive = false }
+        await run(.inactive) { try await $0.signOutInactiveSessions() }
+    }
 }
 
 /// An admin's view of every account's sessions on their server (`GetAccountSessions`, read-only): the web app's `/sessions` Admin
@@ -1085,36 +1095,47 @@ struct MySessionsRows: View {
 
     var body: some View {
         if let error = model.error { ErrorLine(message: error) }
-        ForEach(model.items) { item in
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(item.deviceName.isEmpty ? "Unnamed device" : item.deviceName).font(.headline)
-                    if item.isThisDevice { Text("This device").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(.green.opacity(0.2), in: Capsule()) }
-                    if item.thirdParty { Text("Another app").font(.caption).foregroundStyle(.secondary) }
-                }
-                if let active = item.lastActiveAt {
-                    Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
-                }
-                if let push = SessionPush.summary(item.push) { Text(push).font(.caption).foregroundStyle(.secondary) }
-                HStack {
-                    Button("Rename") {
-                        newName = item.deviceName
-                        renaming = item
-                    }
-                    if !item.isThisDevice {
-                        Button("Sign Out", role: .destructive) { Task { await model.signOut(item) } }
-                    }
-                }
-                .font(.subheadline)
-                .buttonStyle(.bordered)
-            }
-            .reportsError(model.refusal(of: item))
+        // The inactive ones are last anyway (`SessionItem.ordered`): the button that signs them out stands above the first of them.
+        let now = Date()
+        let inactive = model.items.filter { $0.isInactive(now: now) }
+        ForEach(model.items.filter { !$0.isInactive(now: now) }) { row($0) }
+        if !inactive.isEmpty {
+            Button("Sign Out Sessions Inactive For A Month", role: .destructive) { Task { await model.signOutInactive() } }
+                .disabled(model.signingOutInactive)
+                .reportsError(model.refusal(of: .inactive))
+            ForEach(inactive) { row($0) }
         }
         if model.items.contains(where: { !$0.isThisDevice }) {
             Button("Sign Out Everywhere Else", role: .destructive) { Task { await model.signOutOthers() } }
-                .reportsError(model.refusal(of: nil))
+                .reportsError(model.refusal(of: .others))
         }
         if model.loading && model.items.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+    }
+
+    private func row(_ item: SessionItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(item.deviceName.isEmpty ? "Unnamed device" : item.deviceName).font(.headline)
+                if item.isThisDevice { Text("This device").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(.green.opacity(0.2), in: Capsule()) }
+                if item.thirdParty { Text("Another app").font(.caption).foregroundStyle(.secondary) }
+            }
+            if let active = item.lastActiveAt {
+                Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
+            }
+            if let push = SessionPush.summary(item.push) { Text(push).font(.caption).foregroundStyle(.secondary) }
+            HStack {
+                Button("Rename") {
+                    newName = item.deviceName
+                    renaming = item
+                }
+                if !item.isThisDevice {
+                    Button("Sign Out", role: .destructive) { Task { await model.signOut(item) } }
+                }
+            }
+            .font(.subheadline)
+            .buttonStyle(.bordered)
+        }
+        .reportsError(model.refusal(of: .device(item.id)))
     }
 }
 

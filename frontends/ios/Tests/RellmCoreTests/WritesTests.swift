@@ -735,6 +735,34 @@ final class AccountOpsTests: XCTestCase {
         XCTAssertFalse(calls[1].hasID)
     }
 
+    func testSigningOutInactiveDevicesTakesOnlyThoseNotActiveForAMonth() async throws {
+        let (fake, data) = harness()
+        let now = Date(timeIntervalSince1970: 100 * 86400)
+        fake.on("GetCurrentUserRefreshTokens") { _ in
+            func token(_ id: UInt64, days: Double?, this: Bool = false) -> Rellm_RefreshTokenMetadata {
+                var token = Rellm_RefreshTokenMetadata()
+                token.id = id
+                token.isThisDevice = this
+                token.createdAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: 0))
+                if let days { token.lastActiveAt = SwiftProtobuf.Google_Protobuf_Timestamp(date: now.addingTimeInterval(-days * 86400)) }
+                return token
+            }
+            var response = Rellm_UserRefreshTokensResponse()
+            // (6: a server that doesn't say when a session was last active.)
+            response.refreshTokens = [token(1, days: 90, this: true), token(2, days: 1), token(3, days: 30), token(4, days: 31), token(5, days: 60), token(6, days: nil)]
+            return response
+        }
+        fake.on("DeleteRefreshToken") { call -> Result<[UInt8], RPCError> in
+            // The first is gone already: the rest are still signed out.
+            let id = try Rellm_DeleteRefreshTokenRequest(serializedBytes: call.body).id
+            return id == 4 ? .failure(RPCError(code: RPCError.notFound, message: "refresh_token_not_found")) : .success([])
+        }
+        try await data.signOutInactiveSessions(now: now)
+        let calls = try fake.calls("DeleteRefreshToken").map { try Rellm_DeleteRefreshTokenRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(calls.map(\.id), [4, 5])
+        XCTAssertFalse(calls.contains { $0.others })
+    }
+
     func testRenamingThisDeviceSendsNoId() async throws {
         let (fake, data) = harness()
         fake.on("UpdateRefreshToken") { _ in Rellm_RefreshTokenMetadata() }

@@ -968,7 +968,14 @@ class RellmDataSource(
         val id: Long, val deviceName: String, val isThisDevice: Boolean, val lastActive: Instant?, val createdAt: Instant?,
         /** The push notifications this session registered (they end with it). */
         val push: List<SessionPush> = emptyList(),
-    )
+    ) {
+        /**
+         * Whether it has not been active for a month (30 days). Never this device, nor one whose server doesn't say when it was last active: when it
+         * signed in says nothing about whether it is still in use.
+         */
+        fun isInactive(now: Instant = Instant.now()): Boolean =
+            !isThisDevice && lastActive != null && java.time.Duration.between(lastActive, now) > java.time.Duration.ofDays(30)
+    }
 
     private fun sessionItem(it: Authentication.RefreshTokenMetadata) = SessionItem(
         it.id, if (it.hasDeviceName()) it.deviceName else "", it.isThisDevice,
@@ -1019,6 +1026,16 @@ class RellmDataSource(
 
     suspend fun signOutOtherSessions() {
         call("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.newBuilder().setOthers(true).build()) { }
+    }
+
+    /**
+     * Signs out the devices not active for a month. The list is read again first, so it goes by what the server says now, not by one that may have
+     * been on screen for a while; a device that is already gone counts as signed out.
+     */
+    suspend fun signOutInactiveSessions(now: Instant = Instant.now()) {
+        for (item in sessions().filter { it.isInactive(now) }) {
+            try { signOutSession(item.id) } catch (e: RpcException) { if (e.code != RpcException.NOT_FOUND) throw e }
+        }
     }
 
     suspend fun renameSession(id: Long?, name: String) {

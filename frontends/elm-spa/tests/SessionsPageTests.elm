@@ -93,6 +93,31 @@ suite =
             , test "...and nothing for an account with no sessions" <|
                 \_ -> SessionsPage.latestActivity [] |> Expect.equal Nothing
             ]
+        , describe "isInactive"
+            (let
+                day : Int
+                day =
+                    24 * 60 * 60
+
+                now : Time.Posix
+                now =
+                    Time.millisToPosix (100 * day * 1000)
+             in
+             [ test "is a session last active more than 30 days ago" <|
+                \_ ->
+                    [ activeAt 1 (99 * day), activeAt 2 (70 * day), activeAt 3 (70 * day - 1), activeAt 4 day ]
+                        |> List.filter (SessionsPage.isInactive now)
+                        |> idsOf
+                        |> Expect.equal [ 3, 4 ]
+             , test "...never this device" <|
+                \_ -> SessionsPage.isInactive now (thisDevice (activeAt 1 day)) |> Expect.equal False
+             , test "...nor one whose server doesn't say when it was last active" <|
+                \_ ->
+                    { defaultRefreshTokenMetadata | createdAt = Just { seconds = Int64.fromInts 0 day, nanos = 0 } }
+                        |> SessionsPage.isInactive now
+                        |> Expect.equal False
+             ]
+            )
         , describe "list replies (a poll can arrive after the change it predates)"
             [ test "a reply for the current generation is applied" <|
                 \_ ->

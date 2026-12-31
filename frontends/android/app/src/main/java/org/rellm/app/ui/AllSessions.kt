@@ -96,6 +96,8 @@ fun SessionsPage() {
     // The admin listing's accounts that are unfolded (all start folded, as on the web). A server's local user IDs can repeat on the next one, so
     // what was unfolded on one server isn't on another.
     var expanded by remember(adminAccount?.host) { mutableStateOf<Set<String>>(emptySet()) }
+    // The reader's own accounts that are folded away (all start open, as on the web).
+    var collapsed by remember { mutableStateOf<Set<String>>(emptySet()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val accountKey = accounts.map { it.id }
     LaunchedEffect(shownTab, interval, paused, accountKey, adminAccount?.id) {
@@ -119,8 +121,13 @@ fun SessionsPage() {
         } else if (accounts.isEmpty()) {
             Text("No one is signed in.", color = theme.muted)
         } else {
-            // (Keyed by account, so the rename dialog and folded state stay with the account that opened them when another's section disappears.)
-            for (account in accounts) key(account.id) { AccountSessionsSection(account, model.card(account)) { scope.launch { model.refresh(false, accounts, adminAccount) } } }
+            // (Keyed by account, so the rename dialog stays with the account that opened it when another's section disappears.)
+            for (account in accounts) key(account.id) {
+                AccountSessionsSection(
+                    account, model.card(account), account.id !in collapsed,
+                    { collapsed = if (account.id in collapsed) collapsed - account.id else collapsed + account.id },
+                ) { scope.launch { model.refresh(false, accounts, adminAccount) } }
+            }
         }
     }
 }
@@ -150,33 +157,47 @@ private fun ServerPicker(admins: List<RellmAccount>, selected: RellmAccount, onP
     }
 }
 
-/** One account's card: its avatar and name over its devices, with the rename dialog for them. */
+/** One account's card: its avatar and name, folding open to its devices as the Admin tab's accounts do, with the rename dialog for them. */
 @Composable
-private fun AccountSessionsSection(account: RellmAccount, model: SessionsModel, refresh: () -> Unit) {
+private fun AccountSessionsSection(account: RellmAccount, model: SessionsModel, unfolded: Boolean, toggle: () -> Unit, refresh: () -> Unit) {
     val app = LocalModel.current
     val theme = LocalAppTheme.current
     val scope = rememberCoroutineScope()
     var renaming by remember { mutableStateOf<RellmDataSource.SessionItem?>(null) }
     val avatar = account.avatarMediaId?.let { ServerEndpoint(account.host)?.mediaUrl(it, "small") }?.let { app.authorize(it) }
+    val items = model.items
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClickLabel = if (unfolded) "Collapse" else "Expand", onClick = toggle).padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Avatar(avatar, account.shownName, 32.dp)
             Column {
                 Text(account.shownName, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("@${account.username}@${account.host}" + if (account.enabled) "" else " · switched off", fontSize = 12.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val count = items?.let { if (it.size == 1) "1 session" else "${it.size} sessions" }
+                Text(listOfNotNull(count, if (unfolded) "▲" else "▼").joinToString(" "), fontSize = 12.sp, color = theme.muted)
             }
         }
+        if (!unfolded) return@Column
         model.error?.let { ErrorLine(it, onRetry = refresh) }
-        val items = model.items
         if (items == null && model.error == null) Loading(Modifier.fillMaxWidth())
-        for (s in items.orEmpty()) SourceCard(FeedSource(SourceKind.RELLM, account.host)) { _ ->
-            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(s.deviceName.ifBlank { "Unnamed device" } + if (s.isThisDevice) " (this device)" else "", fontWeight = FontWeight.SemiBold)
-                s.lastActive?.let { Text("Last active ${timeAgo(it)}", fontSize = 12.sp, color = theme.muted) }
-                org.rellm.core.feed.SessionPush.summary(s.push)?.let { Text(it, fontSize = 12.sp, color = theme.muted) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton({ renaming = s }) { Text("Rename") }
-                    if (!s.isThisDevice) TextButton({ scope.launch { model.signOut(s) } }) { Text("Sign out") }
+        // The inactive ones are last anyway: the button that signs them out stands above the first of them.
+        val now = java.time.Instant.now()
+        val firstInactive = items?.firstOrNull { it.isInactive(now) }
+        for (s in items.orEmpty()) {
+            if (s == firstInactive) {
+                OutlinedButton({ scope.launch { model.signOutInactive() } }, enabled = !model.signingOutInactive) { Text("Sign Out Sessions Inactive For A Month") }
+            }
+            SourceCard(FeedSource(SourceKind.RELLM, account.host)) { _ ->
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(s.deviceName.ifBlank { "Unnamed device" } + if (s.isThisDevice) " (this device)" else "", fontWeight = FontWeight.SemiBold)
+                    s.lastActive?.let { Text("Last active ${timeAgo(it)}", fontSize = 12.sp, color = theme.muted) }
+                    org.rellm.core.feed.SessionPush.summary(s.push)?.let { Text(it, fontSize = 12.sp, color = theme.muted) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton({ renaming = s }) { Text("Rename") }
+                        if (!s.isThisDevice) TextButton({ scope.launch { model.signOut(s) } }) { Text("Sign out") }
+                    }
                 }
             }
         }
@@ -251,6 +272,16 @@ class SessionsModel(private val app: AppModel, val account: RellmAccount) {
     suspend fun rename(item: RellmDataSource.SessionItem, name: String) = write { data().renameSession(if (item.isThisDevice) null else item.id, name) }
     suspend fun signOut(item: RellmDataSource.SessionItem) = write { data().signOutSession(item.id) }
     suspend fun signOutOthers() = write { data().signOutOtherSessions() }
+
+    /** The inactive devices are being signed out, one after another: the button waits. */
+    var signingOutInactive by mutableStateOf(false)
+        private set
+
+    suspend fun signOutInactive() {
+        if (signingOutInactive) return
+        signingOutInactive = true
+        try { write { data().signOutInactiveSessions() } } finally { signingOutInactive = false }
+    }
 
     private suspend fun write(work: suspend () -> Unit) {
         try { work(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e); return }

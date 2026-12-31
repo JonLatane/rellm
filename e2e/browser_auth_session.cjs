@@ -12,12 +12,12 @@
 //   5. removing an account in the app ends its session on the server (the copy of its tokens stops working);
 //   6. the profile page lists the owner's devices and signs them out, and changing a password asks for the current one;
 //   7. the /sessions page lists each signed-in account's devices by name, marks this one, renames a device (really: on the server)
-//      and signs the others out.
+//      and signs the others out -- those not active for a month by a button of their own.
 //
 // Needs Playwright, like browser_multi_server.cjs.
 // Usage: ELM_URL=http://localhost:1234 HOSTS=127.0.0.2,127.0.0.3 node e2e/browser_auth_session.cjs
 
-const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, setRealName, grantAdmin, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
+const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, setRealName, grantAdmin, ageSession, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
 
 const HOST = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[0];
 const ELM_URL = process.env.ELM_URL || "http://localhost:1234";
@@ -246,6 +246,22 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 2, null, { timeout: 15000 }).catch(() => {});
     check("signing a device out drops it from the page", (await rows.count()) === 2, `${await rows.count()} rows`);
     check("...and ends that session on the server, not the other", !(await accessTokenRpc(HOST, phone.refresh.token)).ok && (await accessTokenRpc(HOST, laptop.refresh.token)).ok);
+
+    // One not active for a month gets a button above it that signs out just such sessions. (The page polls, so it turns up by itself.)
+    const databaseUrl = (process.env.E2E_DATABASE_URLS || "").split(",")[0];
+    if (databaseUrl) {
+      const inactive = page.getByText("Sign Out Sessions Inactive For A Month", { exact: true });
+      check("with every session in use there is no button for inactive ones", (await inactive.count()) === 0);
+      const tablet = await loginTokens(HOST, name, PASSWORD, undefined, { deviceName: "Old tablet" });
+      ageSession(databaseUrl, name, "Old tablet", 40);
+      await inactive.waitFor({ timeout: 25000 }).catch(() => {});
+      const listed = await page.locator(".sessions-device-name, .sessions-sign-out-inactive").allTextContents();
+      check("a session not active for a month has the button right above it", listed.indexOf("Old tablet") === listed.indexOf("Sign Out Sessions Inactive For A Month") + 1 && listed.length === 4, listed.join(" | "));
+      await inactive.click();
+      await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 2 && !document.querySelector(".sessions-sign-out-inactive"), null, { timeout: 15000 }).catch(() => {});
+      check("...which signs it out and goes away", (await rows.count()) === 2 && (await inactive.count()) === 0, `${await rows.count()} rows`);
+      check("...on the server too, leaving the sessions in use", !(await accessTokenRpc(HOST, tablet.refresh.token)).ok && (await accessTokenRpc(HOST, laptop.refresh.token)).ok);
+    }
 
     // ...and all the others.
     await page.getByText("Sign Out All Other Devices", { exact: true }).click();

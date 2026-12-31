@@ -24,6 +24,8 @@ struct AllSessionsPage: View {
     @State private var adminHost: String?
     /// The admin listing's accounts that are unfolded (all start folded, as on the web).
     @State private var expanded: Set<String> = []
+    /// The reader's own accounts that are folded away (all start open, as on the web).
+    @State private var collapsed: Set<String> = []
 
     /// What makes the polling start over: another tab, interval or server, an account coming or going, or pausing/resuming.
     private struct PollKey: Hashable {
@@ -59,7 +61,12 @@ struct AllSessionsPage: View {
                 Text("No one is signed in.").foregroundStyle(.secondary)
             } else {
                 ForEach(accounts) { account in
-                    AccountSessionsSection(account: account, model: model.card(for: account, session: session))
+                    AccountSessionsSection(
+                        account: account, model: model.card(for: account, session: session),
+                        isExpanded: Binding(
+                            get: { !collapsed.contains(account.id) },
+                            set: { open in if open { collapsed.remove(account.id) } else { collapsed.insert(account.id) } }
+                        ))
                 }
             }
         }
@@ -107,27 +114,31 @@ struct AllSessionsPage: View {
     }
 }
 
-/// One account's card: its avatar and name over its devices, with the rename alert for them.
+/// One account's card: its avatar and name, folding open to its devices as the Admin tab's accounts do, with the rename alert for them.
 private struct AccountSessionsSection: View {
     let account: RellmAccount
     @ObservedObject var model: SessionsModel
+    @Binding var isExpanded: Bool
     @State private var renaming: SessionItem?
     @State private var newName = ""
 
     var body: some View {
         Section {
-            MySessionsRows(model: model, renaming: $renaming, newName: $newName)
-        } header: {
-            HStack(spacing: 10) {
-                AvatarView(url: account.avatarURL, name: account.shownName, size: 32)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(account.shownName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                    Text("@\(account.username)@\(account.host)" + (account.enabled ? "" : " · switched off"))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            DisclosureGroup(isExpanded: $isExpanded) {
+                MySessionsRows(model: model, renaming: $renaming, newName: $newName)
+            } label: {
+                HStack(spacing: 10) {
+                    AvatarView(url: account.avatarURL, name: account.shownName, size: 32)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(account.shownName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text("@\(account.username)@\(account.host)" + (account.enabled ? "" : " · switched off"))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        if !model.items.isEmpty {
+                            Text(model.items.count == 1 ? "1 session" : "\(model.items.count) sessions").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
-            .textCase(nil)
-            .padding(.vertical, 2)
         }
         .alert("Rename device", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
