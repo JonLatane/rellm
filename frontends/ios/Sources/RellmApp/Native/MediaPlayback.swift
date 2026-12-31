@@ -571,6 +571,8 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPictureIn
     private var streamless: Set<String> = []
     /// How long the videos opened or read ahead here are, in seconds: only a long one is streamed (`VideoStream`).
     private var lengths: [String: Double] = [:]
+    /// The shapes of videos (by item ID) whose server doesn't say, as their previews have shown them.
+    var previewShapes: [String: Double] = [:]
     /// What the open item was opened from (token included), and whether that is its stream.
     private var openedURL: URL?
     private var isStream = false
@@ -2004,6 +2006,45 @@ struct VideoViewer: View {
 
 // MARK: Inline video
 
+private struct VideoRoomKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+
+extension EnvironmentValues {
+    /// The height a page of videos shows at once, for the cards that take the shape of their video (0: not known yet).
+    var videoRoom: CGFloat {
+        get { self[VideoRoomKey.self] }
+        set { self[VideoRoomKey.self] = newValue }
+    }
+}
+
+/// An inline player's bounds: as wide as it is offered and the shape of its video. `room`: with one, no taller than that.
+private struct VideoCardShape: ViewModifier {
+    let ratio: Double
+    let room: CGFloat?
+
+    func body(content: Content) -> some View {
+        if let room {
+            Bounds(ratio: ratio, room: room) { content }
+        } else {
+            content.aspectRatio(ratio, contentMode: .fit).frame(maxWidth: .infinity)
+        }
+    }
+
+    private struct Bounds: Layout {
+        let ratio: Double
+        let room: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let offered = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 320, height: 180)).width
+            let width = offered.isFinite ? offered : 320
+            return CGSize(width: width, height: VideoShape.height(width: width, ratio: ratio, room: room))
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            for subview in subviews { subview.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: ProposedViewSize(bounds.size)) }
+        }
+    }
+}
+
 /// Hosts `VideoCenter.inlineLayer`: the app's one picture, drawn wherever the playing video is. It has it when it `claim`s it, until another
 /// host does, so the picture goes from one place to the next without ever being nowhere.
 final class LayerHostView: UIView {
@@ -2080,6 +2121,9 @@ struct InlineVideoPlayer: View {
     /// The poster's own proportions (width over height), where the network told us; otherwise 16:9.
     var aspectRatio: Double?
     var alt = ""
+    /// Takes the video's own shape, however long or tall, as far as the page has room (`\.videoRoom`): the Video page's cards. The
+    /// preview is then drawn just as the video will be.
+    var ownShape = false
     /// What "full screen" does: the post's gallery (the post's photos and videos, swiped through), which the post gives it. Without
     /// one it opens the video's own viewer.
     var onExpand: (() -> Void)?
@@ -2096,8 +2140,14 @@ struct InlineVideoPlayer: View {
     @Environment(\.tabIsSelected) private var tabIsSelected
     /// Whether the scroll view has the player in view (false once it has gone).
     @State private var inViewport = true
+    @Environment(\.videoRoom) private var room
+    /// The preview's shape, where nothing else tells the video's.
+    @State private var previewShape: Double?
 
-    private var ratio: Double { aspectRatio.map { min(max($0, 0.6), 2.2) } ?? 16 / 9 }
+    private var ratio: Double {
+        if ownShape { return VideoShape.ratio(aspectRatio) ?? previewShape ?? video.previewShapes[item.id] ?? VideoShape.usual }
+        return aspectRatio.map { min(max($0, 0.5), 2.4) } ?? 16 / 9
+    }
     private var isCurrent: Bool { video.inlineHost == hostKey && video.item?.id == item.id }
 
     var body: some View {
@@ -2118,8 +2168,7 @@ struct InlineVideoPlayer: View {
                 poster
             }
         }
-        .aspectRatio(ratio, contentMode: .fit)
-        .frame(maxWidth: .infinity)
+        .modifier(VideoCardShape(ratio: ratio, room: ownShape ? room : nil))
         .background(Color.black)
         .clipped()
         // A playing video whose post has left the window carries on in Picture in Picture (or in the small window).
@@ -2161,10 +2210,29 @@ struct InlineVideoPlayer: View {
     @ViewBuilder private var posterImage: some View {
         if let preview = item.thumbnailURL {
             MediaImage(url: preview) { phase in
-                if case .success(let image) = phase { image.filling() } else { Color.secondary.opacity(0.2) }
+                if case .success(let image) = phase {
+                    if ownShape {
+                        image.resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background { if VideoShape.ratio(aspectRatio) == nil { shapeReader(image) } }
+                    } else {
+                        image.filling()
+                    }
+                } else {
+                    Color.secondary.opacity(0.2)
+                }
             }
         } else {
             Color.secondary.opacity(0.2)
+        }
+    }
+
+    /// Reads the preview's own size, for its shape. (Out of sight, and nobody's size but its own.)
+    private func shapeReader(_ image: Image) -> some View {
+        // measurement-ok: the picture's own size, which nothing it is laid out in changes
+        image.fixedSize().hidden().onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            guard let shape = VideoShape.ratio(Double(size.width), over: Double(size.height)), previewShape == nil else { return }
+            video.previewShapes[item.id] = shape
+            previewShape = shape
         }
     }
 
@@ -2439,7 +2507,7 @@ struct GifvPlayer: View {
     /// that was only autoplaying).
     @State private var optedIn = false
 
-    private var ratio: Double { aspectRatio.map { min(max($0, 0.6), 2.2) } ?? 16 / 9 }
+    private var ratio: Double { aspectRatio.map { min(max($0, 0.5), 2.4) } ?? 16 / 9 }
     /// Whether the clip should be running now: on screen, on the showing tab, the app active, not under a warning, and -- with
     /// Reduce Motion -- only once the reader asked.
     private var wantsPlayback: Bool {

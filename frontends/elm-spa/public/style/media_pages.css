@@ -181,11 +181,24 @@
   font-weight: 700;
 }
 
-/* Video: a responsive grid of 16:9 cards, YouTube-style. */
+/* Video: a responsive grid of cards, each the shape of its video (`MediaRenderer.videoCardShape`). */
 .media-feed-videos .media-feed-items {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 1.5rem 1rem;
+  align-items: start;
+
+  /* As wide as the window rather than the page's 800px, as `.events-grid` (events.css explains the numbers; `1rem` is `main`'s padding). */
+  margin-left: min(0px, -49vw + 400px + 1rem);
+  margin-right: min(0px, -49vw + 400px + 1rem);
+}
+
+/* With several columns, `<card-columns>` (public/index.html) gives each card as many of these thin rows as it is tall, so a tall one
+   leaves no hole beside it. (The gap below a card is part of its rows.) */
+.media-feed-videos .media-feed-items.is-packed {
+  grid-auto-rows: 8px;
+  grid-auto-flow: dense;
+  row-gap: 0;
 }
 
 .video-card {
@@ -194,9 +207,18 @@
   gap: 0.5rem;
 }
 
+/* The video's own shape is set inline; this one is for a video nothing tells the shape of. Only a video taller than the window has room
+   for is cut down, with black beside the picture. */
 .video-card .media-card-thumb {
   aspect-ratio: 16 / 9;
+  max-height: max(200px, 85vh);
+  max-height: max(200px, 85dvh);
   border-radius: 12px;
+}
+
+.video-card .media-card-thumb img {
+  object-fit: contain;
+  background: #000;
 }
 
 .video-card .media-card-meta {

@@ -477,6 +477,46 @@
       });
     }
 
+    // `<card-columns>` (the Video page's grid, see `Components.MediaFeed` and media_pages.css): stacks cards of different heights
+    // column by column. Each card spans as many 8px rows as it is tall; CSS does the placing, so the cards stay in order in the page and
+    // one that is already placed doesn't move when more are added. It also gives a video whose server doesn't say its shape
+    // (`data-learn-shape`) that of its preview, once that has loaded.
+    if (window.customElements && window.ResizeObserver && !customElements.get("card-columns")) {
+      customElements.define("card-columns", class extends HTMLElement {
+        connectedCallback() {
+          var self = this;
+          this.rellmSizes = new ResizeObserver(function () { self.rellmPack(); });
+          this.rellmCards = new MutationObserver(function () { self.rellmObserve(); });
+          this.rellmCards.observe(this, { childList: true });
+          this.rellmLearn = this.rellmLearn || function (e) {
+            var img = e.target;
+            var thumb = img.closest && img.closest("[data-learn-shape]");
+            if (thumb && img.naturalWidth > 0 && img.naturalHeight > 0) {
+              thumb.style.aspectRatio = String(Math.min(4, Math.max(0.3, img.naturalWidth / img.naturalHeight)));
+            }
+          };
+          this.addEventListener("load", this.rellmLearn, true);
+          this.rellmObserve();
+        }
+        disconnectedCallback() {
+          this.rellmSizes.disconnect();
+          this.rellmCards.disconnect();
+          this.removeEventListener("load", this.rellmLearn, true);
+        }
+        rellmObserve() {
+          this.rellmSizes.disconnect();
+          for (var i = 0; i < this.children.length; i++) { this.rellmSizes.observe(this.children[i]); }
+        }
+        rellmPack() {
+          var packed = getComputedStyle(this).gridTemplateColumns.split(" ").length > 1;
+          var cards = Array.prototype.slice.call(this.children);
+          var heights = cards.map(function (card) { return card.offsetHeight; });
+          this.classList.toggle("is-packed", packed);
+          cards.forEach(function (card, i) { card.style.gridRowEnd = packed ? "span " + Math.ceil((heights[i] + 24) / 8) : ""; });
+        }
+      });
+    }
+
     var app = Elm.Main.init({
       flags: {
         state: storedState,

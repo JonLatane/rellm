@@ -41,7 +41,7 @@ final class MastodonAdapterTests: XCTestCase {
      "emojis":[{"shortcode":"blobcat","url":"https://files.example/blobcat.png"},{"shortcode":"bad","url":"javascript:alert(1)"}],
      "media_attachments":[
        {"type":"image","url":"https://files.example/i.jpg","preview_url":"https://files.example/i_s.jpg","description":"A cat","meta":{"original":{"aspect":1.5}}},
-       {"type":"gifv","url":"https://files.example/g.mp4","preview_url":"https://files.example/g.png"},
+       {"type":"gifv","url":"https://files.example/g.mp4","preview_url":"https://files.example/g.png","meta":{"original":{"width":1080,"height":1920,"duration":3.2},"small":{"width":225,"height":400,"aspect":0.5625}}},
        {"type":"audio","url":"https://files.example/a.mp3"},
        {"type":"unknown","url":"https://files.example/f.bin"},
        {"type":"image","url":"data:image/png;base64,AAAA"}],
@@ -68,6 +68,7 @@ final class MastodonAdapterTests: XCTestCase {
         XCTAssertEqual(post.media.map(\.kind), [.image, .video, .audio, .other], "an inline data: URL is dropped")
         XCTAssertEqual(post.media[0].alt, "A cat")
         XCTAssertEqual(post.media[0].aspectRatio, 1.5)
+        XCTAssertEqual(post.media[1].aspectRatio, 0.5625, "a video's shape is given as its size")
         XCTAssertEqual(post.media[1].previewURL?.absoluteString, "https://files.example/g.png")
         XCTAssertEqual(post.media.map(\.isLooping), [false, true, false, false], "only a gifv is a silent looping clip")
         XCTAssertEqual(post.card?.title, "Story")

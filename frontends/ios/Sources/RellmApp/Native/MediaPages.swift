@@ -181,11 +181,9 @@ struct MediaListContent: View {
     private var content: some View {
         switch model.fixedKind {
         case .video?:
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 12, alignment: .top)], spacing: 14) {
-                ForEach(model.items) { item in
-                    VideoCard(item: item, showsSource: model.sources.count > 1, accountId: model.owner?.accountId, actions: actions(for: item))
-                        .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
-                }
+            VideoColumns(items: model.items) { item in
+                VideoCard(item: item, showsSource: model.sources.count > 1, accountId: model.owner?.accountId, actions: actions(for: item))
+                    .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
             }
         case .image?:
             // A photo gallery: square tiles, each captioned with its title, author and (when several servers are merged) server.
@@ -306,7 +304,7 @@ struct MediaItemPage: View {
 
     var body: some View {
         ScrollView {
-            content.padding(12).frame(maxWidth: 700).frame(maxWidth: .infinity)
+            content.readsVideoRoom().padding(12).frame(maxWidth: 700).frame(maxWidth: .infinity)
         }
         .reportsScroll()
         .sourceThemed(host: host)
@@ -446,6 +444,65 @@ private struct MediaByline: View {
     }
 }
 
+/// The Video page's cards, in as many columns as fit. Each is as tall as its video, so they are stacked column by column: in rows, a tall one
+/// would leave holes beside it.
+private struct VideoColumns<Card: View>: View {
+    let items: [MediaItem]
+    @ViewBuilder let card: (MediaItem) -> Card
+    @State private var page = CGSize.zero
+    private static var spacing: CGFloat { 12 }
+
+    var body: some View {
+        let count = VideoShape.columnCount(in: page.width, minimum: 220, spacing: Self.spacing)
+        Group {
+            if count == 1 {
+                LazyVStack(spacing: 14) { ForEach(items, content: card) }
+            } else {
+                let width = (page.width - Self.spacing * CGFloat(count - 1)) / CGFloat(count)
+                let columns = VideoShape.columns(of: items.map(\.aspectRatio), count: count, width: width, room: page.height)
+                HStack(alignment: .top, spacing: Self.spacing) {
+                    ForEach(0..<count, id: \.self) { column in
+                        LazyVStack(spacing: 14) { ForEach(columns[column].map { items[$0] }, content: card) }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .modifier(VideoRoom(page: $page))
+    }
+}
+
+/// Reads how wide the content is and how tall the scroll view it is in, for the video cards in it (`\.videoRoom`).
+private struct VideoRoom: ViewModifier {
+    @Binding var page: CGSize
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.videoRoom, page.height)
+            // (Behind the cards, so its size is nobody's: only read.)
+            .background(alignment: .top) {
+                Color.clear
+                    .containerRelativeFrame(.vertical)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                        page = CGSize(
+                            width: SettledMeasurement.settled(page.width, measured: size.width),
+                            height: SettledMeasurement.settled(page.height, measured: size.height))
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
+private struct OwnVideoRoom: ViewModifier {
+    @State private var page = CGSize.zero
+    func body(content: Content) -> some View { content.modifier(VideoRoom(page: $page)) }
+}
+
+private extension View {
+    func readsVideoRoom() -> some View { modifier(OwnVideoRoom()) }
+}
+
 /// A video on the Video page: it plays right there, as in a post, and grows to full screen from there.
 struct VideoCard: View {
     let item: MediaItem
@@ -461,7 +518,7 @@ struct VideoCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            InlineVideoPlayer(item: item, hostKey: Self.hostKey(item, in: location), alt: item.title, accountId: accountId, actions: actions)
+            InlineVideoPlayer(item: item, hostKey: Self.hostKey(item, in: location), aspectRatio: item.aspectRatio, alt: item.title, ownShape: true, accountId: accountId, actions: actions)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {

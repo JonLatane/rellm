@@ -51,7 +51,7 @@ import Components.Users as Users
 import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Grpc
-import Html exposing (Html, a, button, div, img, input, span, text)
+import Html exposing (Html, a, button, div, img, input, node, span, text)
 import Html.Attributes exposing (attribute, class, disabled, href, placeholder, src, type_, value)
 import Html.Events exposing (onClick, onInput)
 import Html.Keyed
@@ -1082,7 +1082,17 @@ view shared model =
             ]
         , div [ class "media-feed-errors" ] errors
         , if not (List.isEmpty items) then
-            div [ class "media-feed-items" ] (List.map card items)
+            -- (`<card-columns>` in public/index.html stacks the video cards, each as tall as its video, column by column.)
+            node
+                (case model.kind of
+                    Videos ->
+                        "card-columns"
+
+                    _ ->
+                        "div"
+                )
+                [ class "media-feed-items" ]
+                (List.map card items)
 
           else
             let
@@ -1329,7 +1339,7 @@ videoCard shared showHost host maybeServer media =
     in
     div [ class "media-card video-card" ]
         [ div [ class "video-card-thumb-wrap" ]
-            [ button [ class "media-card-thumb", onClick (MediaClicked host media.id), attribute "aria-label" ("Play " ++ mediaTitle media) ]
+            [ button [ class "media-card-thumb", MediaRenderer.videoCardShape (MediaViewerPanel.mediaToReference media), onClick (MediaClicked host media.id), attribute "aria-label" ("Play " ++ mediaTitle media) ]
                 (MediaRenderer.posterFrame "🎬"
                     (MediaRenderer.videoPosterUrl maybeServer
                         (RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts host)
@@ -1631,7 +1641,7 @@ fedVideoCard : Shared.Model -> Bool -> FedMedia.Item -> Html Msg
 fedVideoCard shared showHost item =
     div [ class "media-card video-card" ]
         [ div [ class "video-card-thumb-wrap" ]
-            [ button [ class "media-card-thumb", onClick (FedMediaClicked item.host item.media.id), attribute "aria-label" ("Play " ++ fedTitle item) ]
+            [ button [ class "media-card-thumb", MediaRenderer.videoCardShape item.media, onClick (FedMediaClicked item.host item.media.id), attribute "aria-label" ("Play " ++ fedTitle item) ]
                 (MediaRenderer.posterFrame "🎬" (MediaRenderer.videoPosterUrl Nothing Nothing item.media))
             , queueVideoButton (fedQueueVideo shared item) (fedTitle item)
             ]

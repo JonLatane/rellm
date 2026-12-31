@@ -234,6 +234,26 @@ suite =
                         , \_ -> MediaRenderer.videoDownloadSizes (sized [ MEDIACONVERSIONLARGE, MEDIACONVERSIONORIGINAL, MEDIACONVERSIONSMALL ]) |> Expect.equal [ "small", "large", "original" ]
                         ]
                         ()
+            , test "a video's card takes the video's own shape, within reason, or is marked to learn it from the preview" <|
+                \_ ->
+                    let
+                        card : Maybe Float -> Query.Single ()
+                        card ratio =
+                            Html.div [ MediaRenderer.videoCardShape { defaultMediaReference | sizes = [ { defaultMediaSize | conversion = MEDIACONVERSIONORIGINAL, aspectRatio = ratio } ] } ] []
+                                |> Query.fromHtml
+
+                        learns : Selector.Selector
+                        learns =
+                            Selector.attribute (Html.Attributes.attribute "data-learn-shape" "")
+                    in
+                    Expect.all
+                        [ \_ -> card (Just 0.5625) |> Query.has [ Selector.style "aspect-ratio" "0.5625" ]
+                        , \_ -> card (Just 0.5625) |> Query.hasNot [ learns ]
+                        , \_ -> card (Just 20) |> Query.has [ Selector.style "aspect-ratio" "4" ]
+                        , \_ -> card (Just 0) |> Query.has [ learns ]
+                        , \_ -> card Nothing |> Query.has [ learns ]
+                        ]
+                        ()
             , test "a video on one of our servers says which, and what it can be downloaded as; a URL-only one doesn't" <|
                 \_ ->
                     let

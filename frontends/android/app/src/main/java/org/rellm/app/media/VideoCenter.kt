@@ -161,6 +161,8 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     private var patience: Job? = null
     /** How long the videos opened here are, in milliseconds: only a long one is streamed ([VideoStream]). */
     private val lengths = HashMap<String, Long>()
+    /** The shapes of videos (by item ID) whose server doesn't say, as their previews have shown them. */
+    val previewShapes = androidx.compose.runtime.mutableStateMapOf<String, Float>()
     /** The open video has been ready to play: it stays with the address it began from. */
     private var began = false
     private val warmed = HashSet<String>()
