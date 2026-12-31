@@ -135,14 +135,14 @@ struct EventsContent: View {
                 .animatedReorder(events.map(\.id))
             }
             .scrollTargetBehavior(.viewAligned)
-            // The row runs to the screen's edges; its first tile lines up with the content.
-            .padding(.horizontal, strip ? -4 : -12)
-            .contentMargins(.horizontal, strip ? 4 : 12, for: .scrollContent)
+            // Only strips have the row. It runs a little past their edges; its first tile lines up with the content.
+            .padding(.horizontal, -4)
+            .contentMargins(.horizontal, 4, for: .scrollContent)
         }
     }
 }
 
-/// The List/Grid/Row/Calendar switch: the layouts the page offers (`EventLayout.allowed`), as a segmented control.
+/// The layout switch: the ones the page offers (`EventLayout.allowed`), as a segmented control.
 struct EventLayoutPicker: View {
     @ObservedObject var model: EventsModel
 

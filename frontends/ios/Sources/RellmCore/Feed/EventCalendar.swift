@@ -192,13 +192,13 @@ struct EventCalendar: Sendable {
     }
 }
 
-/// How the Events page lays its events out -- the same four layouts as the web app (`EventsDisplayMode`).
+/// How events are laid out, by the web app's names (`EventsDisplayMode`). Which ones a page offers is `allowed`.
 enum EventLayout: String, CaseIterable, Identifiable, Sendable {
     /// One full-width column of cards, a heading per day.
     case list = "List"
     /// A wrapping grid of fixed-size tiles.
     case grid = "Grid"
-    /// A single horizontally scrolling row of the same tiles.
+    /// A single horizontally scrolling row of the same tiles: only in the strips on Home and a profile.
     case row = "Row"
     /// A month grid.
     case calendar = "Calendar"
@@ -214,9 +214,9 @@ enum EventLayout: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The layouts a page offers. The Events tab has them all; the embedded copies (Home, a profile) are a strip, so they
-    /// offer the row and the calendar.
-    static func allowed(embedded: Bool) -> [EventLayout] { embedded ? [.row, .calendar] : [.list, .grid, .row, .calendar] }
+    /// The layouts a page offers. The Events tab has the list, the grid and the calendar; the embedded copies (Home, a
+    /// profile) are a strip, so they offer the row and the calendar.
+    static func allowed(embedded: Bool) -> [EventLayout] { embedded ? [.row, .calendar] : [.list, .grid, .calendar] }
 
     /// What a copy opens in, as the web app's `EventsPage.defaultMode`: the calendar while the reader prefers it (they do until
     /// they switch out of it on the Events page or Home), else the strip's row, else the Events tab's list.
