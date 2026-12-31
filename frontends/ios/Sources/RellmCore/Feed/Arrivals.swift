@@ -7,13 +7,20 @@ public final class Arrivals {
     /// How long after it was loaded a row made for the first time still animates in: a busy screen makes it late.
     public static let fresh: TimeInterval = 0.6
 
+    private var list = ""
     private var keys: [String]?
     private var since: [String: TimeInterval] = [:]
 
     public init() {}
 
-    /// The list now holds `current`. The first call only says what is there to start with.
-    public func note(_ current: [String], at now: TimeInterval) {
+    /// The list now holds `current`. The first call only says what is there to start with, and so does the first of another
+    /// `list` (the same events in another layout).
+    public func note(_ current: [String], of list: String = "", at now: TimeInterval) {
+        if list != self.list {
+            self.list = list
+            keys = nil
+            since = [:]
+        }
         let before = keys
         keys = current
         guard let before, before != current else { return }

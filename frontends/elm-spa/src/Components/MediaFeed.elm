@@ -4,7 +4,7 @@ module Components.MediaFeed exposing
     , Msg
     , applyEdit
     , creditsLine
-    , distinctReferences
+    , galleryItems
     , init
     , mergeByRecency
     , replaceMedia
@@ -58,6 +58,7 @@ import Grpc
 import Html exposing (Html, a, button, div, img, input, span, text)
 import Html.Attributes exposing (attribute, class, classList, disabled, href, placeholder, src, type_, value)
 import Html.Events exposing (onClick, onInput)
+import Json.Decode
 import Html.Keyed
 import Process
 import Proto.Rellm exposing (Author, GetMediaRequest, GetMediaResponse, Media, MediaMetadata, MediaReference, Post, defaultGetMediaRequest, defaultMediaMetadata)
@@ -107,8 +108,7 @@ type alias Model =
     -- One per enabled server, keyed by `frontendHost` -- see `retryFetch`.
     , feeds : Dict String HostFeed
 
-    -- One per Mastodon instance / Bluesky source whose posts are searched for video/audio (always empty for
-    -- `Images`), keyed by its `"mastodon:"`/`"bluesky:"`-tagged host -- see `federatedSources`.
+    -- One per Mastodon instance / Bluesky source whose posts are searched for media, keyed by its `"mastodon:"`/`"bluesky:"`-tagged host -- see `federatedSources`.
     , federated : Dict String FedFeed
 
     -- What's on screen, by `entryKey`: each item arrives (and leaves) with `UI.Flip`, as posts and events do. Kept in step with
@@ -118,6 +118,9 @@ type alias Model =
     -- Bumped after every add-to-queue pick, which re-creates the rows' hidden `<select>`s (see
     -- `queueButton`) so they're blank again.
     , queueGeneration : Int
+
+    -- The federated image items whose small copy couldn't be loaded -- see `ThumbnailFailed`.
+    , failedThumbnails : Set String
     }
 
 
@@ -253,7 +256,10 @@ type Msg
     | LoadMoreClicked
     | MediaClicked String String
     | GotFederated String Int Bool (Result Http.Error ( Maybe AccountsPanel.Msg, List FedMedia.Item, Maybe String ))
+      -- The source's key, and the item's own `id` (not its file's, which two posts can share).
     | FedMediaClicked String String
+      -- An image tile's small copy couldn't be loaded (the item's `id`): the tile shows the image itself.
+    | ThumbnailFailed String
       -- A video card's "Add To Queue": the video (see `rellmQueueVideo`/`fedQueueVideo`) and its title.
     | QueueVideo AudioPlayerPanel.VideoItem String
     | FedQueuePicked String String String
@@ -274,7 +280,7 @@ for none.
 -}
 init : Shared.Model -> Kind -> String -> ( Model, Effect Msg )
 init shared kind searchText =
-    retryFetch shared { kind = kind, searchText = searchText, searchVersion = 0, feeds = Dict.empty, federated = Dict.empty, animations = Dict.empty, queueGeneration = 0 }
+    retryFetch shared { kind = kind, searchText = searchText, searchVersion = 0, feeds = Dict.empty, federated = Dict.empty, animations = Dict.empty, queueGeneration = 0, failedThumbnails = Set.empty }
 
 
 emptyHostFeed : HostFeed
@@ -641,57 +647,57 @@ updateFeeds shared msg model =
                 Nothing ->
                     ( model, forwardRefresh )
 
-        FedMediaClicked key mediaId ->
+        FedMediaClicked key itemId ->
             let
                 items : List FedMedia.Item
                 items =
                     Dict.get key model.federated
-                        |> Maybe.map .items
+                        |> Maybe.map (.items >> galleryItems itemId)
                         |> Maybe.withDefault []
-
-                -- Where each item's post is in the Rellm UI: the viewer's "View post" button, and the audio
-                -- player's "Opened from post" link, go there.
-                postLinks : Dict String String
-                postLinks =
-                    items
-                        |> List.map (\item -> ( item.media.id, Posts.postHref shared.accounts.mainFrontendHost item.host item.post ))
-                        |> Dict.fromList
-
-                references : List MediaReference
-                references =
-                    List.map .media items
             in
-            ( model
-            , if model.kind == Audio then
-                Effect.batch
-                    (Effect.fromShared (Shared.AudioPlayerPanelMsg (AudioPlayerPanel.Open references mediaId key))
-                        :: (postLinks
-                                |> Dict.toList
-                                |> List.map (\( id, link ) -> Effect.fromShared (Shared.AudioPlayerPanelMsg (AudioPlayerPanel.AttachPostUrl id key (Just link))))
-                           )
+            case items |> List.filter (\item -> item.id == itemId) |> List.head of
+                Nothing ->
+                    ( model, Effect.none )
+
+                Just clicked ->
+                    let
+                        -- (As in `MediaClicked`: a video opens alone, tracks and images with the others listed.)
+                        shown : List FedMedia.Item
+                        shown =
+                            if model.kind == Videos then
+                                [ clicked ]
+
+                            else
+                                items
+
+                        references : List MediaReference
+                        references =
+                            List.map .media shown
+
+                        -- Where each item's post is in the Rellm UI: the viewer's "View post" button, and the audio
+                        -- player's "Opened from post" link, go there.
+                        postLinks : List ( String, String )
+                        postLinks =
+                            shown |> List.map (\item -> ( item.media.id, Posts.postHref shared.accounts.mainFrontendHost item.host item.post ))
+                    in
+                    ( model
+                    , if model.kind == Audio then
+                        Effect.batch
+                            (Effect.fromShared (Shared.AudioPlayerPanelMsg (AudioPlayerPanel.Open references clicked.media.id key))
+                                :: (postLinks
+                                        |> List.map (\( id, link ) -> Effect.fromShared (Shared.AudioPlayerPanelMsg (AudioPlayerPanel.AttachPostUrl id key (Just link))))
+                                   )
+                            )
+
+                      else
+                        Effect.fromShared
+                            (Shared.MediaViewerPanelMsg
+                                (MediaViewerPanel.OpenWithPostLinks references (Dict.fromList postLinks) clicked.media.id key)
+                            )
                     )
 
-              else
-                let
-                    -- (As in `MediaClicked`: a video opens alone, images are a gallery.)
-                    shown : List MediaReference
-                    shown =
-                        if model.kind == Videos then
-                            singleReference mediaId references
-
-                        else
-                            distinctReferences references
-                in
-                Effect.fromShared
-                    (Shared.MediaViewerPanelMsg
-                        (MediaViewerPanel.OpenWithPostLinks
-                            shown
-                            (Dict.filter (\id _ -> List.any (\reference -> reference.id == id) shown) postLinks)
-                            mediaId
-                            key
-                        )
-                    )
-            )
+        ThumbnailFailed itemId ->
+            ( { model | failedThumbnails = Set.insert itemId model.failedThumbnails }, Effect.none )
 
         FedQueuePicked key mediaId choice ->
             ( { model | queueGeneration = model.queueGeneration + 1 }
@@ -908,19 +914,25 @@ entries shared model =
            )
 
 
-{-| The references without repeats of an ID (two posts can carry the same picture), since the viewer pages by ID. Pure so it's
-unit-testable.
+{-| The items a viewer or player opened on `itemId` goes through: one for each file, since both go by the file's ID, and two posts can
+carry the same one -- then it is the clicked item that stays, with its own post. Pure so it's unit-testable.
 -}
-distinctReferences : List MediaReference -> List MediaReference
-distinctReferences references =
-    references
+galleryItems : String -> List FedMedia.Item -> List FedMedia.Item
+galleryItems itemId items =
+    let
+        clickedMedia : Maybe String
+        clickedMedia =
+            items |> List.filter (\item -> item.id == itemId) |> List.head |> Maybe.map (\item -> item.media.id)
+    in
+    items
+        |> List.filter (\item -> item.id == itemId || Just item.media.id /= clickedMedia)
         |> List.foldl
-            (\reference ( seen, kept ) ->
-                if Set.member reference.id seen then
+            (\item ( seen, kept ) ->
+                if Set.member item.media.id seen then
                     ( seen, kept )
 
                 else
-                    ( Set.insert reference.id seen, reference :: kept )
+                    ( Set.insert item.media.id seen, item :: kept )
             )
             ( Set.empty, [] )
         |> Tuple.second
@@ -1125,7 +1137,7 @@ view shared model =
                             fedVideoCard shared showHost item
 
                         Images ->
-                            fedImageTile shared showHost item
+                            fedImageTile shared (Set.member item.id model.failedThumbnails) showHost item
 
                 RellmEntry host media ->
                     let
@@ -1737,12 +1749,12 @@ fedVideoCard : Shared.Model -> Bool -> FedMedia.Item -> Html Msg
 fedVideoCard shared showHost item =
     div [ class "media-card video-card" ]
         [ div [ class "video-card-thumb-wrap" ]
-            [ button [ class "media-card-thumb", MediaRenderer.videoCardShape item.media, onClick (FedMediaClicked item.host item.media.id), attribute "aria-label" ("Play " ++ fedTitle item) ]
+            [ button [ class "media-card-thumb", MediaRenderer.videoCardShape item.media, onClick (FedMediaClicked item.host item.id), attribute "aria-label" ("Play " ++ fedTitle item) ]
                 (MediaRenderer.posterFrame "🎬" (MediaRenderer.videoPosterUrl Nothing Nothing item.media))
             , queueVideoButton (fedQueueVideo shared item) (fedTitle item)
             ]
         , div [ class "media-card-meta" ]
-            [ button [ class "media-card-title", onClick (FedMediaClicked item.host item.media.id) ] [ text (fedTitle item) ]
+            [ button [ class "media-card-title", onClick (FedMediaClicked item.host item.id) ] [ text (fedTitle item) ]
             , div [ class "media-card-sub" ]
                 [ fedAuthorLink shared True item
                 , span [ class "media-card-date" ] [ text (fedDateLabel shared item) ]
@@ -1786,7 +1798,7 @@ fedAudioRow shared queueGeneration showHost item =
                    )
             )
         ]
-        [ button [ class "media-card-thumb", onClick (FedMediaClicked item.host item.media.id), attribute "aria-label" ("Play " ++ fedTitle item) ]
+        [ button [ class "media-card-thumb", onClick (FedMediaClicked item.host item.id), attribute "aria-label" ("Play " ++ fedTitle item) ]
             [ span [ class "media-card-thumb-placeholder" ] [ text "🎵" ]
             , case nowPlaying of
                 Just playing ->
@@ -1807,7 +1819,7 @@ fedAudioRow shared queueGeneration showHost item =
                     span [ class "media-card-play" ] [ text Glyph.play ]
             ]
         , div [ class "media-card-meta" ]
-            [ button [ class "media-card-title", onClick (FedMediaClicked item.host item.media.id) ] [ text (fedTitle item) ]
+            [ button [ class "media-card-title", onClick (FedMediaClicked item.host item.id) ] [ text (fedTitle item) ]
             , div [ class "media-card-sub" ]
                 [ fedAuthorLink shared True item
                 , hostBadge showHost item.host
@@ -1868,15 +1880,27 @@ imageTile shared showHost host maybeServer media =
         ]
 
 
-{-| An image from a Mastodon/Bluesky post -- `imageTile`'s counterpart, opening in the same viewer.
+{-| An image from a Mastodon/Bluesky post -- `imageTile`'s counterpart, opening in the same viewer. It shows the
+image's small copy, whose address is worked out from the image's: where that is wrong (a signed address, another way of keeping
+files), the image itself.
 -}
-fedImageTile : Shared.Model -> Bool -> FedMedia.Item -> Html Msg
-fedImageTile shared showHost item =
+fedImageTile : Shared.Model -> Bool -> Bool -> FedMedia.Item -> Html Msg
+fedImageTile shared thumbnailFailed showHost item =
     div [ class "media-card image-tile" ]
-        [ button [ class "media-card-thumb", onClick (FedMediaClicked item.host item.media.id), attribute "aria-label" ("View " ++ fedTitle item) ]
+        [ button [ class "media-card-thumb", onClick (FedMediaClicked item.host item.id), attribute "aria-label" ("View " ++ fedTitle item) ]
             [ case item.media.url of
                 Just url ->
-                    img [ src (VideoPoster.imageThumbnailUrl url), attribute "alt" (fedTitle item), attribute "loading" "lazy" ] []
+                    img
+                        (attribute "alt" (fedTitle item)
+                            :: attribute "loading" "lazy"
+                            :: (if thumbnailFailed then
+                                    [ src url ]
+
+                                else
+                                    [ src (VideoPoster.imageThumbnailUrl url), Html.Events.on "error" (Json.Decode.succeed (ThumbnailFailed item.id)) ]
+                               )
+                        )
+                        []
 
                 Nothing ->
                     span [ class "media-card-thumb-placeholder" ] [ text "🖼️" ]

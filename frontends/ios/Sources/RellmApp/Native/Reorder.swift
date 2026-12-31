@@ -103,7 +103,7 @@ private struct Arriving: ViewModifier {
 
 extension Arrivals {
     /// Follows the rows shown, by the keys they are asked about with. Called as the list's body is made, before its rows are.
-    func note(_ keys: [String]) { note(keys, at: ProcessInfo.processInfo.systemUptime) }
+    func note(_ keys: [String], of list: String = "") { note(keys, of: list, at: ProcessInfo.processInfo.systemUptime) }
 }
 
 extension View {

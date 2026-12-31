@@ -4,10 +4,11 @@ import Components.MediaFeed as MediaFeed
 import Components.Pages.MediaPage as MediaPage
 import Dict
 import Expect
-import Proto.Rellm exposing (GetMediaRequest, Media, MediaMetadata, MediaReference, defaultMedia, defaultMediaMetadata, defaultMediaReference)
+import Proto.Rellm exposing (GetMediaRequest, Media, MediaMetadata, MediaReference, defaultMedia, defaultMediaMetadata, defaultMediaReference, defaultPost)
 import Proto.Rellm.NavigationTab exposing (NavigationTab(..))
 import Proto.Rellm.Visibility exposing (Visibility(..))
 import Protobuf.Types.Int64 as Int64
+import Shared.Federation.Media as FedMedia
 import Shared.MediaViewerPanel as MediaViewerPanel
 import Test exposing (Test, describe, test)
 import UI.CustomNav as CustomNav
@@ -57,13 +58,19 @@ suite =
                         |> List.map .id
                         |> Expect.equal [ "a" ]
             ]
-        , test "MediaFeed.distinctReferences keeps the first of each ID, in order" <|
+        , test "MediaFeed.galleryItems has each file once, the clicked item's with its own post" <|
             \_ ->
-                [ "a", "b", "a", "c" ]
-                    |> List.map (\id -> { defaultMediaReference | id = id })
-                    |> MediaFeed.distinctReferences
-                    |> List.map .id
-                    |> Expect.equal [ "a", "b", "c" ]
+                let
+                    item : String -> String -> FedMedia.Item
+                    item id mediaId =
+                        { host = "bluesky:bsky.app", id = id, kind = FedMedia.ImageKind, media = { defaultMediaReference | id = mediaId }, post = defaultPost }
+
+                    items : List FedMedia.Item
+                    items =
+                        [ item "1/a" "a", item "1/b" "b", item "2/a" "a", item "3/c" "c", item "4/b" "b" ]
+                in
+                ( MediaFeed.galleryItems "2/a" items |> List.map .id, MediaFeed.galleryItems "1/a" items |> List.map .id )
+                    |> Expect.equal ( [ "1/b", "2/a", "3/c" ], [ "1/a", "1/b", "3/c" ] )
         , describe "MediaFeed.singleReference"
             [ test "keeps exactly the one reference, even when two entries share its id (two posts with the same video)" <|
                 \_ ->
