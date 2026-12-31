@@ -84,6 +84,7 @@ import Shared.MarkdownPanel as MarkdownPanel
 import Shared.MyMediaPanel as MyMediaPanel
 import Shared.Time as SharedTime
 import Task
+import Time
 import UI
 import UI.Classes exposing (classes, hostnameToCSSClass, openClosedClass)
 import UI.FlipTracker as Flip
@@ -357,7 +358,7 @@ type Msg
     | GotPasswordResetSaveResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
     | SessionsExpandedToggled
     | SessionsRetryClicked
-    | GotSessions (Result Grpc.Error ( Maybe AccountsPanel.Msg, List RefreshTokenMetadata ))
+    | GotSessions (Result Grpc.Error ( Maybe AccountsPanel.Msg, { tokens : List RefreshTokenMetadata, now : Time.Posix } ))
     | SignOutSessionsClicked SignOut.Sessions
     | SessionsFlipMsg Flip.Msg
     | GotSessionSignedOut (Result Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty ))
@@ -4247,17 +4248,25 @@ updateInner shared msg model =
                     else
                         ( { model | sessionsExpanded = True, sessions = SessionsLoading }, loadSessionsEffect shared model )
 
-                _ ->
+                -- Opening it again brings the list up to date, in place.
+                SessionsLoaded ->
+                    if model.sessionsExpanded then
+                        ( { model | sessionsExpanded = False }, Effect.none )
+
+                    else
+                        ( { model | sessionsExpanded = True }, loadSessionsEffect shared model )
+
+                SessionsLoading ->
                     ( { model | sessionsExpanded = not model.sessionsExpanded }, Effect.none )
 
         SessionsRetryClicked ->
             ( { model | sessions = SessionsLoading }, loadSessionsEffect shared model )
 
-        GotSessions (Ok ( maybeAccountsPanelMsg, tokens )) ->
+        GotSessions (Ok ( maybeAccountsPanelMsg, { tokens, now } )) ->
             let
                 items : List (Flip.Item SessionsPage.SessionListRow)
                 items =
-                    SessionsPage.sessionListRows shared.time.now tokens
+                    SessionsPage.sessionListRows now tokens
                         |> List.map (\row -> { key = SessionsPage.sessionListRowKey row, level = sessionsLevel, parent = Nothing, data = row })
 
                 ( sessionsList, cmd ) =
@@ -4471,7 +4480,8 @@ loadSessionsEffect shared model =
     case serverAndAccount shared model of
         Just ( server, account ) ->
             Users.getRefreshTokens shared.accounts ( Just account.userId, server.frontendHost )
-                |> Task.map (Tuple.mapSecond .refreshTokens)
+                -- (With the time as of now: `shared.time.now` is when the app started, which can be days ago.)
+                |> Task.andThen (\( msg, { refreshTokens } ) -> Task.map (\now -> ( msg, { tokens = refreshTokens, now = now } )) Time.now)
                 |> attemptInActingEpoch model GotSessions
                 |> Effect.fromCmd
 
@@ -4508,7 +4518,8 @@ signOutSessions shared model { cardKey, sessions } =
                         Users.deleteRefreshTokens shared.accounts target { ids = [], others = True }
 
                     SignOut.InactiveSessions ->
-                        Users.deleteRefreshTokensWhere (SessionsPage.isInactive shared.time.now) shared.accounts target
+                        Time.now
+                            |> Task.andThen (\now -> Users.deleteRefreshTokensWhere (SessionsPage.isInactive now) shared.accounts target)
                   )
                     |> attemptInActingEpoch model GotSessionSignedOut
                     |> Effect.fromCmd
