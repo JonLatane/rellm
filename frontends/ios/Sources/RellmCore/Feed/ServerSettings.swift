@@ -88,6 +88,7 @@ struct FeatureDraft: Equatable, Sendable {
     var enableReplies = true
     // Posts.
     var defaultSort: Rellm_DefaultPostsSort = .recent
+    var anonymousStars = true
     // Events.
     var calendarLookbackDays = ""
     var calendarDisplayMode: Rellm_CalendarDisplayMode = .calendarDisplayWeek
@@ -126,6 +127,7 @@ struct FeatureDraft: Equatable, Sendable {
                    singular: s.hasAliasSingular ? s.aliasSingular : nil, plural: s.hasAliasPlural ? s.aliasPlural : nil)
             enableReplies = s.hasEnableReplies ? s.enableReplies : true
             defaultSort = s.defaultSort
+            anonymousStars = s.hasUnauthenticatedStarCountsEnabled ? s.unauthenticatedStarCountsEnabled : true
         case .events:
             let s = configuration.eventSettings
             common(visible: s.visible, moderation: s.defaultModeration, visibility: s.defaultVisibility,
@@ -181,6 +183,7 @@ struct FeatureDraft: Equatable, Sendable {
             if let a = alias(aliasPlural) { s.aliasPlural = a } else { s.clearAliasPlural() }
             s.enableReplies = enableReplies
             s.defaultSort = defaultSort
+            s.unauthenticatedStarCountsEnabled = anonymousStars
             configuration.postSettings = s
         case .events:
             var s = configuration.eventSettings

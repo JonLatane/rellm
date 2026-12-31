@@ -18,8 +18,8 @@ fun Timestamp.toInstant(): Instant = Instant.ofEpochSecond(seconds, nanos.toLong
 
 fun Instant.toTimestamp(): Timestamp = Timestamp.newBuilder().setSeconds(epochSecond).setNanos(nano).build()
 
-/** Rellm's protobuf messages -> the app's own models, for one server. */
-class RellmAdapter(val endpoint: ServerEndpoint) {
+/** Rellm's protobuf messages -> the app's own models, for one server. [readAt]: when what it adapts was asked for ([FeedPost.readAt]). */
+class RellmAdapter(val endpoint: ServerEndpoint, private val readAt: Instant? = null) {
     val source = FeedSource(SourceKind.RELLM, endpoint.host)
     private val markdown = MarkdownParser(endpoint.origin)
 
@@ -99,9 +99,10 @@ class RellmAdapter(val endpoint: ServerEndpoint) {
             id = "${source.id}/${post.id}", sourceId = post.id, source = source,
             author = if (post.hasAuthor()) author(post.author) else FeedAuthor("", source, "Unknown", "", null, null),
             createdAt = (if (post.hasPublishedAt()) post.publishedAt else post.createdAt).toInstant(), title = title, content = content,
-            media = post.mediaList.mapNotNull(::feedMedia), replyCount = post.replyCount, likeCount = post.unauthenticatedStarCount.toInt(),
+            media = post.mediaList.mapNotNull(::feedMedia), replyCount = post.replyCount, likeCount = (post.unauthenticatedStarCount + post.authenticatedStarCount).toInt(),
+            starredHere = post.hasCurrentUserStarredAt(), savedHere = post.hasCurrentUserSavedAt(), isOccasion = post.context == Posts.PostContext.OCCASION,
             permalink = endpoint.url("/post/${post.id}"), link = if (post.hasLink() && post.link.isNotEmpty()) post.link else null,
-            tags = post.tagsList.map(::tag), quoted = if (post.hasQuotedPost()) listOf(post(post.quotedPost)) else emptyList(),
+            tags = post.tagsList.map(::tag), quoted = if (post.hasQuotedPost()) listOf(post(post.quotedPost)) else emptyList(), readAt = readAt ?: Instant.now(),
         )
     }
 
@@ -130,7 +131,7 @@ class RellmAdapter(val endpoint: ServerEndpoint) {
                 location = if (occasion.hasLocation()) occasion.location.uniformlyFormattedAddress else null,
                 media = eventPost.media, permalink = endpoint.url("/event/${event.post.id}"),
                 goingCount = rsvp?.goingAttendees ?: 0, interestedCount = rsvp?.interestedAttendees ?: 0,
-                occasionCount = maxOf(event.occasionCount.toInt(), event.occasionsCount),
+                occasionCount = maxOf(event.occasionCount.toInt(), event.occasionsCount), markable = occasionPost.markable,
             )
         }
     }

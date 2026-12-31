@@ -595,14 +595,89 @@
   padding: 0.05rem 0.3rem;
 }
 
+/* (A `button`, where it can be pressed.) */
 .post-star {
   display: inline-block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
   cursor: pointer;
   transition: color 0.2s ease, transform 0.15s ease;
 }
 
 .post-star.starred {
   transform: scale(1.2);
+}
+
+/* The star with its count, then the save (`Components.Posts.starButton`): one item wherever a meta line puts it, never split over two lines. */
+.post-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75em;
+  white-space: nowrap;
+}
+
+/* A bookmark cut out of the button's text color, so that it takes the star's colors: a frame until the post is saved, then solid. The
+   notch at its foot is part of the shape. */
+.post-save-icon {
+  display: block;
+  width: 0.62em;
+  height: 0.9em;
+  background: currentColor;
+  clip-path: polygon(evenodd,
+      0 0, 100% 0, 100% 100%, 50% 74%, 0 100%, 0 0,
+      17% 12%, 17% 77%, 50% 60%, 83% 77%, 83% 12%, 17% 12%);
+}
+
+.post-save.starred .post-save-icon {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
+}
+
+/* A bigger thing to press than it is to look at. */
+.post-save {
+  padding: 0.25rem 0.3rem;
+  margin: -0.25rem -0.3rem;
+}
+
+/* "Starred by", on a post's or event's own page (`StarredPanel.starredByView`). */
+.starred-by {
+  flex: 1 1 100%;
+  font-size: 0.85rem;
+}
+
+.starred-by-toggle,
+.starred-by-more {
+  padding: 0.15rem 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: inherit;
+}
+
+.starred-by-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.3rem;
+}
+
+.starred-by-server {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.8rem;
+}
+
+.starred-by-server-name {
+  flex: 1 1 100%;
+  font-weight: 600;
+}
+
+.starred-by-note {
+  color: var(--muted);
 }
 
 .post-detail {
@@ -1061,7 +1136,7 @@
    line; the merged load-more/collapse/expand button (which also carries the
    reply/response count) and the "Loading replies…" placeholder then sit just
    to its right, in the corner. */
-.post-reply-actions .post-star {
+.post-reply-actions .post-marks {
   margin-left: auto;
 }
 

@@ -95,6 +95,9 @@ node "$ROOT/e2e/auth_session.cjs" || status=$?
 echo "== backend: inbox stream (GetInbox / StreamInbox) over gRPC-web"
 node "$ROOT/e2e/inbox_stream.cjs" || status=$?
 
+echo "== backend: stars and saves across servers over gRPC-web"
+node "$ROOT/e2e/stars.cjs" || status=$?
+
 # Browser half: the real Elm SPA against both servers. Uses the production build in frontends/elm-spa/public/dist
 # (E2E_BUILD_ELM=1 builds it first; in the Claude cloud sandbox set E2E_ELM_BUILD_CMD=".claude/skills/elm-sandbox/check.sh build").
 ELM_DIST="$ROOT/frontends/elm-spa/public/dist/elm.js"
@@ -115,6 +118,8 @@ else
     ELM_URL="http://localhost:$ELM_PORT" node "$ROOT/e2e/browser_auth_session.cjs" || status=$?
     echo "== browser: Elm SPA Messages panel fed by the inbox stream (no polling; counts, indicator, hidden tab)"
     ELM_URL="http://localhost:$ELM_PORT" node "$ROOT/e2e/browser_inbox_stream.cjs" || status=$?
+    echo "== browser: Elm SPA stars and saves of another server's posts and media"
+    ELM_URL="http://localhost:$ELM_PORT" node "$ROOT/e2e/browser_stars.cjs" || status=$?
   else
     echo "== browser: skipped, no Elm build at frontends/elm-spa/public/dist (set E2E_BUILD_ELM=1)"
   fi

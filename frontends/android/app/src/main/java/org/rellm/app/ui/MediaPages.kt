@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,6 +87,11 @@ import org.rellm.app.AppModel
 import org.rellm.core.content.MediaLink
 import org.rellm.core.feed.ByteFormat
 import org.rellm.core.feed.FeedFailure
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import org.rellm.core.accounts.RellmAccount
+import org.rellm.core.feed.Mark
+import org.rellm.core.feed.marked
 import org.rellm.core.feed.MediaAdapter
 import org.rellm.core.feed.Countabilibar
 import org.rellm.core.feed.FeedAuthor
@@ -375,17 +381,72 @@ fun MyMediaPage(title: String? = "My Media") {
         val photos = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(20)) { upload(it) }
         val files = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { upload(it) }
         val busy = uploader.state is MediaUploader.State.Uploading
-        Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Null: the account's own uploads; else what it has starred or saved.
+        var mark by remember { mutableStateOf<Mark?>(null) }
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, value) in listOf("My Media" to null, "Starred" to Mark.STAR, "Saved" to Mark.SAVE)) FilterChip(mark == value, { mark = value }, label = { Text(label) })
+        }
+        if (mark == null) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ photos.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }, enabled = !busy) { Text("Upload Photos & Videos") }
             OutlinedButton({ files.launch(arrayOf("*/*")) }, enabled = !busy) { Text("Upload Files") }
         }
-        UploadStatus(uploader, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        if (mark == null) UploadStatus(uploader, Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(mediaModel.kindFilter == null, { mediaModel.chooseKind(null) }, label = { Text("All") })
             for ((label, kind) in listOf("Video" to MediaKind.VIDEO, "Audio" to MediaKind.AUDIO, "Images" to MediaKind.IMAGE)) FilterChip(mediaModel.kindFilter == kind, { mediaModel.chooseKind(kind) }, label = { Text(label) })
         }
-        MediaListPage(mediaModel, manage = true, title = title)
+        mark?.let { MarkedMediaList(account, it, mediaModel.kindFilter) } ?: MediaListPage(mediaModel, manage = true, title = title)
     }
+}
+
+/** The media an account has starred or saved, latest first. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun MarkedMediaList(account: RellmAccount, mark: Mark, kind: MediaKind?) {
+    val starred = LocalModel.current.starredModel
+    val list = starred.accountLists(mark).firstOrNull { it.accountId == account.id }
+    val media = list?.items.orEmpty().filter { it.isMedia } + list?.olderMedia.orEmpty()
+    val arrivals = key(mark, account.id) { rememberArrivals(media.map { it.id }) }
+    val items = media.filter { item ->
+        // (What an item only named here is, is known once it has been read.)
+        (kind == null || (starred.detail(item) as? StarredModel.Detail.Media)?.media?.kind?.let { it == kind } ?: true)
+    }
+    PullToRefreshBox(starred.refreshing, starred::refresh, Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(items, key = { it.id }) {
+                Box(Modifier.animateItem(null, arrivals.slide(), ArrivalState.fadeOut).arriving(arrivals, it.id)) { MarkedItemRow(mark, it) }
+            }
+            item("end") {
+                when {
+                    list?.failed == true -> ErrorLine("Couldn't load these.", onRetry = { starred.retry(list.id) })
+                    list != null && (list.loading || !list.loaded) -> Loading()
+                    items.isEmpty() -> EmptyState(if (mark == Mark.STAR) "Nothing starred yet" else "Nothing saved yet", "${if (mark == Mark.STAR) "Star" else "Save"} a video, track or image anywhere to find it here.")
+                }
+            }
+        }
+    }
+}
+
+/** A starred or saved media item, which opens where it stands: a track in the player, a video or picture over the whole screen. */
+@Composable
+fun MarkedMediaCard(item: RellmMedia) {
+    val model = LocalModel.current
+    var viewing by remember(item.id) { mutableStateOf(false) }
+    var editing by remember(item.id) { mutableStateOf<MediaEditTarget?>(null) }
+    SourceCard(item.source) {
+        Box(Modifier.padding(12.dp)) {
+            MediaRow(item, showsServer = true, Management(mediaEditTarget(item)?.let { target -> { editing = target } }, null)) { from ->
+                when (item.kind) {
+                    MediaKind.AUDIO -> if (model.playback.isCurrent(item.id)) model.playback.toggle() else model.playback.play(listOf(item), 0)
+                    MediaKind.VIDEO -> model.video.open(item, from = from)
+                    MediaKind.IMAGE -> viewing = true
+                    MediaKind.OTHER -> Unit
+                }
+            }
+        }
+    }
+    if (viewing) MediaGallery(listOf(item), 0, 0, false, {}, {}) { viewing = false }
+    editing?.let { target -> MediaEditorDialog(target, onChanged = {}, onClose = { editing = null }) }
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -490,12 +551,13 @@ private fun ManageMenu(item: RellmMedia, management: Management, modifier: Modif
     val profile = item.author?.profile?.takeIf { item.accountId == null }
     // What "Copy Link" copies: the item's own address on its server (none for a file from another network's post).
     val link = MediaLink.url(item)
-    if (!PlaybackQueue.accepts(item) && item.postRoute == null && profile == null && link == null && management.edit == null && management.delete == null) return
+    if (!PlaybackQueue.accepts(item) && item.postRoute == null && profile == null && link == null && management.edit == null && management.delete == null && item.marked == null) return
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         IconButton({ open = true }, Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, "More", tint = tint) }
         DropdownMenu(open, { open = false }) {
             QueueMenuItems(item) { open = false }
+            MarkMenuItems(item) { open = false }
             item.postRoute?.let { route -> DropdownMenuItem(text = { Text("View Post") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.Article, null) }, colors = menuItemColors(), onClick = { open = false; nav.push(route) }) }
             profile?.let { ref -> DropdownMenuItem(text = { Text("View Profile") }, leadingIcon = { Icon(Icons.Filled.Person, null) }, colors = menuItemColors(), onClick = { open = false; nav.push(Route.Profile(ref)) }) }
             management.edit?.let { edit -> DropdownMenuItem(text = { Text("Edit Details") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, colors = menuItemColors(), onClick = { open = false; edit() }) }
@@ -507,7 +569,7 @@ private fun ManageMenu(item: RellmMedia, management: Management, modifier: Modif
 
 /** A menu item whose glyph and words are one color: the text's, or a destructive item's red. */
 @Composable
-private fun menuItemColors(color: Color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface) =
+fun menuItemColors(color: Color = androidx.compose.material3.MaterialTheme.colorScheme.onSurface) =
     androidx.compose.material3.MenuDefaults.itemColors(textColor = color, leadingIconColor = color)
 
 /** "Play Next" and "Add to Queue" in a track's or video's menu (nothing for anything else, or for what is playing). */
@@ -595,6 +657,7 @@ private fun VideoCard(item: RellmMedia, showsServer: Boolean, management: Manage
             Column(Modifier.weight(1f)) {
                 Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 MediaByline(item, showsServer)
+                MarkButtons(item)
             }
             ManageMenu(item, management)
         }
@@ -616,6 +679,7 @@ private fun ImageCell(item: RellmMedia, showsServer: Boolean, management: Manage
             Text(item.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val line = listOfNotNull(item.authorName, item.source.host.takeIf { showsServer }).joinToString("  ")
             if (line.isNotEmpty()) Text(line, color = Color.White.copy(alpha = 0.88f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            MarkButtons(item, onDark = true)
         }
         if (licensed) Text("Licensed", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.Black, modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.8f)).padding(horizontal = 6.dp, vertical = 2.dp))
         ManageMenu(item, management, Modifier.align(Alignment.TopEnd), tint = Color.White)
@@ -747,6 +811,7 @@ private fun MediaRow(item: RellmMedia, showsServer: Boolean, management: Managem
                 item.source.title.takeIf { showsServer },
             )
             Text(facts.joinToString(" · "), fontSize = 11.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            MarkButtons(item)
             if (failed) Text("Couldn't open the file", fontSize = 11.sp, color = androidx.compose.material3.MaterialTheme.colorScheme.error)
         }
         if (downloading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -778,6 +843,7 @@ private fun MediaGallery(latest: List<RellmMedia>, listing: Int, start: Int, has
         onPage = { page -> if (current && hasMore && page >= images.size - 3) loadMore() },
         actions = { page ->
             val item = images.getOrNull(page)
+            if (item != null) MarkButtons(item, Modifier.background(Color.Black.copy(alpha = 0.5f), CircleShape), onDark = true)
             if (item != null) GalleryEditButton(item, onChanged)
             if (item != null) IconButton(onClick = {
                 if (!sharing) { sharing = true; scope.launch { val uri = MediaShare.export(context, model, item); sharing = false; if (uri != null) MediaShare.share(context, uri, item.contentType) } }

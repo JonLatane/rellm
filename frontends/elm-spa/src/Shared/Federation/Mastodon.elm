@@ -34,7 +34,7 @@ module Shared.Federation.Mastodon exposing
     , maxIdBefore
     , maxIdParam
     , pageOf
-    , fetchFavourites
+    , fetchBookmarks, fetchFavourites
     , isOnInstance
     , nextLink
     , fetchEmbeddedStatus
@@ -46,7 +46,7 @@ module Shared.Federation.Mastodon exposing
     , lookupAccount
     , resolveStatusId
     , searchAccounts
-    , setFavourite
+    , setBookmark, setFavourite
     , toPost
     , toPostIncludingSensitiveMedia
     )
@@ -941,11 +941,36 @@ have (the instance answers 403, surfacing as `Http.BadStatus 403`). Idempotent o
 (favouriting an already-favourited status just returns it again), so callers needn't check first.
 -}
 setFavourite : Bool -> String -> String -> String -> Task Http.Error ()
-setFavourite favourite instanceHost accessToken statusId =
+setFavourite favourite =
+    statusAction
+        (if favourite then
+            "favourite"
+
+         else
+            "unfavourite"
+        )
+
+
+{-| `POST /api/v1/statuses/:id/bookmark` (or `/unbookmark`), as `setFavourite`. Needs the `write:bookmarks` scope, which an account
+connected before Rellm asked for it doesn't have (a 403): it has to be connected again.
+-}
+setBookmark : Bool -> String -> String -> String -> Task Http.Error ()
+setBookmark bookmark =
+    statusAction
+        (if bookmark then
+            "bookmark"
+
+         else
+            "unbookmark"
+        )
+
+
+statusAction : String -> String -> String -> String -> Task Http.Error ()
+statusAction action instanceHost accessToken statusId =
     Http.task
         { method = "POST"
         , headers = [ Http.header "Authorization" ("Bearer " ++ accessToken) ]
-        , url = "https://" ++ instanceHost ++ "/api/v1/statuses/" ++ statusId ++ "/" ++ (if favourite then "favourite" else "unfavourite")
+        , url = "https://" ++ instanceHost ++ "/api/v1/statuses/" ++ statusId ++ "/" ++ action
         , body = Http.emptyBody
         , resolver = jsonResolver (Decode.succeed ()) (\metadata _ -> Http.BadStatus metadata.statusCode)
         , timeout = Just 10000
@@ -1038,6 +1063,13 @@ so it is only followed if it is on the account's own instance.
 fetchFavourites : String -> String -> Task Http.Error ( List Post, Bool )
 fetchFavourites instanceHost accessToken =
     favouritesFrom instanceHost accessToken ("https://" ++ instanceHost ++ "/api/v1/favourites?limit=40") [] 1
+
+
+{-| `fetchFavourites` for the account's bookmarks (`GET /api/v1/bookmarks`), Mastodon's private saves.
+-}
+fetchBookmarks : String -> String -> Task Http.Error ( List Post, Bool )
+fetchBookmarks instanceHost accessToken =
+    favouritesFrom instanceHost accessToken ("https://" ++ instanceHost ++ "/api/v1/bookmarks?limit=40") [] 1
 
 
 favouritesFrom : String -> String -> String -> List Post -> Int -> Task Http.Error ( List Post, Bool )

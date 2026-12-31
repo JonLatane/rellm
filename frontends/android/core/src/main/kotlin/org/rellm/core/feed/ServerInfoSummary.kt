@@ -167,7 +167,10 @@ data class ServerInfoSummary(
                 rows += Row("Alias (Plural)", draft.aliasPlural.ifEmpty { "—" })
             }
             if (kind == FeatureKind.POSTS || kind == FeatureKind.EVENTS) rows += Row("Enable Replies", yesNo(draft.enableReplies))
-            if (kind == FeatureKind.POSTS) rows += Row("Default Feed", sortText(draft.defaultSort))
+            if (kind == FeatureKind.POSTS) {
+                rows += Row("Default Feed", sortText(draft.defaultSort))
+                rows += Row("Count Stars Without an Account (Posts and Events)", yesNo(draft.anonymousStars))
+            }
             if (kind == FeatureKind.EVENTS) {
                 rows += Row("Calendar Lookback (Days)", draft.calendarLookbackDays.ifEmpty { "—" })
                 rows += Row("Default Calendar Display Mode", NavigationPages.calendarLabel(draft.calendarDisplayMode))

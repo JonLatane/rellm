@@ -3,6 +3,8 @@ pub mod factories;
 mod stripe_refund_tests;
 mod subdomain_tests;
 mod policy_acceptance_tests;
+mod media_star_tests;
+mod star_tests;
 
 mod auth_token_tests;
 mod sign_in_code_tests;

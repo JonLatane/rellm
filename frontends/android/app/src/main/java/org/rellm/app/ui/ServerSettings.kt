@@ -272,6 +272,8 @@ private fun FeatureForm(config: ServerConfiguration, kind: FeatureKind, saving: 
         Choice("Default sort", draft.defaultSort, listOf(DefaultPostsSort.DEFAULT_POSTS_SORT_RECENT, DefaultPostsSort.DEFAULT_POSTS_SORT_POPULAR, DefaultPostsSort.DEFAULT_POSTS_SORT_FOLLOWING), {
             when (it) { DefaultPostsSort.DEFAULT_POSTS_SORT_POPULAR -> "Popular"; DefaultPostsSort.DEFAULT_POSTS_SORT_FOLLOWING -> "Following"; else -> "Recent" }
         }) { draft = draft.copy(defaultSort = it) }
+        ToggleRow("Count stars without an account", draft.anonymousStars) { draft = draft.copy(anonymousStars = it) }
+        Text("Counts the stars of visitors who aren't signed in, on posts and events. Stars by accounts always count.", color = muted, fontSize = 12.sp)
     }
     if (kind == FeatureKind.EVENTS) {
         SectionHeader("Calendar", Modifier)

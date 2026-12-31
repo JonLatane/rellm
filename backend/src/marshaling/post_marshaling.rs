@@ -178,6 +178,10 @@ impl ToProtoMarshalablePost for MarshalablePost {
             quoted_post: None,
             // Filled in by `logic::attach_tags` (it needs the viewer) -- see `GetPosts`.
             tags: vec![],
+            // Filled in by `logic::stars::attach_stars`, likewise.
+            authenticated_star_count: 0,
+            current_user_starred_at: None,
+            current_user_saved_at: None,
         }
     }
 }

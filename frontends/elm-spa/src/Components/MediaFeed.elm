@@ -10,6 +10,7 @@ module Components.MediaFeed exposing
     , mergeByRecency
     , replaceMedia
     , requestFor
+    , shownPosts
     , retryFetch
     , singleReference
     , subscriptions
@@ -82,7 +83,9 @@ import Shared.AccountsPanel.RellmAccounts as RellmAccounts
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer, withAccessToken)
 import Shared.Conversions exposing (timestampToPosix)
 import Shared.AudioPlayerPanel as AudioPlayerPanel
+import Shared.Federation.MediaId as MediaId
 import Shared.MediaViewerPanel as MediaViewerPanel
+import Shared.StarredPanel as StarredPanel
 import Shared.Time as SharedTime
 import Task
 import Time
@@ -254,6 +257,8 @@ type Msg
     = GotMediaResult String (Maybe String) Int Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
     | SearchChanged String
     | SearchDebounced Int
+      -- A card's star or save, on the item or (Mastodon, Bluesky) its post.
+    | StarredPanelMsg StarredPanel.Msg
     | LoadMoreClicked
     | MediaClicked String String
     | GotFederated String Int Bool (Result Http.Error ( Maybe AccountsPanel.Msg, List FedMedia.Item, Maybe String ))
@@ -762,6 +767,9 @@ updateFeeds shared msg model =
                     )
                 )
 
+        StarredPanelMsg subMsg ->
+            ( model, Effect.fromShared (Shared.StarredPanelMsg subMsg) )
+
         LoadMoreClicked ->
             let
                 step : FedSource -> ( Dict String FedFeed, List (Effect Msg) ) -> ( Dict String FedFeed, List (Effect Msg) )
@@ -1105,6 +1113,37 @@ clearMsg shared model =
     countKind model.kind
         |> Maybe.andThen (\kind -> Countabilibar.syncMsg kind Set.empty Dict.empty shared.countabilibar)
         |> Maybe.map Shared.CountabilibarSync
+
+
+
+-- STARS
+
+
+{-| Everything listed, as `Components.ShownStars.effect` wants it: a Rellm server's items as themselves, a Mastodon or Bluesky file as the
+post it is in.
+-}
+shownPosts : Model -> List ( String, Post )
+shownPosts model =
+    (model.feeds |> Dict.toList |> List.concatMap (\( host, feed ) -> List.map (MediaId.asPost >> Tuple.pair host) feed.media))
+        ++ (model.federated |> Dict.values |> List.concatMap .items |> List.map (\item -> ( item.host, item.post )))
+
+
+{-| The star and save buttons of a card.
+-}
+starsView : Shared.Model -> Entry -> Html Msg
+starsView shared entry =
+    let
+        ( host, post ) =
+            case entry of
+                RellmEntry server media ->
+                    ( server, MediaId.asPost media )
+
+                FedEntry item ->
+                    ( item.host, item.post )
+    in
+    StarredPanel.starsView shared.accounts shared.panels.starredPanel host post
+        |> Posts.mapStarsView StarredPanelMsg
+        |> Posts.starButton host
 
 
 
@@ -1488,7 +1527,7 @@ videoCard shared showHost host maybeServer media =
                 [ authorLinkWithAvatar shared host maybeServer media
                 , span [ class "media-card-date" ] [ text (createdLabel shared media) ]
                 ]
-            , hostBadge showHost host
+            , div [ class "media-card-sub" ] [ hostBadge showHost host, starsView shared (RellmEntry host media) ]
             , if String.isEmpty credits then
                 text ""
 
@@ -1656,6 +1695,7 @@ audioRow shared queueGeneration showHost host maybeServer media =
                 ]
             ]
         , licensedBadge media
+        , starsView shared (RellmEntry host media)
         , queueButton queueGeneration host media
         ]
 
@@ -1786,7 +1826,7 @@ fedVideoCard shared showHost item =
                 [ fedAuthorLink shared True item
                 , span [ class "media-card-date" ] [ text (fedDateLabel shared item) ]
                 ]
-            , hostBadge showHost item.host
+            , div [ class "media-card-sub" ] [ hostBadge showHost item.host, starsView shared (FedEntry item) ]
             ]
         ]
 
@@ -1853,6 +1893,7 @@ fedAudioRow shared queueGeneration showHost item =
                 , span [ class "media-card-date" ] [ text (fedDateLabel shared item) ]
                 ]
             ]
+        , starsView shared (FedEntry item)
         , Html.Keyed.node "span"
             [ class "audio-row-queue" ]
             [ ( String.fromInt queueGeneration
@@ -1902,7 +1943,7 @@ imageTile shared showHost host maybeServer media =
             ]
         , div [ class "image-tile-caption" ]
             [ span [ class "media-card-title-text" ] [ text (mediaTitle media) ]
-            , div [ class "media-card-sub" ] [ authorLink shared host media, hostBadge showHost host ]
+            , div [ class "media-card-sub" ] [ authorLink shared host media, hostBadge showHost host, starsView shared (RellmEntry host media) ]
             ]
         ]
 

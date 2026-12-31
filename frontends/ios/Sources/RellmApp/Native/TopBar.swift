@@ -506,11 +506,11 @@ struct MessagesBarButton: View {
     }
 }
 
-/// The star, with how many posts the reader has starred.
+/// The star, with how much the reader has starred.
 struct StarredBarButton: View {
     /// Posts starred on this device (top right).
     let count: Int
-    /// What connected Mastodon/Bluesky accounts keep starred (bottom right, "40+" when there are more than were read, a
+    /// What the reader's accounts keep starred (bottom right, "40+" when there are more than were read, a
     /// spinner while they are being read), as the web app's two badges.
     @ObservedObject var server: StarredModel
     let open: Bool
@@ -518,7 +518,7 @@ struct StarredBarButton: View {
     @Environment(\.appTheme) private var theme
 
     var body: some View {
-        let serverCount = server.serverCount
+        let serverCount = server.count(.star)
         Button(action: action) {
             BarGlyph(systemName: count > 0 || serverCount > 0 || open ? "star.fill" : "star", highlighted: open)
                 .overlay(alignment: .topTrailing) {
@@ -528,10 +528,10 @@ struct StarredBarButton: View {
                     // The count, with a spinner beside it for as long as any account's stars are still being read (the count
                     // is only what has come in so far).
                     HStack(spacing: 1) {
-                        if server.serverLoading {
+                        if server.isLoading(.star) {
                             ProgressView().controlSize(.mini).tint(theme.onBar).frame(width: 15, height: 15)
                         }
-                        CornerCount(value: serverCount, more: server.serverHasMore, capsAt99: false, color: theme.onBar, foreground: theme.bar)
+                        CornerCount(value: serverCount, more: server.hasMore(.star), capsAt99: false, color: theme.onBar, foreground: theme.bar)
                     }
                     // Its own width, growing leftwards over the star (the overlay's room is only the button's): never squeezed.
                     .fixedSize()
@@ -541,7 +541,7 @@ struct StarredBarButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Starred")
         .accessibilityValue(
-            [count > 0 ? "\(count) on this device" : nil, serverCount > 0 ? "\(serverCount)\(server.serverHasMore ? "+" : "") on servers" : nil]
+            [count > 0 ? "\(count) on this device" : nil, serverCount > 0 ? "\(serverCount)\(server.hasMore(.star) ? "+" : "") on servers" : nil]
                 .compactMap { $0 }.joined(separator: ", "))
     }
 }

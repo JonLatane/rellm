@@ -47,7 +47,7 @@ object FederatedMedia {
         val item = MediaItem.ofAttachment(media, post.source)
         return item.copy(
             name = item.name?.takeIf { it.isNotBlank() } ?: title(post), isLoopingClip = false, author = post.author, authorName = plainName(post.author),
-            createdAt = post.createdAt, postId = post.sourceId, thumbnailUrl = item.thumbnailUrl ?: item.viewUrl,
+            createdAt = post.createdAt, postId = post.sourceId, carrier = CarrierPost(post), thumbnailUrl = item.thumbnailUrl ?: item.viewUrl,
         )
     }
 

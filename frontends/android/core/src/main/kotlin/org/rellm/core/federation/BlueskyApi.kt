@@ -115,6 +115,25 @@ class BlueskyApi(private val transport: HttpTransport = OkHttpTransport(), priva
         return FeedPage(json["feed"].array, json["cursor"].text)
     }
 
+    /** `app.bsky.bookmark.getBookmarks`: the account's own saved posts, newest first (each item's post is its `item`). */
+    suspend fun bookmarks(host: String, accessJwt: String, cursor: String? = null, limit: Int = 30): FeedPage {
+        val query = mutableListOf("limit" to limit.toString())
+        if (cursor != null) query += "cursor" to cursor
+        val json = get(host, "app.bsky.bookmark.getBookmarks", query, accessJwt)
+        return FeedPage(json["bookmarks"].array, json["cursor"].text)
+    }
+
+    /**
+     * Saves the post at [uri] for the account, or takes it off its saved posts. Unlike a like this is no record in the account's repository, just
+     * the AppView's own private note, so it shows in [bookmarks] at once and both are fine to repeat.
+     */
+    suspend fun setBookmark(save: Boolean, uri: String, pds: String, accessJwt: String) {
+        val cid = if (save) likeTarget(uri, pds, accessJwt).cid else null
+        val body = buildJsonObject { put("uri", uri); if (cid != null) put("cid", cid) }.toString().toByteArray()
+        // (Neither answers with a body.)
+        send(pds, "app.bsky.bookmark.${if (save) "createBookmark" else "deleteBookmark"}", body, accessJwt)
+    }
+
     suspend fun postThread(uri: String, host: String?, accessJwt: String?, appView: String? = null, conversation: Boolean = true): JSON {
         val anonymous = appView?.takeIf(::isSafePdsHost) ?: PUBLIC_HOST
         return get(if (accessJwt == null) anonymous else (host ?: DEFAULT_PDS), "app.bsky.feed.getPostThread", listOf("uri" to uri, "depth" to (if (conversation) "6" else "0"), "parentHeight" to (if (conversation) "20" else "0")), accessJwt)
@@ -211,17 +230,22 @@ class BlueskyApi(private val transport: HttpTransport = OkHttpTransport(), priva
         val url = "https://$host/xrpc/$method" + if (query.isEmpty()) "" else "?" + MastodonApi.formEncode(query)
         val headers = mutableMapOf("Accept" to "application/json")
         if (bearer != null) headers["Authorization"] = "Bearer $bearer"
-        return run(HttpRequest(url, "GET", headers, null, timeoutMs))
+        return json(run(HttpRequest(url, "GET", headers, null, timeoutMs)))
     }
 
-    private suspend fun post(host: String, method: String, body: ByteArray?, bearer: String?): JSON {
+    private suspend fun post(host: String, method: String, body: ByteArray?, bearer: String?): JSON = json(send(host, method, body, bearer))
+
+    /** [post] for a method that may answer with nothing. */
+    private suspend fun send(host: String, method: String, body: ByteArray?, bearer: String?): ByteArray {
         val headers = mutableMapOf("Accept" to "application/json")
         if (body != null) headers["Content-Type"] = "application/json"
         if (bearer != null) headers["Authorization"] = "Bearer $bearer"
         return run(HttpRequest("https://$host/xrpc/$method", "POST", headers, body ?: ByteArray(0), timeoutMs))
     }
 
-    private suspend fun run(request: HttpRequest): JSON {
+    private fun json(body: ByteArray): JSON = try { parseJson(body) } catch (e: Exception) { throw BlueskyException(BlueskyException.Kind.MALFORMED) }
+
+    private suspend fun run(request: HttpRequest): ByteArray {
         val response = transport.send(request)
         if (response.status !in 200..299) {
             val error = runCatching { parseJson(response.body)["error"].text }.getOrNull()
@@ -234,7 +258,7 @@ class BlueskyApi(private val transport: HttpTransport = OkHttpTransport(), priva
                 else -> BlueskyException(BlueskyException.Kind.HTTP, response.status)
             }
         }
-        return try { parseJson(response.body) } catch (e: Exception) { throw BlueskyException(BlueskyException.Kind.MALFORMED) }
+        return response.body
     }
 
     companion object {

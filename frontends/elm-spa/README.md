@@ -72,15 +72,14 @@ server is this from" at a glance. The Post page (`/post/:id`, or
 `/post/:id@host` for a post that's from some other, federated server) will
 connect to that other server on the fly if it isn't already.
 
-**Starring, without accounts.** `StarPost`/`UnstarPost` (see `rellm.proto`)
-are anonymous, friendly counters — the backend keeps no per-user record of who
-starred what. The Elm app fills that gap client-side: which posts you've
-starred is tracked in `localStorage` (`Shared.StarredPostsPanel`), keyed by
-`postId@frontendHost` so posts from different servers can't collide, and
-survives reloads. A **Starred Posts panel**, opened from the nav alongside the
-Accounts/Admin panels, lists every starred post — fetched (and periodically
-re-polled) from whichever server it actually lives on, including servers
-you're not currently signed into.
+**Stars and saves.** A star is public and counted, a save private; both are kept by the
+reader's accounts, on posts, events and media of any network (`Shared.StarredPanel`,
+`Shared.Federation.PostId`/`MediaId`). A mark goes to the account on the item's own server
+or network, else to the first signed-in Rellm account, whose server keeps it under the
+item's federated ID; without any account a post's star stays in this browser
+(`localStorage`) and is counted anonymously by its server. Star counts add up every server
+that is switched on. The **Starred panel**, opened from the nav, has a tab for this
+browser's stars, one for the accounts' and one for what they saved.
 
 ## Why Elm
 
@@ -122,11 +121,11 @@ The only "creative" thing Rellm's Elm FE does is Emitted Styles. This is simply 
   per-account panels, the main-server-switch flag).
 - `Shared/MaybeAccountRequest.elm` — token-expiry-aware request wrapper, decoupled
   from the concrete `Account` type via an extensible record.
-- `Shared/StarredPostsPanel.elm` — the client-only, `localStorage`-persisted
-  starred-posts set, its `StarPost`/`UnstarPost` RPCs, and the nav's Starred
-  Posts panel.
+- `Shared/StarredPanel.elm` — what is starred and saved, in this browser and by
+  each account, the star counts of every switched-on server, and the nav's
+  Starred panel.
 - `Components/Posts.elm` — shared Post rendering (`postCard`/`postDetail`) and
-  fetch helpers, used by the Home feed, the Post page, and the Starred Posts
+  fetch helpers, used by the Home feed, the Post page, and the Starred
   panel alike.
 - `Pages/Home_.elm` / `Pages/Post/PostId_.elm` — the recency-sorted,
   multi-server Home feed and the single-post Post page.

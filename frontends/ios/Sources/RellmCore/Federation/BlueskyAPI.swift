@@ -193,6 +193,25 @@ struct BlueskyAPI: Sendable {
         return FeedPage(items: json["feed"]?.array ?? [], cursor: json["cursor"]?.text)
     }
 
+    /// `app.bsky.bookmark.getBookmarks`: the account's own saved posts, newest first (each item's post is its `item`).
+    func bookmarks(host: String, accessJwt: String, cursor: String? = nil, limit: Int = 30) async throws -> FeedPage {
+        var query = [("limit", String(limit))]
+        if let cursor { query.append(("cursor", cursor)) }
+        let json = try await get(host: host, method: "app.bsky.bookmark.getBookmarks", query: query, bearer: accessJwt)
+        return FeedPage(items: json["bookmarks"]?.array ?? [], cursor: json["cursor"]?.text)
+    }
+
+    /// Saves the post at `uri` for the account, or takes it off its saved posts. Unlike a like this is no record in the account's
+    /// repository, just the AppView's own private note, so it shows in `bookmarks` at once and both are fine to repeat.
+    func setBookmark(_ save: Bool, uri: String, pds: String, accessJwt: String) async throws {
+        var body = ["uri": uri]
+        if save { body["cid"] = try await likeTarget(uri: uri, pds: pds, accessJwt: accessJwt).cid }
+        // (Neither answers with a body.)
+        _ = try await send(
+            host: pds, method: "app.bsky.bookmark.\(save ? "createBookmark" : "deleteBookmark")", body: try JSONSerialization.data(withJSONObject: body),
+            bearer: accessJwt)
+    }
+
     // MARK: Posts
 
     /// Creates an `app.bsky.feed.post` (a reply when `reply` names its root and parent): the new record's URI.
@@ -318,10 +337,15 @@ struct BlueskyAPI: Sendable {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
-        return try await run(request)
+        return try Self.json(await run(request))
     }
 
     private func post(host: String, method: String, body: Data?, bearer: String?) async throws -> JSON {
+        try Self.json(await send(host: host, method: method, body: body, bearer: bearer))
+    }
+
+    /// `post` for a method that may answer with nothing.
+    private func send(host: String, method: String, body: Data?, bearer: String?) async throws -> Data {
         guard let url = URL(string: "https://\(host)/xrpc/\(method)") else { throw BlueskyError.malformed }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
@@ -334,7 +358,11 @@ struct BlueskyAPI: Sendable {
         return try await run(request)
     }
 
-    private func run(_ request: URLRequest) async throws -> JSON {
+    private static func json(_ data: Data) throws -> JSON {
+        do { return try JSON.parse(data) } catch { throw BlueskyError.malformed }
+    }
+
+    private func run(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await transport.send(request)
         guard (200..<300).contains(response.statusCode) else {
             let error = (try? JSON.parse(data))?["error"]?.text
@@ -348,6 +376,6 @@ struct BlueskyAPI: Sendable {
             default: throw BlueskyError.http(response.statusCode)
             }
         }
-        do { return try JSON.parse(data) } catch { throw BlueskyError.malformed }
+        return data
     }
 }

@@ -133,7 +133,7 @@ fun PlayerSheet() {
         var speedMenu by remember { mutableStateOf(false) }
         var editing by remember { mutableStateOf<MediaEditTarget?>(null) }
         val editTarget = mediaEditTarget(item)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        ErrorHost { Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.fillMaxWidth(), Alignment.Center) {
                 Text("Now Playing", fontSize = 13.sp, color = theme.muted)
                 editTarget?.let { IconButton({ editing = it }, Modifier.align(Alignment.CenterEnd)) { Icon(Icons.Filled.Edit, "Edit details", tint = theme.tint) } }
@@ -144,6 +144,7 @@ fun PlayerSheet() {
                 Text(item.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 item.byline?.let { Text(it, color = theme.muted, textAlign = TextAlign.Center) }
                 item.postRoute?.let { route -> TextButton({ playback.showsFullPlayer = false; nav.push(route) }) { Text("View Post") } }
+                MarkButtons(item)
                 if (playback.failed) Text("This couldn't be played.", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
             }
             // (A video has its own scrubber, over the picture.)
@@ -178,7 +179,7 @@ fun PlayerSheet() {
             }
             QueueList()
             Box(Modifier.heightIn(min = 24.dp))
-        }
+        } }
         editing?.let { MediaEditorDialog(it, onClose = { editing = null }) }
     }
 }

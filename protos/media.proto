@@ -344,3 +344,96 @@ message GetMediaResponse {
   repeated Media media = 1;
   bool has_next_page = 2;
 }
+
+// Names one media item to star or save: this server's, or another Rellm server's.
+//
+// Files in Mastodon and Bluesky posts have no lasting ID of their own there. Clients showing one star or save the *post* it is in
+// (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)).
+message MediaStarRequest {
+  // `{media id}` or `{media id}@{this server's host}` for this server's media; the **federated media ID**
+  // `{media id}@{frontend host}` (`4rAfoSKAuJo@bullcity.social`) for another Rellm server's. It is validated
+  // (`INVALID_ARGUMENT`, `invalid_federated_media_id`) and stored with the host in lower case. The other server is never
+  // contacted: that the item exists there isn't checked.
+  string media_id = 1;
+}
+
+// One server's stars on one media item. See [`GetMediaStars`](#grpc-api-GetMediaStars).
+message MediaStars {
+  // The federated media ID (see [`MediaStarRequest`](#rellm-MediaStarRequest)), in its canonical spelling. For an item of this very
+  // server, its plain ID.
+  string media_id = 1;
+  // How many of *this server's* accounts starred the item. There are no unauthenticated media stars.
+  int64 star_count = 2;
+  // When the current user starred the item; unset if they haven't.
+  optional google.protobuf.Timestamp current_user_starred_at = 3;
+  // When the current user saved the item; unset if they haven't. Only ever shown to that user.
+  optional google.protobuf.Timestamp current_user_saved_at = 4;
+}
+
+// Asks one server how many of its accounts starred some media items, and -- for a single item -- who.
+message GetMediaStarsRequest {
+  // Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server's and others' in any mix; at most 500. One that isn't
+  // valid is left out of the answer.
+  repeated string media_ids = 1;
+  // With exactly one `media_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise.
+  uint32 page = 2;
+}
+
+// See [`GetMediaStars`](#grpc-api-GetMediaStars).
+message GetMediaStarsResponse {
+  // One entry per requested item, in the order asked, zeroes included; an ID given twice is answered once. An item of this server
+  // that the caller can't see is left out.
+  repeated MediaStars stars = 1;
+  // Who starred the item, newest star first. *Only set when exactly one item was asked about*, and only naming users whose profile
+  // the caller may see, exactly as [`GetFederatedStarsResponse`](#rellm-GetFederatedStarsResponse)`.starred_by` does.
+  repeated MediaStar starred_by = 2;
+  // Whether another page of `starred_by` follows.
+  bool has_next_page = 3;
+}
+
+// One user's star on a media item.
+message MediaStar {
+  // The user who starred it.
+  Author user = 1;
+  // When they did.
+  google.protobuf.Timestamp starred_at = 2;
+}
+
+// A media item the current user starred or saved -- one of this server's, or another Rellm server's. See
+// [`GetStarredMedia`](#grpc-api-GetStarredMedia) and [`GetSavedMedia`](#grpc-api-GetSavedMedia).
+message MarkedMedia {
+  // The plain ID of an item of this server, or a federated media ID (see [`MediaStarRequest`](#rellm-MediaStarRequest)), which always
+  // has an `@`.
+  string media_id = 1;
+  // The item, if it is this server's and the user can (still) see it. Another server's is the client's to fetch from there.
+  optional Media media = 2;
+  // When the user starred or saved it, with the fraction of a second. Clients list posts and media together by it (see
+  // [`MarkedPost`](#rellm-MarkedPost)`.marked_at`).
+  google.protobuf.Timestamp marked_at = 3;
+}
+
+// Gets the media the current user starred.
+message GetStarredMediaRequest {
+  // The page of results to return (100 items per page). Defaults to 0.
+  uint32 page = 1;
+}
+
+// The media the current user starred, most recently starred first.
+message GetStarredMediaResponse {
+  repeated MarkedMedia media = 1;
+  // Whether another page follows (the next `page` number).
+  bool has_next_page = 2;
+}
+
+// Gets the media the current user saved.
+message GetSavedMediaRequest {
+  // The page of results to return (100 items per page). Defaults to 0.
+  uint32 page = 1;
+}
+
+// The media the current user saved, most recently saved first.
+message GetSavedMediaResponse {
+  repeated MarkedMedia media = 1;
+  // Whether another page follows (the next `page` number).
+  bool has_next_page = 2;
+}

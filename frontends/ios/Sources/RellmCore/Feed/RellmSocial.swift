@@ -227,10 +227,8 @@ extension RellmDataSource {
 
 // MARK: - Stars
 
-/// The posts the reader has starred, newest first. The server only counts stars (anyone can star, signed in or not), so
-/// who starred what lives on the device -- as in the web app's browser storage. A Mastodon or Bluesky post can be starred
-/// the same way -- a bookmark on this device, whether or not an account of that network is connected (which then also
-/// favourites/likes it there, `StarredModel.toggleFederatedStar`).
+/// The posts starred on this device, newest first: what is starred while no account can keep the star (`AccountBook.markPlace`), as in the
+/// web app's browser storage. A Rellm server only counts such a star, whoever gave it.
 struct StarredPosts: Codable, Equatable, Sendable {
     struct Entry: Codable, Equatable, Hashable, Sendable {
         /// A Rellm server's host; for a Mastodon post its instance's, for a Bluesky one `bsky.app` (`FeedSource.host`).

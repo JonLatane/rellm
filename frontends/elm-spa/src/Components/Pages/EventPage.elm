@@ -59,6 +59,7 @@ import Components.Markdown as Markdown
 import Components.MediaRenderer as MediaRenderer
 import Components.MultiMediaRenderer as MultiMediaRenderer
 import Components.Posts as Posts
+import Components.ShownStars as ShownStars
 import Components.Rsvps as Rsvps
 import Components.ServerDependentView as ServerDependentView
 import Components.SyncDestinations as SyncDestinations
@@ -675,7 +676,19 @@ update shared msg model =
                 ( newModel, effect ) =
                     updateInner shared msg model
             in
-            ( newModel, Effect.batch [ effect, eventsCacheEffect msg model newModel ] )
+            ( newModel, Effect.batch [ effect, eventsCacheEffect msg model newModel, ShownStars.effect shared (shownPosts newModel) ] )
+
+
+{-| Every date's own post, for `Components.ShownStars`.
+-}
+shownPosts : Model -> List ( String, Post )
+shownPosts model =
+    case model.eventStatus of
+        EventLoaded event occasion ->
+            List.filterMap .post (occasion :: event.occasions) |> List.map (Tuple.pair model.targetHost)
+
+        _ ->
+            []
 
 
 {-| What the events listings kept in `Shared.EventsCache` show of this event is stale once it has changed (a save
@@ -3922,19 +3935,15 @@ occasionMetaView shared model occasion =
                 displayPost : Post
                 displayPost =
                     StarredPanel.freshestPost model.targetHost occasionPost shared.panels.starredPanel
-
-                starred : Bool
-                starred =
-                    StarredPanel.isStarred model.targetHost displayPost shared.panels.starredPanel
-
-                onStarClicked : Maybe Msg
-                onStarClicked =
-                    StarredPanel.toggleStarMsg shared.accounts model.targetHost displayPost
-                        |> Maybe.map (Shared.StarredPanelMsg >> SharedMsg)
             in
             div [ class "event-detail-meta" ]
-                [ span [ class "post-meta-right" ]
-                    [ Posts.starButton model.targetHost starred onStarClicked displayPost
+                [ StarredPanel.starredByView shared.accounts shared.panels.starredPanel model.targetHost displayPost
+                    |> Html.map (Shared.StarredPanelMsg >> SharedMsg)
+                , span [ class "post-meta-right" ]
+                    [ Posts.starButton model.targetHost
+                        (StarredPanel.starsView shared.accounts shared.panels.starredPanel model.targetHost displayPost
+                            |> Posts.mapStarsView (Shared.StarredPanelMsg >> SharedMsg)
+                        )
                     , text (Posts.commentCountText displayPost)
                     ]
                 ]

@@ -1,6 +1,9 @@
 mod custom_css;
 pub use custom_css::*;
 
+pub mod media_stars;
+pub mod stars;
+
 mod tags;
 pub use tags::*;
 

@@ -46,7 +46,7 @@ import Grpc
 import Html exposing (Html, button, div, option, select, span, text, textarea)
 import Html.Attributes exposing (class, disabled, placeholder, selected, type_, value)
 import Html.Events exposing (onClick, onInput)
-import Proto.Rellm exposing (AIModel, Event, Media, MediaReference, Occasion, Post, defaultGenerateMediaRequest)
+import Proto.Rellm exposing (AIModel, Event, Media, MediaReference, Occasion, Post, defaultGenerateMediaRequest, defaultPost)
 import Proto.Rellm.GenerateMediaRequest.Target as GenerateMediaRequestTarget
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
@@ -497,10 +497,10 @@ targetCardView time accountsPanelModel host target =
     in
     case target of
         TargetPost post ->
-            Posts.postCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount (\_ -> NoOp) MediaRenderer.init (\_ -> NoOp) True False False Nothing False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) (text "") post
+            Posts.postCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount (\_ -> NoOp) MediaRenderer.init (\_ -> NoOp) True False (Posts.readOnlyStars post) False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) (text "") post
 
         TargetEvent event occasion ->
-            Events.eventCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount (\_ -> NoOp) MediaRenderer.init (\_ -> NoOp) MediaRenderer.ExtraSmall False Nothing False False False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) Events.noCardSlots event occasion
+            Events.eventCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount (\_ -> NoOp) MediaRenderer.init (\_ -> NoOp) MediaRenderer.ExtraSmall (Posts.readOnlyStars (occasion.post |> Maybe.withDefault defaultPost)) False False False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) Events.noCardSlots event occasion
 
 
 modelChooserView : Maybe String -> List AIModel -> Model -> Html Msg

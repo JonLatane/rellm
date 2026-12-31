@@ -42,6 +42,7 @@ import Components.FederatedAuthors as FederatedAuthors exposing (FederatedAuthor
 import Components.MediaRenderer as MediaRenderer
 import Components.Pages.PostsPage.Paging as Paging
 import Components.Posts as Posts
+import Components.ShownStars as ShownStars
 import Components.QuotedLink as QuotedLink
 import Components.Users exposing (usernameHref)
 import Components.Users.ProfileHeading as ProfileHeading
@@ -915,6 +916,7 @@ update shared msg model =
         , setBreadcrumbsRoot shared newModel
         , quoteRequestEffect shared newModel
         , countabilibarEffect shared msg newModel
+        , shownStarsEffect shared msg newModel
         ]
     )
 
@@ -1179,6 +1181,18 @@ applyHidden shared model =
 
     else
         syncAnimations { model | hidden = current }
+
+
+{-| Has other servers' stars on the posts being shown counted in -- see `Components.ShownStars`.
+-}
+shownStarsEffect : Shared.Model -> Msg -> Model -> Effect Msg
+shownStarsEffect shared msg model =
+    case msg of
+        Animate _ ->
+            Effect.none
+
+        _ ->
+            ShownStars.effect shared (Dict.values model.postAnimations |> List.map (\anim -> ( anim.host, anim.post )))
 
 
 {-| Keeps `Shared.Countabilibar`'s counts in step with what this feed is showing -- see
@@ -3865,15 +3879,6 @@ postCardView shared showSyncDestinations availableSyncDestinations pushStatuses 
         displayPost =
             StarredPanel.freshestPost host post shared.panels.starredPanel
 
-        starred : Bool
-        starred =
-            StarredPanel.isStarred host displayPost shared.panels.starredPanel
-
-        onStarClicked : Maybe Msg
-        onStarClicked =
-            StarredPanel.toggleStarMsg shared.accounts host displayPost
-                |> Maybe.map (Shared.StarredPanelMsg >> SharedMsg)
-
         maybeServer : Maybe RellmServer
         maybeServer =
             RellmServers.rellmServerForHost shared.accounts.servers host
@@ -3922,8 +3927,7 @@ postCardView shared showSyncDestinations availableSyncDestinations pushStatuses 
         onMediaPlayClicked
         False
         False
-        starred
-        onStarClicked
+        (StarredPanel.starsView shared.accounts shared.panels.starredPanel host displayPost |> Posts.mapStarsView (Shared.StarredPanelMsg >> SharedMsg))
         showSyncDestinations
         availableSyncDestinations
         isPushing

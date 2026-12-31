@@ -1185,6 +1185,27 @@ service Rellm {
   // remove the whole item instead.
   rpc DeleteMediaSizes(Media) returns (Media) {}
 
+  // Stars a media item of this or another Rellm server as the current user of this server. *Authenticated.* The star is public, kept
+  // once per user with its time, and kept and counted only here: another server isn't told. An item of this server must be visible to
+  // the user. As with posts, a client should record *one* star per person: with their account on the item's own server if they
+  // have one, else with one on some other Rellm server (see [`StarPost`](#grpc-api-StarPost)).
+  rpc StarMedia(MediaStarRequest) returns (MediaStars) {}
+  // Takes back a star of [`StarMedia`](#grpc-api-StarMedia) (nothing happens if there is none). *Authenticated.*
+  rpc UnstarMedia(MediaStarRequest) returns (MediaStars) {}
+  // Saves a media item of this or another Rellm server for later. *Authenticated.* Saves are private: nobody but the user sees them,
+  // nobody is told and there is no count.
+  rpc SaveMedia(MediaStarRequest) returns (MediaStars) {}
+  // Takes a media item out of the user's saved media (nothing happens if it isn't there). *Authenticated.*
+  rpc UnsaveMedia(MediaStarRequest) returns (MediaStars) {}
+  // Gets how many of this server's accounts starred each of a list of media items, wherever they live, and, when asked about a single
+  // one, who they are. *Publicly accessible **or** Authenticated.* This is the only place media's stars are given, its own server's
+  // included: a client adds up the answers of every Rellm server that is switched on.
+  rpc GetMediaStars(GetMediaStarsRequest) returns (GetMediaStarsResponse) {}
+  // Gets the media the current user starred, on this server and elsewhere, most recently starred first. *Authenticated.*
+  rpc GetStarredMedia(GetStarredMediaRequest) returns (GetStarredMediaResponse) {}
+  // Gets the media the current user saved, on this server and elsewhere, most recently saved first. *Authenticated.*
+  rpc GetSavedMedia(GetSavedMediaRequest) returns (GetSavedMediaResponse) {}
+
   // Gets Users. *Publicly accessible **or** Authenticated.*
   // Unauthenticated calls only return Users of `GLOBAL_PUBLIC` visibility.
   rpc GetUsers(GetUsersRequest) returns (GetUsersResponse) {}
@@ -1360,10 +1381,48 @@ service Rellm {
   // (TODO) (Soft) deletes a Post. Returns the deleted version of the Post. *Authenticated.*
   rpc DeletePost(Post) returns (Post) {}
 
-  // Star a Post. *Unauthenticated.*
+  // Stars a Post of this server (or an event, through its own post). *Publicly accessible **or** Authenticated.* Only the request's
+  // `id` is read; the response is the request with the post's fresh star counts and `current_user_*` fields. (Both counts are 0 in the
+  // response to someone who can't see the post, here and in [`UnstarPost`](#grpc-api-UnstarPost), [`UnsavePost`](#grpc-api-UnsavePost) and
+  // their federated and media counterparts.)
+  //
+  // *Authenticated*, the star is the user's: it is kept once per user with its time, counted in
+  // `Post.authenticated_star_count`, listed by [`GetStarredPosts`](#grpc-api-GetStarredPosts), and starring twice changes nothing. The user must be able to
+  // see the post. *Unauthenticated*, it only adds one to `Post.unauthenticated_star_count` (unless the server's
+  // `PostSettings.unauthenticated_star_counts_enabled` is off), and it is up to the client to remember it did. An access token
+  // that is no longer valid fails `UNAUTHENTICATED` rather than being counted anonymously.
+  //
+  // A client starring on behalf of someone with several accounts should record *one* star, or that person is counted several times: with
+  // their account on the post's own server or network if they have one there, else with
+  // [`StarFederatedPost`](#grpc-api-StarFederatedPost) on one Rellm server they are signed in to, else unauthenticated.
   rpc StarPost(Post) returns (Post) {}
-  // Unstar a Post. *Unauthenticated.*
+  // Takes back a star of [`StarPost`](#grpc-api-StarPost). *Publicly accessible **or** Authenticated.* *Authenticated*, it removes the user's own star
+  // (nothing happens if there is none; an anonymous star made earlier is taken back by calling this *without* credentials).
+  // *Unauthenticated*, it takes one off `Post.unauthenticated_star_count`, never below 0.
   rpc UnstarPost(Post) returns (Post) {}
+  // Saves a Post of this server for later. *Authenticated.* Only the request's `id` is read. Saves are private: nobody but the
+  // user sees them, nobody is told and there is no count.
+  rpc SavePost(Post) returns (Post) {}
+  // Takes a Post out of the user's saved posts (nothing happens if it isn't there). *Authenticated.*
+  rpc UnsavePost(Post) returns (Post) {}
+
+  // Stars a post of another Rellm server, a Mastodon status or a Bluesky post as the current user *of this server*. *Authenticated.*
+  // The star is kept and counted only here, once per user, with its time; the post's own server or network isn't told.
+  rpc StarFederatedPost(FederatedPostRequest) returns (FederatedPostStars) {}
+  // Takes back a star of [`StarFederatedPost`](#grpc-api-StarFederatedPost) (nothing happens if there is none). *Authenticated.*
+  rpc UnstarFederatedPost(FederatedPostRequest) returns (FederatedPostStars) {}
+  // Saves a post of another Rellm server, a Mastodon status or a Bluesky post for later. *Authenticated.* Private, like [`SavePost`](#grpc-api-SavePost).
+  rpc SaveFederatedPost(FederatedPostRequest) returns (FederatedPostStars) {}
+  // Takes a federated post out of the user's saved posts (nothing happens if it isn't there). *Authenticated.*
+  rpc UnsaveFederatedPost(FederatedPostRequest) returns (FederatedPostStars) {}
+  // Gets how many of this server's accounts starred each of a list of posts from any network and, when asked about a single post, who
+  // they are. *Publicly accessible **or** Authenticated.* A client showing posts while several Rellm servers are switched on adds each server's
+  // counts to what the post's own server or network says.
+  rpc GetFederatedStars(GetFederatedStarsRequest) returns (GetFederatedStarsResponse) {}
+  // Gets the posts the current user starred, on this server and elsewhere, most recently starred first. *Authenticated.*
+  rpc GetStarredPosts(GetStarredPostsRequest) returns (GetStarredPostsResponse) {}
+  // Gets the posts the current user saved, on this server and elsewhere, most recently saved first. *Authenticated.*
+  rpc GetSavedPosts(GetSavedPostsRequest) returns (GetSavedPostsResponse) {}
 
   // Syncs (cross-posts) a Post to a SyncDestination. *Authenticated* (destination owner, or Admin), requires `SYNC_POSTS_TO_FACEBOOK` (or Admin).
   rpc SyncPost(SyncPostRequest) returns (Post) {}

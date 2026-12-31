@@ -684,6 +684,9 @@ final class ViewerStarTests: XCTestCase {
         XCTAssertEqual(liked?.viewerStar?.accountId, "acct-1")
         XCTAssertEqual(liked?.viewerStar?.liked, true)
         XCTAssertNil(liked?.viewerStar?.likeURI)
+        XCTAssertNil(liked?.viewerStar?.saved, "not said")
+        let saved = MastodonAdapter(instance: "mastodon.example", viewerAccountId: "acct-1").post(status(#","favourited":false,"bookmarked":true"#))
+        XCTAssertEqual(saved?.viewerStar?.saved, true)
         let notLiked = MastodonAdapter(instance: "mastodon.example", viewerAccountId: "acct-1").post(status(#","favourited":false"#))
         XCTAssertEqual(notLiked?.viewerStar?.liked, false)
     }

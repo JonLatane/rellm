@@ -47,8 +47,8 @@ nonisolated enum Rellm_PostListingType: SwiftProtobuf.Enum, Swift.CaseIterable {
   /// Returns posts published recently (within the last 14 days, or, if `published_or_created_before`
   /// is given, the 14 days before that time), scoped the same way ALL_ACCESSIBLE_POSTS is (plus
   /// author_user_id, if provided), ranked by popularity rather than strictly by recency. A post's score
-  /// is `(unauthenticated_star_count + 2 * response_count + 1) / (age_in_hours + 2) ^ 1.5` - engagement
-  /// (stars, and responses to the post, which count double) decayed by how long ago it was published
+  /// is `(stars + 2 * response_count + 1) / (age_in_hours + 2) ^ 1.5` - engagement
+  /// (this server's stars, unauthenticated ones only while the server counts them, and responses to the post, which count double) decayed by how long ago it was published
   /// (`published_at`, falling back to `created_at`), like Hacker News' ranking. The `+ 1` means a post
   /// with no engagement still scores, just lower, and ties fall to recency - so on a quiet server this
   /// degrades gracefully to roughly ALL_ACCESSIBLE_POSTS. Like every listing, returns at most one
@@ -564,7 +564,9 @@ nonisolated struct Rellm_Post: @unchecked Sendable {
   /// Clears the value of `lastActivityAt`. Subsequent reads from it will return its default value.
   mutating func clearLastActivityAt() {_uniqueStorage()._lastActivityAt = nil}
 
-  /// The number of unauthenticated stars on the post.
+  /// The number of *unauthenticated* stars on the post: ones given by people who weren't signed in to any account. `0` while the
+  /// server's `PostSettings.unauthenticated_star_counts_enabled` is off. The post's stars on its own server are this plus
+  /// `authenticated_star_count`; other servers' accounts may have starred it too, see [`GetFederatedStars`](#grpc-api-GetFederatedStars).
   var unauthenticatedStarCount: Int64 {
     get {_storage._unauthenticatedStarCount}
     set {_uniqueStorage()._unauthenticatedStarCount = newValue}
@@ -630,11 +632,294 @@ nonisolated struct Rellm_Post: @unchecked Sendable {
   /// Clears the value of `moderationOnly`. Subsequent reads from it will return its default value.
   mutating func clearModerationOnly() {_uniqueStorage()._moderationOnly = nil}
 
+  /// The number of this server's accounts that starred the post with [`StarPost`](#grpc-api-StarPost), each counted once. Like
+  /// `unauthenticated_star_count`, for an event this is about the event's own post, and each date's post has its own.
+  /// *Ignored on requests.*
+  var authenticatedStarCount: Int64 {
+    get {_storage._authenticatedStarCount}
+    set {_uniqueStorage()._authenticatedStarCount = newValue}
+  }
+
+  /// When the current user starred the post; unset if they haven't (or nobody is signed in). Set in the response to an
+  /// *authenticated* [`StarPost`](#grpc-api-StarPost): a response without it means the star was counted anonymously (as a server
+  /// that predates this field does for everyone), so the client has to remember it itself. *Ignored on requests.*
+  var currentUserStarredAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_storage._currentUserStarredAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._currentUserStarredAt = newValue}
+  }
+  /// Returns true if `currentUserStarredAt` has been explicitly set.
+  var hasCurrentUserStarredAt: Bool {_storage._currentUserStarredAt != nil}
+  /// Clears the value of `currentUserStarredAt`. Subsequent reads from it will return its default value.
+  mutating func clearCurrentUserStarredAt() {_uniqueStorage()._currentUserStarredAt = nil}
+
+  /// When the current user saved the post; unset if they haven't. Only ever shown to that user. *Ignored on requests.*
+  var currentUserSavedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_storage._currentUserSavedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._currentUserSavedAt = newValue}
+  }
+  /// Returns true if `currentUserSavedAt` has been explicitly set.
+  var hasCurrentUserSavedAt: Bool {_storage._currentUserSavedAt != nil}
+  /// Clears the value of `currentUserSavedAt`. Subsequent reads from it will return its default value.
+  mutating func clearCurrentUserSavedAt() {_uniqueStorage()._currentUserSavedAt = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
   fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// Names one post on *any* network Rellm federates with, for the `*FederatedPost` RPCs.
+nonisolated struct Rellm_FederatedPostRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The **federated post ID**: a post's ID and where it lives, exactly as it appears in the web app's `/post/{id}` addresses.
+  ///
+  /// Rellm: `{post id}@{frontend host}`, such as `4rAfoSKAuJo@bullcity.social`.
+  /// Mastodon: `{status id}@mastodon:{host}`, such as `113700000000000000@mastodon:mastodon.social`.
+  /// Bluesky: `{did}~{rkey}@bluesky`, such as `did:plc:z72i7hdynmk6r22z27h6tvur~3lbqexample2x@bluesky`.
+  ///
+  /// An ID is validated (`INVALID_ARGUMENT`, `invalid_federated_post_id`) and stored in one canonical spelling: hosts are
+  /// lower-cased, and Bluesky's `@bluesky:`, `@bluesky:{handle}` and `at://{did}/app.bsky.feed.post/{rkey}` forms are accepted and become the one
+  /// above. Responses always carry the canonical spelling. The server never contacts the other network: that the post
+  /// exists isn't checked.
+  ///
+  /// **A Mastodon status has a different ID on every instance.** Clients must send the one of the instance the status was
+  /// *written* on, which is in its ActivityPub `uri` (`https://{host}/users/{name}/statuses/{status id}`, or
+  /// `https://{host}/ap/users/{number}/statuses/{status id}`), not the ID and host of
+  /// the instance they happen to read it through; otherwise one post's stars are split over several IDs. Only when the `uri`
+  /// has another form (other ActivityPub software) is the reading instance's ID and host the fallback. A client that has only
+  /// the status's `url` finds the same ID there (`https://{host}/@{name}/{status id}`).
+  ///
+  /// A post of the server being asked -- `{post id}` with no host, or with the server's own -- is handled like
+  /// [`StarPost`](#grpc-api-StarPost)/[`SavePost`](#grpc-api-SavePost) would.
+  var postID: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// One server's stars on one post of any network. See [`GetFederatedStars`](#grpc-api-GetFederatedStars).
+nonisolated struct Rellm_FederatedPostStars: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The federated post ID (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), in its canonical spelling. For a post of
+  /// this very server, its plain ID.
+  var postID: String = String()
+
+  /// How many of *this server's* accounts starred the post.
+  var starCount: Int64 = 0
+
+  /// Unauthenticated stars; only ever non-zero for this server's own posts (see `Post.unauthenticated_star_count`).
+  var unauthenticatedStarCount: Int64 = 0
+
+  /// When the current user starred the post; unset if they haven't.
+  var currentUserStarredAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_currentUserStarredAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_currentUserStarredAt = newValue}
+  }
+  /// Returns true if `currentUserStarredAt` has been explicitly set.
+  var hasCurrentUserStarredAt: Bool {self._currentUserStarredAt != nil}
+  /// Clears the value of `currentUserStarredAt`. Subsequent reads from it will return its default value.
+  mutating func clearCurrentUserStarredAt() {self._currentUserStarredAt = nil}
+
+  /// When the current user saved the post; unset if they haven't.
+  var currentUserSavedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_currentUserSavedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_currentUserSavedAt = newValue}
+  }
+  /// Returns true if `currentUserSavedAt` has been explicitly set.
+  var hasCurrentUserSavedAt: Bool {self._currentUserSavedAt != nil}
+  /// Clears the value of `currentUserSavedAt`. Subsequent reads from it will return its default value.
+  mutating func clearCurrentUserSavedAt() {self._currentUserSavedAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _currentUserStarredAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _currentUserSavedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// Asks one server how many of its accounts starred some posts, and -- for a single post -- who.
+nonisolated struct Rellm_GetFederatedStarsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. One
+  /// that isn't valid is left out of the answer.
+  var postIds: [String] = []
+
+  /// With exactly one `post_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise.
+  var page: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// See [`GetFederatedStars`](#grpc-api-GetFederatedStars).
+nonisolated struct Rellm_GetFederatedStarsResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// One entry per requested post, in the order asked, zeroes included; an ID given twice is answered once. A post of this
+  /// server that the caller can't see is left out.
+  var stars: [Rellm_FederatedPostStars] = []
+
+  /// Who starred the post, newest star first. *Only set when exactly one post was asked about.* Only users whose profile the
+  /// caller may see are named -- `GLOBAL_PUBLIC` ones; for a signed-in caller also `SERVER_PUBLIC` ones and themself -- so
+  /// there may be fewer than `star_count`.
+  var starredBy: [Rellm_PostStar] = []
+
+  /// Whether another page of `starred_by` follows.
+  var hasNextPage_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// One user's star on a post.
+nonisolated struct Rellm_PostStar: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The user who starred it.
+  var user: Rellm_Author {
+    get {_user ?? Rellm_Author()}
+    set {_user = newValue}
+  }
+  /// Returns true if `user` has been explicitly set.
+  var hasUser: Bool {self._user != nil}
+  /// Clears the value of `user`. Subsequent reads from it will return its default value.
+  mutating func clearUser() {self._user = nil}
+
+  /// When they did.
+  var starredAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_starredAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_starredAt = newValue}
+  }
+  /// Returns true if `starredAt` has been explicitly set.
+  var hasStarredAt: Bool {self._starredAt != nil}
+  /// Clears the value of `starredAt`. Subsequent reads from it will return its default value.
+  mutating func clearStarredAt() {self._starredAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _user: Rellm_Author? = nil
+  fileprivate var _starredAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// A post the current user starred or saved -- one of this server's, or a federated one. See
+/// [`GetStarredPosts`](#grpc-api-GetStarredPosts) and [`GetSavedPosts`](#grpc-api-GetSavedPosts).
+nonisolated struct Rellm_MarkedPost: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The plain ID of a post of this server, or a federated post ID (see
+  /// [`FederatedPostRequest`](#rellm-FederatedPostRequest)), which always has an `@`.
+  var postID: String = String()
+
+  /// The post, if it is this server's and the user can (still) see it. A federated post is the client's to fetch from its own
+  /// server. Unset for a post of this server that is no longer visible to the user.
+  var post: Rellm_Post {
+    get {_post ?? Rellm_Post()}
+    set {_post = newValue}
+  }
+  /// Returns true if `post` has been explicitly set.
+  var hasPost: Bool {self._post != nil}
+  /// Clears the value of `post`. Subsequent reads from it will return its default value.
+  mutating func clearPost() {self._post = nil}
+
+  /// When the user starred or saved it, with the fraction of a second (most times in this API are whole seconds): clients list posts
+  /// and media together by it.
+  var markedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_markedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_markedAt = newValue}
+  }
+  /// Returns true if `markedAt` has been explicitly set.
+  var hasMarkedAt: Bool {self._markedAt != nil}
+  /// Clears the value of `markedAt`. Subsequent reads from it will return its default value.
+  mutating func clearMarkedAt() {self._markedAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _post: Rellm_Post? = nil
+  fileprivate var _markedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// Gets the posts the current user starred.
+nonisolated struct Rellm_GetStarredPostsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The page of results to return (100 posts per page). Defaults to 0.
+  var page: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The posts the current user starred, most recently starred first.
+nonisolated struct Rellm_GetStarredPostsResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var posts: [Rellm_MarkedPost] = []
+
+  /// Whether another page follows (the next `page` number).
+  var hasNextPage_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Gets the posts the current user saved.
+nonisolated struct Rellm_GetSavedPostsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The page of results to return (100 posts per page). Defaults to 0.
+  var page: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The posts the current user saved, most recently saved first.
+nonisolated struct Rellm_GetSavedPostsResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var posts: [Rellm_MarkedPost] = []
+
+  /// Whether another page follows (the next `page` number).
+  var hasNextPage_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
 }
 
 /// A user tagged in a [`Post`](#rellm-Post) or [`Event`](#rellm-Event) (an event is tagged through its own `post`).
@@ -1074,7 +1359,7 @@ nonisolated extension Rellm_GetPostsResponse: SwiftProtobuf.Message, SwiftProtob
 
 nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Post"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}author\0\u{3}reply_to_post_id\0\u{1}title\0\u{1}link\0\u{1}content\0\u{3}response_count\0\u{3}reply_count\0\u{3}group_count\0\u{1}media\0\u{3}media_generated\0\u{2}\u{2}shareable\0\u{1}context\0\u{1}visibility\0\u{1}moderation\0\u{3}post_media_layout\0\u{3}current_group_post\0\u{1}replies\0\u{3}created_at\0\u{3}updated_at\0\u{3}published_at\0\u{3}last_activity_at\0\u{3}unauthenticated_star_count\0\u{3}sync_destinations\0\u{3}sync_source\0\u{3}quoted_post\0\u{1}tags\0\u{3}moderation_only\0\u{b}embed_link\0\u{c}\u{c}\u{1}")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}author\0\u{3}reply_to_post_id\0\u{1}title\0\u{1}link\0\u{1}content\0\u{3}response_count\0\u{3}reply_count\0\u{3}group_count\0\u{1}media\0\u{3}media_generated\0\u{2}\u{2}shareable\0\u{1}context\0\u{1}visibility\0\u{1}moderation\0\u{3}post_media_layout\0\u{3}current_group_post\0\u{1}replies\0\u{3}created_at\0\u{3}updated_at\0\u{3}published_at\0\u{3}last_activity_at\0\u{3}unauthenticated_star_count\0\u{3}sync_destinations\0\u{3}sync_source\0\u{3}quoted_post\0\u{1}tags\0\u{3}moderation_only\0\u{3}authenticated_star_count\0\u{3}current_user_starred_at\0\u{3}current_user_saved_at\0\u{b}embed_link\0\u{c}\u{c}\u{1}")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -1105,6 +1390,9 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
     var _quotedPost: Rellm_Post? = nil
     var _tags: [Rellm_Tag] = []
     var _moderationOnly: Bool? = nil
+    var _authenticatedStarCount: Int64 = 0
+    var _currentUserStarredAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+    var _currentUserSavedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1143,6 +1431,9 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
       _quotedPost = source._quotedPost
       _tags = source._tags
       _moderationOnly = source._moderationOnly
+      _authenticatedStarCount = source._authenticatedStarCount
+      _currentUserStarredAt = source._currentUserStarredAt
+      _currentUserSavedAt = source._currentUserSavedAt
     }
   }
 
@@ -1189,6 +1480,9 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
         case 27: try { try decoder.decodeSingularMessageField(value: &_storage._quotedPost) }()
         case 28: try { try decoder.decodeRepeatedMessageField(value: &_storage._tags) }()
         case 29: try { try decoder.decodeSingularBoolField(value: &_storage._moderationOnly) }()
+        case 30: try { try decoder.decodeSingularInt64Field(value: &_storage._authenticatedStarCount) }()
+        case 31: try { try decoder.decodeSingularMessageField(value: &_storage._currentUserStarredAt) }()
+        case 32: try { try decoder.decodeSingularMessageField(value: &_storage._currentUserSavedAt) }()
         default: break
         }
       }
@@ -1285,6 +1579,15 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
       try { if let v = _storage._moderationOnly {
         try visitor.visitSingularBoolField(value: v, fieldNumber: 29)
       } }()
+      if _storage._authenticatedStarCount != 0 {
+        try visitor.visitSingularInt64Field(value: _storage._authenticatedStarCount, fieldNumber: 30)
+      }
+      try { if let v = _storage._currentUserStarredAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 31)
+      } }()
+      try { if let v = _storage._currentUserSavedAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 32)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1322,10 +1625,385 @@ nonisolated extension Rellm_Post: SwiftProtobuf.Message, SwiftProtobuf._MessageI
         if _storage._quotedPost != rhs_storage._quotedPost {return false}
         if _storage._tags != rhs_storage._tags {return false}
         if _storage._moderationOnly != rhs_storage._moderationOnly {return false}
+        if _storage._authenticatedStarCount != rhs_storage._authenticatedStarCount {return false}
+        if _storage._currentUserStarredAt != rhs_storage._currentUserStarredAt {return false}
+        if _storage._currentUserSavedAt != rhs_storage._currentUserSavedAt {return false}
         return true
       }
       if !storagesAreEqual {return false}
     }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_FederatedPostRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".FederatedPostRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}post_id\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.postID) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.postID.isEmpty {
+      try visitor.visitSingularStringField(value: self.postID, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_FederatedPostRequest, rhs: Rellm_FederatedPostRequest) -> Bool {
+    if lhs.postID != rhs.postID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_FederatedPostStars: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".FederatedPostStars"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}post_id\0\u{3}star_count\0\u{3}unauthenticated_star_count\0\u{3}current_user_starred_at\0\u{3}current_user_saved_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.postID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.starCount) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.unauthenticatedStarCount) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._currentUserStarredAt) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._currentUserSavedAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.postID.isEmpty {
+      try visitor.visitSingularStringField(value: self.postID, fieldNumber: 1)
+    }
+    if self.starCount != 0 {
+      try visitor.visitSingularInt64Field(value: self.starCount, fieldNumber: 2)
+    }
+    if self.unauthenticatedStarCount != 0 {
+      try visitor.visitSingularInt64Field(value: self.unauthenticatedStarCount, fieldNumber: 3)
+    }
+    try { if let v = self._currentUserStarredAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
+    try { if let v = self._currentUserSavedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_FederatedPostStars, rhs: Rellm_FederatedPostStars) -> Bool {
+    if lhs.postID != rhs.postID {return false}
+    if lhs.starCount != rhs.starCount {return false}
+    if lhs.unauthenticatedStarCount != rhs.unauthenticatedStarCount {return false}
+    if lhs._currentUserStarredAt != rhs._currentUserStarredAt {return false}
+    if lhs._currentUserSavedAt != rhs._currentUserSavedAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetFederatedStarsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetFederatedStarsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}post_ids\0\u{1}page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.postIds) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.page) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.postIds.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.postIds, fieldNumber: 1)
+    }
+    if self.page != 0 {
+      try visitor.visitSingularUInt32Field(value: self.page, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetFederatedStarsRequest, rhs: Rellm_GetFederatedStarsRequest) -> Bool {
+    if lhs.postIds != rhs.postIds {return false}
+    if lhs.page != rhs.page {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetFederatedStarsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetFederatedStarsResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}stars\0\u{3}starred_by\0\u{3}has_next_page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.stars) }()
+      case 2: try { try decoder.decodeRepeatedMessageField(value: &self.starredBy) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.hasNextPage_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.stars.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.stars, fieldNumber: 1)
+    }
+    if !self.starredBy.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.starredBy, fieldNumber: 2)
+    }
+    if self.hasNextPage_p != false {
+      try visitor.visitSingularBoolField(value: self.hasNextPage_p, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetFederatedStarsResponse, rhs: Rellm_GetFederatedStarsResponse) -> Bool {
+    if lhs.stars != rhs.stars {return false}
+    if lhs.starredBy != rhs.starredBy {return false}
+    if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_PostStar: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".PostStar"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}user\0\u{3}starred_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._user) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._starredAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._user {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._starredAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_PostStar, rhs: Rellm_PostStar) -> Bool {
+    if lhs._user != rhs._user {return false}
+    if lhs._starredAt != rhs._starredAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_MarkedPost: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".MarkedPost"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}post_id\0\u{1}post\0\u{3}marked_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.postID) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._post) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._markedAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.postID.isEmpty {
+      try visitor.visitSingularStringField(value: self.postID, fieldNumber: 1)
+    }
+    try { if let v = self._post {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try { if let v = self._markedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_MarkedPost, rhs: Rellm_MarkedPost) -> Bool {
+    if lhs.postID != rhs.postID {return false}
+    if lhs._post != rhs._post {return false}
+    if lhs._markedAt != rhs._markedAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetStarredPostsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetStarredPostsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.page) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.page != 0 {
+      try visitor.visitSingularUInt32Field(value: self.page, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetStarredPostsRequest, rhs: Rellm_GetStarredPostsRequest) -> Bool {
+    if lhs.page != rhs.page {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetStarredPostsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetStarredPostsResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}posts\0\u{3}has_next_page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.posts) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.hasNextPage_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.posts.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.posts, fieldNumber: 1)
+    }
+    if self.hasNextPage_p != false {
+      try visitor.visitSingularBoolField(value: self.hasNextPage_p, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetStarredPostsResponse, rhs: Rellm_GetStarredPostsResponse) -> Bool {
+    if lhs.posts != rhs.posts {return false}
+    if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetSavedPostsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetSavedPostsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.page) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.page != 0 {
+      try visitor.visitSingularUInt32Field(value: self.page, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetSavedPostsRequest, rhs: Rellm_GetSavedPostsRequest) -> Bool {
+    if lhs.page != rhs.page {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetSavedPostsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetSavedPostsResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}posts\0\u{3}has_next_page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.posts) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.hasNextPage_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.posts.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.posts, fieldNumber: 1)
+    }
+    if self.hasNextPage_p != false {
+      try visitor.visitSingularBoolField(value: self.hasNextPage_p, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetSavedPostsResponse, rhs: Rellm_GetSavedPostsResponse) -> Bool {
+    if lhs.posts != rhs.posts {return false}
+    if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

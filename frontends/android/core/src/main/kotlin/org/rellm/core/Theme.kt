@@ -166,7 +166,7 @@ data class ServerTheme(val primary: ColorMeta, val nav: ColorMeta, val darkMode:
     val primarySaturation get() = primary.saturation
     val primaryBgColor get() = if (darkMode) primary.darkColor else primary.lightColor
     /**
-     * The color of every link (Elm: `a { color: primaryAnchorColor }`), switch and starred heart: the variant of the primary color
+     * The color of every link (Elm: `a { color: primaryAnchorColor }`), switch and given star: the variant of the primary color
      * that reads as text on the page background -- the *lighter* one in dark mode, the *darker* one in light mode. A saturated primary
      * is *not* kept as it is here (see `primaryContrastColor`): Bull City's navy would be unreadable on the dark page.
      */

@@ -46,6 +46,7 @@ import Animation
 import Browser.Dom as Dom
 import Browser.Events
 import Bytes.Encode
+import Components.MarkedMedia as MarkedMedia
 import Components.MediaRenderer as MediaRenderer
 import Dict exposing (Dict)
 import File exposing (File)
@@ -58,7 +59,7 @@ import Html.Keyed
 import Http
 import Json.Decode as Decode
 import Process
-import Proto.Rellm exposing (GetMediaResponse, Media, MediaReference, defaultGetMediaRequest, defaultMedia, wrapAuthor)
+import Proto.Rellm exposing (GetMediaResponse, Media, MediaReference, Post, defaultGetMediaRequest, defaultMedia, wrapAuthor)
 import Proto.Rellm.Rellm as Rellm
 import Set exposing (Set)
 import Shared.AccountsPanel as AccountsPanel
@@ -68,6 +69,7 @@ import Shared.AudioPlayerPanel as AudioPlayerPanel
 import Shared.ByteFormat as ByteFormat
 import Shared.Conversions exposing (timestampToPosix)
 import Shared.MediaViewerPanel as MediaViewerPanel
+import Shared.StarredPanel as StarredPanel
 import Task exposing (Task)
 import Time
 import UI.Classes exposing (classes, hostnameToCSSClass, openClosedClass)
@@ -182,6 +184,10 @@ type alias Model =
 
     -- The open "…" menu of a grid item, if any (see `MenuClicked`).
     , menu : Maybe Menu
+
+    -- What of the account's is shown: its uploads (everything above), or the media it starred or saved. Always the uploads while choosing
+    -- media (`selectionType`).
+    , tab : MarkedMedia.Tab
     }
 
 
@@ -213,6 +219,7 @@ type MenuVertical
 type Request
     = ViewerRequest MediaViewerPanel.Msg
     | PlayerRequest AudioPlayerPanel.Msg
+    | StarredRequest StarredPanel.Msg
 
 
 type Msg
@@ -223,6 +230,12 @@ type Msg
     | SearchChanged String
     | SearchDebounced Int
     | CloseClicked
+    | TabClicked MarkedMedia.Tab
+      -- While something in the open tab's list has yet to be read (`subscriptions`).
+    | MarkedMediaPending
+      -- A starred or saved item: opened, or its marks changed.
+    | MarkedMediaClicked (List MediaReference) (Maybe Post) String String
+    | StarredPanelMsg StarredPanel.Msg
     | GotMediaResult Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
       -- A `GotMediaResult` whose search is still the current one (see its branch in `update`).
     | GotCurrentMediaResult (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
@@ -409,6 +422,7 @@ init =
     , searchText = ""
     , searchVersion = 0
     , menu = Nothing
+    , tab = MarkedMedia.Uploads
     }
 
 
@@ -424,13 +438,19 @@ isOpen model =
 {-| The `Sub` driving every tile's enter/leave fade -- gated on `isOpen`
 (unlike e.g. `Shared.StarredPanel.subscriptions`' own `AnimateItemFlip`
 sub, this panel's tiles only ever render while it's open, so nothing outside
-`view` could still be mid-animation once it's closed).
+`view` could still be mid-animation once it's closed). Also what reads the items that the Starred
+and Saved tabs' lists only name: a list can arrive after its tab was opened.
 -}
-subscriptions : Model -> Sub Msg
-subscriptions model =
+subscriptions : StarredPanel.Model -> Model -> Sub Msg
+subscriptions starredPanelModel model =
     if isOpen model then
         Sub.batch
-            [ if isUploading model.uploadStatus then
+            [ if model.tab /= MarkedMedia.Uploads && StarredPanel.hasPendingFetches starredPanelModel then
+                Time.every 1500 (\_ -> MarkedMediaPending)
+
+              else
+                Sub.none
+            , if isUploading model.uploadStatus then
                 Http.track uploadTrackerId UploadProgress
 
               else
@@ -499,6 +519,23 @@ update accountsPanelModel msg model =
 
                 ( MenuCopyLinkClicked media, _ ) ->
                     fromMenu media (Just (PlayerRequest (AudioPlayerPanel.CopyMediaLink model.targetHost (toMediaReference media))))
+
+                ( TabClicked _, _ ) ->
+                    -- Items the account's list only names are read now.
+                    Just (StarredRequest StarredPanel.PollStarredPosts)
+
+                ( MarkedMediaPending, _ ) ->
+                    Just (StarredRequest StarredPanel.PollStarredPosts)
+
+                ( MarkedMediaClicked media maybePost mediaId host, _ ) ->
+                    if isOpen model then
+                        Just (ViewerRequest (MediaViewerPanel.Open media maybePost mediaId host))
+
+                    else
+                        Nothing
+
+                ( StarredPanelMsg starredMsg, _ ) ->
+                    Just (StarredRequest starredMsg)
 
                 ( MediaItemClicked mediaId, Nothing ) ->
                     -- Only while actually open: a chooser's pick is delivered a second time (forwarded to
@@ -640,6 +677,7 @@ sendUpdate accountsPanelModel msg model =
                     , searchText = ""
                     , searchVersion = 0
                     , menu = Nothing
+                    , tab = MarkedMedia.Uploads
                     }
             in
             case resolve accountsPanelModel host of
@@ -655,6 +693,18 @@ sendUpdate accountsPanelModel msg model =
 
         CloseClicked ->
             ( { init | zoom = model.zoom }, Cmd.none, ( Nothing, Nothing ) )
+
+        TabClicked tab ->
+            ( { model | tab = tab, menu = Nothing }, Cmd.none, ( Nothing, Nothing ) )
+
+        MarkedMediaPending ->
+            ( model, Cmd.none, ( Nothing, Nothing ) )
+
+        MarkedMediaClicked _ _ _ _ ->
+            ( model, Cmd.none, ( Nothing, Nothing ) )
+
+        StarredPanelMsg _ ->
+            ( model, Cmd.none, ( Nothing, Nothing ) )
 
         SearchChanged text ->
             let
@@ -1534,7 +1584,7 @@ briefly while dragging over a media item -- a cosmetic rough edge, not
 something `Drop`'s own correctness depends on.
 
 -}
-view : Int -> AccountsPanel.Model -> Model -> Html Msg
+view : Int -> AccountsPanel.Model -> StarredPanel.Model -> Model -> Html Msg
 view =
     viewWith False
 
@@ -1544,13 +1594,18 @@ view =
 my\_media\_panel.css) swaps the overlay positioning for in-flow layout. The page owns this
 `Model` and opens it (`Open Nothing host`) itself.
 -}
-viewEmbedded : Int -> AccountsPanel.Model -> Model -> Html Msg
+viewEmbedded : Int -> AccountsPanel.Model -> StarredPanel.Model -> Model -> Html Msg
 viewEmbedded =
     viewWith True
 
 
-viewWith : Bool -> Int -> AccountsPanel.Model -> Model -> Html Msg
-viewWith embedded windowWidth accountsPanelModel model =
+viewWith : Bool -> Int -> AccountsPanel.Model -> StarredPanel.Model -> Model -> Html Msg
+viewWith embedded windowWidth accountsPanelModel starredPanelModel model =
+    let
+        uploads : Bool
+        uploads =
+            model.tab == MarkedMedia.Uploads
+    in
     div
         (classes
             ([ "my-media-panel", "nav-panel", openClosedClass (isOpen model) ]
@@ -1590,6 +1645,11 @@ viewWith embedded windowWidth accountsPanelModel model =
                     button [ class "my-media-panel-close", onClick CloseClicked ] [ text "✕" ]
                 ]
             ]
+        , if model.selectionType == Nothing then
+            MarkedMedia.tabs model.tab TabClicked
+
+          else
+            text ""
         , div [ class "my-media-panel-search" ]
             [ input
                 [ type_ "search"
@@ -1602,8 +1662,23 @@ viewWith embedded windowWidth accountsPanelModel model =
                 []
             ]
         , selectedMediaStripView accountsPanelModel model
-        , div [ class "my-media-panel-content" ] (contentView embedded accountsPanelModel model)
-        , if hasMedia model then
+        , div [ class "my-media-panel-content" ]
+            (if uploads then
+                contentView embedded accountsPanelModel model
+
+             else
+                MarkedMedia.view
+                    { accounts = accountsPanelModel
+                    , starred = starredPanelModel
+                    , listHost = model.targetHost
+                    , search = model.searchText
+                    , zoom = model.zoom
+                    , onOpen = MarkedMediaClicked
+                    , onStarred = StarredPanelMsg
+                    }
+                    model.tab
+            )
+        , if hasMedia model || not uploads then
             zoomSliderView windowWidth model
 
           else

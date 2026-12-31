@@ -380,6 +380,11 @@ private struct FeatureSettingsForm: View {
                         ForEach([Rellm_DefaultPostsSort.recent, .popular, .following], id: \.self) { Text($0.label).tag($0) }
                     }
                 }
+                Section {
+                    Toggle("Count stars without an account", isOn: $draft.anonymousStars)
+                } footer: {
+                    Text("Counts the stars of visitors who aren't signed in, on posts and events. Stars by accounts always count.")
+                }
             }
             if kind == .events {
                 Section("Calendar") {

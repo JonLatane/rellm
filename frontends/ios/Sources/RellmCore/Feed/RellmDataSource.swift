@@ -45,7 +45,7 @@ struct RellmDataSource: Sendable {
         return book.activeRellmAccount(on: endpoint.host)
     }
 
-    /// The adapter for this server. (It carries no token: private media is authorized when drawn, `MediaAuthorizer`.)
+    /// The adapter for this server, for something about to be asked for. (It carries no token: private media is authorized when drawn, `MediaAuthorizer`.)
     func adapter() async -> RellmAdapter {
         RellmAdapter(endpoint: endpoint)
     }
@@ -98,8 +98,8 @@ struct RellmDataSource: Sendable {
             request.searchText = text
             if options.listing == .allAccessiblePosts { request.listingType = .textSearch }
         }
-        let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
         let adapter = await adapter()
+        let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
         let hasMore = Self.hasNextPage(
             reported: response.hasHasNextPage_p ? response.hasNextPage_p : nil, count: response.posts.count, pageSize: Self.pageSize)
         return PostsResult(posts: response.posts.map(adapter.post), hasMore: hasMore)
@@ -109,8 +109,8 @@ struct RellmDataSource: Sendable {
     func post(id: String) async throws -> FeedPost? {
         var request = Rellm_GetPostsRequest()
         request.postID = id
-        let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
         let adapter = await adapter()
+        let response: Rellm_GetPostsResponse = try await call("GetPosts", request)
         return response.posts.first.map(adapter.post)
     }
 
@@ -143,13 +143,13 @@ struct RellmDataSource: Sendable {
     /// Every event of the listing, as one list. The server answers up to 1000 occasions a page: while it says another follows
     /// (`GetEventsResponse.has_next_page`) the next is asked for.
     func eventsListing(_ options: EventsRequest) async throws -> EventsResult {
-        let adapter = await adapter()
         var events: [FeedEvent] = []
         // A listing is in start order (a search is in relevance order): everything before the latest start is in hand.
         func reached() -> Date? {
             (options.searchText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) ? events.map(\.startsAt).max() : nil
         }
         for page in 0..<Self.maxEventPages {
+            let adapter = await adapter()
             var request = eventsRequest(options)
             request.page = UInt32(page)
             let response: Rellm_GetEventsResponse

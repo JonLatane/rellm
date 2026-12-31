@@ -286,12 +286,13 @@ extension RellmDataSource {
         postRequest.postID = postId
         var repliesRequest = postRequest
         repliesRequest.replyDepth = UInt32(max(1, depth))
+        let adapter = await adapter()
         async let postResponse: Rellm_GetPostsResponse = call("GetPosts", postRequest)
         async let repliesResponse: Rellm_GetPostsResponse = call("GetPosts", repliesRequest)
         let (found, replies) = try await (postResponse, repliesResponse)
         guard var post = found.posts.first(where: { $0.id == postId }) else { return nil }
         post.replies = replies.posts
-        return Self.thread(post, adapter: await adapter())
+        return Self.thread(post, adapter: adapter)
     }
 
     static func thread(_ post: Rellm_Post, adapter: RellmAdapter) -> PostThread {
@@ -303,8 +304,9 @@ extension RellmDataSource {
 
     @discardableResult
     func createPost(_ draft: PostDraft, authorId: String? = nil) async throws -> FeedPost {
+        let adapter = await adapter()
         let response: Rellm_Post = try await call("CreatePost", draft.proto(authorId: authorId))
-        return await adapter().post(response)
+        return adapter.post(response)
     }
 
     /// The post as the server has it right now (without replies and tags). Updates start from this copy: `UpdatePost`
@@ -345,8 +347,9 @@ extension RellmDataSource {
             reference.id = $0
             return reference
         }
+        let adapter = await adapter()
         let response: Rellm_Post = try await call("UpdatePost", post)
-        return await adapter().post(response)
+        return adapter.post(response)
     }
 
     /// Changes the moderation status only (an admin or a moderator). `moderation_only` makes a server that knows it apply just the decision,
@@ -366,15 +369,6 @@ extension RellmDataSource {
         let _: Rellm_Post = try await call("DeletePost", post)
     }
 
-    /// Stars (or unstars) a post; the server only keeps a count, who starred is kept on the device (`StarredPosts`).
-    @discardableResult
-    func setStarred(postId: String, starred: Bool) async throws -> Int {
-        var post = Rellm_Post()
-        post.id = postId
-        let response: Rellm_Post = try await call(starred ? "StarPost" : "UnstarPost", post)
-        return Int(response.unauthenticatedStarCount)
-    }
-
     func setTags(postId: String, userIds: [String]) async throws -> [FeedTag] {
         var request = Rellm_SetPostTagsRequest()
         request.postID = postId
@@ -388,8 +382,8 @@ extension RellmDataSource {
     func eventDetail(eventId: String) async throws -> EventDetail? {
         var request = Rellm_GetEventsRequest()
         request.postID = eventId
-        let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
         let adapter = await adapter()
+        let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
         return response.events.first.map { Self.eventDetail($0, adapter: adapter) }
     }
 
@@ -419,8 +413,9 @@ extension RellmDataSource {
 
     @discardableResult
     func createEvent(_ draft: EventDraft, authorId: String? = nil) async throws -> EventDetail {
+        let adapter = await adapter()
         let response: Rellm_Event = try await call("CreateEvent", draft.proto(authorId: authorId))
-        return Self.eventDetail(response, adapter: await adapter())
+        return Self.eventDetail(response, adapter: adapter)
     }
 
     func deleteEvent(id: String) async throws {
@@ -440,8 +435,9 @@ extension RellmDataSource {
         info.allowsAnonymousRsvps = allowsAnonymousRsvps
         if let maxAttendees { info.maxAttendees = UInt32(max(0, maxAttendees)) } else { info.clearMaxAttendees() }
         event.info = info
+        let adapter = await adapter()
         let response: Rellm_Event = try await call("UpdateEventDetails", event)
-        return Self.eventDetail(response, adapter: await adapter())
+        return Self.eventDetail(response, adapter: adapter)
     }
 
     /// Changes one occasion's time, place and/or title. Starts from the occasion as it is (`UpdateOccasions` sets its post's
@@ -472,8 +468,9 @@ extension RellmDataSource {
         var event = Rellm_Event()
         event.post.id = eventId
         event.occasions = [occasion]
+        let adapter = await adapter()
         let response: Rellm_Event = try await call("UpdateOccasions", event)
-        return Self.eventDetail(response, adapter: await adapter())
+        return Self.eventDetail(response, adapter: adapter)
     }
 
     /// How far apart new occasions are.
@@ -529,8 +526,9 @@ extension RellmDataSource {
             }
             return occasion
         }
+        let adapter = await adapter()
         let response: Rellm_Event = try await call("CreateNewOccasions", event)
-        return Self.eventDetail(response, adapter: await adapter())
+        return Self.eventDetail(response, adapter: adapter)
     }
 
     /// Deletes one occasion and nothing else (`DeleteOccasion`: the request names just that date and its event). The older
@@ -541,8 +539,9 @@ extension RellmDataSource {
         var occasion = Rellm_Occasion()
         occasion.eventID = detail.id
         occasion.post.id = occasionId
+        let adapter = await adapter()
         let response: Rellm_Event = try await call("DeleteOccasion", occasion)
-        return Self.eventDetail(response, adapter: await adapter())
+        return Self.eventDetail(response, adapter: adapter)
     }
 
     // MARK: RSVPs

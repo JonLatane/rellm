@@ -488,3 +488,27 @@
   cursor: pointer;
   padding: 0 0.25rem;
 }
+
+/* A starred or saved media item (`StarredPanel.starredMediaView`): it is its picture, so that shows. */
+.starred-post-entry .starred-media-card .multi-media-preview {
+  display: block;
+}
+
+.starred-media-card .post-card-meta {
+  pointer-events: auto;
+  justify-content: space-between;
+}
+
+.starred-media-title {
+  display: block;
+  max-width: 100%;
+  padding: 0.2rem 0;
+  border: none;
+  background: none;
+  color: var(--fg);
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

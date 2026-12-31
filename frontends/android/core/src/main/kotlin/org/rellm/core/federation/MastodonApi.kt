@@ -78,10 +78,15 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
         return InstanceInfo(MastodonAdapter.imageUrl(thumbnail), json["title"].text?.trim()?.takeIf { it.isNotEmpty() })
     }
 
-    suspend fun favourites(instance: String, token: String, cursor: String? = null, limit: Int = 20): Page {
+    suspend fun favourites(instance: String, token: String, cursor: String? = null, limit: Int = 20): Page = list("favourites", instance, token, cursor, limit)
+
+    /** The account's bookmarks (`GET /api/v1/bookmarks`), Mastodon's private saves, paged as the favourites are. */
+    suspend fun bookmarks(instance: String, token: String, cursor: String? = null, limit: Int = 20): Page = list("bookmarks", instance, token, cursor, limit)
+
+    private suspend fun list(name: String, instance: String, token: String, cursor: String?, limit: Int): Page {
         val query = mutableListOf("limit" to limit.toString())
         if (cursor != null) query += "max_id" to cursor
-        val (json, response) = send(instance, "/api/v1/favourites", token = token, query = query)
+        val (json, response) = send(instance, "/api/v1/$name", token = token, query = query)
         val statuses = json.array
         return Page(statuses, if (statuses.isEmpty()) null else nextCursor(response.header("Link")))
     }
@@ -130,6 +135,13 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
     suspend fun setFavourite(favourite: Boolean, id: String, instance: String, token: String): JSON =
         send(instance, "/api/v1/statuses/${segment(id)}/${if (favourite) "favourite" else "unfavourite"}", "POST", token).first
 
+    /**
+     * Bookmarks a status, or takes it out. Needs the `write:bookmarks` scope, which an account connected before the app asked for it doesn't have
+     * (a 403): it has to be connected again.
+     */
+    suspend fun setBookmark(bookmark: Boolean, id: String, instance: String, token: String): JSON =
+        send(instance, "/api/v1/statuses/${segment(id)}/${if (bookmark) "bookmark" else "unbookmark"}", "POST", token).first
+
     /** The account's own instance's ID for a status known by its ActivityPub `uri` (or web address): `GET /api/v2/search` with `resolve=true`, which fetches it into the instance if it hasn't seen it. Null when nothing is found. */
     suspend fun resolveStatusId(reference: String, instance: String, token: String): String? =
         send(instance, "/api/v2/search", token = token, query = listOf("q" to reference, "type" to "statuses", "resolve" to "true", "limit" to "1")).first["statuses"].array.firstOrNull()["id"].text
@@ -161,7 +173,7 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
     }
 
     companion object {
-        const val SCOPES = "read write:favourites write:statuses write:follows write:accounts write:media"
+        const val SCOPES = "read write:favourites write:bookmarks write:statuses write:follows write:accounts write:media"
 
         fun authorizeUrl(instance: String, clientId: String, redirectUri: String, challenge: String, state: String): String? {
             val host = ServerEndpoint(instance)?.host ?: return null

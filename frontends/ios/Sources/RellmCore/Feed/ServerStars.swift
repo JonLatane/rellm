@@ -40,24 +40,10 @@ extension AccountService {
         case .mastodon:
             guard let account = book.mastodon.first(where: { $0.id == accountId }) else { throw AccountError.unknownAccount }
             let api = mastodonAPI
-            let sameInstance = account.instanceHost.lowercased() == post.source.host.lowercased()
-            // A status ID means something only to the instance that served it: one seen through another instance is found on
-            // the account's own by its ActivityPub `uri` (from its origin instance; its web address if that can't be read).
-            var reference: String?
-            if !sameInstance {
-                let origin = try? await api.status(id: post.sourceId, instance: post.source.host, token: nil)
-                reference = origin?["uri"]?.text ?? post.permalink?.absoluteString
-                guard reference != nil else { throw MastodonError.http(404) }
-            }
-            let target = reference
+            // A status ID means something only to the instance that served it.
+            let reference = try await mastodonReference(source: post.source, sourceId: post.sourceId, permalink: post.permalink, accountId: account.id)
             let status = try await performMastodon(accountId: accountId) { account in
-                var id = post.sourceId
-                if let target {
-                    guard let local = try await api.resolveStatusId(target, instance: account.instanceHost, token: account.accessToken) else {
-                        throw MastodonError.http(404)
-                    }
-                    id = local
-                }
+                let id = try await api.localStatusId(post.sourceId, reference: reference, account: account)
                 return try await api.setFavourite(starring, id: id, instance: account.instanceHost, token: account.accessToken)
             }
             return .mastodon(count: status["favourites_count"]?.int)

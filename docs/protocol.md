@@ -62,11 +62,21 @@
     - [Author](#rellm-Author)
     - [GetMediaRequest](#rellm-GetMediaRequest)
     - [GetMediaResponse](#rellm-GetMediaResponse)
+    - [GetMediaStarsRequest](#rellm-GetMediaStarsRequest)
+    - [GetMediaStarsResponse](#rellm-GetMediaStarsResponse)
+    - [GetSavedMediaRequest](#rellm-GetSavedMediaRequest)
+    - [GetSavedMediaResponse](#rellm-GetSavedMediaResponse)
+    - [GetStarredMediaRequest](#rellm-GetStarredMediaRequest)
+    - [GetStarredMediaResponse](#rellm-GetStarredMediaResponse)
     - [License](#rellm-License)
+    - [MarkedMedia](#rellm-MarkedMedia)
     - [Media](#rellm-Media)
     - [MediaMetadata](#rellm-MediaMetadata)
     - [MediaReference](#rellm-MediaReference)
     - [MediaSize](#rellm-MediaSize)
+    - [MediaStar](#rellm-MediaStar)
+    - [MediaStarRequest](#rellm-MediaStarRequest)
+    - [MediaStars](#rellm-MediaStars)
   
     - [MediaConversion](#rellm-MediaConversion)
   
@@ -94,14 +104,24 @@
   
 - [posts.proto](#posts-proto)
     - [DeletePostSyncDestinationRequest](#rellm-DeletePostSyncDestinationRequest)
+    - [FederatedPostRequest](#rellm-FederatedPostRequest)
+    - [FederatedPostStars](#rellm-FederatedPostStars)
+    - [GetFederatedStarsRequest](#rellm-GetFederatedStarsRequest)
+    - [GetFederatedStarsResponse](#rellm-GetFederatedStarsResponse)
     - [GetGroupPostsRequest](#rellm-GetGroupPostsRequest)
     - [GetGroupPostsResponse](#rellm-GetGroupPostsResponse)
     - [GetPostsRequest](#rellm-GetPostsRequest)
     - [GetPostsResponse](#rellm-GetPostsResponse)
+    - [GetSavedPostsRequest](#rellm-GetSavedPostsRequest)
+    - [GetSavedPostsResponse](#rellm-GetSavedPostsResponse)
+    - [GetStarredPostsRequest](#rellm-GetStarredPostsRequest)
+    - [GetStarredPostsResponse](#rellm-GetStarredPostsResponse)
     - [GetTagsRequest](#rellm-GetTagsRequest)
     - [GetTagsResponse](#rellm-GetTagsResponse)
     - [GroupPost](#rellm-GroupPost)
+    - [MarkedPost](#rellm-MarkedPost)
     - [Post](#rellm-Post)
+    - [PostStar](#rellm-PostStar)
     - [SetPostTagsRequest](#rellm-SetPostTagsRequest)
     - [SyncPostRequest](#rellm-SyncPostRequest)
     - [Tag](#rellm-Tag)
@@ -1439,6 +1459,13 @@ that the sign-in was meant for an app, since a web browser holds no secret for i
 | DeleteMedia | [Media](#rellm-Media) | [.google.protobuf.Empty](#google-protobuf-Empty) | Deletes a media item by ID. *Authenticated.* Note that media may still be accessible for 12 hours after deletes are requested, as separate jobs clean it up from S3/object storage. Deleting other users&#39; media requires `ADMIN` permissions. |
 | UpdateMedia | [Media](#rellm-Media) | [Media](#rellm-Media) | Updates a Media item&#39;s `name`/`description`/`metadata.video_preview_time_ms` by ID. *Authenticated.* Every other field (visibility, moderation, `sizes`, etc.) is ignored -- use other RPCs (or, for `sizes`, `DeleteMediaSizes`) to change them. If `metadata` is set and its `video_preview_time_ms` differs from the item&#39;s current value, any existing `VIDEO_PREVIEW_THUMBNAIL_*` sizes are deleted (both from `sizes` and their backing object storage objects) so `convert_media_sizes` regenerates them at the new time -- see `MediaMetadata` and `MediaConversion`&#39;s own docs. Updating other users&#39; media requires `ADMIN` permissions. |
 | DeleteMediaSizes | [Media](#rellm-Media) | [Media](#rellm-Media) | Deletes only the given `sizes` (matched by `conversion`) of a Media item by ID, e.g. to reclaim space by dropping `MEDIA_CONVERSION_ORIGINAL` once converted copies exist to serve in its place. *Authenticated.* Deleting other users&#39; media requires `ADMIN` permissions. Errors if this would leave the Media item with no `sizes` at all -- use `DeleteMedia` to remove the whole item instead. |
+| StarMedia | [MediaStarRequest](#rellm-MediaStarRequest) | [MediaStars](#rellm-MediaStars) | Stars a media item of this or another Rellm server as the current user of this server. *Authenticated.* The star is public, kept once per user with its time, and kept and counted only here: another server isn&#39;t told. An item of this server must be visible to the user. As with posts, a client should record *one* star per person: with their account on the item&#39;s own server if they have one, else with one on some other Rellm server (see [`StarPost`](#grpc-api-StarPost)). |
+| UnstarMedia | [MediaStarRequest](#rellm-MediaStarRequest) | [MediaStars](#rellm-MediaStars) | Takes back a star of [`StarMedia`](#grpc-api-StarMedia) (nothing happens if there is none). *Authenticated.* |
+| SaveMedia | [MediaStarRequest](#rellm-MediaStarRequest) | [MediaStars](#rellm-MediaStars) | Saves a media item of this or another Rellm server for later. *Authenticated.* Saves are private: nobody but the user sees them, nobody is told and there is no count. |
+| UnsaveMedia | [MediaStarRequest](#rellm-MediaStarRequest) | [MediaStars](#rellm-MediaStars) | Takes a media item out of the user&#39;s saved media (nothing happens if it isn&#39;t there). *Authenticated.* |
+| GetMediaStars | [GetMediaStarsRequest](#rellm-GetMediaStarsRequest) | [GetMediaStarsResponse](#rellm-GetMediaStarsResponse) | Gets how many of this server&#39;s accounts starred each of a list of media items, wherever they live, and, when asked about a single one, who they are. *Publicly accessible **or** Authenticated.* This is the only place media&#39;s stars are given, its own server&#39;s included: a client adds up the answers of every Rellm server that is switched on. |
+| GetStarredMedia | [GetStarredMediaRequest](#rellm-GetStarredMediaRequest) | [GetStarredMediaResponse](#rellm-GetStarredMediaResponse) | Gets the media the current user starred, on this server and elsewhere, most recently starred first. *Authenticated.* |
+| GetSavedMedia | [GetSavedMediaRequest](#rellm-GetSavedMediaRequest) | [GetSavedMediaResponse](#rellm-GetSavedMediaResponse) | Gets the media the current user saved, on this server and elsewhere, most recently saved first. *Authenticated.* |
 | GetUsers | [GetUsersRequest](#rellm-GetUsersRequest) | [GetUsersResponse](#rellm-GetUsersResponse) | Gets Users. *Publicly accessible **or** Authenticated.* Unauthenticated calls only return Users of `GLOBAL_PUBLIC` visibility. |
 | UpdateUser | [User](#rellm-User) | [User](#rellm-User) | Update a user by ID. *Authenticated.* Updating other users requires `ADMIN` permissions. |
 | SaveSubdomainSettings | [SaveSubdomainSettingsRequest](#rellm-SaveSubdomainSettingsRequest) | [UserSubdomain](#rellm-UserSubdomain) | Saves the caller&#39;s own Rellm Subdomain settings ([`SubdomainSettings`](#rellm-SubdomainSettings): custom CSS, the site&#39;s name/short name/description, its custom navigation tabs, logo, colors, privacy/media policy, and Countabilibar, its own domain and the `share_content_from_*` toggles), which live on the user. The CSS is validated like `ConfigureCustomCSS` (at most 64 KiB of CSS, 32 `GLOBAL_PUBLIC` `media_ids`, not both forced themes) and an unset `custom_css` keeps the stored stylesheet; the site&#39;s name, description, navigation, logo, colors and policies have their own limits (see `SubdomainSettings`), and each is kept when unset. Nothing is written if any part is refused. *Authenticated* -- the caller&#39;s own subdomain only (even an Admin edits just their own), and it must be enabled (`FailedPrecondition` `subdomain_not_enabled` otherwise): the caller has a `PURCHASE_TYPE_SUBDOMAIN` subscription in force or an Admin enabled it ([`SetUserSubdomain`](#grpc-api-SetUserSubdomain)). On a subdomain&#39;s own host the owner&#39;s saves are the &#34;admin&#34; of that virtual server -- its Theme and About tabs call this. Returns the updated [`UserSubdomain`](#rellm-UserSubdomain). |
@@ -1473,8 +1500,17 @@ that the sign-in was meant for an app, since a web browser holds no secret for i
 | CreatePost | [Post](#rellm-Post) | [Post](#rellm-Post) | Creates a Post. *Authenticated.* |
 | UpdatePost | [Post](#rellm-Post) | [Post](#rellm-Post) | Updates a Post. *Authenticated.* |
 | DeletePost | [Post](#rellm-Post) | [Post](#rellm-Post) | (TODO) (Soft) deletes a Post. Returns the deleted version of the Post. *Authenticated.* |
-| StarPost | [Post](#rellm-Post) | [Post](#rellm-Post) | Star a Post. *Unauthenticated.* |
-| UnstarPost | [Post](#rellm-Post) | [Post](#rellm-Post) | Unstar a Post. *Unauthenticated.* |
+| StarPost | [Post](#rellm-Post) | [Post](#rellm-Post) | Stars a Post of this server (or an event, through its own post). *Publicly accessible **or** Authenticated.* Only the request&#39;s `id` is read; the response is the request with the post&#39;s fresh star counts and `current_user_*` fields. (Both counts are 0 in the response to someone who can&#39;t see the post, here and in [`UnstarPost`](#grpc-api-UnstarPost), [`UnsavePost`](#grpc-api-UnsavePost) and their federated and media counterparts.)<br><br>*Authenticated*, the star is the user&#39;s: it is kept once per user with its time, counted in `Post.authenticated_star_count`, listed by [`GetStarredPosts`](#grpc-api-GetStarredPosts), and starring twice changes nothing. The user must be able to see the post. *Unauthenticated*, it only adds one to `Post.unauthenticated_star_count` (unless the server&#39;s `PostSettings.unauthenticated_star_counts_enabled` is off), and it is up to the client to remember it did. An access token that is no longer valid fails `UNAUTHENTICATED` rather than being counted anonymously.<br><br>A client starring on behalf of someone with several accounts should record *one* star, or that person is counted several times: with their account on the post&#39;s own server or network if they have one there, else with [`StarFederatedPost`](#grpc-api-StarFederatedPost) on one Rellm server they are signed in to, else unauthenticated. |
+| UnstarPost | [Post](#rellm-Post) | [Post](#rellm-Post) | Takes back a star of [`StarPost`](#grpc-api-StarPost). *Publicly accessible **or** Authenticated.* *Authenticated*, it removes the user&#39;s own star (nothing happens if there is none; an anonymous star made earlier is taken back by calling this *without* credentials). *Unauthenticated*, it takes one off `Post.unauthenticated_star_count`, never below 0. |
+| SavePost | [Post](#rellm-Post) | [Post](#rellm-Post) | Saves a Post of this server for later. *Authenticated.* Only the request&#39;s `id` is read. Saves are private: nobody but the user sees them, nobody is told and there is no count. |
+| UnsavePost | [Post](#rellm-Post) | [Post](#rellm-Post) | Takes a Post out of the user&#39;s saved posts (nothing happens if it isn&#39;t there). *Authenticated.* |
+| StarFederatedPost | [FederatedPostRequest](#rellm-FederatedPostRequest) | [FederatedPostStars](#rellm-FederatedPostStars) | Stars a post of another Rellm server, a Mastodon status or a Bluesky post as the current user *of this server*. *Authenticated.* The star is kept and counted only here, once per user, with its time; the post&#39;s own server or network isn&#39;t told. |
+| UnstarFederatedPost | [FederatedPostRequest](#rellm-FederatedPostRequest) | [FederatedPostStars](#rellm-FederatedPostStars) | Takes back a star of [`StarFederatedPost`](#grpc-api-StarFederatedPost) (nothing happens if there is none). *Authenticated.* |
+| SaveFederatedPost | [FederatedPostRequest](#rellm-FederatedPostRequest) | [FederatedPostStars](#rellm-FederatedPostStars) | Saves a post of another Rellm server, a Mastodon status or a Bluesky post for later. *Authenticated.* Private, like [`SavePost`](#grpc-api-SavePost). |
+| UnsaveFederatedPost | [FederatedPostRequest](#rellm-FederatedPostRequest) | [FederatedPostStars](#rellm-FederatedPostStars) | Takes a federated post out of the user&#39;s saved posts (nothing happens if it isn&#39;t there). *Authenticated.* |
+| GetFederatedStars | [GetFederatedStarsRequest](#rellm-GetFederatedStarsRequest) | [GetFederatedStarsResponse](#rellm-GetFederatedStarsResponse) | Gets how many of this server&#39;s accounts starred each of a list of posts from any network and, when asked about a single post, who they are. *Publicly accessible **or** Authenticated.* A client showing posts while several Rellm servers are switched on adds each server&#39;s counts to what the post&#39;s own server or network says. |
+| GetStarredPosts | [GetStarredPostsRequest](#rellm-GetStarredPostsRequest) | [GetStarredPostsResponse](#rellm-GetStarredPostsResponse) | Gets the posts the current user starred, on this server and elsewhere, most recently starred first. *Authenticated.* |
+| GetSavedPosts | [GetSavedPostsRequest](#rellm-GetSavedPostsRequest) | [GetSavedPostsResponse](#rellm-GetSavedPostsResponse) | Gets the posts the current user saved, on this server and elsewhere, most recently saved first. *Authenticated.* |
 | SyncPost | [SyncPostRequest](#rellm-SyncPostRequest) | [Post](#rellm-Post) | Syncs (cross-posts) a Post to a SyncDestination. *Authenticated* (destination owner, or Admin), requires `SYNC_POSTS_TO_FACEBOOK` (or Admin). |
 | DeletePostSyncDestination | [DeletePostSyncDestinationRequest](#rellm-DeletePostSyncDestinationRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Removes a Post&#39;s sync (cross-post) to a SyncDestination, the reverse of [`SyncPost`](#grpc-api-SyncPost). *Authenticated* (destination owner, or Admin), requires `SYNC_POSTS_TO_FACEBOOK` (or Admin). |
 | SetPostTags | [SetPostTagsRequest](#rellm-SetPostTagsRequest) | [Post](#rellm-Post) | Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post. *Authenticated* (the post&#39;s author, or Admin). See [`Tag`](#rellm-Tag) for how tags are moderated. |
@@ -2205,11 +2241,7 @@ and to Group non-members via [`non_member_permissions` in `Group`](#rellm-Group)
 | VIEW_PRIVATE_CONTACT_METHODS | 10001 | Allow the user to view the private contact methods of other users. Kept separate from `ADMIN` to allow for more fine-grained privacy control. |
 | EDIT_CLUSTER_SETTINGS | 10002 | Allow the user to edit [`ServerConfiguration.cluster_resources`](#rellm-ClusterResources) via [`ConfigureServer`](#grpc-api-ConfigureServer). `cluster_resources` is otherwise visible (read-only) to any `ADMIN` - this permission gates *editing* it specifically, on top of `ADMIN`, since misconfiguring it (wrong `conductor_host`/`cluster_shared_secret`) affects cluster-mates this admin may not operate. Kept separate from `ADMIN` the same way `VIEW_PRIVATE_CONTACT_METHODS` is, and deliberately *not* grantable via [`UpdateUser`](#grpc-api-UpdateUser) like other permissions - only settable directly in the database (e.g. via the `set_permission` binary), so granting it is always a deliberate operator action, never a side effect of a normal admin-managing-admins flow. |
 | EDIT_SERVER_MEDIA_ALLOCATION | 10003 | Allow the user to edit [`MediaSettings.server_media_allocation_bytes`](#rellm-MediaSettings) via [`ConfigureServer`](#grpc-api-ConfigureServer). Raising this cap changes how much total Media storage the server will accept across every user, so - same reasoning as `EDIT_CLUSTER_SETTINGS` above - it&#39;s kept separate from `ADMIN` and deliberately *not* grantable via [`UpdateUser`](#grpc-api-UpdateUser), only settable directly in the database (e.g. via the `set_permission` binary). |
-| VIEW_SERVER_LOGS | 10004 | Allow the user to read the server&#39;s recent logs via [`GetServerLogs`](#grpc-api-GetServerLogs).
-
-Server logs can contain other users&#39; usernames, IP addresses and request details, and error output (panics, failed connections) that can echo server configuration. So - same reasoning as `EDIT_CLUSTER_SETTINGS` and `EDIT_SERVER_MEDIA_ALLOCATION` above - this is kept separate from `ADMIN` and `ADMIN` does **not** imply it: `GetServerLogs` requires this permission *exactly*. It is also deliberately *not* grantable via [`UpdateUser`](#grpc-api-UpdateUser) - an `UpdateUser` request can neither grant nor revoke it, it is always carried forward from what the user already has - and is only settable directly in the database (e.g. via the `set_permission` binary), so granting it is always a deliberate operator action.
-
-Clients should recognize and display it (e.g. on a user&#39;s profile) but must **not** offer it in &#34;grant permission&#34; pickers. |
+| VIEW_SERVER_LOGS | 10004 | Allow the user to read the server&#39;s recent logs via [`GetServerLogs`](#grpc-api-GetServerLogs).<br><br>Server logs can contain other users&#39; usernames, IP addresses and request details, and error output (panics, failed connections) that can echo server configuration. So - same reasoning as `EDIT_CLUSTER_SETTINGS` and `EDIT_SERVER_MEDIA_ALLOCATION` above - this is kept separate from `ADMIN` and `ADMIN` does **not** imply it: `GetServerLogs` requires this permission *exactly*. It is also deliberately *not* grantable via [`UpdateUser`](#grpc-api-UpdateUser) - an `UpdateUser` request can neither grant nor revoke it, it is always carried forward from what the user already has - and is only settable directly in the database (e.g. via the `set_permission` binary), so granting it is always a deliberate operator action.<br><br>Clients should recognize and display it (e.g. on a user&#39;s profile) but must **not** offer it in &#34;grant permission&#34; pickers. |
 
 
  
@@ -2546,9 +2578,7 @@ Ways of listing users.
 | FRIENDS | 2 | Get users who follow and are followed by the current user. |
 | FOLLOWERS | 3 | Get users who follow the current user. |
 | FOLLOW_REQUESTS | 4 | Get users who have requested to follow the current user. |
-| USERS_TEXT_SEARCH | 5 | Returns users matching the full-text `search_text` query, scoped the same way `EVERYONE` is. Requires `search_text` parameter.
-
-Named `USERS_TEXT_SEARCH` (not the bare `TEXT_SEARCH` used by [`PostListingType`](#rellm-PostListingType)) because proto3 enum values share a single namespace across the whole `rellm` package (C&#43;&#43; scoping rules) - [`PostListingType`](#rellm-PostListingType) already claimed `TEXT_SEARCH`. |
+| USERS_TEXT_SEARCH | 5 | Returns users matching the full-text `search_text` query, scoped the same way `EVERYONE` is. Requires `search_text` parameter.<br><br>Named `USERS_TEXT_SEARCH` (not the bare `TEXT_SEARCH` used by [`PostListingType`](#rellm-PostListingType)) because proto3 enum values share a single namespace across the whole `rellm` package (C&#43;&#43; scoping rules) - [`PostListingType`](#rellm-PostListingType) already claimed `TEXT_SEARCH`. |
 | FOLLOWERS_TEXT_SEARCH | 6 | Scopes `TEXT_SEARCH` to users following `user_id`. Requires `search_text` and `user_id`. |
 | FOLLOWING_TEXT_SEARCH | 7 | Scopes `TEXT_SEARCH` to users `user_id` follows. Requires `search_text` and `user_id`. |
 | FRIENDS_TEXT_SEARCH | 8 | Scopes `TEXT_SEARCH` to `user_id`&#39;s friends (mutual follows). Requires `search_text` and `user_id`. |
@@ -2647,6 +2677,101 @@ Valid GetMediaRequest formats:
 
 
 
+<a name="rellm-GetMediaStarsRequest"></a>
+
+### GetMediaStarsRequest
+Asks one server how many of its accounts starred some media items, and -- for a single item -- who.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media_ids | [string](#string) | repeated | Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server&#39;s and others&#39; in any mix; at most 500. One that isn&#39;t valid is left out of the answer. |
+| page | [uint32](#uint32) |  | With exactly one `media_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise. |
+
+
+
+
+
+
+<a name="rellm-GetMediaStarsResponse"></a>
+
+### GetMediaStarsResponse
+See [`GetMediaStars`](#grpc-api-GetMediaStars).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| stars | [MediaStars](#rellm-MediaStars) | repeated | One entry per requested item, in the order asked, zeroes included; an ID given twice is answered once. An item of this server that the caller can&#39;t see is left out. |
+| starred_by | [MediaStar](#rellm-MediaStar) | repeated | Who starred the item, newest star first. *Only set when exactly one item was asked about*, and only naming users whose profile the caller may see, exactly as [`GetFederatedStarsResponse`](#rellm-GetFederatedStarsResponse)`.starred_by` does. |
+| has_next_page | [bool](#bool) |  | Whether another page of `starred_by` follows. |
+
+
+
+
+
+
+<a name="rellm-GetSavedMediaRequest"></a>
+
+### GetSavedMediaRequest
+Gets the media the current user saved.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| page | [uint32](#uint32) |  | The page of results to return (100 items per page). Defaults to 0. |
+
+
+
+
+
+
+<a name="rellm-GetSavedMediaResponse"></a>
+
+### GetSavedMediaResponse
+The media the current user saved, most recently saved first.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media | [MarkedMedia](#rellm-MarkedMedia) | repeated |  |
+| has_next_page | [bool](#bool) |  | Whether another page follows (the next `page` number). |
+
+
+
+
+
+
+<a name="rellm-GetStarredMediaRequest"></a>
+
+### GetStarredMediaRequest
+Gets the media the current user starred.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| page | [uint32](#uint32) |  | The page of results to return (100 items per page). Defaults to 0. |
+
+
+
+
+
+
+<a name="rellm-GetStarredMediaResponse"></a>
+
+### GetStarredMediaResponse
+The media the current user starred, most recently starred first.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media | [MarkedMedia](#rellm-MarkedMedia) | repeated |  |
+| has_next_page | [bool](#bool) |  | Whether another page follows (the next `page` number). |
+
+
+
+
+
+
 <a name="rellm-License"></a>
 
 ### License
@@ -2662,6 +2787,24 @@ Stored in the `media_licenses` table. A license is *active* while `revoked_at` i
 | media | [MediaReference](#rellm-MediaReference) |  | The licensed media. |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  |  |
 | revoked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When set, the license no longer grants access. |
+
+
+
+
+
+
+<a name="rellm-MarkedMedia"></a>
+
+### MarkedMedia
+A media item the current user starred or saved -- one of this server&#39;s, or another Rellm server&#39;s. See
+[`GetStarredMedia`](#grpc-api-GetStarredMedia) and [`GetSavedMedia`](#grpc-api-GetSavedMedia).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media_id | [string](#string) |  | The plain ID of an item of this server, or a federated media ID (see [`MediaStarRequest`](#rellm-MediaStarRequest)), which always has an `@`. |
+| media | [Media](#rellm-Media) | optional | The item, if it is this server&#39;s and the user can (still) see it. Another server&#39;s is the client&#39;s to fetch from there. |
+| marked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the user starred or saved it, with the fraction of a second. Clients list posts and media together by it (see [`MarkedPost`](#rellm-MarkedPost)`.marked_at`). |
 
 
 
@@ -2749,15 +2892,11 @@ own columns.
 | unlicensed_preview_start_ms | [uint64](#uint64) | optional | For audio and video media only: the range of the original (in milliseconds) that is cropped into the `UNLICENSED_PREVIEW_MEDIUM` conversion served to viewers without a license for `LICENSED` media. Unset start defaults to 0; unset end defaults to start &#43; 30s (clamped to the media&#39;s duration). Changing either invalidates (deletes) any existing `UNLICENSED_PREVIEW_MEDIUM` size so the `convert_media_sizes` background job regenerates it. |
 | unlicensed_preview_end_ms | [uint64](#uint64) | optional |  |
 | cover_art_media_id | [string](#string) | optional | For audio media: the ID of another, *image* `Media` item to show as this track&#39;s cover art, overriding the art embedded in the file (`AUDIO_COVER_ART_*`). Must be an image belonging to the caller (or the caller must be an Admin); validated by `UpdateMedia`. Clients render it as `GET /media/{cover_art_media_id}?size=medium`, so only viewers who can see that image itself get it (others fall back to the embedded art/placeholder) -- give it a visibility at least as open as the track&#39;s. Unset/blank clears it. |
-| start_bpm | [float](#float) | optional | For audio media: the track&#39;s tempo, in beats per minute -- at its start (`start_bpm`), at its end (`end_bpm`), and the slowest and fastest it gets anywhere in the track (`min_bpm`/`max_bpm`). For a steady track all four are about equal. Each must be finite, greater than 0 and at most 999, and `min_bpm` must not exceed `max_bpm`, else `UpdateMedia` fails with `INVALID_ARGUMENT` (`invalid_start_bpm`/`invalid_end_bpm`/`invalid_min_bpm`/`invalid_max_bpm`/`min_bpm_exceeds_max_bpm`). Fractions are fine (`127.5`). Unset clears it. (`start_bpm`/`end_bpm` aren&#39;t required to fall within `min_bpm`..`max_bpm`; clients may treat that as a hint to fix one.)
-
-Seeded when the track is first converted (`convert_media_sizes`): from the file&#39;s own BPM tag (ID3 `TBPM`/Vorbis `BPM`, which sets all four) if it has one, otherwise estimated from the audio -- the first and last 30s (silence trimmed) analyzed for start/end, and sliding 20s windows across the whole track for min/max. Estimates are best-effort: half/double time mistakes are the usual failure, so owners can correct them via `UpdateMedia`. Only ever filled while unset; an owner&#39;s edit (or clearing) is never overwritten by a later conversion. |
+| start_bpm | [float](#float) | optional | For audio media: the track&#39;s tempo, in beats per minute -- at its start (`start_bpm`), at its end (`end_bpm`), and the slowest and fastest it gets anywhere in the track (`min_bpm`/`max_bpm`). For a steady track all four are about equal. Each must be finite, greater than 0 and at most 999, and `min_bpm` must not exceed `max_bpm`, else `UpdateMedia` fails with `INVALID_ARGUMENT` (`invalid_start_bpm`/`invalid_end_bpm`/`invalid_min_bpm`/`invalid_max_bpm`/`min_bpm_exceeds_max_bpm`). Fractions are fine (`127.5`). Unset clears it. (`start_bpm`/`end_bpm` aren&#39;t required to fall within `min_bpm`..`max_bpm`; clients may treat that as a hint to fix one.)<br><br>Seeded when the track is first converted (`convert_media_sizes`): from the file&#39;s own BPM tag (ID3 `TBPM`/Vorbis `BPM`, which sets all four) if it has one, otherwise estimated from the audio -- the first and last 30s (silence trimmed) analyzed for start/end, and sliding 20s windows across the whole track for min/max. Estimates are best-effort: half/double time mistakes are the usual failure, so owners can correct them via `UpdateMedia`. Only ever filled while unset; an owner&#39;s edit (or clearing) is never overwritten by a later conversion. |
 | end_bpm | [float](#float) | optional |  |
 | min_bpm | [float](#float) | optional |  |
 | max_bpm | [float](#float) | optional |  |
-| start_key | [string](#string) | optional | For audio media: the track&#39;s musical key at its start (`start_key`) and end (`end_key`) -- equal for a track that doesn&#39;t modulate. Each is formatted `&lt;tonic&gt;&lt;accidental?&gt;&lt;mode?&gt;`: - tonic: one uppercase letter `A`-`G`; - accidental (optional): a sharp or flat, any of sharp: `#` (ASCII), `♯` (U&#43;266F), `＃` (U&#43;FF03), `﹟` (U&#43;FE5F) flat: `b` (ASCII lowercase), `♭` (U&#43;266D) optionally followed by the emoji variation selector U&#43;FE0F (what emoji keyboards insert, e.g. `♭️`); - mode (optional): `m` or `-` for minor, `M` for major; no mode means major. E.g. `C#m`, `DbM`, `Db`, `F`, `Am`, `B♭-`, `F♯m`. Case matters (`am` and `db` are invalid), and `b` is only a flat *after* the tonic letter (`Bb` = B-flat; `B` = B). At most one accidental: double sharps/flats (`C##`, `Dbb`, `𝄪`, `𝄫`) aren&#39;t accepted, nor are naturals (`♮`) -- omit the accidental. Stored exactly as sent (trimmed), so the client&#39;s chosen glyphs round-trip; `UpdateMedia` fails with `INVALID_ARGUMENT` (`invalid_start_key`/`invalid_end_key`) for anything else. Unset (or blank) clears it. Validated identically by the Elm client (`Shared.MediaViewerPanel.keyError`) and the backend (`models::is_valid_musical_key`) -- keep them in sync.
-
-Seeded like the BPMs: from the file&#39;s key tag (ID3 `TKEY`/`INITIALKEY`, which sets both; spelled-out forms like `A minor` are normalized to `Am`; Camelot codes like `8A` are ignored), else estimated from the first/last 30s of the audio. Estimates use bare majors and `m` minors, flats for `Db`/`Eb`/`Ab`/`Bb` and sharps for `F#`/`C#m`/`G#m`/`F#m` (e.g. `Bb`, `F#m`), and often confuse relative major/minor (`C` vs `Am`). |
+| start_key | [string](#string) | optional | For audio media: the track&#39;s musical key at its start (`start_key`) and end (`end_key`) -- equal for a track that doesn&#39;t modulate. Each is formatted `&lt;tonic&gt;&lt;accidental?&gt;&lt;mode?&gt;`: - tonic: one uppercase letter `A`-`G`; - accidental (optional): a sharp or flat, any of sharp: `#` (ASCII), `♯` (U&#43;266F), `＃` (U&#43;FF03), `﹟` (U&#43;FE5F) flat: `b` (ASCII lowercase), `♭` (U&#43;266D) optionally followed by the emoji variation selector U&#43;FE0F (what emoji keyboards insert, e.g. `♭️`); - mode (optional): `m` or `-` for minor, `M` for major; no mode means major. E.g. `C#m`, `DbM`, `Db`, `F`, `Am`, `B♭-`, `F♯m`. Case matters (`am` and `db` are invalid), and `b` is only a flat *after* the tonic letter (`Bb` = B-flat; `B` = B). At most one accidental: double sharps/flats (`C##`, `Dbb`, `𝄪`, `𝄫`) aren&#39;t accepted, nor are naturals (`♮`) -- omit the accidental. Stored exactly as sent (trimmed), so the client&#39;s chosen glyphs round-trip; `UpdateMedia` fails with `INVALID_ARGUMENT` (`invalid_start_key`/`invalid_end_key`) for anything else. Unset (or blank) clears it. Validated identically by the Elm client (`Shared.MediaViewerPanel.keyError`) and the backend (`models::is_valid_musical_key`) -- keep them in sync.<br><br>Seeded like the BPMs: from the file&#39;s key tag (ID3 `TKEY`/`INITIALKEY`, which sets both; spelled-out forms like `A minor` are normalized to `Am`; Camelot codes like `8A` are ignored), else estimated from the first/last 30s of the audio. Estimates use bare majors and `m` minors, flats for `Db`/`Eb`/`Ab`/`Bb` and sharps for `F#`/`C#m`/`G#m`/`F#m` (e.g. `Bb`, `F#m`), and often confuse relative major/minor (`C` vs `Am`). |
 | end_key | [string](#string) | optional |  |
 
 
@@ -2812,6 +2951,58 @@ can vary any of them independently of the original.
 
 
 
+
+<a name="rellm-MediaStar"></a>
+
+### MediaStar
+One user&#39;s star on a media item.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| user | [Author](#rellm-Author) |  | The user who starred it. |
+| starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When they did. |
+
+
+
+
+
+
+<a name="rellm-MediaStarRequest"></a>
+
+### MediaStarRequest
+Names one media item to star or save: this server&#39;s, or another Rellm server&#39;s.
+
+Files in Mastodon and Bluesky posts have no lasting ID of their own there. Clients showing one star or save the *post* it is in
+(see [`FederatedPostRequest`](#rellm-FederatedPostRequest)).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media_id | [string](#string) |  | `{media id}` or `{media id}@{this server&#39;s host}` for this server&#39;s media; the **federated media ID** `{media id}@{frontend host}` (`4rAfoSKAuJo@bullcity.social`) for another Rellm server&#39;s. It is validated (`INVALID_ARGUMENT`, `invalid_federated_media_id`) and stored with the host in lower case. The other server is never contacted: that the item exists there isn&#39;t checked. |
+
+
+
+
+
+
+<a name="rellm-MediaStars"></a>
+
+### MediaStars
+One server&#39;s stars on one media item. See [`GetMediaStars`](#grpc-api-GetMediaStars).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media_id | [string](#string) |  | The federated media ID (see [`MediaStarRequest`](#rellm-MediaStarRequest)), in its canonical spelling. For an item of this very server, its plain ID. |
+| star_count | [int64](#int64) |  | How many of *this server&#39;s* accounts starred the item. There are no unauthenticated media stars. |
+| current_user_starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user starred the item; unset if they haven&#39;t. |
+| current_user_saved_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user saved the item; unset if they haven&#39;t. Only ever shown to that user. |
+
+
+
+
+
  
 
 
@@ -2832,9 +3023,7 @@ Which stored copy of a `Media` item&#39;s bytes a `MediaSize` represents.
 | AUDIO_PREVIEW_THUMBNAIL_SMALL | 10 | For audio media only: an `image/png` waveform image of the whole file (rendered via `ffmpeg`&#39;s `showwavespic` filter, transparent background), 320x320 px (square, so clients can squash it vertically to suit their layout) -- same width tier as `MEDIA_CONVERSION_SMALL`. Audio has no pixel dimensions of its own, so unlike the video/image sizes these are *not* &#34;fit within NxN&#34;: they&#39;re always exactly the tier&#39;s size. Regenerated by the same `convert_media_sizes` background job. |
 | AUDIO_PREVIEW_THUMBNAIL_MEDIUM | 11 | Same as `AUDIO_PREVIEW_THUMBNAIL_SMALL`, but 800x800 px -- the `MEDIA_CONVERSION_MEDIUM` tier. |
 | AUDIO_PREVIEW_THUMBNAIL_LARGE | 12 | Same as `AUDIO_PREVIEW_THUMBNAIL_SMALL`, but 1600x1600 px -- the `MEDIA_CONVERSION_LARGE` tier. |
-| UNLICENSED_PREVIEW_MEDIUM | 13 | For audio and video media only: a medium-quality crop of the original from `MediaMetadata.unlicensed_preview_start_ms` to `unlicensed_preview_end_ms` (via `ffmpeg`), in the original&#39;s own container-family content type (video: `video/mp4`, audio: `audio/mpeg`). This is what viewers *without* a [`License`](#rellm-License) are served for `LICENSED` media. Regenerated by the `convert_media_sizes` background job; deleted (and marked for regeneration) whenever `UpdateMedia` changes either bound. May also be deleted manually via `DeleteMediaSizes`.
-
-(Numbered 13 rather than 11 because `AUDIO_PREVIEW_THUMBNAIL_MEDIUM` already holds 11.) |
+| UNLICENSED_PREVIEW_MEDIUM | 13 | For audio and video media only: a medium-quality crop of the original from `MediaMetadata.unlicensed_preview_start_ms` to `unlicensed_preview_end_ms` (via `ffmpeg`), in the original&#39;s own container-family content type (video: `video/mp4`, audio: `audio/mpeg`). This is what viewers *without* a [`License`](#rellm-License) are served for `LICENSED` media. Regenerated by the `convert_media_sizes` background job; deleted (and marked for regeneration) whenever `UpdateMedia` changes either bound. May also be deleted manually via `DeleteMediaSizes`.<br><br>(Numbered 13 rather than 11 because `AUDIO_PREVIEW_THUMBNAIL_MEDIUM` already holds 11.) |
 | AUDIO_COVER_ART_SMALL | 15 | For audio media only, and only when the file has embedded cover art (an ID3 `APIC` frame, a FLAC/Vorbis picture, an MP4 `covr` atom, ...): the cover image extracted via `ffmpeg`, as `image/jpeg`, resized to fit within 320x320 px, preserving aspect ratio (never upscaled) -- same dimension tier as `MEDIA_CONVERSION_SMALL`. Unlike the `AUDIO_PREVIEW_THUMBNAIL_*` waveforms, these are the artist&#39;s actual artwork, so clients should prefer them over a waveform for list/grid thumbnails and the player&#39;s artwork (waveforms remain for the playback progress display). Absent when the file has no embedded art. Generated by the `convert_media_sizes` background job; also servable to viewers without a license for `LICENSED` media (like waveforms). Request one via `GET /media/{id}?size=audio_cover_art_small|medium|large`. |
 | AUDIO_COVER_ART_MEDIUM | 16 | Same as `AUDIO_COVER_ART_SMALL`, but fit within 800x800 px -- the `MEDIA_CONVERSION_MEDIUM` tier. |
 | AUDIO_COVER_ART_LARGE | 17 | Same as `AUDIO_COVER_ART_SMALL`, but fit within 1600x1600 px -- the `MEDIA_CONVERSION_LARGE` tier. |
@@ -3227,6 +3416,73 @@ Does not delete the post already made on the destination (e.g. the Facebook Page
 
 
 
+<a name="rellm-FederatedPostRequest"></a>
+
+### FederatedPostRequest
+Names one post on *any* network Rellm federates with, for the `*FederatedPost` RPCs.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_id | [string](#string) |  | The **federated post ID**: a post&#39;s ID and where it lives, exactly as it appears in the web app&#39;s `/post/{id}` addresses.<br><br>Rellm: `{post id}@{frontend host}`, such as `4rAfoSKAuJo@bullcity.social`. Mastodon: `{status id}@mastodon:{host}`, such as `113700000000000000@mastodon:mastodon.social`. Bluesky: `{did}~{rkey}@bluesky`, such as `did:plc:z72i7hdynmk6r22z27h6tvur~3lbqexample2x@bluesky`.<br><br>An ID is validated (`INVALID_ARGUMENT`, `invalid_federated_post_id`) and stored in one canonical spelling: hosts are lower-cased, and Bluesky&#39;s `@bluesky:`, `@bluesky:{handle}` and `at://{did}/app.bsky.feed.post/{rkey}` forms are accepted and become the one above. Responses always carry the canonical spelling. The server never contacts the other network: that the post exists isn&#39;t checked.<br><br>**A Mastodon status has a different ID on every instance.** Clients must send the one of the instance the status was *written* on, which is in its ActivityPub `uri` (`https://{host}/users/{name}/statuses/{status id}`, or `https://{host}/ap/users/{number}/statuses/{status id}`), not the ID and host of the instance they happen to read it through; otherwise one post&#39;s stars are split over several IDs. Only when the `uri` has another form (other ActivityPub software) is the reading instance&#39;s ID and host the fallback. A client that has only the status&#39;s `url` finds the same ID there (`https://{host}/@{name}/{status id}`).<br><br>A post of the server being asked -- `{post id}` with no host, or with the server&#39;s own -- is handled like [`StarPost`](#grpc-api-StarPost)/[`SavePost`](#grpc-api-SavePost) would. |
+
+
+
+
+
+
+<a name="rellm-FederatedPostStars"></a>
+
+### FederatedPostStars
+One server&#39;s stars on one post of any network. See [`GetFederatedStars`](#grpc-api-GetFederatedStars).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_id | [string](#string) |  | The federated post ID (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), in its canonical spelling. For a post of this very server, its plain ID. |
+| star_count | [int64](#int64) |  | How many of *this server&#39;s* accounts starred the post. |
+| unauthenticated_star_count | [int64](#int64) |  | Unauthenticated stars; only ever non-zero for this server&#39;s own posts (see `Post.unauthenticated_star_count`). |
+| current_user_starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user starred the post; unset if they haven&#39;t. |
+| current_user_saved_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user saved the post; unset if they haven&#39;t. |
+
+
+
+
+
+
+<a name="rellm-GetFederatedStarsRequest"></a>
+
+### GetFederatedStarsRequest
+Asks one server how many of its accounts starred some posts, and -- for a single post -- who.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_ids | [string](#string) | repeated | Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. One that isn&#39;t valid is left out of the answer. |
+| page | [uint32](#uint32) |  | With exactly one `post_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise. |
+
+
+
+
+
+
+<a name="rellm-GetFederatedStarsResponse"></a>
+
+### GetFederatedStarsResponse
+See [`GetFederatedStars`](#grpc-api-GetFederatedStars).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| stars | [FederatedPostStars](#rellm-FederatedPostStars) | repeated | One entry per requested post, in the order asked, zeroes included; an ID given twice is answered once. A post of this server that the caller can&#39;t see is left out. |
+| starred_by | [PostStar](#rellm-PostStar) | repeated | Who starred the post, newest star first. *Only set when exactly one post was asked about.* Only users whose profile the caller may see are named -- `GLOBAL_PUBLIC` ones; for a signed-in caller also `SERVER_PUBLIC` ones and themself -- so there may be fewer than `star_count`. |
+| has_next_page | [bool](#bool) |  | Whether another page of `starred_by` follows. |
+
+
+
+
+
+
 <a name="rellm-GetGroupPostsRequest"></a>
 
 ### GetGroupPostsRequest
@@ -3317,6 +3573,68 @@ Used for getting posts.
 
 
 
+<a name="rellm-GetSavedPostsRequest"></a>
+
+### GetSavedPostsRequest
+Gets the posts the current user saved.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| page | [uint32](#uint32) |  | The page of results to return (100 posts per page). Defaults to 0. |
+
+
+
+
+
+
+<a name="rellm-GetSavedPostsResponse"></a>
+
+### GetSavedPostsResponse
+The posts the current user saved, most recently saved first.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| posts | [MarkedPost](#rellm-MarkedPost) | repeated |  |
+| has_next_page | [bool](#bool) |  | Whether another page follows (the next `page` number). |
+
+
+
+
+
+
+<a name="rellm-GetStarredPostsRequest"></a>
+
+### GetStarredPostsRequest
+Gets the posts the current user starred.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| page | [uint32](#uint32) |  | The page of results to return (100 posts per page). Defaults to 0. |
+
+
+
+
+
+
+<a name="rellm-GetStarredPostsResponse"></a>
+
+### GetStarredPostsResponse
+The posts the current user starred, most recently starred first.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| posts | [MarkedPost](#rellm-MarkedPost) | repeated |  |
+| has_next_page | [bool](#bool) |  | Whether another page follows (the next `page` number). |
+
+
+
+
+
+
 <a name="rellm-GetTagsRequest"></a>
 
 ### GetTagsRequest
@@ -3371,6 +3689,24 @@ the time it was cross-posted and the user who did the cross-posting.
 
 
 
+<a name="rellm-MarkedPost"></a>
+
+### MarkedPost
+A post the current user starred or saved -- one of this server&#39;s, or a federated one. See
+[`GetStarredPosts`](#grpc-api-GetStarredPosts) and [`GetSavedPosts`](#grpc-api-GetSavedPosts).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_id | [string](#string) |  | The plain ID of a post of this server, or a federated post ID (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), which always has an `@`. |
+| post | [Post](#rellm-Post) | optional | The post, if it is this server&#39;s and the user can (still) see it. A federated post is the client&#39;s to fetch from its own server. Unset for a post of this server that is no longer visible to the user. |
+| marked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the user starred or saved it, with the fraction of a second (most times in this API are whole seconds): clients list posts and media together by it. |
+
+
+
+
+
+
 <a name="rellm-Post"></a>
 
 ### Post
@@ -3407,14 +3743,31 @@ and Occasions.
 | updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The time the post was last updated. |
 | published_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The time the post was published (its visibility first changed to `SERVER_PUBLIC` or `GLOBAL_PUBLIC`). |
 | last_activity_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | The time the post was last interacted with (replied to, etc.) |
-| unauthenticated_star_count | [int64](#int64) |  | The number of unauthenticated stars on the post. |
+| unauthenticated_star_count | [int64](#int64) |  | The number of *unauthenticated* stars on the post: ones given by people who weren&#39;t signed in to any account. `0` while the server&#39;s `PostSettings.unauthenticated_star_counts_enabled` is off. The post&#39;s stars on its own server are this plus `authenticated_star_count`; other servers&#39; accounts may have starred it too, see [`GetFederatedStars`](#grpc-api-GetFederatedStars). |
 | sync_destinations | [SyncDestinationStatus](#rellm-SyncDestinationStatus) | repeated | SyncDestinations this post has been synced (cross-posted) to, and their status. |
 | sync_source | [SyncSource](#rellm-SyncSource) | optional | If the Post was created/is kept in sync from a [`SyncSource`](#rellm-SyncSource) (an ICS Event/Occasion, or an RSS/Atom feed item), this is the source it was synced from. Only its media should be considered editable for such a Post. |
-| quoted_post | [Post](#rellm-Post) | optional | A post this post quotes (embeds), for posts translated from a federated network such as Bluesky or Mastodon. Only ever set client-side by the Elm frontend&#39;s federation translators -- Rellm servers never populate it. May itself quote another post, up to however many levels the client chose to resolve.
-
-A Rellm post quotes another post by putting a link to it in its own `link` -- clients embed it when `link` is (or points at) a `/post/{id}`, `/event/{id}` or short `/{x}{id}` URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm `/post/{id}@bluesky:` / `@mastodon:{host}` route). That&#39;s only meaningful on a `POST`-context post (`link` is invalid for replies). |
+| quoted_post | [Post](#rellm-Post) | optional | A post this post quotes (embeds), for posts translated from a federated network such as Bluesky or Mastodon. Only ever set client-side by the Elm frontend&#39;s federation translators -- Rellm servers never populate it. May itself quote another post, up to however many levels the client chose to resolve.<br><br>A Rellm post quotes another post by putting a link to it in its own `link` -- clients embed it when `link` is (or points at) a `/post/{id}`, `/event/{id}` or short `/{x}{id}` URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm `/post/{id}@bluesky:` / `@mastodon:{host}` route). That&#39;s only meaningful on a `POST`-context post (`link` is invalid for replies). |
 | tags | [Tag](#rellm-Tag) | repeated | Users tagged in this post (or, for an `EVENT`-context post, in the [`Event`](#rellm-Event)). Only ever set on `POST`- and `EVENT`-context posts, and only by `GetPosts`/`GetEvents`/`CreatePost`/`CreateEvent`/`UpdatePost`/etc. responses -- *ignored on requests* except by `CreatePost`/`CreateEvent` (the initial tags, as `Tag.tagged_user`s); after that tags are managed with [`SetPostTags`](#grpc-api-SetPostTags). Everyone sees `APPROVED` tags; the post&#39;s author (and Admins) also see the `PENDING` ones awaiting approval, and each tagged user also sees their own `PENDING`/`REJECTED` tag. `REJECTED` tags are never shown to anyone else. |
 | moderation_only | [bool](#bool) | optional | Request only* ([`UpdatePost`](#grpc-api-UpdatePost)): apply just `moderation` -- the title, link, content, media, visibility and layout this request carries are ignored, so a moderator or Admin deciding on someone else&#39;s post can send only its `id` and the decision, and never writes back an older copy of what the author has edited since they read it. Without it an Admin&#39;s update replaces all of those fields (as it always has). |
+| authenticated_star_count | [int64](#int64) |  | The number of this server&#39;s accounts that starred the post with [`StarPost`](#grpc-api-StarPost), each counted once. Like `unauthenticated_star_count`, for an event this is about the event&#39;s own post, and each date&#39;s post has its own. *Ignored on requests.* |
+| current_user_starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user starred the post; unset if they haven&#39;t (or nobody is signed in). Set in the response to an *authenticated* [`StarPost`](#grpc-api-StarPost): a response without it means the star was counted anonymously (as a server that predates this field does for everyone), so the client has to remember it itself. *Ignored on requests.* |
+| current_user_saved_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user saved the post; unset if they haven&#39;t. Only ever shown to that user. *Ignored on requests.* |
+
+
+
+
+
+
+<a name="rellm-PostStar"></a>
+
+### PostStar
+One user&#39;s star on a post.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| user | [Author](#rellm-Author) |  | The user who starred it. |
+| starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When they did. |
 
 
 
@@ -3531,7 +3884,7 @@ A high-level enumeration of general ways of requesting posts.
 | DIRECT_POSTS | 3 | Returns `DIRECT` posts that are directly addressed to the user. |
 | POSTS_PENDING_MODERATION | 4 | Returns posts pending moderation by the server-level mods/admins. |
 | TEXT_SEARCH | 5 | Returns posts matching the full-text `search_text` query, scoped the same way ALL_ACCESSIBLE_POSTS is (plus author_user_id, if provided). Requires search_text parameter. |
-| RECENTLY_POPULAR_POSTS | 6 | Returns posts published recently (within the last 14 days, or, if `published_or_created_before` is given, the 14 days before that time), scoped the same way ALL_ACCESSIBLE_POSTS is (plus author_user_id, if provided), ranked by popularity rather than strictly by recency. A post&#39;s score is `(unauthenticated_star_count &#43; 2 * response_count &#43; 1) / (age_in_hours &#43; 2) ^ 1.5` - engagement (stars, and responses to the post, which count double) decayed by how long ago it was published (`published_at`, falling back to `created_at`), like Hacker News&#39; ranking. The `&#43; 1` means a post with no engagement still scores, just lower, and ties fall to recency - so on a quiet server this degrades gracefully to roughly ALL_ACCESSIBLE_POSTS. Like every listing, returns at most one page of results; `page` continues down the same ranking, which drifts a little as time passes (every score depends on the current age of its post), so a client paging through should skip posts it has already seen - or pin `published_or_created_before` to keep the ranking still while it does. |
+| RECENTLY_POPULAR_POSTS | 6 | Returns posts published recently (within the last 14 days, or, if `published_or_created_before` is given, the 14 days before that time), scoped the same way ALL_ACCESSIBLE_POSTS is (plus author_user_id, if provided), ranked by popularity rather than strictly by recency. A post&#39;s score is `(stars &#43; 2 * response_count &#43; 1) / (age_in_hours &#43; 2) ^ 1.5` - engagement (this server&#39;s stars, unauthenticated ones only while the server counts them, and responses to the post, which count double) decayed by how long ago it was published (`published_at`, falling back to `created_at`), like Hacker News&#39; ranking. The `&#43; 1` means a post with no engagement still scores, just lower, and ties fall to recency - so on a quiet server this degrades gracefully to roughly ALL_ACCESSIBLE_POSTS. Like every listing, returns at most one page of results; `page` continues down the same ranking, which drifts a little as time passes (every score depends on the current age of its post), so a client paging through should skip posts it has already seen - or pin `published_or_created_before` to keep the ranking still while it does. |
 | GROUP_POSTS | 10 | Returns posts from a specific group. Requires group_id parameter. |
 | GROUP_POSTS_PENDING_MODERATION | 11 | Returns pending_moderation posts from a specific group. Requires group_id parameter and user must have group (or server) admin permissions. |
 
@@ -3825,9 +4178,7 @@ Response to get RSVP data for an event.
 | ----- | ---- | ----- | ----------- |
 | rsvps | [Rsvp](#rellm-Rsvp) | repeated | The RSVP data for the event, in no particular order. |
 | hidden_location | [Location](#rellm-Location) | optional | When `hide_location_until_rsvp_approved` is set, the location of the event. |
-| going_count | [uint32](#uint32) |  | Totals over *every* RSVP the viewer is allowed to see for the Occasion -- not just the ones returned in `rsvps`. `GetEvents` caps how many `rsvps` it returns per Occasion (for big events), so these counts can be *greater than* `rsvps.length` -- much like `Post.reply_count` can exceed the replies actually loaded. (`GetRsvps` is not capped, so there they match `rsvps` exactly.)
-
-`*_count` is a number of RSVPs; `*_attendees` is the sum of their `number_of_guests`. The per-status counts only include RSVPs whose moderation passes (`UNMODERATED`/`APPROVED`) -- the ones everyone can see. `pending_*` counts the `PENDING` ones the viewer can see (their own, or all of them for the event owner), whatever their status. `REJECTED` RSVPs are not counted. |
+| going_count | [uint32](#uint32) |  | Totals over *every* RSVP the viewer is allowed to see for the Occasion -- not just the ones returned in `rsvps`. `GetEvents` caps how many `rsvps` it returns per Occasion (for big events), so these counts can be *greater than* `rsvps.length` -- much like `Post.reply_count` can exceed the replies actually loaded. (`GetRsvps` is not capped, so there they match `rsvps` exactly.)<br><br>`*_count` is a number of RSVPs; `*_attendees` is the sum of their `number_of_guests`. The per-status counts only include RSVPs whose moderation passes (`UNMODERATED`/`APPROVED`) -- the ones everyone can see. `pending_*` counts the `PENDING` ones the viewer can see (their own, or all of them for the event owner), whatever their status. `REJECTED` RSVPs are not counted. |
 | going_attendees | [uint32](#uint32) |  |  |
 | interested_count | [uint32](#uint32) |  |  |
 | interested_attendees | [uint32](#uint32) |  |  |
@@ -4297,9 +4648,7 @@ See `ServerConfiguration.cluster_resources`&#39;s own doc for who can see/edit t
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | namespace_id | [string](#string) |  | Identifies this instance to the conductor - e.g. its Kubernetes namespace. Passed as `LockClusterResourcesRequest.namespace_id`/`FreeClusterResourcesRequest.namespace_id` so the conductor knows who&#39;s asking, and echoed back as `ClusterResourceLock.lock_holder_namespace_id` while this instance holds a lock. By convention (not enforced - see `cluster_shared_secret`&#39;s own doc), the conductor sets its own `namespace_id` equal to its own `conductor_host`; clients (e.g. the Elm `ClusterTab`) use that convention purely for display, to tell &#34;this instance is the conductor&#34; from &#34;some other instance is.&#34; |
-| conductor_host | [string](#string) |  | DNS hostname of whichever instance in the cluster is the &#34;conductor&#34; - the single instance that actually brokers [`LockClusterResources`](#grpc-api-LockClusterResources)/ [`FreeClusterResources`](#grpc-api-FreeClusterResources) calls for every other instance (including, by convention, itself - see `conductor_state`). Every instance in the cluster points this at the same host.
-
-Note: callers should resolve this the same way any other cross-server Rellm call does -- via [`GET {conductor_host}/backend_host`](#http-based-client-host-negotiation-for-external-cdns-get-backend_host) first, falling back to `conductor_host` itself - rather than connecting to it directly, in case the conductor sits behind an [`ExternalCDNConfig`](#rellm-ExternalCDNConfig). |
+| conductor_host | [string](#string) |  | DNS hostname of whichever instance in the cluster is the &#34;conductor&#34; - the single instance that actually brokers [`LockClusterResources`](#grpc-api-LockClusterResources)/ [`FreeClusterResources`](#grpc-api-FreeClusterResources) calls for every other instance (including, by convention, itself - see `conductor_state`). Every instance in the cluster points this at the same host.<br><br>Note: callers should resolve this the same way any other cross-server Rellm call does -- via [`GET {conductor_host}/backend_host`](#http-based-client-host-negotiation-for-external-cdns-get-backend_host) first, falling back to `conductor_host` itself - rather than connecting to it directly, in case the conductor sits behind an [`ExternalCDNConfig`](#rellm-ExternalCDNConfig). |
 | cluster_shared_secret | [string](#string) |  | Shared secret proving a `LockClusterResources`/`FreeClusterResources` caller is a legitimate member of this cluster, passed as the `cluster-shared-secret` gRPC metadata header (not a request field - there&#39;s no per-user auth involved in these calls at all, just this secret). The receiving server checks it against its own stored `cluster_shared_secret` - that&#39;s the *entire* authorization check: knowing the secret is what makes a caller entitled to treat that server as the conductor, regardless of what that server&#39;s own `namespace_id`/`conductor_host` happen to say (see `namespace_id`&#39;s own doc on that being a display-only convention). Write-only, like [`FacebookAuthConfig.app_secret`](#rellm-FacebookAuthConfig)/ [`WebPushConfig.private_vapid_key`](#rellm-WebPushConfig) - `GetServerConfiguration` never sends the real value back to *any* client (not even an admin), and an empty incoming value on `ConfigureServer` means &#34;leave the stored secret alone,&#34; not &#34;clear it.&#34; Should never be transmitted over a non-TLS connection. |
 | conductor_state | [ClusterConductorState](#rellm-ClusterConductorState) | optional | The conductor&#39;s live view of who currently holds each `ClusterResource`&#39;s lock. Only ever populated on whichever instance actually receives (and grants) `LockClusterResources` calls -- in a correctly configured cluster, that&#39;s the one instance every participant points `conductor_host` at (see that field&#39;s own doc), but nothing server-side enforces that; every other instance simply never gets asked to hold this state. Reflects the database directly, updated in place by `LockClusterResources`/`FreeClusterResources` - unlike the rest of `ServerConfiguration`, [`ConfigureServer`](#grpc-api-ConfigureServer) never lets a caller change this, and it isn&#39;t versioned the way other `ConfigureServer` changes are. |
 
@@ -4436,9 +4785,7 @@ Specific settings for Events.
 | enable_replies | [bool](#bool) | optional | Works the same as for Posts. |
 | calendar_lookback_days | [uint32](#uint32) | optional | How far to look back for the &#34;Upcoming Events&#34; tab in the server&#39;s UI. Defaults to `14`. Servers with fewer events may want to set to a higher value. |
 | default_calendar_display_mode | [CalendarDisplayMode](#rellm-CalendarDisplayMode) |  | What the Events Calendar&#39;s default UI mode will be. Defaults to `CALENDAR_DISPLAY_WEEK`. Servers with fewer events may want to set `CALENDAR_DISPLAY_MONTH`, or with more to `CALENDAR_DISPLAY_DAY`. |
-| show_started_or_long_events_by_default | [bool](#bool) |  | Affects the Elm UI &#34;▽&#34; button on EventsPages (embedded or no). When this is false, that filter defaults to &#34;on.&#34; When true, that filter defaults to &#34;off.&#34;
-
-For a band site (where you want to show your &#34;true calendar&#34;), this is best set to `true`. For a site where you have lots of event postings, it&#39;s best set to `false`. |
+| show_started_or_long_events_by_default | [bool](#bool) |  | Affects the Elm UI &#34;▽&#34; button on EventsPages (embedded or no). When this is false, that filter defaults to &#34;on.&#34; When true, that filter defaults to &#34;off.&#34;<br><br>For a band site (where you want to show your &#34;true calendar&#34;), this is best set to `true`. For a site where you have lots of event postings, it&#39;s best set to `false`. |
 
 
 
@@ -4656,6 +5003,7 @@ Specific settings for Posts.
 | alias_plural | [string](#string) | optional | Can be used to rename, e.g. &#34;Posts&#34; to &#34;Splurts&#34; or &#34;Memories&#34; |
 | enable_replies | [bool](#bool) | optional | Controls whether replies are shown in the UI. Note that users&#39; ability to reply is controlled by the `REPLY_TO_POSTS` permission. |
 | default_sort | [DefaultPostsSort](#rellm-DefaultPostsSort) |  | Which feed the unscoped Posts feed -- the standalone Posts page and the one on the home page, both with a Recent/Popular/Following dropdown -- shows when a visitor hasn&#39;t chosen one with it (or the `sort` URL query parameter). Feeds scoped to a user&#39;s profile stay on Recent. Users can override this in their own preferences. Defaults to `DEFAULT_POSTS_SORT_RECENT`. |
+| unauthenticated_star_counts_enabled | [bool](#bool) | optional | Whether stars given by people who aren&#39;t signed in count. Applies to events (and their dates) as well as posts. Unset means `true`. While `false`, an unauthenticated [`StarPost`](#grpc-api-StarPost)/[`UnstarPost`](#grpc-api-UnstarPost) succeeds but changes nothing, `Post.unauthenticated_star_count` is `0` everywhere, and popularity ranking leaves unauthenticated stars out. What was counted before is kept, and shows again when this is turned back on. |
 
 
 
@@ -4694,11 +5042,7 @@ Search settings for a server. Edited on the Server Information page&#39;s Settin
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| semantic_search_enabled | [bool](#bool) |  | Whether this server builds and uses text embeddings for search. Defaults to `true`.
-
-When enabled (and the cluster&#39;s embedding service is deployed -- see `embedding_service_available`): - the `generate_embeddings` background job asks the cluster&#39;s embedding service to embed Posts (`post_embeddings`), Events (`event_embeddings` -- the Event&#39;s Post plus its Occasions&#39; times/places), Media (`media_embeddings`) and User profiles (`user_profile_embeddings`). Every embedding is made from the very same text Postgres full-text search indexes. - `TEXT_SEARCH`-style listings in `GetPosts`, `GetEvents`, `GetMedia` and `GetUsers` also consider semantically similar results (not just prefix matches) and rerank by fusing the full-text rank with embedding similarity.
-
-Servers and jobs never load an embedding model themselves. When disabled, or when no embedding service is reachable, the job does nothing and search is plain Postgres full-text search. Existing embeddings are kept (re-enabling resumes where it left off). |
+| semantic_search_enabled | [bool](#bool) |  | Whether this server builds and uses text embeddings for search. Defaults to `true`.<br><br>When enabled (and the cluster&#39;s embedding service is deployed -- see `embedding_service_available`): - the `generate_embeddings` background job asks the cluster&#39;s embedding service to embed Posts (`post_embeddings`), Events (`event_embeddings` -- the Event&#39;s Post plus its Occasions&#39; times/places), Media (`media_embeddings`) and User profiles (`user_profile_embeddings`). Every embedding is made from the very same text Postgres full-text search indexes. - `TEXT_SEARCH`-style listings in `GetPosts`, `GetEvents`, `GetMedia` and `GetUsers` also consider semantically similar results (not just prefix matches) and rerank by fusing the full-text rank with embedding similarity.<br><br>Servers and jobs never load an embedding model themselves. When disabled, or when no embedding service is reachable, the job does nothing and search is plain Postgres full-text search. Existing embeddings are kept (re-enabling resumes where it left off). |
 | embedding_model | [string](#string) |  | The `EmbeddingModel.id` the cluster&#39;s embedding service runs (empty if it can&#39;t be reached or is not deployed). Read-only: never a setting, ignored by `ConfigureServer`. Switching models means redeploying the service; every server then re-embeds in the background, and until a row has been redone it simply isn&#39;t a semantic candidate (full-text search still finds it). |
 | available_models | [EmbeddingModel](#rellm-EmbeddingModel) | repeated | The model in use, described (empty when none). Read-only; ignored by `ConfigureServer`. |
 | model_chosen_by_cluster | [bool](#bool) |  | Always true now (kept for older clients): the model is chosen by the cluster&#39;s embedding service. |
@@ -4910,9 +5254,7 @@ content (plus whatever the `share_content_from_*` toggles add), and `GetServerCo
 | share_content_from_following | [bool](#bool) |  | Also show posts/events by users the owner *follows* (an accepted `Follow` by the owner). |
 | share_content_from_friends | [bool](#bool) |  | Also show posts/events by the owner&#39;s *friends* -- users who follow the owner and whom the owner follows back. |
 | custom_css_configuration | [CustomCSSConfiguration](#rellm-CustomCSSConfiguration) | optional | The subdomain&#39;s own custom stylesheet, edited in the Theme tab and served at `/custom_css.css` on the subdomain. Same validation as [`ConfigureCustomCSS`](#grpc-api-ConfigureCustomCSS) (`media_ids` must be `GLOBAL_PUBLIC`). `custom_css` is never carried in `User.subdomain` or in `GetServerConfiguration`&#39;s copy -- read the text with `GetCustomCSS` on the subdomain&#39;s host, same as `ServerConfiguration.custom_css_configuration`. On `SaveSubdomainSettings`, an unset `custom_css` keeps the stored stylesheet. |
-| custom_frontend_host | [string](#string) | optional | A domain the owner points at this server to serve the subdomain from -- e.g. `usersite.com` as the frontend for `jon.bullcity.social`, whose gRPC backend stays `jon.&lt;ExternalCDNConfig.backend_host&gt;`. The owner owns the DNS/CDN for it, like the server&#39;s own `ExternalCDNConfig.frontend_host`. A request whose `Host` is this domain resolves to the subdomain exactly like `&lt;subdomain&gt;.&lt;frontend_host&gt;` does, and the subdomain&#39;s virtual `ServerConfiguration.external_cdn_config.frontend_host` is this domain instead, so pages adopt it as the site&#39;s identity -- which makes `&lt;subdomain&gt;.&lt;frontend_host&gt;` itself a non-primary address (it still answers, but a page loaded there would turn into this domain). Lower case, a hostname with at least one dot: no scheme, port or path, not an IP address, and not the server&#39;s own `frontend_host`/`backend_host` or anything beneath them. Unique among users; a domain held by a user whose subdomain is no longer enabled is free for another to take. On `SaveSubdomainSettings`: unset keeps the stored value, an empty string clears it. Unset in a `GetServerConfiguration` reply when there is none.
-
-**The domain must be proven to be the owner&#39;s** before it serves anything: a newly set domain is *pending* (stored, shown to its owner in `User.subdomain`, but not resolved, and not the virtual `ExternalCDNConfig.frontend_host`) until the owner publishes the DNS `TXT` record `custom_frontend_host_challenge` describes (at `_rellm-challenge.&lt;the domain&gt;`) and the server sees it. The server looks whenever `SaveSubdomainSettings` is sent the *same* `custom_frontend_host` the user already has while it is still pending (there is no other &#34;verify&#34; call), and a response that now has `custom_frontend_host_verified` is the answer. A pending domain does not keep anyone else from claiming it (the new claim replaces it); a verified one does, while its owner&#39;s subdomain is enabled (`frontend_host_taken`). In a `GetServerConfiguration` reply (everyone&#39;s view) `custom_frontend_host` is only ever set when verified. |
+| custom_frontend_host | [string](#string) | optional | A domain the owner points at this server to serve the subdomain from -- e.g. `usersite.com` as the frontend for `jon.bullcity.social`, whose gRPC backend stays `jon.&lt;ExternalCDNConfig.backend_host&gt;`. The owner owns the DNS/CDN for it, like the server&#39;s own `ExternalCDNConfig.frontend_host`. A request whose `Host` is this domain resolves to the subdomain exactly like `&lt;subdomain&gt;.&lt;frontend_host&gt;` does, and the subdomain&#39;s virtual `ServerConfiguration.external_cdn_config.frontend_host` is this domain instead, so pages adopt it as the site&#39;s identity -- which makes `&lt;subdomain&gt;.&lt;frontend_host&gt;` itself a non-primary address (it still answers, but a page loaded there would turn into this domain). Lower case, a hostname with at least one dot: no scheme, port or path, not an IP address, and not the server&#39;s own `frontend_host`/`backend_host` or anything beneath them. Unique among users; a domain held by a user whose subdomain is no longer enabled is free for another to take. On `SaveSubdomainSettings`: unset keeps the stored value, an empty string clears it. Unset in a `GetServerConfiguration` reply when there is none.<br><br>**The domain must be proven to be the owner&#39;s** before it serves anything: a newly set domain is *pending* (stored, shown to its owner in `User.subdomain`, but not resolved, and not the virtual `ExternalCDNConfig.frontend_host`) until the owner publishes the DNS `TXT` record `custom_frontend_host_challenge` describes (at `_rellm-challenge.&lt;the domain&gt;`) and the server sees it. The server looks whenever `SaveSubdomainSettings` is sent the *same* `custom_frontend_host` the user already has while it is still pending (there is no other &#34;verify&#34; call), and a response that now has `custom_frontend_host_verified` is the answer. A pending domain does not keep anyone else from claiming it (the new claim replaces it); a verified one does, while its owner&#39;s subdomain is enabled (`frontend_host_taken`). In a `GetServerConfiguration` reply (everyone&#39;s view) `custom_frontend_host` is only ever set when verified. |
 | site_name | [string](#string) | optional | The site&#39;s own name, shown in place of the owner&#39;s display name (their real name, else their username) in the nav, the About tab, the browser title, link previews and the web app manifest (`ServerInfo.name` of the virtual `ServerConfiguration`). Public by the owner&#39;s own choice, so it is shown even when their profile isn&#39;t. Trimmed, at most 100 characters, no control characters. Here -- in `User.subdomain`, `GetServerConfiguration`&#39;s `subdomain_settings` -- it is the *stored override*: unset when the owner never set one, in which case the virtual `ServerInfo.name` is the owner&#39;s display name. On `SaveSubdomainSettings`: unset keeps the stored value, an empty string clears it (back to the owner&#39;s display name). |
 | site_short_name | [string](#string) | optional | The site&#39;s short name (`ServerInfo.short_name` of the virtual `ServerConfiguration`): the web app manifest&#39;s `short_name`, and what link previews call the site. Defaults to the owner&#39;s username. Trimmed, at most 30 characters, no control characters. Same unset / empty-string rules as `site_name`. |
 | site_description | [string](#string) | optional | The site&#39;s description, Markdown (`ServerInfo.description` of the virtual `ServerConfiguration`): shown on the About tab, in link previews and in the web app manifest. Defaults to the owner&#39;s bio -- which is only shown when their profile is visible to the reader; an explicit description is always shown. At most 10,000 characters. Same unset / empty-string rules as `site_name`. |
@@ -5306,9 +5648,7 @@ The federation configuration for a Rellm server.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | servers | [FederatedServer](#rellm-FederatedServer) | repeated | A list of servers that this server will federate with. |
-| unsecure_localhost_federated_auth_enabled | [bool](#bool) | optional | If true, this server permits cross-server (&#34;Sign in from...&#34;) federated auth to hand tokens to a plaintext `http://localhost` frontend, for local development. Frontends should otherwise refuse to send/receive federated auth tokens for `localhost`, and should show a warning to the user whenever they do proceed. Unset (including on servers predating this field) means false.
-
-Note this is only a frontend-enforced measure: the backend can&#39;t stop a modified client from moving its own tokens wherever it likes. |
+| unsecure_localhost_federated_auth_enabled | [bool](#bool) | optional | If true, this server permits cross-server (&#34;Sign in from...&#34;) federated auth to hand tokens to a plaintext `http://localhost` frontend, for local development. Frontends should otherwise refuse to send/receive federated auth tokens for `localhost`, and should show a warning to the user whenever they do proceed. Unset (including on servers predating this field) means false.<br><br>Note this is only a frontend-enforced measure: the backend can&#39;t stop a modified client from moving its own tokens wherever it likes. |
 | facebook_auth_config | [FacebookAuthConfig](#rellm-FacebookAuthConfig) | optional | Facebook authentication configuration for the server. If set, allows users to create Facebook (and Instagram) SyncDestinations for their Posts and Occasions. |
 | x_twitter_auth_config | [XTwitterAuthConfig](#rellm-XTwitterAuthConfig) | optional | X (Twitter) authentication configuration for the server. If set, allows users to create X (Twitter) SyncDestinations for their Posts and Occasions - an admin registers one X Developer App here, and every user on the server connects their own X account through it via OAuth, the same relationship `facebook_auth_config` has to individual Facebook Pages. Until set, [`XTwitterAccount`](#rellm-XTwitterAccount) SyncDestinations always fail with `x_twitter_app_not_configured`. |
 | mastodon_servers | [MastodonServer](#rellm-MastodonServer) | repeated | Mastodon instances this server has a registered OAuth app on, letting users connect/read their own account on that instance. Unlike Facebook/X, Mastodon has no single central platform to register an app against - every instance is its own separate OAuth authority, so an admin has to register an app on each instance individually before users on it can connect. If a user&#39;s instance isn&#39;t listed here, clients should surface a &#34;not configured&#34; alert rather than attempting to open an OAuth popup with no app to authorize against. (A client could instead dynamically self-register a throwaway app with the instance directly, via Mastodon&#39;s own `POST /api/v1/apps`, and skip this entirely - Mastodon itself supports that. But that&#39;s a client-side choice the Rellm protocol doesn&#39;t get involved in either way: this field only covers the admin-pre-registered path, which is what lets an app ID be shown/reused consistently across every client on this server rather than each one self-registering its own.) |

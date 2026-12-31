@@ -311,14 +311,21 @@ fn load_page(
     let has_next_page = media_rows.len() > PAGE_SIZE as usize;
     media_rows.truncate(PAGE_SIZE as usize);
 
-    let authors = authors_by_id(&media_rows, conn);
+    let media = marshal_with_authors(&media_rows, conn);
+    log::info!("GetMedia response_length: {:?}", media.len());
+    Ok(GetMediaResponse { media, has_next_page })
+}
+
+/// Marshals `media_rows` with each item's author, the author's avatar included.
+fn marshal_with_authors(media_rows: &[models::Media], conn: &mut PgPooledConnection) -> Vec<Media> {
+    let authors = authors_by_id(media_rows, conn);
     // `ToProtoMedia::to_proto` leaves `Author.avatar` unresolved (see its doc), but a listing's
     // cards want to show the author's avatar -- batch-resolve them here, one level deep.
     let avatar_lookup = load_media_lookup(
         authors.values().filter_map(|a| a.avatar_media_id).collect(),
         conn,
     );
-    let media = media_rows
+    media_rows
         .iter()
         .map(|media| {
             let author = media.user_id.and_then(|uid| authors.get(&uid).cloned());
@@ -334,7 +341,45 @@ fn load_page(
             }
             proto
         })
-        .collect::<Vec<_>>();
-    log::info!("GetMedia response_length: {:?}", media.len());
-    Ok(GetMediaResponse { media, has_next_page })
+        .collect()
+}
+
+/// Those of `media_ids` the user can see, by the same rule as `GetMedia` with a `media_id` (an Admin sees any).
+pub fn visible_media_ids(
+    user: &Option<&models::User>,
+    media_ids: &[i64],
+    conn: &mut PgPooledConnection,
+) -> Result<Vec<i64>, Status> {
+    Ok(load_visible_media(user, media_ids, conn)?.into_iter().map(|m| m.id).collect())
+}
+
+/// Those of `media_ids` the user can see, with their authors, in no particular order.
+pub fn get_visible_media(
+    user: &Option<&models::User>,
+    media_ids: &[i64],
+    conn: &mut PgPooledConnection,
+) -> Result<Vec<Media>, Status> {
+    let rows = load_visible_media(user, media_ids, conn)?;
+    Ok(marshal_with_authors(&rows, conn))
+}
+
+fn load_visible_media(
+    user: &Option<&models::User>,
+    media_ids: &[i64],
+    conn: &mut PgPooledConnection,
+) -> Result<Vec<models::Media>, Status> {
+    if media_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let is_admin = user.is_some_and(|u| u.permissions.to_proto_permissions().contains(&Permission::Admin));
+    let query = if is_admin {
+        media::table.into_boxed()
+    } else {
+        let licensed_globally = licensed_media_visible_globally(conn);
+        query_visible_media!(user, licensed_globally)
+    };
+    query
+        .filter(media::id.eq_any(media_ids))
+        .load::<models::Media>(conn)
+        .map_err(|_| Status::internal("error_loading_media"))
 }

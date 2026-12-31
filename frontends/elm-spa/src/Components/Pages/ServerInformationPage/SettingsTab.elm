@@ -90,6 +90,7 @@ type Msg
     | FeatureSettingsCalendarLookbackDaysChanged FeatureSettingsSet String
     | FeatureSettingsCalendarDisplayModeChanged FeatureSettingsSet String
     | FeatureSettingsShowStartedOrLongEventsToggled FeatureSettingsSet
+    | FeatureSettingsAnonymousStarsToggled FeatureSettingsSet
     | FeatureSettingsLicensedMediaGloballyToggled FeatureSettingsSet
     | FeatureSettingsBlockCorsToggled FeatureSettingsSet
     | FeatureSettingsHlsStreamingToggled FeatureSettingsSet
@@ -178,6 +179,9 @@ type alias FeatureSettingsEdit =
 
     -- `PostFeatureSettings`-only (`DEFAULTPOSTSSORTRECENT` elsewhere) -- `PostSettings.default_sort`.
     , defaultSort : DefaultPostsSort
+
+    -- `PostSettings.unauthenticated_star_counts_enabled`.
+    , anonymousStars : Bool
 
     -- `MediaFeatureSettings`-only booleans (`False` elsewhere) -- see `MediaSettings` in
     -- `server_configuration.proto`.
@@ -367,6 +371,7 @@ update shared targetHost maybeServer msg model =
                             , calendarDisplayMode = Maybe.withDefault CALENDARDISPLAYWEEK current.calendarDisplayMode
                             , showStartedOrLongEventsByDefault = Maybe.withDefault False current.showStartedOrLongEventsByDefault
                             , defaultSort = Maybe.withDefault DEFAULTPOSTSSORTRECENT current.defaultSort
+                            , anonymousStars = Maybe.withDefault True current.anonymousStars
                             , licensedMediaVisibleGlobally = Maybe.withDefault False current.licensedMediaVisibleGlobally
                             , blockCorsAnonymousMediaAccess = Maybe.withDefault False current.blockCorsAnonymousMediaAccess
                             , hlsStreamingEnabled = Maybe.withDefault False current.hlsStreamingEnabled
@@ -531,6 +536,13 @@ update shared targetHost maybeServer msg model =
 
         GotDeleteUnownedMediaResult (Err err) ->
             ( { model | mediaMaintenanceStatus = MediaMaintenanceFailed (AccountsPanel.grpcErrorToString err) }
+            , Effect.none
+            )
+
+        FeatureSettingsAnonymousStarsToggled set ->
+            ( setFeatureSettingsEditFor set
+                (featureSettingsEditFor set model |> Maybe.map (\edit -> { edit | anonymousStars = not edit.anonymousStars }))
+                model
             , Effect.none
             )
 
@@ -843,23 +855,23 @@ which rows `featureSettingsDisplayView`/`featureSettingsEditView` show, and whic
 have `mediaAllocation`, unique to it); `FeatureSettings` (People/Groups) has only alias;
 `PostSettings` adds replies; `EventSettings` alone has all four calendar/replies/alias fields.
 -}
-featureSettingsFieldsFor : FeatureSettingsSet -> { alias : Bool, replies : Bool, calendarLookback : Bool, calendarDisplayMode : Bool, showStartedOrLongEventsByDefault : Bool, defaultSort : Bool, mediaAllocation : Bool, serverMediaUsage : Bool }
+featureSettingsFieldsFor : FeatureSettingsSet -> { alias : Bool, replies : Bool, calendarLookback : Bool, calendarDisplayMode : Bool, showStartedOrLongEventsByDefault : Bool, defaultSort : Bool, anonymousStars : Bool, mediaAllocation : Bool, serverMediaUsage : Bool }
 featureSettingsFieldsFor set =
     case set of
         PeopleFeatureSettings ->
-            { alias = True, replies = False, calendarLookback = False, calendarDisplayMode = False, showStartedOrLongEventsByDefault = False, defaultSort = False, mediaAllocation = False, serverMediaUsage = False }
+            { alias = True, replies = False, calendarLookback = False, calendarDisplayMode = False, showStartedOrLongEventsByDefault = False, defaultSort = False, anonymousStars = False, mediaAllocation = False, serverMediaUsage = False }
 
         GroupFeatureSettings ->
-            { alias = True, replies = False, calendarLookback = False, calendarDisplayMode = False, showStartedOrLongEventsByDefault = False, defaultSort = False, mediaAllocation = False, serverMediaUsage = False }
+            { alias = True, replies = False, calendarLookback = False, calendarDisplayMode = False, showStartedOrLongEventsByDefault = False, defaultSort = False, anonymousStars = False, mediaAllocation = False, serverMediaUsage = False }
 
         PostFeatureSettings ->
-            { alias = True, replies = True, calendarLookback = False, calendarDisplayMode = False, showStartedOrLongEventsByDefault = False, defaultSort = True, mediaAllocation = False, serverMediaUsage = False }
+            { alias = True, replies = True, calendarLookback = False, calendarDisplayMode = False, showStartedOrLongEventsByDefault = False, defaultSort = True, anonymousStars = True, mediaAllocation = False, serverMediaUsage = False }
 
         EventFeatureSettings ->
-            { alias = True, replies = True, calendarLookback = True, calendarDisplayMode = True, showStartedOrLongEventsByDefault = True, defaultSort = False, mediaAllocation = False, serverMediaUsage = False }
+            { alias = True, replies = True, calendarLookback = True, calendarDisplayMode = True, showStartedOrLongEventsByDefault = True, defaultSort = False, anonymousStars = False, mediaAllocation = False, serverMediaUsage = False }
 
         MediaFeatureSettings ->
-            { alias = False, replies = False, calendarLookback = False, calendarDisplayMode = False, showStartedOrLongEventsByDefault = False, defaultSort = False, mediaAllocation = True, serverMediaUsage = True }
+            { alias = False, replies = False, calendarLookback = False, calendarDisplayMode = False, showStartedOrLongEventsByDefault = False, defaultSort = False, anonymousStars = False, mediaAllocation = True, serverMediaUsage = True }
 
 
 {-| `currentFeatureSettingsFor`'s return shape -- every field every `FeatureSettingsSet` might show,
@@ -876,6 +888,7 @@ type alias FeatureSettingsSummary =
     , calendarDisplayMode : Maybe CalendarDisplayMode
     , showStartedOrLongEventsByDefault : Maybe Bool
     , defaultSort : Maybe DefaultPostsSort
+    , anonymousStars : Maybe Bool
     , licensedMediaVisibleGlobally : Maybe Bool
     , blockCorsAnonymousMediaAccess : Maybe Bool
     , hlsStreamingEnabled : Maybe Bool
@@ -917,7 +930,7 @@ currentFeatureSettingsFor set config =
                 s =
                     Maybe.withDefault defaultFeatureSettings config.peopleSettings
             in
-            { visible = s.visible, moderation = s.defaultModeration, visibility = s.defaultVisibility, aliasSingular = s.aliasSingular, aliasPlural = s.aliasPlural, enableReplies = Nothing, calendarLookbackDays = Nothing, calendarDisplayMode = Nothing, showStartedOrLongEventsByDefault = Nothing, defaultSort = Nothing, licensedMediaVisibleGlobally = Nothing, blockCorsAnonymousMediaAccess = Nothing, hlsStreamingEnabled = Nothing, generateLinkPreviewImages = Nothing, preferMetadataForLinkPreviewImages = Nothing, mediaAllocationBytes = Nothing, serverMediaAllocationBytes = Nothing, serverMediaUsageBytes = Nothing, serverMediaUsageCalculatedAt = Nothing, serverObjectStorageUsageBytes = Nothing, serverObjectStorageUsageCalculatedAt = Nothing }
+            { visible = s.visible, moderation = s.defaultModeration, visibility = s.defaultVisibility, aliasSingular = s.aliasSingular, aliasPlural = s.aliasPlural, enableReplies = Nothing, calendarLookbackDays = Nothing, calendarDisplayMode = Nothing, showStartedOrLongEventsByDefault = Nothing, defaultSort = Nothing, anonymousStars = Nothing, licensedMediaVisibleGlobally = Nothing, blockCorsAnonymousMediaAccess = Nothing, hlsStreamingEnabled = Nothing, generateLinkPreviewImages = Nothing, preferMetadataForLinkPreviewImages = Nothing, mediaAllocationBytes = Nothing, serverMediaAllocationBytes = Nothing, serverMediaUsageBytes = Nothing, serverMediaUsageCalculatedAt = Nothing, serverObjectStorageUsageBytes = Nothing, serverObjectStorageUsageCalculatedAt = Nothing }
 
         GroupFeatureSettings ->
             let
@@ -925,7 +938,7 @@ currentFeatureSettingsFor set config =
                 s =
                     Maybe.withDefault defaultFeatureSettings config.groupSettings
             in
-            { visible = s.visible, moderation = s.defaultModeration, visibility = s.defaultVisibility, aliasSingular = s.aliasSingular, aliasPlural = s.aliasPlural, enableReplies = Nothing, calendarLookbackDays = Nothing, calendarDisplayMode = Nothing, showStartedOrLongEventsByDefault = Nothing, defaultSort = Nothing, licensedMediaVisibleGlobally = Nothing, blockCorsAnonymousMediaAccess = Nothing, hlsStreamingEnabled = Nothing, generateLinkPreviewImages = Nothing, preferMetadataForLinkPreviewImages = Nothing, mediaAllocationBytes = Nothing, serverMediaAllocationBytes = Nothing, serverMediaUsageBytes = Nothing, serverMediaUsageCalculatedAt = Nothing, serverObjectStorageUsageBytes = Nothing, serverObjectStorageUsageCalculatedAt = Nothing }
+            { visible = s.visible, moderation = s.defaultModeration, visibility = s.defaultVisibility, aliasSingular = s.aliasSingular, aliasPlural = s.aliasPlural, enableReplies = Nothing, calendarLookbackDays = Nothing, calendarDisplayMode = Nothing, showStartedOrLongEventsByDefault = Nothing, defaultSort = Nothing, anonymousStars = Nothing, licensedMediaVisibleGlobally = Nothing, blockCorsAnonymousMediaAccess = Nothing, hlsStreamingEnabled = Nothing, generateLinkPreviewImages = Nothing, preferMetadataForLinkPreviewImages = Nothing, mediaAllocationBytes = Nothing, serverMediaAllocationBytes = Nothing, serverMediaUsageBytes = Nothing, serverMediaUsageCalculatedAt = Nothing, serverObjectStorageUsageBytes = Nothing, serverObjectStorageUsageCalculatedAt = Nothing }
 
         PostFeatureSettings ->
             let
@@ -933,7 +946,7 @@ currentFeatureSettingsFor set config =
                 s =
                     Maybe.withDefault defaultPostSettings config.postSettings
             in
-            { visible = s.visible, moderation = s.defaultModeration, visibility = s.defaultVisibility, aliasSingular = s.aliasSingular, aliasPlural = s.aliasPlural, enableReplies = s.enableReplies, calendarLookbackDays = Nothing, calendarDisplayMode = Nothing, showStartedOrLongEventsByDefault = Nothing, defaultSort = Just s.defaultSort, licensedMediaVisibleGlobally = Nothing, blockCorsAnonymousMediaAccess = Nothing, hlsStreamingEnabled = Nothing, generateLinkPreviewImages = Nothing, preferMetadataForLinkPreviewImages = Nothing, mediaAllocationBytes = Nothing, serverMediaAllocationBytes = Nothing, serverMediaUsageBytes = Nothing, serverMediaUsageCalculatedAt = Nothing, serverObjectStorageUsageBytes = Nothing, serverObjectStorageUsageCalculatedAt = Nothing }
+            { visible = s.visible, moderation = s.defaultModeration, visibility = s.defaultVisibility, aliasSingular = s.aliasSingular, aliasPlural = s.aliasPlural, enableReplies = s.enableReplies, calendarLookbackDays = Nothing, calendarDisplayMode = Nothing, showStartedOrLongEventsByDefault = Nothing, defaultSort = Just s.defaultSort, anonymousStars = Just (Maybe.withDefault True s.unauthenticatedStarCountsEnabled), licensedMediaVisibleGlobally = Nothing, blockCorsAnonymousMediaAccess = Nothing, hlsStreamingEnabled = Nothing, generateLinkPreviewImages = Nothing, preferMetadataForLinkPreviewImages = Nothing, mediaAllocationBytes = Nothing, serverMediaAllocationBytes = Nothing, serverMediaUsageBytes = Nothing, serverMediaUsageCalculatedAt = Nothing, serverObjectStorageUsageBytes = Nothing, serverObjectStorageUsageCalculatedAt = Nothing }
 
         EventFeatureSettings ->
             let
@@ -941,7 +954,7 @@ currentFeatureSettingsFor set config =
                 s =
                     Maybe.withDefault defaultEventSettings config.eventSettings
             in
-            { visible = s.visible, moderation = s.defaultModeration, visibility = s.defaultVisibility, aliasSingular = s.aliasSingular, aliasPlural = s.aliasPlural, enableReplies = s.enableReplies, calendarLookbackDays = s.calendarLookbackDays, calendarDisplayMode = Just s.defaultCalendarDisplayMode, showStartedOrLongEventsByDefault = Just s.showStartedOrLongEventsByDefault, defaultSort = Nothing, licensedMediaVisibleGlobally = Nothing, blockCorsAnonymousMediaAccess = Nothing, hlsStreamingEnabled = Nothing, generateLinkPreviewImages = Nothing, preferMetadataForLinkPreviewImages = Nothing, mediaAllocationBytes = Nothing, serverMediaAllocationBytes = Nothing, serverMediaUsageBytes = Nothing, serverMediaUsageCalculatedAt = Nothing, serverObjectStorageUsageBytes = Nothing, serverObjectStorageUsageCalculatedAt = Nothing }
+            { visible = s.visible, moderation = s.defaultModeration, visibility = s.defaultVisibility, aliasSingular = s.aliasSingular, aliasPlural = s.aliasPlural, enableReplies = s.enableReplies, calendarLookbackDays = s.calendarLookbackDays, calendarDisplayMode = Just s.defaultCalendarDisplayMode, showStartedOrLongEventsByDefault = Just s.showStartedOrLongEventsByDefault, defaultSort = Nothing, anonymousStars = Nothing, licensedMediaVisibleGlobally = Nothing, blockCorsAnonymousMediaAccess = Nothing, hlsStreamingEnabled = Nothing, generateLinkPreviewImages = Nothing, preferMetadataForLinkPreviewImages = Nothing, mediaAllocationBytes = Nothing, serverMediaAllocationBytes = Nothing, serverMediaUsageBytes = Nothing, serverMediaUsageCalculatedAt = Nothing, serverObjectStorageUsageBytes = Nothing, serverObjectStorageUsageCalculatedAt = Nothing }
 
         MediaFeatureSettings ->
             let
@@ -959,6 +972,7 @@ currentFeatureSettingsFor set config =
             , calendarDisplayMode = Nothing
             , showStartedOrLongEventsByDefault = Nothing
             , defaultSort = Nothing
+            , anonymousStars = Nothing
             , licensedMediaVisibleGlobally = Just s.licensedMediaVisibleGlobally
             , blockCorsAnonymousMediaAccess = Just s.blockCorsAnonymousMediaAccess
             , hlsStreamingEnabled = Just s.hlsStreamingEnabled
@@ -1061,6 +1075,7 @@ applyFeatureSettingsFor set edit config =
                             , aliasPlural = optionalString edit.aliasPlural
                             , enableReplies = Just edit.enableReplies
                             , defaultSort = edit.defaultSort
+                            , unauthenticatedStarCountsEnabled = Just edit.anonymousStars
                         }
             }
 
@@ -1492,7 +1507,7 @@ as `permissionsSection`.
 featureSettingsDisplayView : SharedTime.Model -> FeatureSettingsSet -> Maybe RellmAccount -> FeatureSettingsSummary -> Html Msg
 featureSettingsDisplayView time set maybeAdminAccount current =
     let
-        fields : { alias : Bool, replies : Bool, calendarLookback : Bool, calendarDisplayMode : Bool, showStartedOrLongEventsByDefault : Bool, defaultSort : Bool, mediaAllocation : Bool, serverMediaUsage : Bool }
+        fields : { alias : Bool, replies : Bool, calendarLookback : Bool, calendarDisplayMode : Bool, showStartedOrLongEventsByDefault : Bool, defaultSort : Bool, anonymousStars : Bool, mediaAllocation : Bool, serverMediaUsage : Bool }
         fields =
             featureSettingsFieldsFor set
 
@@ -1520,6 +1535,11 @@ featureSettingsDisplayView time set maybeAdminAccount current =
                 []
             , if fields.defaultSort then
                 [ Common.settingsRow "Default Feed" (textValue (current.defaultSort |> Maybe.map defaultPostsSortText |> Maybe.withDefault "—")) ]
+
+              else
+                []
+            , if fields.anonymousStars then
+                [ Common.settingsRow "Count Stars Without an Account (Posts and Events)" (Common.switchDisplay (Maybe.withDefault True current.anonymousStars)) ]
 
               else
                 []
@@ -1586,7 +1606,7 @@ editing case. `moderation`/`visibility` are narrowed to `allowedDefaultModeratio
 featureSettingsEditView : SharedTime.Model -> FeatureSettingsSet -> FeatureSettingsEdit -> Html Msg
 featureSettingsEditView time set edit =
     let
-        fields : { alias : Bool, replies : Bool, calendarLookback : Bool, calendarDisplayMode : Bool, showStartedOrLongEventsByDefault : Bool, defaultSort : Bool, mediaAllocation : Bool, serverMediaUsage : Bool }
+        fields : { alias : Bool, replies : Bool, calendarLookback : Bool, calendarDisplayMode : Bool, showStartedOrLongEventsByDefault : Bool, defaultSort : Bool, anonymousStars : Bool, mediaAllocation : Bool, serverMediaUsage : Bool }
         fields =
             featureSettingsFieldsFor set
 
@@ -1655,6 +1675,11 @@ featureSettingsEditView time set edit =
                         )
                     )
                 ]
+
+              else
+                []
+            , if fields.anonymousStars then
+                [ Common.settingsRow "Count Stars Without an Account (Posts and Events)" (Common.flagSwitch edit.anonymousStars (FeatureSettingsAnonymousStarsToggled set)) ]
 
               else
                 []

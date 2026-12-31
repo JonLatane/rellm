@@ -72,7 +72,7 @@ struct PostCard: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !post.content.isEmpty { RichBlocksView(blocks: post.content) }
-            if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive, source: post.source, scope: "postCard/\(post.id)") }
+            if !post.media.isEmpty { MediaGrid(media: post.media, sensitive: post.sensitive, source: post.source, post: post, scope: "postCard/\(post.id)") }
             if let card = post.card { LinkCardView(card: card) }
             if depth == 0 { PostEmbedSlot(post: post) }
         }
@@ -96,11 +96,7 @@ struct PostCard: View {
         HStack(spacing: 18) {
             counter("bubble.left", post.replyCount, "replies")
             counter("arrow.2.squarepath", post.shareCount, "boosts")
-            if post.source.kind == .rellm {
-                StarButton(post: post)
-            } else {
-                FederatedStarButton(post: post, model: session.starredModel)
-            }
+            MarkButtons(post: post)
             Spacer()
             if let link = session.webLink(for: post) {
                 BrowserLink(url: link) { Image(systemName: "safari") }
@@ -142,68 +138,6 @@ private struct PostCardChrome: ViewModifier {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(
                         Color(hex: quotedTheme.theme.primaryAnchorColor).opacity(ServerTheme.cardBorderAlpha)))
         }
-    }
-}
-
-/// Stars a Rellm post: remembered on this device, counted on the server.
-struct StarButton: View {
-    let post: FeedPost
-    @EnvironmentObject private var session: NativeSession
-    @Environment(\.appTheme) private var theme
-    @State private var delta = 0
-    @State private var serverCount: Int?
-
-    var body: some View {
-        let starred = session.isStarred(host: post.source.host, postId: post.sourceId)
-        Button {
-            Task {
-                let willStar = !starred
-                delta += willStar ? 1 : -1
-                serverCount = await session.toggleStar(host: post.source.host, postId: post.sourceId)
-                if serverCount != nil { delta = 0 }
-            }
-        } label: {
-            Label("\(serverCount ?? max(0, post.likeCount + delta))", systemImage: starred ? "star.fill" : "star")
-                .foregroundStyle(starred ? Color(hex: theme.theme.primaryAnchorColor) : Color.secondary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(starred ? "Starred, \(serverCount ?? post.likeCount + delta) stars" : "Star, \(serverCount ?? post.likeCount + delta) stars")
-        .accessibilityHint("Stars or unstars this post")
-    }
-}
-
-/// The heart on a Mastodon or Bluesky post. It always works: the post is kept on this device (as a Rellm post's star is), and
-/// when an account of that network is connected it is also favourited / liked there (the web app's `ToggleFederatedStar`).
-struct FederatedStarButton: View {
-    let post: FeedPost
-    @ObservedObject private var model: StarredModel
-    @EnvironmentObject private var session: NativeSession
-    @Environment(\.appTheme) private var theme
-
-    init(post: FeedPost, model: StarredModel) {
-        self.post = post
-        _model = ObservedObject(wrappedValue: model)
-    }
-
-    var body: some View {
-        let accountId = model.serverStarAccount(for: post)
-        let starred = model.isFederatedStarred(post)
-        let count = model.serverStarCount(post, accountId: accountId)
-        let noun = post.source.kind == .bluesky ? "likes" : "favourites"
-        let network = post.source.kind == .bluesky ? "Bluesky" : "Mastodon"
-        Button {
-            Task { await model.toggleFederatedStar(post) }
-        } label: {
-            Label("\(count)", systemImage: starred ? "heart.fill" : "heart")
-                .foregroundStyle(starred ? Color(hex: theme.theme.primaryAnchorColor) : Color.secondary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(starred ? "Starred, \(count) \(noun)" : "Star, \(count) \(noun)")
-        .accessibilityHint(accountId == nil ? "Keeps this post in your Starred list on this device" : "Saves this to your account on \(network) and to your Starred list")
-        .reportsError(
-            model.serverStarError.flatMap { $0.postId == post.id ? $0.message : nil },
-            retry: model.hasFailedStar(post) ? { _ = Task { await model.retryFailedStar(post) } } : nil,
-            onDismiss: { model.serverStarError = nil })
     }
 }
 
@@ -308,6 +242,8 @@ struct MediaGrid: View {
     let sensitive: Bool
     /// Where the media is from (what a video's viewer calls its source).
     let source: FeedSource
+    /// The post it is in, if it is a post.
+    let post: FeedPost?
     /// Where on the screen the grid is (the tab, a section of a page, the post it is quoted in): see `View.mediaScope`.
     @Environment(\.mediaScope) private var location
     /// Which post (and which page of the app shows it) this grid is in: with a tile's position, it names the player in
@@ -322,10 +258,11 @@ struct MediaGrid: View {
     /// The tile a video was expanded from, so Picture in Picture goes back to that one when the gallery closes.
     @State private var originTile: (itemId: String, host: String)?
 
-    init(media: [FeedMedia], sensitive: Bool, source: FeedSource, scope: String) {
+    init(media: [FeedMedia], sensitive: Bool, source: FeedSource, post: FeedPost? = nil, scope: String) {
         self.media = media
         self.sensitive = sensitive
         self.source = source
+        self.post = post
         self.scope = scope
         _hidden = State(initialValue: sensitive)
     }
@@ -335,10 +272,10 @@ struct MediaGrid: View {
         ZStack {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
                 ForEach(Array(media.enumerated()), id: \.offset) { index, item in
-                    MediaTile(item: item, single: media.count == 1, source: source, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden, zoomSpace: zoomSpace) { opened in
+                    MediaTile(item: item, single: media.count == 1, mediaItem: mediaItem, hostKey: "\(location)|\(scope)#\(index)", concealed: hidden, zoomSpace: zoomSpace) { opened in
                         // (A video's expand button has no guard of its own.)
                         guard !TabSwipeGuard.swallowsTap else { return }
-                        let selected = MediaItem(attachment: opened, source: source)
+                        let selected = mediaItem(opened)
                         // A video playing in its tile carries on in the gallery's page for it.
                         if opened.kind == .video {
                             video.moveInline(from: "\(location)|\(scope)#\(index)", to: galleryHostKey(selected.id))
@@ -363,7 +300,7 @@ struct MediaGrid: View {
         .fullScreenCover(item: $viewing, onDismiss: handBackPictureInPicture) { start in
             let shown = galleryMedia
             MediaGallery(
-                items: shown.map { MediaItem(attachment: $0, source: source) }, start: start, zoomSpace: zoomSpace,
+                items: shown.map { mediaItem($0) }, start: start, zoomSpace: zoomSpace,
                 videoHostKey: galleryHostKey)
         }
     }
@@ -372,7 +309,7 @@ struct MediaGrid: View {
     /// player; a Mastodon `gifv` is a silent loop its tile plays itself). A file the post names twice is one page.
     private var galleryMedia: [FeedMedia] {
         var seen = Set<String>()
-        return media.filter { ($0.kind == .image || ($0.kind == .video && !$0.isLooping)) && seen.insert(MediaItem(attachment: $0, source: source).id).inserted }
+        return media.filter { ($0.kind == .image || ($0.kind == .video && !$0.isLooping)) && seen.insert(mediaItem($0).id).inserted }
     }
 
     /// A video in Picture in Picture when the gallery closes goes back to the tile it started from (so the post shows it, and the
@@ -383,9 +320,11 @@ struct MediaGrid: View {
         // The tile the video was expanded from (a file the post names twice has two tiles and one gallery page).
         if let origin = originTile { video.moveInline(from: galleryHostKey(origin.itemId), to: origin.host) }
         for (index, item) in media.enumerated() where item.kind == .video {
-            video.moveInline(from: galleryHostKey(MediaItem(attachment: item, source: source).id), to: "\(location)|\(scope)#\(index)")
+            video.moveInline(from: galleryHostKey(mediaItem(item).id), to: "\(location)|\(scope)#\(index)")
         }
     }
+
+    private func mediaItem(_ media: FeedMedia) -> MediaItem { MediaItem(attachment: media, source: source, in: post) }
 
     /// Names the gallery's player for a video (see `InlineVideoPlayer.hostKey`).
     private func galleryHostKey(_ itemId: String) -> String { "gallery|\(location)|\(scope)|\(itemId)" }
@@ -394,7 +333,8 @@ struct MediaGrid: View {
 private struct MediaTile: View {
     let item: FeedMedia
     let single: Bool
-    let source: FeedSource
+    /// The app's item for a file of the grid.
+    let mediaItem: (FeedMedia) -> MediaItem
     /// The inline player's identity (see `MediaGrid.scope`).
     let hostKey: String
     /// The sensitive-content warning is still up over the grid.
@@ -415,29 +355,29 @@ private struct MediaTile: View {
                 openImage(item)
             } label: { picture(item.previewURL ?? item.url) }
                 .buttonStyle(.plain)
-                .imageZoomSource(id: MediaItem(attachment: item, source: source).id, in: zoomSpace)
+                .imageZoomSource(id: mediaItem(item).id, in: zoomSpace)
                 .accessibilityLabel(item.alt.isEmpty ? "Image" : item.alt)
         case .video where item.isLooping:
             // A Mastodon gifv: a silent clip that loops by itself, like the GIF it came from.
-            GifvPlayer(item: MediaItem(attachment: item, source: source), aspectRatio: item.aspectRatio, alt: item.alt, concealed: concealed)
+            GifvPlayer(item: mediaItem(item), aspectRatio: item.aspectRatio, alt: item.alt, concealed: concealed)
                 // (A refreshed post whose clip at this position changed starts that one, not the old file.)
                 .id(item.url)
         case .video:
             // Plays right in the post, moves to Picture in Picture as the post scrolls away, and expands to the viewer.
             // "Full screen" opens the post's gallery on this video, so the photos beside it are a swipe away.
             InlineVideoPlayer(
-                item: MediaItem(attachment: item, source: source), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt,
+                item: mediaItem(item), hostKey: hostKey, aspectRatio: item.aspectRatio, alt: item.alt,
                 onExpand: { openImage(item) })
-                .imageZoomSource(id: MediaItem(attachment: item, source: source).id, in: zoomSpace)
+                .imageZoomSource(id: mediaItem(item).id, in: zoomSpace)
         case .audio:
             // Opens in the app's own audio player (its mini player, background playback) -- not played inside the post -- as
             // the web app's post cards hand a track to its audio bar. The tile is the track's waveform, as there.
             Button {
                 guard !TabSwipeGuard.swallowsTap else { return }
-                playback.play([MediaItem(attachment: item, source: source)], startAt: 0, authorizer: authorizer)
+                playback.play([mediaItem(item)], startAt: 0, authorizer: authorizer)
             } label: { audioTile }
                 .buttonStyle(.plain)
-                .contextMenu { QueueActions(item: MediaItem(attachment: item, source: source)) }
+                .contextMenu { QueueActions(item: mediaItem(item)) }
                 .accessibilityLabel(item.alt.isEmpty ? "Play audio" : "Play audio: " + item.alt)
                 .accessibilityHint("Opens it in the audio player")
         case .other:

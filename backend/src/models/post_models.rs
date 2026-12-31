@@ -100,6 +100,8 @@ pub struct Post {
 ///   via `posts::sort_published_at` directly in `.order(...)` calls rather than through a `Post`
 ///   field - Postgres rejects any UPDATE/INSERT that names a generated column, and `Post` derives
 ///   `AsChangeset`, so giving it a field here would make every `.set(&existing_post)` call fail.
+/// - `authenticated_star_count`, kept by a trigger on `user_starred_posts`: writing a `Post` read earlier must not put an old
+///   count back. `logic::stars::attach_stars` reads it.
 pub const POST_COLUMNS: (
     posts::id,
     posts::user_id,

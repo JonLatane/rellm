@@ -1,33 +1,31 @@
-module Shared.StarredPanel exposing (Model, Msg(..), browserStarCount, freshestPost, hasAnyStars, hasPendingFetches, init, isStarred, knownLike, noteLikeChange, rawKey, refreshHosts, refreshServerStars, serverStarsLoading, serverTabCount, serverTabHasMore, subscriptions, toggleStarMsg, update, view, withStarCountChange, withStarCountDelta)
+module Shared.StarredPanel exposing (Mark(..), Model, Msg(..), browserStarCount, freshestPost, hasAnyStars, hasPendingFetches, init, knownLike, markedMedia, mergeMarked, noteLikeChange, postsShownMsg, rawKey, refreshHosts, refreshServerStars, serverHostOf, serverStarsLoading, serverTabCount, serverTabHasMore, starredByView, starsView, subscriptions, update, view, withStarCountChange, withStarCountDelta)
 
-{-| Tracks which Posts the user has starred, in this browser. `StarPost`/
-`UnstarPost` (see `protos/rellm.proto`) are auth-less, "friendly" counters
-with no per-user state on the server at all (see `Post.unauthenticated_star_count`)
--- the _only_ record of "did I star this" is this module's `starredPostIds`,
-persisted to localStorage (see `Ports.persistStarredPosts`) keyed by
-`postId@frontendHost` (see `starKey`) so it survives reloads and tells posts
-from different servers apart.
+{-| The viewer's stars and saves, on every network, and the Starred panel that lists them.
 
-All `StarPost`/`UnstarPost` calls -- from `Pages.Home_`/`Pages.Post.PostId_`,
-via `Shared.StarredPanelMsg` -- route through here so the persisted set
-and the RPC can't drift apart. The starred count itself isn't optimistically
-adjusted client-side; instead, `GotStarResult`'s `Post` (the RPC's response,
-which already carries the server's fresh `unauthenticated_star_count`) is
-cached here, and `freshestPost` lets `Pages.Home_`/`Pages.Post.PostId_` read
-it back out for immediate feedback. They can't just pattern-match
-`GotStarResult` out of a `Shared.Msg` they see in their own `update` --
+A _star_ is public and counted -- a Rellm star, a Mastodon favourite and a Bluesky like are all just a star here. A _save_ is
+private: a Rellm save, a Mastodon bookmark, a Bluesky saved post. Each new one goes to exactly one place (`markTarget`): the
+viewer's account on the post's own server or network; else their first switched-on Rellm account, whose server keeps it under the
+post's federated ID (`Shared.Federation.PostId`, the `*FederatedPost` RPCs); else, for a star, this browser: `starredPostIds`,
+persisted to localStorage (see `Ports.persistStarredPosts`) keyed by `postId@frontendHost` (see `starKey`), plus an anonymous
+`StarPost` for a Rellm post. Taking a mark off takes it off everywhere it is (`markedPlaces`). `isStarred`/`isSaved` are true if
+any of those places has it.
+
+`starsView` is what every page hands its cards. The count in it is the post's own plus what every _other_ switched-on Rellm server
+says about the post (`otherServers`, from `GetFederatedStars`), so it moves as servers are switched on and off. For that, a page
+reports what it shows with `postsShownMsg`.
+
+Changes show at once and are put back if the server refuses. The answer is cached here, and `freshestPost` lets pages read
+it back out for immediate feedback. They can't just pattern-match the reply out of a `Shared.Msg` they see in their own `update` --
 `Main.elm` fires the gRPC call's `Cmd` from `Shared.update` directly, so its
 eventual reply lands back in `Main.elm`'s top-level `Shared` branch, never
-passing back through a page's own `update` the way the initiating `ToggleStar`
-click did.
+passing back through a page's own `update` the way the initiating click did.
 
-Mastodon/Bluesky posts additionally sync with the connected account's own _server-side_ favourites/
-likes (`serverStars`): starring/unstarring one from Rellm's UI also favourites/unfavourites it on the
-service (when an account for it -- the same instance's, for Mastodon, or the enabled Bluesky one -- is
-connected), `isStarred` counts a server-side star as starred too, and when there's anything starred on
-the server the panel shows a "Browser"/"Server" tab pair (see `view`). Starring is two independent
-records kept in step only by this module's own toggles -- flipping accounts around can leave them
-disagreeing, which is deliberately left to the user.
+Media items of Rellm servers are starred and saved here as well, in the shape of posts (`Shared.Federation.MediaId`): everything below that
+says "post" means either, except where it asks `MediaId.isMedia`. Two rules differ. A media item needs an account to star it, and says
+nothing of its own stars, so its own server is asked for them like every other (`otherServers`).
+
+The panel has a tab for this browser's stars, one ("Server") for the accounts' own lists of stars, a section per account
+(`serverStars`), and one for their saves.
 
 This module also owns fetching+rendering the actual starred `Post`s for the
 nav's Starred panel (`view`) -- `posts` is a cache of that fetched data,
@@ -38,8 +36,10 @@ round-trip to redisplay a post we already have in hand (see `ToggleStar`).
 
 import Animation
 import Browser.Dom as Dom
+import Components.Authors as Authors
 import Components.Events as Events
 import Components.MediaRenderer as MediaRenderer
+import Components.MultiMediaRenderer as MultiMediaRenderer
 import Components.Posts as Posts
 import Components.ServerDependentView as ServerDependentView
 import Dict exposing (Dict)
@@ -53,10 +53,11 @@ import Json.Decode as Decode
 import Json.Encode as Encode
 import Ports
 import Process
-import Proto.Rellm exposing (Event, GetEventsResponse, GetPostsResponse, Occasion, Post, defaultPost)
-import Shared.Conversions exposing (int64FromInt)
+import Proto.Google.Protobuf exposing (Timestamp, defaultTimestamp)
+import Proto.Rellm exposing (Author, Event, FederatedPostRequest, FederatedPostStars, GetEventsResponse, GetFederatedStarsRequest, GetFederatedStarsResponse, GetPostsResponse, MarkedMedia, MarkedPost, MediaReference, MediaStarRequest, MediaStars, Occasion, Post, defaultGetMediaRequest, defaultGetPostsResponse, defaultPost)
 import Proto.Rellm.PostContext exposing (PostContext(..))
 import Proto.Rellm.Rellm as Rellm
+import Proto.Rellm.Visibility as Visibility
 import Set exposing (Set)
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.BlueskyAccounts as BlueskyAccounts
@@ -65,10 +66,15 @@ import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccoun
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer)
 import Shared.Federation.Actions exposing (ServerAccount(..), rotatedBluesky, rotatedMastodon, serverAccountFor)
 import Shared.Federation.Bluesky as Bluesky
+import Shared.Federation.Common exposing (maxServerStars)
 import Shared.Federation.Mastodon as Mastodon
+import Shared.Federation.MediaId as MediaId
+import Shared.Federation.PostId as PostId
 import Shared.MediaViewerPanel as MediaViewerPanel
+import Shared.Conversions exposing (int64FromInt, int64ToInt, timestampToPosix)
 import Shared.Time as SharedTime
 import Task
+import Time
 import UI.Classes exposing (classes, escapeCSSClass, hostnameToCSSClass, openClosedClass)
 import UI.Drag
 import UI.Flip
@@ -162,7 +168,73 @@ type alias Model =
 
     -- Set for the length of a tab switch's simultaneous leave/enter -- see `TabTransition`.
     , transition : Maybe TabTransition
+
+    -- What every switched-on Rellm server says about posts that live elsewhere, by server -- see `OtherServer`.
+    , otherServers : Dict String OtherServer
+
+    -- The federated IDs (`Shared.Federation.PostId`) of every post a page has shown: what `otherServers` is asked about.
+    , shownPosts : Dict String ()
+    , otherServersScheduled : Bool
+
+    -- Rellm servers from before accounts could star and save: nothing more is asked of them until the page is loaded again.
+    , unsupportedServers : Set String
+
+    -- The posts whose "who starred this" list is open, by federated ID, and each server's part of it.
+    , starredBy : Dict String (Dict String StarredByServer)
+
+    -- How many answers each star or save (`markingKey`) still waits for. Another tap on it does nothing until then: a server could
+    -- otherwise take in the two changes the wrong way around.
+    , marking : Dict String Int
     }
+
+
+{-| A switched-on Rellm server's stars on the posts that _don't_ live on it, as its `account` (a user ID; `""` for nobody) sees them.
+`asked` is every post it was asked about, so that none is asked about twice; the whole entry goes when the account changes or the
+server is switched off, which is what takes its stars out of the counts.
+-}
+type alias OtherServer =
+    { account : String
+    , asked : Set String
+    , stars : Dict String OtherServerStars
+    }
+
+
+type alias OtherServerStars =
+    { count : Int, starred : Bool, saved : Bool }
+
+
+{-| The people on one server who starred a post, as far as they have been read by `account` (`starsAccount`), who may not see all of them.
+-}
+type alias StarredByServer =
+    { account : String, people : List Author, pages : Int, more : Bool, loading : Bool, failed : Bool }
+
+
+{-| Why a request came to nothing. `unsupported`: the server doesn't know the call.
+-}
+type alias Failure =
+    { unsupported : Bool, text : String, accountsPanelMsg : Maybe AccountsPanel.Msg }
+
+
+{-| Where a mark is kept. A new one goes to exactly one place (`markTarget`); taking one off takes it off everywhere it is.
+-}
+type Place
+    = OnThisDevice
+      -- The post's own Rellm server.
+    | OnItsServer RellmAccount
+      -- Another Rellm server, by federated ID.
+    | OnOtherServer RellmAccount
+      -- Mastodon or Bluesky, where the post lives.
+    | OnItsNetwork ServerAccount
+
+
+type alias MarkChange =
+    { mark : Mark, on : Bool, host : String, post : Post, place : Place }
+
+
+type MarkReply
+    = PostReply Post
+    | StarsReply FederatedPostStars
+    | NothingToReply
 
 
 {-| A tab switch while it's mid-flight: the outgoing tab's own items collapse in place at the same
@@ -190,6 +262,14 @@ type alias TabTransition =
 type StarredTab
     = BrowserTab
     | ServerTab
+    | SavedTab
+
+
+{-| What can be put on a post: a public, counted star, or a private save.
+-}
+type Mark
+    = Star
+    | Save
 
 
 {-| Changes made from Rellm that the service's own list may not reflect yet, and the `serverAccountKey` of
@@ -200,15 +280,36 @@ until it stops). See `Model.pendingServerStars`.
 -}
 type alias PendingStars =
     { account : String
-    , posts : List Post
-    , removed : List Post
+    , posts : List Listed
+    , removed : List Listed
     }
+
+
+{-| A post on an account's list: where it is read from, its ID on every Rellm server (`Shared.Federation.PostId`), and the post -- just
+its `id` while not `loaded`, since a Rellm server only names the posts that live elsewhere.
+-}
+type alias Listed =
+    { host : String
+    , id : String
+    , post : Post
+    , loaded : Bool
+    }
+
+
+listedFrom : String -> Post -> Listed
+listedFrom host post =
+    { host = canonicalHost host, id = PostId.forPost host post, post = post, loaded = True }
+
+
+listedKey : Listed -> String
+listedKey listed =
+    starKey listed.host listed.post
 
 
 {-| Records that `post` was just starred (`starring`) or unstarred as `accountKey` -- on `host`'s list,
 replacing any earlier opposite note about the same post.
 -}
-notePending : Bool -> String -> String -> Post -> Dict String PendingStars -> Dict String PendingStars
+notePending : Bool -> String -> String -> Listed -> Dict String PendingStars -> Dict String PendingStars
 notePending starring host accountKey post =
     Dict.update (canonicalHost host)
         (\existing ->
@@ -226,9 +327,9 @@ notePending starring host accountKey post =
                         Nothing ->
                             { account = accountKey, posts = [], removed = [] }
 
-                without : List Post -> List Post
+                without : List Listed -> List Listed
                 without =
-                    List.filter (\p -> not (sameStarredPost (canonicalHost host) post (canonicalHost host) p))
+                    List.filter (not << samePost post)
             in
             Just
                 (if starring then
@@ -242,14 +343,14 @@ notePending starring host accountKey post =
 
 {-| A push of `post` (`starring` or not) failed, so the change it would have noted never happened.
 -}
-dropPending : Bool -> String -> Post -> Dict String PendingStars -> Dict String PendingStars
+dropPending : Bool -> String -> Listed -> Dict String PendingStars -> Dict String PendingStars
 dropPending starring host post =
-    Dict.map
-        (\listHost pending ->
+    Dict.update (canonicalHost host) <|
+        Maybe.map (\pending ->
             let
-                without : List Post -> List Post
+                without : List Listed -> List Listed
                 without =
-                    List.filter (\p -> not (sameStarredPost (canonicalHost host) post listHost p))
+                    List.filter (not << samePost post)
             in
             if starring then
                 { pending | posts = without pending.posts }
@@ -270,27 +371,41 @@ type alias ServerStars =
     -- The service has more than the (capped, see `Shared.Federation.Common.maxServerStars`) page(s) loaded here.
     -- Neither Bluesky nor Mastodon can say how many there are in all, so this is all that's known.
     , more : Bool
+
+    -- The media `mergeMarked` leaves out of a Rellm account's list, as there are unread posts to come before it. Only My Media, which
+    -- lists media alone, shows these.
+    , olderMedia : List Listed
     }
+
+
+{-| What a fetch of an account's list found: see `ServerStars` for the same fields.
+-}
+type alias ListRead =
+    { posts : List Listed, more : Bool, olderMedia : List Listed }
 
 
 type ServerStarsStatus
     = ServerStarsFetching
-    | ServerStarsLoaded (List Post)
+    | ServerStarsLoaded (List Listed)
     | ServerStarsFailed
 
 
 type Msg
-    = ToggleStar RellmServer Post
-    | GotStarResult String Bool (Result Grpc.Error Post)
-      -- `ToggleStar`'s counterpart for a Mastodon/Bluesky post (`host` is
-      -- the `"mastodon:"`/`"bluesky:"`-tagged host string -- see
-      -- `Components.Posts.isFederatedHost`) -- there's no
-      -- `StarPost`/`UnstarPost` RPC to call for either service, so this is a
-      -- purely local bookmark: same `starredPostIds`/`starOrder`/`posts`
-      -- mutation `ToggleStar` does, just with no `rpcCmd` (and so no
-      -- `GotStarResult` reply either -- the optimistic update here is never
-      -- reverted).
-    | ToggleFederatedStar String Post
+      -- Stars the post read from this host, or takes its star off everywhere it is -- see `toggleMark`.
+    = ToggleStar String Post
+    | ToggleSave String Post
+    | MarkAnswered String Msg
+    | GotMarkReply MarkChange (Result Failure ( Maybe AccountsPanel.Msg, MarkReply ))
+      -- A page is showing these posts (each with the host it was read from): their stars on the other switched-on Rellm servers
+      -- have to be asked for. See `postsShownMsg`.
+    | PostsShown (List ( String, Post ))
+      -- `PostsShown`'s trailing edge, so that posts arriving one by one are asked about together.
+    | FetchOtherServers
+    | GotOtherServerStars String String (List String) (Result Failure ( Maybe AccountsPanel.Msg, GetFederatedStarsResponse ))
+      -- "Who starred this": opens or closes the list, one server's next page, and its answer (post, server, page).
+    | ToggleStarredBy String Post
+    | MoreStarredBy String String
+    | GotStarredBy String String String Int (Result Failure ( Maybe AccountsPanel.Msg, GetFederatedStarsResponse ))
       -- `GotStarredPost`'s counterpart for re-fetching a starred Mastodon/
       -- Bluesky post (see `fetchFederatedGroup`) -- carries a plain `Post`
       -- (dropping the `Bool` "sensitive" flag `Mastodon.fetchStatus`/
@@ -301,7 +416,7 @@ type Msg
       -- A connected account's server-side star list arriving -- `host`, then `serverAccountKey`
       -- of the account it was fetched for. The `Maybe AccountsPanel.Msg` is a rotated-token
       -- persist, forwarded the same way `GotStarredPost`'s is.
-    | GotServerStars String String (Result Http.Error ( Maybe AccountsPanel.Msg, List Post, Bool ))
+    | GotServerStars String String (Result Failure ( Maybe AccountsPanel.Msg, ListRead ))
       -- A favourite/like push succeeding -- only carries a token-persist to forward (a failed one is
       -- `ServerStarFailed`; the local browser star stands regardless).
     | GotServerStarPushed (Maybe AccountsPanel.Msg)
@@ -323,14 +438,8 @@ type Msg
     | ToggleStarredPanel
     | CloseStarredPanel
     | EnableServerClicked String
-      -- Unstars a starred post whose own fetch (`PostFetchStatus`) already
-      -- permanently failed -- see `starredPostView`'s `PostFetchFailed`
-      -- branch. Unlike `ToggleStar`, there's no fetched `Post` in hand to
-      -- pass the RPC (that's exactly why this exists), so this carries just
-      -- the failed entry's `key` and rebuilds a minimal `Post` (only `id`
-      -- matters -- `unstar_post.rs` looks up everything else server-side)
-      -- to hand off to the same `ToggleStar` flow.
-    | UnstarFailedPost String
+      -- Unstars or unsaves a post whose own fetch (`PostFetchStatus`) already permanently failed, by its `starKey`.
+    | RemoveFailedPost Mark String
       -- Reorders `starOrder` so starred Events and Posts are grouped
       -- together -- see `groupStarredOrder`. Only ever dispatched when both
       -- are present in the list (`starredPanelHasBothGroups`). Kicks off the
@@ -366,6 +475,7 @@ type Msg
     | AnimateMove Animation.Msg
     | MoveSettled String
     | FinishUnstar String
+    | FinishUnsave String
     | AnimateItemFlip Animation.Msg
     | MediaClicked String Post String
       -- A starred post/occasion's video preview play button tapped -- see `Components.MediaRenderer`'s
@@ -486,6 +596,12 @@ init flags =
     , collapseAnimations = Dict.empty
     , drag = UI.Drag.init
     , transition = Nothing
+    , otherServers = Dict.empty
+    , shownPosts = Dict.empty
+    , otherServersScheduled = False
+    , unsupportedServers = Set.empty
+    , starredBy = Dict.empty
+    , marking = Dict.empty
     }
 
 
@@ -582,238 +698,154 @@ update accountsPanelModel msg model =
 sendUpdate : AccountsPanel.Model -> Msg -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
 sendUpdate accountsPanelModel msg model =
     case msg of
-        ToggleStar server post ->
-            let
-                key : String
-                key =
-                    starKey server.frontendHost post
+        ToggleStar host post ->
+            toggleMark accountsPanelModel Star host post model
 
-                starring : Bool
-                starring =
-                    not (Set.member key model.starredPostIds)
+        ToggleSave host post ->
+            toggleMark accountsPanelModel Save host post model
 
-                rpc : Grpc.Rpc Post Post
-                rpc =
-                    if starring then
-                        Rellm.starPost
+        MarkAnswered key answer ->
+            sendUpdate accountsPanelModel answer { model | marking = finishRefresh key model.marking }
 
-                    else
-                        Rellm.unstarPost
-
-                rpcCmd : Cmd Msg
-                rpcCmd =
-                    Grpc.new rpc post
-                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
-                        |> Grpc.toTask
-                        |> Task.attempt (GotStarResult key starring)
-
-                -- We already have this Post in hand -- cache it so the panel can show
-                -- it immediately without a redundant fetch.
-                newPosts : Dict String PostFetchStatus
-                newPosts =
-                    Dict.insert key (PostFetchLoaded server.frontendHost post) model.posts
-            in
-            if starring then
-                let
-                    newStarredPostIds : Set String
-                    newStarredPostIds =
-                        Set.insert key model.starredPostIds
-
-                    newStarOrder : List String
-                    newStarOrder =
-                        key :: model.starOrder
-                in
-                ( { model | starredPostIds = newStarredPostIds, starOrder = newStarOrder, posts = newPosts }
-                , Cmd.batch [ persistCmd newStarOrder, rpcCmd ]
-                , Nothing
-                )
-
-            else if model.showStarredPanel then
-                -- Doesn't actually unstar (remove from `starredPostIds`/`starOrder`)
-                -- yet -- starts its fade-out in the panel (see `starAnimations`),
-                -- which sends `FinishUnstar` once that finishes to do the real
-                -- removal. The RPC itself still fires immediately either way.
-                let
-                    currentState : UI.Flip.State Msg
-                    currentState =
-                        Dict.get key model.starAnimations |> Maybe.withDefault UI.Flip.restingState
-                in
-                ( { model
-                    | posts = newPosts
-                    , starAnimations = Dict.insert key (UI.Flip.remove (FinishUnstar key) currentState) model.starAnimations
-                  }
-                , rpcCmd
-                , Nothing
-                )
+        GotMarkReply change (Ok ( maybeAccountsPanelMsg, reply )) ->
+            if isStillIts accountsPanelModel change.place then
+                ( applyMarkReply change reply model, persistIfChanged model (applyMarkReply change reply model), maybeAccountsPanelMsg )
 
             else
-                -- Panel's closed -- see `finishUnstar`'s own doc on why
-                -- there's nothing to fade out for something nobody can see.
-                let
-                    ( finishedModel, finishCmd ) =
-                        finishUnstar key { model | posts = newPosts }
-                in
-                ( finishedModel, Cmd.batch [ finishCmd, rpcCmd ], Nothing )
+                ( model, Cmd.none, maybeAccountsPanelMsg )
 
-        ToggleFederatedStar host post ->
-            let
-                key : String
-                key =
-                    starKey host post
-
-                -- Counts a server-side star too -- see `isStarred`.
-                starring : Bool
-                starring =
-                    not (isStarred host post model)
-
-                account : Maybe ServerAccount
-                account =
-                    serverAccountFor accountsPanelModel host
-
-                -- The cached copy shows the new count right away (`freshestPost` -- the network's own count is
-                -- only as fresh as the fetch): one more star, or one less. Built on the freshest copy, not on
-                -- whatever the caller held, so a quick star-then-unstar lands back where it started.
-                freshest : Post
-                freshest =
-                    freshestPost host post model
-
-                -- Only when a like/favourite is actually sent: with no connected account this is just a browser
-                -- bookmark, which is no star on the network and leaves its count alone. What's recorded is the
-                -- amount really applied (a count at zero can't go lower), so a failed push takes back exactly that.
-                countChange : Int
-                countChange =
-                    case account of
-                        Just _ ->
-                            Posts.postStarCount (withStarCountChange starring freshest) - Posts.postStarCount freshest
-
-                        Nothing ->
-                            0
-
-                newPosts : Dict String PostFetchStatus
-                newPosts =
-                    Dict.insert key (PostFetchLoaded host (withStarCountDelta countChange freshest)) model.posts
-
-                pushCmd : Cmd Msg
-                pushCmd =
-                    case account of
-                        Just acct ->
-                            pushServerStar host acct starring countChange (knownLike (serverAccountKey acct) post.id model) post
-
-                        Nothing ->
-                            Cmd.none
-            in
-            if starring then
-                let
-                    -- Where the account's own server-side stars are filed (a Mastodon post from some
-                    -- other instance still goes under the account's).
-                    serverHost : String
-                    serverHost =
-                        account |> Maybe.map serverHostOf |> Maybe.withDefault host
-
-                    newStarredPostIds : Set String
-                    newStarredPostIds =
-                        Set.insert key model.starredPostIds
-
-                    newStarOrder : List String
-                    newStarOrder =
-                        key :: model.starOrder
-                in
-                -- Lands at the top of both tabs: `starOrder`'s head, and the head of its account's
-                -- server-side list.
-                ( { model
-                    | starredPostIds = newStarredPostIds
-                    , starOrder = newStarOrder
-                    , posts = newPosts
-                    , serverStars = updateServerStars serverHost True post model.serverStars
-                    , pendingServerStars =
-                        -- Bluesky only: its AppView lags behind a like, while a Mastodon favourite is
-                        -- visible at once -- and a Mastodon post can sit under a different id/URL in the
-                        -- favourites list, which would leave a never-matched duplicate pending. Only when
-                        -- an account actually sends the like, and bound to that account.
-                        case ( String.startsWith "bluesky:" serverHost, account ) of
-                            ( True, Just acct ) ->
-                                notePending True serverHost (serverAccountKey acct) post model.pendingServerStars
-
-                            _ ->
-                                model.pendingServerStars
-                  }
-                , Cmd.batch [ persistCmd newStarOrder, pushCmd ]
-                , Nothing
-                )
+        GotMarkReply change (Err failure) ->
+            if not (isStillIts accountsPanelModel change.place) then
+                ( model, Cmd.none, failure.accountsPanelMsg )
 
             else
                 let
-                    inBrowser : Bool
-                    inBrowser =
-                        Set.member key model.starredPostIds
-
-                    inServer : Bool
-                    inServer =
-                        serverStarContains host post model
+                    reverted : Model
+                    reverted =
+                        revertMark change model
                 in
-                if not inBrowser && not inServer then
-                    ( model, pushCmd, Nothing )
+                if failure.unsupported && change.on then
+                    -- That server is from before accounts could star or save: ask the next best place instead (the device, for a star).
+                    let
+                        lacking : Model
+                        lacking =
+                            { reverted | unsupportedServers = Set.insert (placeHost change.place) reverted.unsupportedServers }
+
+                        ( retried, cmd, maybeAccountsPanelMsg ) =
+                            if markTarget accountsPanelModel change.mark change.host change.post.id lacking == Nothing then
+                                showError "Couldn't do that: your server is too old to keep stars and saves." lacking
+
+                            else
+                                toggleMark accountsPanelModel change.mark change.host change.post lacking
+                    in
+                    ( retried, Cmd.batch [ persistIfChanged model retried, cmd ], maybeAccountsPanelMsg )
 
                 else
                     let
-                        -- Bluesky only, as for a star: until its list stops showing this post, it stays out.
-                        withoutPending : Dict String PendingStars
-                        withoutPending =
-                            case ( String.startsWith "bluesky:" (account |> Maybe.map serverHostOf |> Maybe.withDefault host), account ) of
-                                ( True, Just acct ) ->
-                                    notePending False (serverHostOf acct) (serverAccountKey acct) post model.pendingServerStars
-
-                                _ ->
-                                    model.pendingServerStars
-
-                        -- On unstarring, a server-side entry for this same post under a *different* key
-                        -- (the same status on the account's own instance) goes right away; the same-key one
-                        -- is removed with the fade, by `finishUnstar`.
-                        withoutOtherKeyCopies : Dict String ServerStars -> Dict String ServerStars
-                        withoutOtherKeyCopies =
-                            Dict.map
-                                (\listHost stars ->
-                                    case stars.status of
-                                        ServerStarsLoaded posts ->
-                                            { stars
-                                                | status =
-                                                    ServerStarsLoaded
-                                                        (List.filter
-                                                            (\p -> starKey listHost p == key || not (sameStarredPost (canonicalHost host) post listHost p))
-                                                            posts
-                                                        )
-                                            }
-
-                                        _ ->
-                                            stars
-                                )
+                        ( shown, cmd, _ ) =
+                            showError ("Couldn't " ++ markVerb change ++ ": " ++ failure.text) reverted
                     in
-                    if model.showStarredPanel then
-                        -- Fades out (in whichever tab it's showing in); `FinishUnstar` does the real
-                        -- removal from both the browser and server-side lists -- see `finishUnstar`.
-                        let
-                            currentState : UI.Flip.State Msg
-                            currentState =
-                                Dict.get key model.starAnimations |> Maybe.withDefault UI.Flip.restingState
-                        in
-                        ( { model
-                            | posts = newPosts
-                            , serverStars = withoutOtherKeyCopies model.serverStars
-                            , pendingServerStars = withoutPending
-                            , starAnimations = Dict.insert key (UI.Flip.remove (FinishUnstar key) currentState) model.starAnimations
-                          }
-                        , pushCmd
-                        , Nothing
-                        )
+                    ( shown, Cmd.batch [ persistIfChanged model shown, cmd ], failure.accountsPanelMsg )
+
+        PostsShown posts ->
+            ( { model | shownPosts = List.foldl (\( host, post ) -> Dict.insert (PostId.forPost host post) ()) model.shownPosts posts }, Cmd.none, Nothing )
+                |> scheduleOtherServers
+
+        FetchOtherServers ->
+            let
+                ( fetching, cmd ) =
+                    fetchOtherServers accountsPanelModel { model | otherServersScheduled = False }
+            in
+            ( fetching, cmd, Nothing )
+
+        GotOtherServerStars host account ids (Ok ( maybeAccountsPanelMsg, response )) ->
+            ( updateOtherServer host
+                account
+                (\server ->
+                    let
+                        answered : Dict String OtherServerStars
+                        answered =
+                            response.stars |> List.map (\stars -> ( stars.postId, otherServerStars stars )) |> Dict.fromList
+
+                        keep : String -> Dict String OtherServerStars -> Dict String OtherServerStars
+                        keep id stars =
+                            Dict.get id answered |> Maybe.map (\found -> Dict.insert id found stars) |> Maybe.withDefault stars
+                    in
+                    { server | stars = List.foldl keep server.stars ids }
+                )
+                model
+            , Cmd.none
+            , maybeAccountsPanelMsg
+            )
+
+        GotOtherServerStars host account ids (Err failure) ->
+            ( if failure.unsupported then
+                { model | unsupportedServers = Set.insert host model.unsupportedServers, otherServers = Dict.remove host model.otherServers }
+
+              else
+                -- Asked again with the next posts shown.
+                updateOtherServer host account (\server -> { server | asked = List.foldl Set.remove server.asked ids }) model
+            , Cmd.none
+            , failure.accountsPanelMsg
+            )
+
+        ToggleStarredBy host post ->
+            let
+                id : String
+                id =
+                    PostId.forPost host post
+            in
+            if Dict.member id model.starredBy then
+                ( { model | starredBy = Dict.remove id model.starredBy }, Cmd.none, Nothing )
+
+            else
+                let
+                    ( fetching, cmd ) =
+                        fetchMissingStarredBy accountsPanelModel { model | starredBy = Dict.insert id Dict.empty model.starredBy }
+                in
+                ( fetching, cmd, Nothing )
+
+        MoreStarredBy id host ->
+            case Dict.get id model.starredBy |> Maybe.andThen (Dict.get host) of
+                Just page ->
+                    ( { model | starredBy = Dict.update id (Maybe.map (Dict.insert host { page | loading = True, failed = False })) model.starredBy }
+                    , fetchStarredBy accountsPanelModel id host page
+                    , Nothing
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none, Nothing )
+
+        GotStarredBy id host account page result ->
+            let
+                -- (An answer to whoever was signed in before says who _they_ may see.)
+                add : StarredByServer -> StarredByServer
+                add server =
+                    if server.account == account then
+                        added server
 
                     else
-                        let
-                            ( finishedModel, finishCmd ) =
-                                finishUnstar key { model | posts = newPosts, serverStars = withoutOtherKeyCopies model.serverStars, pendingServerStars = withoutPending }
-                        in
-                        ( finishedModel, Cmd.batch [ finishCmd, pushCmd ], Nothing )
+                        server
 
-        GotServerStars host account (Ok ( maybeAccountsPanelMsg, posts, more )) ->
+                added : StarredByServer -> StarredByServer
+                added server =
+                    case result of
+                        Ok ( _, response ) ->
+                            if server.pages == page then
+                                { server | people = server.people ++ List.filterMap .user response.starredBy, pages = page + 1, more = response.hasNextPage, loading = False, failed = False }
+
+                            else
+                                server
+
+                        Err _ ->
+                            { server | loading = False, failed = True }
+            in
+            ( { model | starredBy = Dict.update id (Maybe.map (Dict.update host (Maybe.map add))) model.starredBy }
+            , Cmd.none
+            , result |> Result.toMaybe |> Maybe.andThen Tuple.first
+            )
+
+        GotServerStars host account (Ok ( maybeAccountsPanelMsg, { posts, more, olderMedia } )) ->
             ( if Dict.get host model.serverStars |> Maybe.map .account |> (==) (Just account) then
                 let
                     -- Only the changes made as the account this list was fetched for.
@@ -830,26 +862,31 @@ sendUpdate accountsPanelModel msg model =
                             Nothing ->
                                 { account = account, posts = [], removed = [] }
 
-                    listed : Post -> List Post -> Bool
-                    listed p list =
-                        List.any (\q -> sameStarredPost host p host q) list
+                    isIn : List Listed -> Listed -> Bool
+                    isIn list listed =
+                        List.any (samePost listed) list
+
+                    -- Everything the server listed, also what only My Media shows for now.
+                    everything : List Listed
+                    everything =
+                        posts ++ olderMedia
 
                     -- Likes the service's list doesn't show yet stay (at the top) until it does...
-                    notYetListed : List Post
+                    notYetListed : List Listed
                     notYetListed =
-                        List.filter (\p -> not (listed p posts)) pending.posts
+                        List.filter (not << isIn everything) pending.posts
 
                     -- ...and unlikes it still shows stay out until it stops.
-                    stillListed : List Post
+                    stillListed : List Listed
                     stillListed =
-                        List.filter (\p -> listed p posts) pending.removed
+                        List.filter (isIn everything) pending.removed
 
-                    shown : List Post
+                    shown : List Listed
                     shown =
-                        List.filter (\q -> not (listed q stillListed)) posts
+                        List.filter (not << isIn stillListed) posts
                 in
                 { model
-                    | serverStars = Dict.insert host { account = account, status = ServerStarsLoaded (notYetListed ++ shown), more = more } model.serverStars
+                    | serverStars = Dict.insert host { account = account, status = ServerStarsLoaded (notYetListed ++ shown), more = more, olderMedia = List.filter (not << isIn stillListed) olderMedia } model.serverStars
                     , pendingServerStars = Dict.insert host { account = account, posts = notYetListed, removed = stillListed } model.pendingServerStars
                     , serverRefreshing = finishRefresh host model.serverRefreshing
                 }
@@ -860,17 +897,25 @@ sendUpdate accountsPanelModel msg model =
             , maybeAccountsPanelMsg
             )
 
-        GotServerStars host account (Err _) ->
+        GotServerStars host account (Err failure) ->
             ( if Dict.get host model.serverStars |> Maybe.map .account |> (==) (Just account) then
-                { model
-                    | serverStars = Dict.insert host { account = account, status = ServerStarsFailed, more = False } model.serverStars
-                    , serverRefreshing = finishRefresh host model.serverRefreshing
-                }
+                if failure.unsupported then
+                    { model
+                        | serverStars = Dict.remove host model.serverStars
+                        , unsupportedServers = Set.insert (Tuple.second (parseListKey host)) model.unsupportedServers
+                        , serverRefreshing = finishRefresh host model.serverRefreshing
+                    }
+
+                else
+                    { model
+                        | serverStars = Dict.insert host { account = account, status = ServerStarsFailed, more = False, olderMedia = [] } model.serverStars
+                        , serverRefreshing = finishRefresh host model.serverRefreshing
+                    }
 
               else
                 { model | serverRefreshing = finishRefresh host model.serverRefreshing }
             , Cmd.none
-            , Nothing
+            , failure.accountsPanelMsg
             )
 
         GotLikeChange accountKey postId change maybeAccountsPanelMsg ->
@@ -919,11 +964,11 @@ sendUpdate accountsPanelModel msg model =
                                 model.posts
                         , serverStars =
                             if starring then
-                                updateServerStars serverHost False post model.serverStars
+                                updateList (listKey Star serverHost) False (listedFrom postHost post) model.serverStars
 
                             else
                                 model.serverStars
-                        , pendingServerStars = dropPending starring serverHost post model.pendingServerStars
+                        , pendingServerStars = dropPending starring serverHost (listedFrom postHost post) model.pendingServerStars
                     }
             in
             ( { rolledBack | serverRefetchCounter = counter, serverStarError = { token = counter, text = reason, visible = True } }
@@ -952,12 +997,14 @@ sendUpdate accountsPanelModel msg model =
                 -- Refetches in place (no clearing -- the lists keep showing meanwhile) so the
                 -- panel reflects what the services actually have.
                 let
-                    sources : List ( String, ServerAccount )
+                    -- Only Mastodon and Bluesky, which don't answer a star with what they now have.
+                    sources : List ( String, ListSource )
                     sources =
-                        serverStarSources accountsPanelModel
+                        listSources accountsPanelModel model
+                            |> List.filter (\( key, _ ) -> parseListKey key |> Tuple.mapSecond Posts.isFederatedHost |> (==) ( Star, True ))
                 in
                 ( { model | serverRefreshing = List.foldl (\( host, _ ) -> Dict.update host (\n -> Just (Maybe.withDefault 0 n + 1))) model.serverRefreshing sources }
-                , Cmd.batch (List.map (\( host, account ) -> fetchServerStars host account) sources)
+                , Cmd.batch (List.map (\( key, source ) -> fetchList accountsPanelModel key source) sources)
                 , Nothing
                 )
 
@@ -969,9 +1016,17 @@ sendUpdate accountsPanelModel msg model =
 
                 groupKeys : List String
                 groupKeys =
-                    serverGroups model
-                        |> List.filter (\( groupHost, _ ) -> groupHost == host)
-                        |> List.concatMap (\( _, posts ) -> List.map (starKey host) posts)
+                    markGroups (Tuple.first (parseListKey host)) model
+                        |> List.filter (\( key, _ ) -> key == host)
+                        |> List.concatMap (\( _, posts ) -> List.map (listedKey >> collapseKey groupTab) posts)
+
+                groupTab : StarredTab
+                groupTab =
+                    if Tuple.first (parseListKey host) == Save then
+                        SavedTab
+
+                    else
+                        ServerTab
 
                 -- Animated in place: the posts keep their spot in the list (collapsed ones aren't
                 -- reordered), which is what lets `UI.Flip`'s CSS collapse transition run -- see
@@ -1018,7 +1073,7 @@ sendUpdate accountsPanelModel msg model =
                     let
                         collapsed : String -> Bool
                         collapsed key =
-                            Dict.get key model.collapseAnimations |> Maybe.map .removing |> Maybe.withDefault False
+                            Dict.get (collapseKey (effectiveTab model) key) model.collapseAnimations |> Maybe.map .removing |> Maybe.withDefault False
                     in
                     ( { model
                         | transition = Just { transition | enterStarted = True }
@@ -1069,74 +1124,15 @@ sendUpdate accountsPanelModel msg model =
         GotStarredFederatedPost key (Err _) ->
             ( { model | posts = Dict.insert key PostFetchFailed model.posts }, Cmd.none, Nothing )
 
-        GotStarResult key _ (Ok updatedPost) ->
-            let
-                newPosts : Dict String PostFetchStatus
-                newPosts =
-                    case parseStarKey key of
-                        Just ( _, host ) ->
-                            Dict.insert key (PostFetchLoaded host updatedPost) model.posts
-
-                        Nothing ->
-                            model.posts
-            in
-            ( { model | posts = newPosts }, Cmd.none, Nothing )
-
-        GotStarResult key starring (Err _) ->
-            if starring then
-                -- Starring failed -- we DID optimistically add it, so revert that.
-                let
-                    revertedStarredPostIds : Set String
-                    revertedStarredPostIds =
-                        Set.remove key model.starredPostIds
-
-                    revertedStarOrder : List String
-                    revertedStarOrder =
-                        List.filter ((/=) key) model.starOrder
-                in
-                ( { model | starredPostIds = revertedStarredPostIds, starOrder = revertedStarOrder }
-                , persistCmd revertedStarOrder
-                , Nothing
-                )
-
-            else
-                -- Unstarring failed -- we deferred actually removing it (see
-                -- `ToggleStar`), so it's still in `starredPostIds`/`starOrder`
-                -- either way; just undo whatever we started.
-                case Dict.get key model.starAnimations of
-                    Just _ ->
-                        -- Still fading out -- cancel that, fading back in instead
-                        -- (`UI.Flip.reappear`), same as a post that was mid
-                        -- fade-out reappearing elsewhere (see `Pages.Home_`).
-                        ( { model | starAnimations = Dict.update key (Maybe.map UI.Flip.reappear) model.starAnimations }
-                        , Cmd.none
-                        , Nothing
-                        )
-
-                    Nothing ->
-                        -- The fade (and the real removal, `FinishUnstar`) already
-                        -- finished before this reply arrived -- re-add it, same as
-                        -- if freshly starred again.
-                        let
-                            revertedStarredPostIds : Set String
-                            revertedStarredPostIds =
-                                Set.insert key model.starredPostIds
-
-                            revertedStarOrder : List String
-                            revertedStarOrder =
-                                key :: model.starOrder
-                        in
-                        ( { model | starredPostIds = revertedStarredPostIds, starOrder = revertedStarOrder }
-                        , persistCmd revertedStarOrder
-                        , Nothing
-                        )
-
         FinishUnstar key ->
             let
                 ( finishedModel, cmd ) =
                     finishUnstar key model
             in
             ( finishedModel, cmd, Nothing )
+
+        FinishUnsave key ->
+            ( finishUnsave key model, Cmd.none, Nothing )
 
         AnimateItemFlip animMsg ->
             let
@@ -1177,6 +1173,7 @@ sendUpdate accountsPanelModel msg model =
                         kickOffFetches accountsPanelModel retryableModel
                 in
                 ( fetchedModel, cmd, Nothing )
+                    |> noteOwnPostsShown
 
             else
                 ( toggledModel, Cmd.none, Nothing )
@@ -1195,17 +1192,11 @@ sendUpdate accountsPanelModel msg model =
             -- other reconnect (see `Shared.starredPostsRefreshHosts`).
             ( model, Cmd.none, Just (AccountsPanel.ToggleServerEnabled host) )
 
-        UnstarFailedPost key ->
-            -- Rebuilds just enough of a `Post` (only `id` matters -- see this
-            -- constructor's own doc) to hand off to `ToggleStar`'s existing
-            -- unstar path (RPC + fade-out), same as clicking "unstar" on a
-            -- post we actually managed to load.
-            case
-                parseStarKey key
-                    |> Maybe.andThen (\( postId, host ) -> toggleStarMsg accountsPanelModel host { defaultPost | id = postId })
-            of
-                Just toggleMsg ->
-                    sendUpdate accountsPanelModel toggleMsg model
+        RemoveFailedPost mark key ->
+            -- A post with just its ID is enough: that is all taking a mark off needs.
+            case parseStarKey key of
+                Just ( postId, host ) ->
+                    toggleMark accountsPanelModel mark host { defaultPost | id = postId } model
 
                 Nothing ->
                     ( model, Cmd.none, Nothing )
@@ -1312,6 +1303,7 @@ sendUpdate accountsPanelModel msg model =
                     kickOffFetches accountsPanelModel model
             in
             ( fetchedModel, cmd, Nothing )
+                |> noteOwnPostsShown
 
         GotStarredPost key (Ok ( maybeAccountsPanelMsg, response )) ->
             let
@@ -1488,9 +1480,15 @@ sendUpdate accountsPanelModel msg model =
 
                 Ok newOrder ->
                     let
+                        -- What only this device had, and no longer has.
+                        dropped : Set String
+                        dropped =
+                            Set.diff (Set.diff model.starredPostIds (Set.fromList newOrder))
+                                (Dict.values model.serverStars |> List.concatMap (listedPosts >> List.map listedKey) |> Set.fromList)
+
                         stillStarred : String -> a -> Bool
                         stillStarred key _ =
-                            List.member key newOrder
+                            not (Set.member key dropped)
 
                         ( fetchedModel, cmd ) =
                             kickOffFetches accountsPanelModel
@@ -1564,8 +1562,7 @@ kickOffFetches accountsPanelModel model =
     let
         pending : List ( String, String )
         pending =
-            model.starredPostIds
-                |> Set.toList
+            wantedKeys model
                 |> List.filterMap parseStarKey
                 |> List.filter (\( postId, host ) -> needsFetch model.posts (rawKey postId host))
 
@@ -1583,6 +1580,48 @@ kickOffFetches accountsPanelModel model =
     ( serverModel, Cmd.batch (serverCmd :: eventCmd :: cmds) )
 
 
+{-| The keys of every post to show that has to be fetched for itself: the ones starred on this device, and the ones an account's list
+only names (a Rellm server keeps no copy of other servers' posts).
+-}
+wantedKeys : Model -> List String
+wantedKeys model =
+    let
+        onlyNamed : List String
+        onlyNamed =
+            Dict.values model.serverStars |> List.concatMap everyListed |> List.filter (not << .loaded) |> List.map listedKey
+    in
+    Set.toList (Set.union model.starredPostIds (Set.fromList onlyNamed))
+
+
+{-| Every date of an event this panel has the post of -- fetched, or part of an account's list.
+-}
+loadedOccasions : Model -> List ( String, Post )
+loadedOccasions model =
+    let
+        fetched : List ( String, Post )
+        fetched =
+            Dict.values model.posts
+                |> List.filterMap
+                    (\status ->
+                        case status of
+                            PostFetchLoaded host post ->
+                                Just ( host, post )
+
+                            _ ->
+                                Nothing
+                    )
+
+        inLists : List ( String, Post )
+        inLists =
+            Dict.values model.serverStars |> List.concatMap listedPosts |> List.filter .loaded |> List.map (\listed -> ( listed.host, listed.post ))
+    in
+    (fetched ++ inLists)
+        |> List.filter (\( _, post ) -> post.context == OCCASION)
+        |> List.map (\( host, post ) -> ( starKey host post, ( host, post ) ))
+        |> Dict.fromList
+        |> Dict.values
+
+
 {-| Fetches the owning `Event`/`Occasion` (see `EventFetchStatus`'s own
 doc) for every starred post already `PostFetchLoaded` with `context ==
 OCCASION` that doesn't have one yet -- always run right after `posts`
@@ -1598,21 +1637,9 @@ kickOffEventFetches accountsPanelModel model =
     let
         pending : List ( String, String )
         pending =
-            model.posts
-                |> Dict.toList
-                |> List.filterMap
-                    (\( key, status ) ->
-                        case status of
-                            PostFetchLoaded host post ->
-                                if post.context == OCCASION && needsEventFetch model.events key then
-                                    Just ( post.id, host )
-
-                                else
-                                    Nothing
-
-                            _ ->
-                                Nothing
-                    )
+            loadedOccasions model
+                |> List.filter (\( host, post ) -> needsEventFetch model.events (starKey host post))
+                |> List.map (\( host, post ) -> ( post.id, host ))
 
         ( newEvents, cmds ) =
             pending
@@ -1743,21 +1770,40 @@ finishUnstar key model =
         , starAnimations = Dict.remove key model.starAnimations
         , collapseAnimations = Dict.remove key model.collapseAnimations
 
-        -- A federated post unstarred from either tab leaves both (see `ToggleFederatedStar`).
-        , serverStars =
-            Dict.map
-                (\host stars ->
-                    case stars.status of
-                        ServerStarsLoaded posts ->
-                            { stars | status = ServerStarsLoaded (List.filter (\p -> starKey host p /= key) posts) }
-
-                        _ ->
-                            stars
-                )
-                model.serverStars
+        -- A post unstarred from either tab leaves both (see `toggleMark`).
+        , serverStars = withoutKey Star key model.serverStars
       }
     , persistCmd newStarOrder
     )
+
+
+{-| `finishUnstar` for the Saved tab.
+-}
+finishUnsave : String -> Model -> Model
+finishUnsave key model =
+    { model
+        | starAnimations = Dict.remove key model.starAnimations
+        , collapseAnimations = Dict.remove (collapseKey SavedTab key) model.collapseAnimations
+        , serverStars = withoutKey Save key model.serverStars
+    }
+
+
+withoutKey : Mark -> String -> Dict String ServerStars -> Dict String ServerStars
+withoutKey mark key =
+    filterLists mark (\listed -> listedKey listed /= key)
+
+
+filterLists : Mark -> (Listed -> Bool) -> Dict String ServerStars -> Dict String ServerStars
+filterLists mark keep =
+    Dict.map
+        (\list stars ->
+            case ( stars.status, Tuple.first (parseListKey list) == mark ) of
+                ( ServerStarsLoaded posts, True ) ->
+                    { stars | status = ServerStarsLoaded (List.filter keep posts), olderMedia = List.filter keep stars.olderMedia }
+
+                _ ->
+                    stars
+        )
 
 
 {-| `ServerDependentView.availableServer` -- not the raw
@@ -1793,7 +1839,12 @@ fetchGroup accountsPanelModel ( host, postIds ) ( posts, cmds ) =
                     fetchCmds =
                         List.map
                             (\postId ->
-                                Posts.fetchPost accountsPanelModel maybeAccountServer postId
+                                (if MediaId.isMedia postId then
+                                    fetchMediaItem accountsPanelModel maybeAccountServer (MediaId.mediaIdOn host postId)
+
+                                 else
+                                    Posts.fetchPost accountsPanelModel maybeAccountServer postId
+                                )
                                     |> Task.attempt (GotStarredPost (rawKey postId host))
                             )
                             postIds
@@ -1801,6 +1852,18 @@ fetchGroup accountsPanelModel ( host, postIds ) ( posts, cmds ) =
                 ( List.foldl (\postId -> Dict.insert (rawKey postId host) FetchingPost) posts postIds
                 , cmds ++ fetchCmds
                 )
+
+
+{-| A media item an account's list only named, as the post it is here.
+-}
+fetchMediaItem : AccountsPanel.Model -> AccountsPanel.MaybeAccountServer -> String -> Task.Task Grpc.Error ( Maybe AccountsPanel.Msg, GetPostsResponse )
+fetchMediaItem accountsPanelModel maybeAccountServer mediaId =
+    AccountsPanel.performWithOptionalAccountServer accountsPanelModel
+        maybeAccountServer
+        (\server token ->
+            sendAs server token (Grpc.new Rellm.getMedia { defaultGetMediaRequest | mediaId = Just mediaId })
+                |> Task.map (\response -> { defaultGetPostsResponse | posts = List.map MediaId.asPost response.media })
+        )
 
 
 {-| `fetchGroup`'s branch for a Mastodon/Bluesky `host` -- there's no
@@ -1900,7 +1963,1158 @@ fetchEventGroup accountsPanelModel ( host, postIds ) ( events, cmds ) =
 
 
 
--- SERVER-SIDE STARS (Mastodon favourites / Bluesky likes)
+-- STARRING AND SAVING
+
+
+{-| Stars or saves `post` if none of the viewer's accounts (nor this device) has, else takes the star or save off everywhere it is.
+Everything shows at once and is put back if the server refuses (`revertMark`).
+-}
+toggleMark : AccountsPanel.Model -> Mark -> String -> Post -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+toggleMark accountsPanelModel mark host post model =
+    if Dict.member (markingKey mark host post) model.marking then
+        ( model, Cmd.none, Nothing )
+
+    else
+        sendMark accountsPanelModel mark host post model
+
+
+{-| One mark of one item, in `Model.marking`.
+-}
+markingKey : Mark -> String -> Post -> String
+markingKey mark host post =
+    listKey mark (starKey host post)
+
+
+sendMark : AccountsPanel.Model -> Mark -> String -> Post -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+sendMark accountsPanelModel mark host post model =
+    let
+        key : String
+        key =
+            markingKey mark host post
+
+        marked : Bool
+        marked =
+            case mark of
+                Star ->
+                    isStarred host post model
+
+                Save ->
+                    isSaved host post model
+
+        freshest : Post
+        freshest =
+            freshestPost host post model
+
+        places : List Place
+        places =
+            if marked then
+                markedPlaces accountsPanelModel mark host freshest model
+
+            else
+                markTarget accountsPanelModel mark host post.id model |> Maybe.map List.singleton |> Maybe.withDefault []
+
+        changes : List MarkChange
+        changes =
+            List.map (\place -> { mark = mark, on = not marked, host = host, post = freshest, place = place }) places
+
+        ( cmds, countChange ) =
+            markCmds accountsPanelModel changes model
+
+        -- The cached copy shows the change right away (`freshestPost`), and saves the panel a fetch.
+        cached : Model
+        cached =
+            { model | posts = Dict.insert (starKey host post) (PostFetchLoaded (canonicalHost host) (withStarCountDelta countChange freshest)) model.posts }
+
+        applied : Model
+        applied =
+            List.foldl applyMark cached changes
+
+        ( finished, finishCmd ) =
+            if marked then
+                leaveLists mark host freshest applied
+
+            else
+                ( applied, Cmd.none )
+
+        waiting : Dict String Int
+        waiting =
+            if List.isEmpty cmds then
+                finished.marking
+
+            else
+                Dict.insert key (List.length cmds) finished.marking
+    in
+    ( { finished | marking = waiting }
+    , Cmd.batch (finishCmd :: persistIfChanged model finished :: List.map (Cmd.map (MarkAnswered key)) cmds)
+    , Nothing
+    )
+
+
+{-| Where a new star or save goes: _one_ place, so that nobody's star counts twice.
+
+1.  The account on the post's own server or network, if there is one.
+2.  Else the first switched-on Rellm account, whose server keeps it under the post's federated ID.
+3.  Else a star is this device's (and an unauthenticated one on the post's own Rellm server); a save needs an account, and so does
+    anything on media.
+
+-}
+markTarget : AccountsPanel.Model -> Mark -> String -> String -> Model -> Maybe Place
+markTarget accountsPanelModel mark host id model =
+    let
+        accounts : List RellmAccount
+        accounts =
+            usableRellmAccounts accountsPanelModel model
+
+        own : Maybe Place
+        own =
+            case serverAccountFor accountsPanelModel host of
+                Just account ->
+                    Just (OnItsNetwork account)
+
+                Nothing ->
+                    accounts
+                        |> List.filter (\account -> account.server == host)
+                        |> List.head
+                        |> Maybe.map
+                            (if MediaId.isMedia id then
+                                OnOtherServer
+
+                             else
+                                OnItsServer
+                            )
+    in
+    case ( own, accounts, mark ) of
+        ( Just place, _, _ ) ->
+            Just place
+
+        ( Nothing, account :: _, _ ) ->
+            Just (OnOtherServer account)
+
+        ( Nothing, [], Star ) ->
+            if MediaId.isMedia id then
+                Nothing
+
+            else
+                Just OnThisDevice
+
+        ( Nothing, [], Save ) ->
+            Nothing
+
+
+{-| Everywhere `post` is starred or saved, as far as this app can tell.
+-}
+markedPlaces : AccountsPanel.Model -> Mark -> String -> Post -> Model -> List Place
+markedPlaces accountsPanelModel mark host post model =
+    let
+        id : String
+        id =
+            PostId.forPost host post
+
+        lists : List String
+        lists =
+            listsWith mark host post model |> List.map (parseListKey >> Tuple.second)
+
+        onDevice : List Place
+        onDevice =
+            if mark == Star && Set.member (starKey host post) model.starredPostIds then
+                [ OnThisDevice ]
+
+            else
+                []
+
+        onNetwork : List Place
+        onNetwork =
+            case serverAccountFor accountsPanelModel host of
+                Just account ->
+                    if List.member (serverHostOf account) lists || List.isEmpty lists && List.any (\( key, stars ) -> key == listKey mark (serverHostOf account) && stars.more) (listsOf mark model) then
+                        [ OnItsNetwork account ]
+
+                    else
+                        []
+
+                Nothing ->
+                    []
+
+        onServer : RellmAccount -> Maybe Place
+        onServer account =
+            if account.server == host && not (MediaId.isMedia id) then
+                if hasOwnMark mark post || List.member host lists then
+                    Just (OnItsServer account)
+
+                else
+                    Nothing
+
+            else if
+                List.member account.server lists
+                    || (Dict.get account.server model.otherServers |> Maybe.andThen (.stars >> Dict.get id) |> Maybe.map (markedHere mark) |> Maybe.withDefault False)
+            then
+                Just (OnOtherServer account)
+
+            else
+                Nothing
+    in
+    onDevice ++ onNetwork ++ List.filterMap onServer (usableRellmAccounts accountsPanelModel model)
+
+
+{-| The signed-in, switched-on accounts on reachable Rellm servers that can star and save, in the Accounts panel's order.
+-}
+usableRellmAccounts : AccountsPanel.Model -> Model -> List RellmAccount
+usableRellmAccounts accountsPanelModel model =
+    accountsPanelModel.accounts
+        |> List.filter (\account -> account.enabled && List.member account.server (reachableServers accountsPanelModel model))
+        |> List.sortBy .sortOrder
+
+
+reachableServers : AccountsPanel.Model -> Model -> List String
+reachableServers accountsPanelModel model =
+    accountsPanelModel.servers
+        |> List.filter (\server -> server.enabled && server.connected /= Nothing && not (Set.member server.frontendHost model.unsupportedServers))
+        |> List.map .frontendHost
+
+
+placeHost : Place -> String
+placeHost place =
+    case place of
+        OnThisDevice ->
+            ""
+
+        OnItsServer account ->
+            account.server
+
+        OnOtherServer account ->
+            account.server
+
+        OnItsNetwork account ->
+            serverHostOf account
+
+
+{-| Shows a change that was just asked for. Taking something off the _lists_ is `leaveLists`' job, since that fades.
+-}
+applyMark : MarkChange -> Model -> Model
+applyMark change model =
+    let
+        listed : Listed
+        listed =
+            listedFrom change.host change.post
+
+        key : String
+        key =
+            listKey change.mark (placeHost change.place)
+
+        onList : Model -> Model
+        onList m =
+            let
+                shown : Model
+                shown =
+                    if change.on then
+                        { m | serverStars = updateList key True listed m.serverStars }
+
+                    else
+                        m
+
+                -- Bluesky's list lags behind a like (and an unlike), and a list still being read may have been answered before this
+                -- change: either way what was just done is remembered until the list shows it.
+                mayLag : ServerStars -> Bool
+                mayLag stars =
+                    (key == "bluesky:")
+                        || Dict.member key m.pendingServerStars
+                        || (case stars.status of
+                                ServerStarsLoaded _ ->
+                                    False
+
+                                _ ->
+                                    True
+                           )
+            in
+            case Dict.get key m.serverStars of
+                Just stars ->
+                    if mayLag stars then
+                        { shown | pendingServerStars = notePending change.on key stars.account listed shown.pendingServerStars }
+
+                    else
+                        shown
+
+                Nothing ->
+                    shown
+    in
+    case change.place of
+        OnThisDevice ->
+            if change.on then
+                let
+                    deviceKey : String
+                    deviceKey =
+                        starKey change.host change.post
+                in
+                if Set.member deviceKey model.starredPostIds then
+                    model
+
+                else
+                    { model | starredPostIds = Set.insert deviceKey model.starredPostIds, starOrder = deviceKey :: model.starOrder }
+
+            else
+                model
+
+        OnItsServer _ ->
+            onList { model | posts = Dict.update (starKey change.host change.post) (Maybe.map (mapLoaded (withOwnMark change.mark change.on))) model.posts }
+
+        OnOtherServer account ->
+            onList
+                (updateOtherServer account.server
+                    account.userId
+                    (\server -> { server | stars = Dict.update listed.id (Maybe.withDefault { count = 0, starred = False, saved = False } >> withMarkHere change.mark change.on >> Just) server.stars })
+                    model
+                )
+
+        OnItsNetwork _ ->
+            onList model
+
+
+{-| Takes `post` off this device's stars and every account's list of this kind: with a fade if the panel is showing it, at once
+otherwise (there is nothing to see).
+-}
+leaveLists : Mark -> String -> Post -> Model -> ( Model, Cmd Msg )
+leaveLists mark host post model =
+    let
+        key : String
+        key =
+            starKey host post
+
+        listed : Listed
+        listed =
+            listedFrom host post
+
+        -- The same post under another instance's ID is another row, which just goes.
+        withoutCopies : Model
+        withoutCopies =
+            { model | serverStars = filterLists mark (\other -> listedKey other == key || not (samePost listed other)) model.serverStars }
+
+        showing : Bool
+        showing =
+            model.showStarredPanel
+                && ((effectiveTab model == SavedTab) == (mark == Save))
+                && List.member (PostRowItem key) (tabItems (effectiveTab model) model)
+    in
+    if showing then
+        let
+            finishMsg : Msg
+            finishMsg =
+                case mark of
+                    Star ->
+                        FinishUnstar key
+
+                    Save ->
+                        FinishUnsave key
+        in
+        ( { withoutCopies
+            | starAnimations =
+                Dict.insert key
+                    (UI.Flip.remove finishMsg (Dict.get key model.starAnimations |> Maybe.withDefault UI.Flip.restingState))
+                    model.starAnimations
+          }
+        , Cmd.none
+        )
+
+    else
+        case mark of
+            Star ->
+                finishUnstar key withoutCopies
+
+            Save ->
+                ( finishUnsave key withoutCopies, Cmd.none )
+
+
+{-| Puts a change back that a server refused. (A Mastodon/Bluesky _star_ has its own way back, `ServerStarFailed`.)
+-}
+revertMark : MarkChange -> Model -> Model
+revertMark change model =
+    let
+        key : String
+        key =
+            starKey change.host change.post
+
+        list : String
+        list =
+            listKey change.mark (placeHost change.place)
+
+        forgotten : Model -> Model
+        forgotten m =
+            { m | pendingServerStars = dropPending False list listed (dropPending True list listed m.pendingServerStars) }
+
+        listed : Listed
+        listed =
+            listedFrom change.host change.post
+    in
+    if change.on then
+        case change.place of
+            OnThisDevice ->
+                { model | starredPostIds = Set.remove key model.starredPostIds, starOrder = List.filter ((/=) key) model.starOrder }
+
+            _ ->
+                let
+                    undone : Model
+                    undone =
+                        applyMark { change | on = False } model |> forgotten
+                in
+                { undone | serverStars = updateList list False listed undone.serverStars }
+
+    else
+        let
+            redone : Model
+            redone =
+                applyMark { change | on = True } model |> forgotten
+        in
+        if Dict.get key model.starAnimations |> Maybe.map .removing |> Maybe.withDefault False then
+            -- It is fading out.
+            { redone | starAnimations = Dict.update key (Maybe.map UI.Flip.reappear) redone.starAnimations }
+
+        else
+            redone
+
+
+{-| Whether the account a change was made as is still the one its server is used as. If not, the answer says nothing about the marks of
+whoever is there now (whose copy of the post has been read again since).
+-}
+isStillIts : AccountsPanel.Model -> Place -> Bool
+isStillIts accountsPanelModel place =
+    case place of
+        OnItsServer account ->
+            List.any (\current -> current.enabled && current.server == account.server && current.userId == account.userId) accountsPanelModel.accounts
+
+        _ ->
+            True
+
+
+{-| What the server answered is the truth, over what `applyMark` guessed.
+-}
+applyMarkReply : MarkChange -> MarkReply -> Model -> Model
+applyMarkReply change reply model =
+    let
+        key : String
+        key =
+            starKey change.host change.post
+
+        cache : Post -> Model -> Model
+        cache post m =
+            { m | posts = Dict.insert key (PostFetchLoaded (canonicalHost change.host) post) m.posts }
+    in
+    case ( reply, change.place ) of
+        ( PostReply post, OnThisDevice ) ->
+            -- Asked as nobody, so it says nothing about the viewer's own marks.
+            let
+                before : Post
+                before =
+                    freshestPost change.host change.post model
+            in
+            if before.visibility /= Visibility.GLOBALPUBLIC then
+                -- Nobody may see this post, so the answer has no counts at all: what the reader's account was told stands, less this star.
+                cache { before | unauthenticatedStarCount = int64FromInt (max 0 (int64ToInt before.unauthenticatedStarCount + stepOf change.on)) } model
+
+            else
+                cache { post | currentUserStarredAt = before.currentUserStarredAt, currentUserSavedAt = before.currentUserSavedAt } model
+
+        ( PostReply post, OnItsServer account ) ->
+            if change.on && change.mark == Star && post.currentUserStarredAt == Nothing then
+                -- A server from before accounts could star: it counted an unauthenticated one, which only this device can remember.
+                let
+                    lacking : Model
+                    lacking =
+                        cache post { model | unsupportedServers = Set.insert account.server model.unsupportedServers }
+                in
+                applyMark { change | place = OnThisDevice }
+                    { lacking | serverStars = updateList (listKey Star account.server) False (listedFrom change.host post) lacking.serverStars }
+
+            else
+                cache post model
+
+        ( StarsReply stars, OnOtherServer account ) ->
+            updateOtherServer account.server
+                account.userId
+                (\server -> { server | stars = Dict.insert (PostId.forPost change.host change.post) (otherServerStars stars) server.stars })
+                model
+
+        _ ->
+            model
+
+
+{-| The requests for `changes`, and how much they move the star count Mastodon or Bluesky reported (their answers don't say).
+-}
+markCmds : AccountsPanel.Model -> List MarkChange -> Model -> ( List (Cmd Msg), Int )
+markCmds accountsPanelModel changes model =
+    let
+        onDevice : Maybe MarkChange
+        onDevice =
+            changes |> List.filter (\change -> change.place == OnThisDevice) |> List.head
+
+        cmdFor : MarkChange -> ( Maybe (Cmd Msg), Int )
+        cmdFor change =
+            case change.place of
+                OnThisDevice ->
+                    ( if Posts.isFederatedHost change.host || hasOwnServerChange then
+                        Nothing
+
+                      else
+                        Just (attempt change (markOnItsServer accountsPanelModel change Nothing |> Task.map (Tuple.mapSecond PostReply)))
+                    , 0
+                    )
+
+                OnItsServer account ->
+                    let
+                        asAccount : Task.Task Grpc.Error ( Maybe AccountsPanel.Msg, MarkReply )
+                        asAccount =
+                            markOnItsServer accountsPanelModel change (Just account) |> Task.map (Tuple.mapSecond PostReply)
+                    in
+                    ( (case onDevice of
+                        -- One after the other, so that this answer is the last word on the counts.
+                        Just deviceChange ->
+                            markOnItsServer accountsPanelModel deviceChange Nothing
+                                |> Task.map (\_ -> ())
+                                |> Task.onError (\_ -> Task.succeed ())
+                                |> Task.andThen (\_ -> asAccount)
+
+                        Nothing ->
+                            asAccount
+                      )
+                        |> attempt change
+                        |> Just
+                    , 0
+                    )
+
+                OnOtherServer account ->
+                    ( Just (attempt change (markOnOtherServer accountsPanelModel change account |> Task.map (Tuple.mapSecond StarsReply))), 0 )
+
+                OnItsNetwork account ->
+                    case change.mark of
+                        Star ->
+                            let
+                                countChange : Int
+                                countChange =
+                                    -- The amount really applied (a count at zero can't go lower), so that a failure takes back exactly that.
+                                    Posts.postStarCount (withStarCountChange change.on change.post) - Posts.postStarCount change.post
+                            in
+                            ( Just (pushServerStar change.host account change.on countChange (knownLike (serverAccountKey account) change.post.id model) change.post), countChange )
+
+                        Save ->
+                            ( Just (pushNetworkSave change account), 0 )
+
+        hasOwnServerChange : Bool
+        hasOwnServerChange =
+            List.any
+                (\change ->
+                    case change.place of
+                        OnItsServer _ ->
+                            True
+
+                        _ ->
+                            False
+                )
+                changes
+
+        pairs : List ( Maybe (Cmd Msg), Int )
+        pairs =
+            List.map cmdFor changes
+    in
+    ( List.filterMap Tuple.first pairs, List.map Tuple.second pairs |> List.sum )
+
+
+attempt : MarkChange -> Task.Task Grpc.Error ( Maybe AccountsPanel.Msg, MarkReply ) -> Cmd Msg
+attempt change =
+    Task.attempt (Result.mapError grpcFailure >> GotMarkReply change)
+
+
+{-| `StarPost`/`UnstarPost`/`SavePost`/`UnsavePost` on the post's own server, as `maybeAccount` (nobody: an unauthenticated star).
+-}
+markOnItsServer : AccountsPanel.Model -> MarkChange -> Maybe RellmAccount -> Task.Task Grpc.Error ( Maybe AccountsPanel.Msg, Post )
+markOnItsServer accountsPanelModel change maybeAccount =
+    let
+        rpc : Grpc.Rpc Post Post
+        rpc =
+            case ( change.mark, change.on ) of
+                ( Star, True ) ->
+                    Rellm.starPost
+
+                ( Star, False ) ->
+                    Rellm.unstarPost
+
+                ( Save, True ) ->
+                    Rellm.savePost
+
+                ( Save, False ) ->
+                    Rellm.unsavePost
+    in
+    AccountsPanel.performWithOptionalAccountServer accountsPanelModel
+        ( Maybe.map .userId maybeAccount, change.host )
+        (\server token ->
+            Grpc.new rpc change.post
+                |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                |> RellmServers.withAccessToken token
+                |> Grpc.toTask
+        )
+
+
+{-| `StarFederatedPost` and the like, or `StarMedia` and the like for a media item (of `account`'s own server too), whose answer is put in the
+same words.
+-}
+markOnOtherServer : AccountsPanel.Model -> MarkChange -> RellmAccount -> Task.Task Grpc.Error ( Maybe AccountsPanel.Msg, FederatedPostStars )
+markOnOtherServer accountsPanelModel change account =
+    let
+        id : String
+        id =
+            PostId.forPost change.host change.post
+    in
+    AccountsPanel.performWithOptionalAccountServer accountsPanelModel
+        ( Just account.userId, account.server )
+        (\server token ->
+            let
+                send : Grpc.RpcRequest request response -> Task.Task Grpc.Error response
+                send request =
+                    request
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> RellmServers.withAccessToken token
+                        |> Grpc.toTask
+            in
+            if MediaId.isMedia id then
+                send (Grpc.new (mediaMarkRpc change.mark change.on) { mediaId = MediaId.mediaIdOn account.server id })
+                    |> Task.map (fromMediaStars account.server)
+
+            else
+                send (Grpc.new (federatedMarkRpc change.mark change.on) { postId = id })
+        )
+
+
+mediaMarkRpc : Mark -> Bool -> Grpc.Rpc MediaStarRequest MediaStars
+mediaMarkRpc mark on =
+    case ( mark, on ) of
+        ( Star, True ) ->
+            Rellm.starMedia
+
+        ( Star, False ) ->
+            Rellm.unstarMedia
+
+        ( Save, True ) ->
+            Rellm.saveMedia
+
+        ( Save, False ) ->
+            Rellm.unsaveMedia
+
+
+{-| What `server` says about a media item, as it would say it about a post.
+-}
+fromMediaStars : String -> MediaStars -> FederatedPostStars
+fromMediaStars server stars =
+    { postId = MediaId.named server stars.mediaId
+    , starCount = stars.starCount
+    , unauthenticatedStarCount = int64FromInt 0
+    , currentUserStarredAt = stars.currentUserStarredAt
+    , currentUserSavedAt = stars.currentUserSavedAt
+    }
+
+
+federatedMarkRpc : Mark -> Bool -> Grpc.Rpc FederatedPostRequest FederatedPostStars
+federatedMarkRpc mark on =
+    case ( mark, on ) of
+        ( Star, True ) ->
+            Rellm.starFederatedPost
+
+        ( Star, False ) ->
+            Rellm.unstarFederatedPost
+
+        ( Save, True ) ->
+            Rellm.saveFederatedPost
+
+        ( Save, False ) ->
+            Rellm.unsaveFederatedPost
+
+
+{-| Puts the post among the account's Mastodon bookmarks or Bluesky saved posts, or takes it out.
+-}
+pushNetworkSave : MarkChange -> ServerAccount -> Cmd Msg
+pushNetworkSave change account =
+    case account of
+        MastodonServerAccount a ->
+            MastodonAccounts.performWithMastodonAccount a
+                (\token -> statusIdOn a change.host change.post token |> Task.andThen (Mastodon.setBookmark change.on a.instanceHost token))
+                |> Task.map (\( refreshed, () ) -> ( rotatedMastodon a refreshed, NothingToReply ))
+                |> Task.mapError
+                    (\err ->
+                        { unsupported = False
+                        , text =
+                            if err == Http.BadStatus 403 then
+                                "Mastodon needs your permission for bookmarks. Reconnect @" ++ a.username ++ "@" ++ a.instanceHost ++ " in the Accounts panel."
+
+                            else
+                                pushFailureReason err
+                        , accountsPanelMsg =
+                            if MastodonAccounts.isReauthError err then
+                                Just (AccountsPanel.MarkMastodonAccountNeedsReauth a.instanceHost a.accessToken)
+
+                            else
+                                Nothing
+                        }
+                    )
+                |> Task.attempt (GotMarkReply change)
+
+        BlueskyServerAccount a ->
+            BlueskyAccounts.performWithBlueskyAccount a (\auth -> Bluesky.setBookmark change.on auth change.post.id)
+                |> Task.map (\( refreshed, () ) -> ( rotatedBluesky a refreshed, NothingToReply ))
+                |> Task.mapError httpFailure
+                |> Task.attempt (GotMarkReply change)
+
+
+grpcFailure : Grpc.Error -> Failure
+grpcFailure err =
+    { unsupported =
+        case err of
+            Grpc.BadStatus { status } ->
+                status == Grpc.Unimplemented
+
+            _ ->
+                False
+    , text = AccountsPanel.grpcErrorToString err
+    , accountsPanelMsg = Nothing
+    }
+
+
+httpFailure : Http.Error -> Failure
+httpFailure err =
+    { unsupported = False, text = pushFailureReason err, accountsPanelMsg = Nothing }
+
+
+markVerb : MarkChange -> String
+markVerb change =
+    case ( change.mark, change.on ) of
+        ( Star, True ) ->
+            "star"
+
+        ( Star, False ) ->
+            "unstar"
+
+        ( Save, True ) ->
+            "save"
+
+        ( Save, False ) ->
+            "unsave"
+
+
+{-| Shows why something failed, in the panel, for 8 seconds.
+-}
+showError : String -> Model -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+showError message model =
+    let
+        token : Int
+        token =
+            model.serverRefetchCounter + 1
+    in
+    ( { model | serverRefetchCounter = token, serverStarError = { token = token, text = message, visible = True } }
+    , Process.sleep 8000 |> Task.perform (\_ -> ClearServerStarError token)
+    , Nothing
+    )
+
+
+persistIfChanged : Model -> Model -> Cmd Msg
+persistIfChanged before after =
+    if before.starOrder == after.starOrder then
+        Cmd.none
+
+    else
+        persistCmd after.starOrder
+
+
+mapLoaded : (Post -> Post) -> PostFetchStatus -> PostFetchStatus
+mapLoaded change status =
+    case status of
+        PostFetchLoaded host post ->
+            PostFetchLoaded host (change post)
+
+        _ ->
+            status
+
+
+{-| `post` as its own server will say it is once the viewer's star or save is on it (or off). The time is a placeholder until it does:
+nothing shows it.
+-}
+withOwnMark : Mark -> Bool -> Post -> Post
+withOwnMark mark on post =
+    let
+        at : Maybe Timestamp
+        at =
+            if on then
+                Just defaultTimestamp
+
+            else
+                Nothing
+    in
+    case mark of
+        Star ->
+            if (post.currentUserStarredAt /= Nothing) == on then
+                post
+
+            else
+                { post
+                    | currentUserStarredAt = at
+                    , authenticatedStarCount = int64FromInt (max 0 (int64ToInt post.authenticatedStarCount + stepOf on))
+                }
+
+        Save ->
+            { post | currentUserSavedAt = at }
+
+
+withMarkHere : Mark -> Bool -> OtherServerStars -> OtherServerStars
+withMarkHere mark on stars =
+    case mark of
+        Star ->
+            if stars.starred == on then
+                stars
+
+            else
+                { stars | starred = on, count = max 0 (stars.count + stepOf on) }
+
+        Save ->
+            { stars | saved = on }
+
+
+stepOf : Bool -> Int
+stepOf on =
+    if on then
+        1
+
+    else
+        -1
+
+
+
+-- OTHER SERVERS' STARS
+
+
+{-| What a page sends whenever it shows posts, so that the other switched-on servers' stars on them are asked for (see
+`starsView`): every one it is showing, each with the host it was read from. `Nothing` when all of them are known already, so a page
+can call this after every update.
+-}
+postsShownMsg : List ( String, Post ) -> Model -> Maybe Msg
+postsShownMsg posts model =
+    case List.filter (\( host, post ) -> not (String.isEmpty post.id) && not (Dict.member (PostId.forPost host post) model.shownPosts)) posts of
+        [] ->
+            Nothing
+
+        new ->
+            Just (PostsShown new)
+
+
+{-| The panel's own posts are shown posts too.
+-}
+noteOwnPostsShown : ( Model, Cmd Msg, Maybe AccountsPanel.Msg ) -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+noteOwnPostsShown ( model, cmd, accountsPanelMsg ) =
+    let
+        fetched : List ( String, Post )
+        fetched =
+            Dict.values model.posts
+                |> List.filterMap
+                    (\status ->
+                        case status of
+                            PostFetchLoaded host post ->
+                                Just ( host, post )
+
+                            _ ->
+                                Nothing
+                    )
+
+        inLists : List ( String, Post )
+        inLists =
+            Dict.values model.serverStars |> List.concatMap everyListed |> List.map (\listed -> ( listed.host, listed.post ))
+    in
+    case postsShownMsg (fetched ++ inLists) model of
+        Just (PostsShown posts) ->
+            ( { model | shownPosts = List.foldl (\( host, post ) -> Dict.insert (PostId.forPost host post) ()) model.shownPosts posts }, cmd, accountsPanelMsg )
+                |> scheduleOtherServers
+
+        _ ->
+            ( model, cmd, accountsPanelMsg )
+
+
+scheduleOtherServers : ( Model, Cmd Msg, Maybe AccountsPanel.Msg ) -> ( Model, Cmd Msg, Maybe AccountsPanel.Msg )
+scheduleOtherServers ( model, cmd, accountsPanelMsg ) =
+    if model.otherServersScheduled then
+        ( model, cmd, accountsPanelMsg )
+
+    else
+        ( { model | otherServersScheduled = True }
+        , Cmd.batch [ cmd, Process.sleep 150 |> Task.perform (\_ -> FetchOtherServers) ]
+        , accountsPanelMsg
+        )
+
+
+{-| Asks every reachable server for its stars on each shown post it hasn't been asked about -- except its own, which carry them (its own media doesn't).
+At most 200 posts to a request (a server refuses more than 500).
+-}
+fetchOtherServers : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
+fetchOtherServers accountsPanelModel model =
+    let
+        current : Model
+        current =
+            keepCurrentServers accountsPanelModel model
+
+        step : String -> OtherServer -> ( Dict String OtherServer, List (Cmd Msg) ) -> ( Dict String OtherServer, List (Cmd Msg) )
+        step host server ( servers, cmds ) =
+            let
+                missing : List String
+                missing =
+                    Dict.keys current.shownPosts
+                        |> List.filter (\id -> (MediaId.isMedia id || PostId.isOnOtherServer host id) && not (Set.member id server.asked))
+            in
+            ( Dict.insert host { server | asked = List.foldl Set.insert server.asked missing } servers
+            , List.map (askOtherServer accountsPanelModel host server.account) (chunksOf 200 missing) ++ cmds
+            )
+
+        ( asked, fetches ) =
+            Dict.foldl step ( Dict.empty, [] ) current.otherServers
+    in
+    ( { current | otherServers = asked }, Cmd.batch fetches )
+
+
+askOtherServer : AccountsPanel.Model -> String -> String -> List String -> Cmd Msg
+askOtherServer accountsPanelModel host account ids =
+    getFederatedStars accountsPanelModel host { postIds = ids, page = 0 }
+        |> Task.attempt (Result.mapError grpcFailure >> GotOtherServerStars host account ids)
+
+
+{-| `GetFederatedStars` for the posts among the request's IDs and `GetMediaStars` for the media items, answered as one.
+-}
+getFederatedStars : AccountsPanel.Model -> String -> GetFederatedStarsRequest -> Task.Task Grpc.Error ( Maybe AccountsPanel.Msg, GetFederatedStarsResponse )
+getFederatedStars accountsPanelModel host request =
+    AccountsPanel.performWithOptionalAccountServer accountsPanelModel
+        ( RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts host |> Maybe.map .userId, host )
+        (\server token ->
+            let
+                send : Grpc.RpcRequest rpcRequest response -> Task.Task Grpc.Error response
+                send rpcRequest =
+                    rpcRequest
+                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                        |> RellmServers.withAccessToken token
+                        |> Grpc.toTask
+
+                ( mediaIds, postIds ) =
+                    List.partition MediaId.isMedia request.postIds
+
+                forPosts : Task.Task Grpc.Error GetFederatedStarsResponse
+                forPosts =
+                    if List.isEmpty postIds then
+                        Task.succeed { stars = [], starredBy = [], hasNextPage = False }
+
+                    else
+                        send (Grpc.new Rellm.getFederatedStars { request | postIds = postIds })
+
+                forMedia : Task.Task Grpc.Error GetFederatedStarsResponse
+                forMedia =
+                    if List.isEmpty mediaIds then
+                        Task.succeed { stars = [], starredBy = [], hasNextPage = False }
+
+                    else
+                        send (Grpc.new Rellm.getMediaStars { mediaIds = List.map (MediaId.mediaIdOn host) mediaIds, page = request.page })
+                            |> Task.map (\response -> { stars = List.map (fromMediaStars host) response.stars, starredBy = response.starredBy, hasNextPage = response.hasNextPage })
+            in
+            -- Only a request for a single ID is told who starred it, so only one of the two can say so.
+            Task.map2 (\posts media -> { stars = posts.stars ++ media.stars, starredBy = posts.starredBy ++ media.starredBy, hasNextPage = posts.hasNextPage || media.hasNextPage }) forPosts forMedia
+        )
+
+
+{-| Who `host` is asked about stars as: a user ID, `""` for nobody.
+-}
+starsAccount : AccountsPanel.Model -> String -> String
+starsAccount accountsPanelModel host =
+    RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts host |> Maybe.map .userId |> Maybe.withDefault ""
+
+
+{-| Drops what servers that were switched off said, and what was said to another account; adds newly switched-on ones, with nothing
+asked of them yet.
+-}
+keepCurrentServers : AccountsPanel.Model -> Model -> Model
+keepCurrentServers accountsPanelModel model =
+    let
+        entry : String -> ( String, OtherServer )
+        entry host =
+            let
+                account : String
+                account =
+                    starsAccount accountsPanelModel host
+
+                blank : OtherServer
+                blank =
+                    { account = account, asked = Set.empty, stars = Dict.empty }
+            in
+            ( host
+            , case Dict.get host model.otherServers of
+                Just server ->
+                    if server.account == account then
+                        server
+
+                    else
+                        blank
+
+                Nothing ->
+                    blank
+            )
+    in
+    { model | otherServers = reachableServers accountsPanelModel model |> List.map entry |> Dict.fromList }
+
+
+updateOtherServer : String -> String -> (OtherServer -> OtherServer) -> Model -> Model
+updateOtherServer host account change model =
+    { model
+        | otherServers =
+            Dict.update host
+                (Maybe.map
+                    (\server ->
+                        if server.account == account then
+                            change server
+
+                        else
+                            server
+                    )
+                )
+                model.otherServers
+    }
+
+
+otherServerStars : FederatedPostStars -> OtherServerStars
+otherServerStars stars =
+    { count = int64ToInt stars.starCount + int64ToInt stars.unauthenticatedStarCount
+    , starred = stars.currentUserStarredAt /= Nothing
+    , saved = stars.currentUserSavedAt /= Nothing
+    }
+
+
+chunksOf : Int -> List a -> List (List a)
+chunksOf size list =
+    if List.isEmpty list then
+        []
+
+    else
+        List.take size list :: chunksOf size (List.drop size list)
+
+
+
+-- WHO STARRED A POST
+
+
+{-| Reads the first page of every open list from each reachable server that hasn't been asked for it.
+-}
+fetchMissingStarredBy : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
+fetchMissingStarredBy accountsPanelModel model =
+    let
+        servers : List String
+        servers =
+            reachableServers accountsPanelModel model
+
+        step : String -> Dict String StarredByServer -> ( Dict String (Dict String StarredByServer), List (Cmd Msg) ) -> ( Dict String (Dict String StarredByServer), List (Cmd Msg) )
+        step id lists ( all, cmds ) =
+            let
+                missing : List String
+                missing =
+                    List.filter (\host -> not (Dict.member host lists)) servers
+            in
+            ( Dict.insert id (List.foldl (\host -> Dict.insert host (unread host)) lists missing) all
+            , List.map (\host -> fetchStarredBy accountsPanelModel id host (unread host)) missing ++ cmds
+            )
+
+        unread : String -> StarredByServer
+        unread host =
+            { account = starsAccount accountsPanelModel host, people = [], pages = 0, more = False, loading = True, failed = False }
+
+        ( starredBy, fetches ) =
+            Dict.foldl step ( Dict.empty, [] ) model.starredBy
+    in
+    ( { model | starredBy = starredBy }, Cmd.batch fetches )
+
+
+fetchStarredBy : AccountsPanel.Model -> String -> String -> StarredByServer -> Cmd Msg
+fetchStarredBy accountsPanelModel id host { account, pages } =
+    getFederatedStars accountsPanelModel host { postIds = [ id ], page = pages }
+        |> Task.attempt (Result.mapError grpcFailure >> GotStarredBy id host account pages)
+
+
+{-| "Starred by…" on a post's own page: the people on each switched-on Rellm server who starred it, as far as the viewer may see
+their profiles. Nothing at all while no account has starred it.
+-}
+starredByView : AccountsPanel.Model -> Model -> String -> Post -> Html Msg
+starredByView accountsPanelModel model host post =
+    let
+        id : String
+        id =
+            PostId.forPost host post
+
+        accountStars : Int
+        accountStars =
+            int64ToInt (freshestPost host post model).authenticatedStarCount + otherServersStarCount host post model
+
+        open : Maybe (Dict String StarredByServer)
+        open =
+            Dict.get id model.starredBy
+
+        serverView : ( String, StarredByServer ) -> Html Msg
+        serverView ( server, list ) =
+            let
+                person : Author -> Html Msg
+                person author =
+                    Authors.link accountsPanelModel.mainFrontendHost
+                        server
+                        (RellmServers.rellmServerForHost accountsPanelModel.servers server)
+                        (RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts server)
+                        (Just author)
+            in
+            div [ class "starred-by-server" ]
+                (div [ classes [ "starred-by-server-name", hostnameToCSSClass server, "text-color-primary-anchor" ] ] [ text server ]
+                    :: List.map person list.people
+                    ++ (if list.loading then
+                            [ span [ class "starred-by-note" ] [ text "Loading…" ] ]
+
+                        else if list.failed then
+                            [ button [ class "starred-by-more", onClick (MoreStarredBy id server) ] [ text "Couldn't load. Try Again" ] ]
+
+                        else if list.more then
+                            [ button [ class "starred-by-more", onClick (MoreStarredBy id server) ] [ text "More" ] ]
+
+                        else
+                            []
+                       )
+                )
+    in
+    if accountStars == 0 && open == Nothing then
+        text ""
+
+    else
+        let
+            isWorthShowing : ( String, StarredByServer ) -> Bool
+            isWorthShowing ( server, list ) =
+                List.member server (reachableServers accountsPanelModel model) && (list.loading || list.failed || not (List.isEmpty list.people))
+        in
+        div [ class "starred-by" ]
+            [ button
+                [ class "starred-by-toggle"
+                , onClick (ToggleStarredBy host post)
+                , attribute "aria-expanded"
+                    (if open == Nothing then
+                        "false"
+
+                     else
+                        "true"
+                    )
+                ]
+                [ text "Starred by "
+                , span [ classes [ "expandable-section-arrow", openClosedClass (open /= Nothing) ] ] [ text "▼" ]
+                ]
+            , case open |> Maybe.map (Dict.toList >> List.filter isWorthShowing) of
+                Nothing ->
+                    text ""
+
+                Just [] ->
+                    span [ class "starred-by-note" ] [ text "Nobody whose profile you can see." ]
+
+                Just shown ->
+                    div [ class "starred-by-list" ] (List.map serverView shown)
+            ]
+
+
+
+-- THE ACCOUNTS' OWN LISTS (Rellm stars and saves / Mastodon favourites and bookmarks / Bluesky likes and saved posts)
 
 
 {-| The host a `ServerAccount`'s own server-side stars are filed under in `serverStars`.
@@ -1925,13 +3139,60 @@ serverAccountKey account =
             a.handle
 
 
-{-| Every host with a connected account to fetch server-side stars for, and that account.
+{-| What `serverStars` files the list of one kind under for an account on `host`; the same string is its section's key in the panel.
 -}
-serverStarSources : AccountsPanel.Model -> List ( String, ServerAccount )
-serverStarSources accountsPanelModel =
+listKey : Mark -> String -> String
+listKey mark host =
+    case mark of
+        Star ->
+            host
+
+        Save ->
+            "saved|" ++ host
+
+
+parseListKey : String -> ( Mark, String )
+parseListKey key =
+    if String.startsWith "saved|" key then
+        ( Save, String.dropLeft 6 key )
+
+    else
+        ( Star, key )
+
+
+{-| Which of a row's collapse animations `tab` uses: a post can be on two tabs, with only one of its sections collapsed.
+-}
+collapseKey : StarredTab -> String -> String
+collapseKey tab key =
+    if tab == SavedTab then
+        "saved|" ++ key
+
+    else
+        key
+
+
+type ListSource
+    = FromRellm RellmAccount
+    | FromNetwork ServerAccount
+
+
+listSourceKey : ListSource -> String
+listSourceKey source =
+    case source of
+        FromRellm account ->
+            RellmAccounts.rellmAccountId account
+
+        FromNetwork account ->
+            serverAccountKey account
+
+
+{-| Every list there is an account to fetch as, by `listKey`: each account's stars and its saves.
+-}
+listSources : AccountsPanel.Model -> Model -> List ( String, ListSource )
+listSources accountsPanelModel model =
     let
-        hosts : List String
-        hosts =
+        networkHosts : List String
+        networkHosts =
             (accountsPanelModel.mastodonAccounts |> List.map (\a -> "mastodon:" ++ a.instanceHost))
                 ++ [ "bluesky:" ]
                 |> List.foldl
@@ -1943,60 +3204,282 @@ serverStarSources accountsPanelModel =
                             acc ++ [ host ]
                     )
                     []
+
+        sources : List ( String, ListSource )
+        sources =
+            List.map (\account -> ( account.server, FromRellm account )) (usableRellmAccounts accountsPanelModel model)
+                ++ (networkHosts
+                        |> List.filterMap (\host -> serverAccountFor accountsPanelModel host |> Maybe.map (\account -> ( serverHostOf account, FromNetwork account )))
+                        -- An instance whose account has to be reconnected is answered with another instance's.
+                        |> Dict.fromList
+                        |> Dict.toList
+                   )
     in
-    hosts
-        |> List.filterMap (\host -> serverAccountFor accountsPanelModel host |> Maybe.map (Tuple.pair host))
+    List.concatMap (\( host, source ) -> [ ( listKey Star host, source ), ( listKey Save host, source ) ]) sources
 
 
-{-| Drops cached server-side star lists for hosts that no longer have a usable connected account (or
-whose account changed), and fetches whichever sources are missing one -- idempotent, so
+{-| Drops cached lists of accounts that are no longer usable (or changed), and fetches whichever are missing -- idempotent, so
 `kickOffFetches`/`Shared.update` can call it freely. A `ServerStarsFailed` entry stays put (it's
 only cleared by opening the panel, see `ToggleStarredPanel`) so a persistently failing fetch isn't
-retried on every account message.
+retried on every account message. Also asks newly switched-on servers for their stars on what is being shown
+(`fetchOtherServers`), and drops switched-off ones'.
 -}
 refreshServerStars : AccountsPanel.Model -> Model -> ( Model, Cmd Msg )
 refreshServerStars accountsPanelModel model =
     let
-        sources : List ( String, ServerAccount )
+        sources : List ( String, ListSource )
         sources =
-            serverStarSources accountsPanelModel
+            listSources accountsPanelModel model
 
         stillValid : String -> ServerStars -> Bool
-        stillValid host stars =
-            sources
-                |> List.any (\( sourceHost, account ) -> sourceHost == host && serverAccountKey account == stars.account)
+        stillValid key stars =
+            List.any (\( sourceKey, source ) -> sourceKey == key && listSourceKey source == stars.account) sources
 
         kept : Dict String ServerStars
         kept =
             Dict.filter stillValid model.serverStars
 
-        missing : List ( String, ServerAccount )
+        missing : List ( String, ListSource )
         missing =
-            List.filter (\( host, _ ) -> not (Dict.member host kept)) sources
+            List.filter (\( key, _ ) -> not (Dict.member key kept)) sources
+
+        current : Model
+        current =
+            keepCurrentServers accountsPanelModel
+                { model
+                    | serverStars =
+                        List.foldl
+                            (\( key, source ) -> Dict.insert key { account = listSourceKey source, status = ServerStarsFetching, more = False, olderMedia = [] })
+                            kept
+                            missing
+                }
+
+        accountsOf : Model -> List ( String, String )
+        accountsOf m =
+            Dict.toList m.otherServers |> List.map (Tuple.mapSecond .account)
+
+        ( asked, otherServersCmd ) =
+            -- This runs on every message of the Accounts panel, nearly none of which change this.
+            if accountsOf current == accountsOf model then
+                ( current, Cmd.none )
+
+            else
+                let
+                    ( fetching, starsCmd ) =
+                        fetchOtherServers accountsPanelModel current
+
+                    -- An open list is read again as whoever is asking now.
+                    changed : List String
+                    changed =
+                        List.filter (\pair -> not (List.member pair (accountsOf model))) (accountsOf current) |> List.map Tuple.first
+
+                    ( listing, starredByCmd ) =
+                        fetchMissingStarredBy accountsPanelModel
+                            { fetching | starredBy = Dict.map (\_ lists -> List.foldl Dict.remove lists changed) fetching.starredBy }
+                in
+                ( listing, Cmd.batch [ starsCmd, starredByCmd ] )
     in
-    ( { model
-        | serverStars =
-            List.foldl
-                (\( host, account ) -> Dict.insert host { account = serverAccountKey account, status = ServerStarsFetching, more = False })
-                kept
-                missing
-      }
-    , Cmd.batch (List.map (\( host, account ) -> fetchServerStars host account) missing)
+    ( asked
+    , Cmd.batch (otherServersCmd :: List.map (\( key, source ) -> fetchList accountsPanelModel key source) missing)
     )
 
 
-fetchServerStars : String -> ServerAccount -> Cmd Msg
-fetchServerStars host account =
-    case account of
-        MastodonServerAccount a ->
-            MastodonAccounts.performWithMastodonAccount a (\token -> Mastodon.fetchFavourites a.instanceHost token)
-                |> Task.map (\( refreshed, ( posts, more ) ) -> ( rotatedMastodon a refreshed, posts, more ))
-                |> Task.attempt (GotServerStars host (serverAccountKey account))
+fetchList : AccountsPanel.Model -> String -> ListSource -> Cmd Msg
+fetchList accountsPanelModel key source =
+    let
+        ( mark, host ) =
+            parseListKey key
 
-        BlueskyServerAccount a ->
-            BlueskyAccounts.performWithBlueskyAccount a (\token -> Bluesky.fetchLikes token a.handle)
-                |> Task.map (\( refreshed, ( posts, more ) ) -> ( rotatedBluesky a refreshed, posts, more ))
-                |> Task.attempt (GotServerStars host (serverAccountKey account))
+        attemptNetwork : Task.Task Http.Error ( Maybe AccountsPanel.Msg, ( List Post, Bool ) ) -> Cmd Msg
+        attemptNetwork =
+            Task.map (\( accountsPanelMsg, ( posts, more ) ) -> ( accountsPanelMsg, { posts = List.map (listedFrom host) posts, more = more, olderMedia = [] } ))
+                >> Task.mapError httpFailure
+                >> Task.attempt (GotServerStars key (listSourceKey source))
+    in
+    case source of
+        FromNetwork (MastodonServerAccount a) ->
+            MastodonAccounts.performWithMastodonAccount a
+                (\token ->
+                    case mark of
+                        Star ->
+                            Mastodon.fetchFavourites a.instanceHost token
+
+                        Save ->
+                            Mastodon.fetchBookmarks a.instanceHost token
+                )
+                |> Task.map (Tuple.mapFirst (rotatedMastodon a))
+                |> attemptNetwork
+
+        FromNetwork (BlueskyServerAccount a) ->
+            BlueskyAccounts.performWithBlueskyAccount a
+                (\auth ->
+                    case mark of
+                        Star ->
+                            Bluesky.fetchLikes auth a.handle
+
+                        Save ->
+                            Bluesky.fetchBookmarks auth
+                )
+                |> Task.map (Tuple.mapFirst (rotatedBluesky a))
+                |> attemptNetwork
+
+        FromRellm account ->
+            Task.map2
+                (\( postsMsg, ( posts, morePosts ) ) ( mediaMsg, ( media, moreMedia ) ) ->
+                    ( if mediaMsg == Nothing then
+                        postsMsg
+
+                      else
+                        mediaMsg
+                    , mergeMarked account.server ( posts, morePosts ) ( media, moreMedia )
+                    )
+                )
+                (fetchMarked accountsPanelModel account (markedPostsPage mark) 0 [])
+                (fetchMarked accountsPanelModel account (markedMediaPage mark) 0 [])
+                |> Task.mapError grpcFailure
+                |> Task.attempt (GotServerStars key (listSourceKey source))
+
+
+type alias SendRpc request response =
+    Grpc.RpcRequest request response -> Task.Task Grpc.Error response
+
+
+markedPostsPage : Mark -> Int -> RellmServer -> Maybe String -> Task.Task Grpc.Error ( List MarkedPost, Bool )
+markedPostsPage mark page server token =
+    case mark of
+        Star ->
+            sendAs server token (Grpc.new Rellm.getStarredPosts { page = page }) |> Task.map (\response -> ( response.posts, response.hasNextPage ))
+
+        Save ->
+            sendAs server token (Grpc.new Rellm.getSavedPosts { page = page }) |> Task.map (\response -> ( response.posts, response.hasNextPage ))
+
+
+markedMediaPage : Mark -> Int -> RellmServer -> Maybe String -> Task.Task Grpc.Error ( List MarkedMedia, Bool )
+markedMediaPage mark page server token =
+    case mark of
+        Star ->
+            sendAs server token (Grpc.new Rellm.getStarredMedia { page = page }) |> Task.map (\response -> ( response.media, response.hasNextPage ))
+
+        Save ->
+            sendAs server token (Grpc.new Rellm.getSavedMedia { page = page }) |> Task.map (\response -> ( response.media, response.hasNextPage ))
+
+
+sendAs : RellmServer -> Maybe String -> SendRpc request response
+sendAs server token request =
+    request
+        |> Grpc.setHost (RellmServers.rellmServerUrl server)
+        |> RellmServers.withAccessToken token
+        |> Grpc.toTask
+
+
+{-| Everything the account starred or saved of one kind, page by page up to `maxServerStars`, and whether there is more.
+-}
+fetchMarked : AccountsPanel.Model -> RellmAccount -> (Int -> RellmServer -> Maybe String -> Task.Task Grpc.Error ( List item, Bool )) -> Int -> List item -> Task.Task Grpc.Error ( Maybe AccountsPanel.Msg, ( List item, Bool ) )
+fetchMarked accountsPanelModel account fetchPage page collected =
+    AccountsPanel.performWithOptionalAccountServer accountsPanelModel ( Just account.userId, account.server ) (fetchPage page)
+        |> Task.andThen
+            (\( accountsPanelMsg, ( items, more ) ) ->
+                let
+                    all : List item
+                    all =
+                        collected ++ items
+                in
+                if more && List.length all < maxServerStars then
+                    fetchMarked accountsPanelModel account fetchPage (page + 1) all
+                        |> Task.map
+                            (Tuple.mapFirst
+                                (\later ->
+                                    if later == Nothing then
+                                        accountsPanelMsg
+
+                                    else
+                                        later
+                                )
+                            )
+
+                else
+                    Task.succeed ( accountsPanelMsg, ( all, more ) )
+            )
+
+
+{-| Posts and media in one list, most recently starred (or saved) first. If one kind has more than was read, what the other has from before
+the last item read is left out: it would stand where the unread ones belong. (Media that is comes apart, see `ServerStars.olderMedia`.)
+-}
+mergeMarked : String -> ( List MarkedPost, Bool ) -> ( List MarkedMedia, Bool ) -> ListRead
+mergeMarked server ( posts, morePosts ) ( media, moreMedia ) =
+    let
+        millis : Maybe Timestamp -> Int
+        millis =
+            Maybe.map (timestampToPosix >> Time.posixToMillis) >> Maybe.withDefault 0
+
+        readTo : Bool -> List { item | markedAt : Maybe Timestamp } -> Int
+        readTo more items =
+            if more then
+                items |> List.map (.markedAt >> millis) |> List.minimum |> Maybe.withDefault 0
+
+            else
+                0
+
+        from : Int
+        from =
+            max (readTo morePosts posts) (readTo moreMedia media)
+
+        ( recentMedia, olderMedia ) =
+            media
+                |> List.map (\marked -> ( millis marked.markedAt, listedFromMarkedMedia server marked ))
+                |> List.partition (\( at, _ ) -> at >= from)
+
+        recentPosts : List ( Int, Maybe Listed )
+        recentPosts =
+            posts
+                |> List.map (\marked -> ( millis marked.markedAt, listedFromMarked server marked ))
+                |> List.filter (\( at, _ ) -> at >= from)
+    in
+    { posts = recentPosts ++ recentMedia |> List.sortBy (Tuple.first >> negate) |> List.filterMap Tuple.second
+    , more = morePosts || moreMedia
+    , olderMedia = List.filterMap Tuple.second olderMedia
+    }
+
+
+{-| A server's `MarkedPost`: its own posts come whole (or not at all, once the viewer can't see them any more: the ID is then
+fetched, and shown as failed, so that it can be taken off the list), other servers' as just their federated ID.
+-}
+listedFromMarked : String -> MarkedPost -> Maybe Listed
+listedFromMarked server marked =
+    case marked.post of
+        Just post ->
+            Just (listedFrom server post)
+
+        Nothing ->
+            let
+                federatedId : String
+                federatedId =
+                    if String.contains "@" marked.postId then
+                        marked.postId
+
+                    else
+                        marked.postId ++ "@" ++ server
+            in
+            PostId.hostAndId federatedId
+                |> Maybe.map (\( host, id ) -> { host = canonicalHost host, id = federatedId, post = { defaultPost | id = id }, loaded = False })
+
+
+{-| `listedFromMarked` for media.
+-}
+listedFromMarkedMedia : String -> MarkedMedia -> Maybe Listed
+listedFromMarkedMedia server marked =
+    case marked.media of
+        Just media ->
+            Just (listedFrom server (MediaId.asPost media))
+
+        Nothing ->
+            let
+                federatedId : String
+                federatedId =
+                    MediaId.named server marked.mediaId
+            in
+            PostId.hostAndId federatedId
+                |> Maybe.map (\( host, id ) -> { host = host, id = federatedId, post = { defaultPost | id = id }, loaded = False })
 
 
 {-| The like record URI remembered for `postId` as the Bluesky account `accountKey` (`serverAccountKey`) --
@@ -2045,43 +3528,8 @@ pushServerStar : String -> ServerAccount -> Bool -> Int -> Maybe String -> Post 
 pushServerStar host account starring countChange rememberedLike post =
     case account of
         MastodonServerAccount a ->
-            let
-                ownHost : String
-                ownHost =
-                    "mastodon:" ++ a.instanceHost
-
-                -- What identifies the post across instances: its `uri` from its origin instance, else its link.
-                reference : Task.Task Http.Error String
-                reference =
-                    let
-                        fromLink : Http.Error -> Task.Task Http.Error String
-                        fromLink err =
-                            case post.link of
-                                Just url ->
-                                    Task.succeed url
-
-                                Nothing ->
-                                    Task.fail err
-                    in
-                    if String.startsWith "mastodon:" host then
-                        Mastodon.fetchStatusUri (String.dropLeft 9 host) post.id |> Task.onError fromLink
-
-                    else
-                        fromLink (Http.BadStatus 404)
-
-                localId : String -> Task.Task Http.Error String
-                localId token =
-                    if host == ownHost then
-                        Task.succeed post.id
-
-                    else
-                        reference |> Task.andThen (Mastodon.resolveStatusId a.instanceHost token)
-            in
             MastodonAccounts.performWithMastodonAccount a
-                (\token ->
-                    localId token
-                        |> Task.andThen (\id -> Mastodon.setFavourite starring a.instanceHost token id)
-                )
+                (\token -> statusIdOn a host post token |> Task.andThen (Mastodon.setFavourite starring a.instanceHost token))
                 |> Task.map (\( refreshed, () ) -> rotatedMastodon a refreshed)
                 |> Task.attempt
                     (\result ->
@@ -2091,7 +3539,7 @@ pushServerStar host account starring countChange rememberedLike post =
 
                             Err err ->
                                 ServerStarFailed host
-                                    ownHost
+                                    ("mastodon:" ++ a.instanceHost)
                                     starring
                                     countChange
                                     post
@@ -2141,6 +3589,33 @@ pushServerStar host account starring countChange rememberedLike post =
                     )
 
 
+{-| `post`'s ID on `account`'s own instance, looking it up there if it was read through another (`host`).
+-}
+statusIdOn : MastodonAccounts.MastodonAccount -> String -> Post -> String -> Task.Task Http.Error String
+statusIdOn account host post token =
+    let
+        -- What identifies the post across instances: its `uri` from its origin instance, else its link.
+        fromLink : Http.Error -> Task.Task Http.Error String
+        fromLink err =
+            case post.link of
+                Just url ->
+                    Task.succeed url
+
+                Nothing ->
+                    Task.fail err
+    in
+    if host == "mastodon:" ++ account.instanceHost then
+        Task.succeed post.id
+
+    else if String.startsWith "mastodon:" host then
+        Mastodon.fetchStatusUri (String.dropLeft 9 host) post.id
+            |> Task.onError fromLink
+            |> Task.andThen (Mastodon.resolveStatusId account.instanceHost token)
+
+    else
+        fromLink (Http.BadStatus 404) |> Task.andThen (Mastodon.resolveStatusId account.instanceHost token)
+
+
 {-| `post` with its star count one higher (`starring`) or one lower (never below zero) -- what a star or
 unstar by the viewer does to the count the network reported, shown at once rather than waiting for a refetch
 (which, for Bluesky, lags behind a like anyway). Mastodon and Bluesky have no endpoint that hands the new
@@ -2162,7 +3637,19 @@ which is also how a failed push takes back exactly what its toggle applied.
 -}
 withStarCountDelta : Int -> Post -> Post
 withStarCountDelta delta post =
-    { post | unauthenticatedStarCount = int64FromInt (max 0 (Posts.postStarCount post + delta)) }
+    let
+        unauthenticated : Int
+        unauthenticated =
+            int64ToInt post.unauthenticatedStarCount + delta
+    in
+    if unauthenticated >= 0 then
+        { post | unauthenticatedStarCount = int64FromInt unauthenticated }
+
+    else
+        { post
+            | unauthenticatedStarCount = int64FromInt 0
+            , authenticatedStarCount = int64FromInt (max 0 (int64ToInt post.authenticatedStarCount + unauthenticated))
+        }
 
 
 {-| "Couldn't `action`: reason" for a failed favourite/like push.
@@ -2203,44 +3690,67 @@ pushFailureReason err =
             "bad address."
 
 
-{-| Whether any connected account's server-side star list has `post` -- by its id on `host`, or by its
-public `link` (a Mastodon status has a different id on every instance, so one viewed through its
-origin instance only matches the copy in a favourites list from the account's own by its URL).
+{-| The accounts' lists of one kind (by `listKey`) that have `post`.
 -}
-serverStarContains : String -> Post -> Model -> Bool
-serverStarContains host post model =
-    serverStarredPosts model
-        |> List.any (\( listHost, p ) -> sameStarredPost (canonicalHost host) post listHost p)
+listsWith : Mark -> String -> Post -> Model -> List String
+listsWith mark host post model =
+    let
+        wanted : Listed
+        wanted =
+            listedFrom host post
+    in
+    listsOf mark model
+        |> List.filter
+            (\( key, stars ) ->
+                case Dict.get key model.pendingServerStars of
+                    -- What was just done here says more than a list read before it.
+                    Just pending ->
+                        if pending.account /= stars.account then
+                            List.any (samePost wanted) (everyListed stars)
+
+                        else
+                            List.any (samePost wanted) (pending.posts ++ everyListed stars) && not (List.any (samePost wanted) pending.removed)
+
+                    Nothing ->
+                        List.any (samePost wanted) (everyListed stars)
+            )
+        |> List.map Tuple.first
 
 
-sameStarredPost : String -> Post -> String -> Post -> Bool
-sameStarredPost host post otherHost other =
-    (host == otherHost && post.id == other.id) || (post.link /= Nothing && post.link == other.link)
-
-
-{-| Keeps a loaded server-side list in step with a just-made toggle (no-op for a host with no loaded
-list).
+{-| Whether two listed posts are one and the same: by federated ID (which a Mastodon status keeps whichever instance it is read
+through), or by public address where an ID couldn't be told from it.
 -}
-updateServerStars : String -> Bool -> Post -> Dict String ServerStars -> Dict String ServerStars
-updateServerStars host starring post serverStars =
-    Dict.update (canonicalHost host)
+samePost : Listed -> Listed -> Bool
+samePost a b =
+    a.id == b.id || (a.post.link /= Nothing && a.post.link == b.post.link && Posts.isFederatedHost a.host && Posts.isFederatedHost b.host)
+
+
+{-| Keeps a loaded list in step with a just-made change (no-op for a list that isn't loaded). A post it already has keeps its place.
+-}
+updateList : String -> Bool -> Listed -> Dict String ServerStars -> Dict String ServerStars
+updateList key on listed =
+    Dict.update key
         (Maybe.map
             (\stars ->
                 case stars.status of
                     ServerStarsLoaded posts ->
-                        let
-                            others : List Post
-                            others =
-                                List.filter (\p -> not (sameStarredPost (canonicalHost host) post (canonicalHost host) p)) posts
-                        in
                         { stars
-                            | status =
+                            | olderMedia =
+                                if on && List.any (samePost listed) posts then
+                                    stars.olderMedia
+
+                                else
+                                    List.filter (not << samePost listed) stars.olderMedia
+                            , status =
                                 ServerStarsLoaded
-                                    (if starring then
-                                        post :: others
+                                    (if not on then
+                                        List.filter (not << samePost listed) posts
+
+                                     else if List.any (samePost listed) posts then
+                                        posts
 
                                      else
-                                        others
+                                        listed :: posts
                                     )
                         }
 
@@ -2248,31 +3758,13 @@ updateServerStars host starring post serverStars =
                         stars
             )
         )
-        serverStars
 
 
-{-| Every loaded server-side star, with its host.
--}
-serverStarredPosts : Model -> List ( String, Post )
-serverStarredPosts model =
-    model.serverStars
-        |> Dict.toList
-        |> List.concatMap
-            (\( host, stars ) ->
-                case stars.status of
-                    ServerStarsLoaded posts ->
-                        List.map (Tuple.pair host) posts
-
-                    _ ->
-                        []
-            )
-
-
-{-| Whether there's anything to show in the panel at all (browser- or server-side).
+{-| Whether there's anything to show in the panel at all: a star on this device or an account, or something saved.
 -}
 hasAnyStars : Model -> Bool
 hasAnyStars model =
-    not (Set.isEmpty model.starredPostIds) || not (List.isEmpty (serverStarredPosts model))
+    not (Set.isEmpty model.starredPostIds) || List.any (not << List.isEmpty << listedPosts) (Dict.values model.serverStars)
 
 
 {-| Posts starred in this browser (`starredPostIds`) -- the nav button's top-right count.
@@ -2342,19 +3834,29 @@ postItemKey item =
             Nothing
 
 
-{-| How many posts the Server tab lists: every account section's.
+{-| How many posts the Server (`Star`) or Saved (`Save`) tab lists: every account section's.
 -}
+listedCount : Mark -> Model -> Int
+listedCount mark model =
+    markGroups mark model |> List.map (Tuple.second >> List.length) |> List.sum
+
+
 serverTabCount : Model -> Int
-serverTabCount model =
-    serverGroups model |> List.map (Tuple.second >> List.length) |> List.sum
+serverTabCount =
+    listedCount Star
 
 
 {-| Whether any account has more server-side stars than are loaded (see `ServerStars.more`) -- the tab and
 the nav badge then say "40+", not "40", since the real total is unknown.
 -}
 serverTabHasMore : Model -> Bool
-serverTabHasMore model =
-    model.serverStars |> Dict.values |> List.any .more
+serverTabHasMore =
+    listsHaveMore Star
+
+
+listsHaveMore : Mark -> Model -> Bool
+listsHaveMore mark model =
+    listsOf mark model |> List.any (Tuple.second >> .more)
 
 
 {-| "40", or "40+" when there are more than that.
@@ -2370,81 +3872,114 @@ countText count more =
            )
 
 
-{-| Every connected account's loaded, non-empty server-side stars, in host order.
+{-| Every account's list of one kind, by `listKey`.
 -}
-serverGroups : Model -> List ( String, List Post )
-serverGroups model =
-    model.serverStars
-        |> Dict.toList
-        |> List.filterMap
-            (\( host, stars ) ->
-                case stars.status of
-                    ServerStarsLoaded ((_ :: _) as posts) ->
-                        Just ( host, posts )
+listsOf : Mark -> Model -> List ( String, ServerStars )
+listsOf mark model =
+    model.serverStars |> Dict.toList |> List.filter (\( key, _ ) -> Tuple.first (parseListKey key) == mark)
 
-                    _ ->
-                        Nothing
+
+listedPosts : ServerStars -> List Listed
+listedPosts stars =
+    case stars.status of
+        ServerStarsLoaded posts ->
+            posts
+
+        _ ->
+            []
+
+
+{-| `listedPosts`, and what My Media alone shows.
+-}
+everyListed : ServerStars -> List Listed
+everyListed stars =
+    listedPosts stars ++ stars.olderMedia
+
+
+{-| Every account's loaded, non-empty stars or saves, by `listKey` in its order. A post that two accounts have (someone starred it on
+two servers) is listed once, under the first: one row can't be in two places.
+-}
+markGroups : Mark -> Model -> List ( String, List Listed )
+markGroups mark model =
+    listsOf mark model
+        |> List.foldl
+            (\( key, stars ) ( seen, groups ) ->
+                let
+                    fresh : List Listed
+                    fresh =
+                        listedPosts stars |> List.filter (\listed -> not (Set.member (listedKey listed) seen))
+                in
+                ( List.foldl (listedKey >> Set.insert) seen fresh
+                , if List.isEmpty fresh then
+                    groups
+
+                  else
+                    ( key, fresh ) :: groups
+                )
             )
+            ( Set.empty, [] )
+        |> Tuple.second
+        |> List.reverse
 
 
-{-| Which tab is actually showing: both kinds of star -> the user's pick; only server-side ones ->
-those; otherwise the browser's.
+{-| The tabs there are to choose from. The Saved one is there as soon as some account can save, so that it can be found before
+anything is in it.
+-}
+availableTabs : Model -> List StarredTab
+availableTabs model =
+    [ ( BrowserTab, not (Set.isEmpty model.starredPostIds) )
+    , ( ServerTab, not (List.isEmpty (markGroups Star model)) )
+    , ( SavedTab, not (List.isEmpty (listsOf Save model)) )
+    ]
+        |> List.filter Tuple.second
+        |> List.map Tuple.first
+
+
+{-| Which tab is actually showing: the user's pick while it is there, else the first that is.
 -}
 effectiveTab : Model -> StarredTab
 effectiveTab model =
     let
-        hasBrowser : Bool
-        hasBrowser =
-            not (Set.isEmpty model.starredPostIds)
-
-        hasServer : Bool
-        hasServer =
-            not (List.isEmpty (serverGroups model))
+        tabs : List StarredTab
+        tabs =
+            availableTabs model
     in
-    if hasBrowser && hasServer then
+    if List.member model.activeTab tabs then
         model.activeTab
 
-    else if hasServer then
-        ServerTab
-
     else
-        BrowserTab
+        List.head tabs |> Maybe.withDefault BrowserTab
 
 
-{-| What `tab` shows, in order: the browser tab is just `starOrder`; the server tab is each account's
+{-| What `tab` shows, in order: the browser tab is just `starOrder`; the other two are each account's
 chip followed by its posts (a collapsed section's stay in place, rendered collapsed -- see
 `effectiveFlipState`).
 -}
 tabItems : StarredTab -> Model -> List StarredItem
 tabItems tab model =
+    let
+        grouped : Mark -> List StarredItem
+        grouped mark =
+            markGroups mark model
+                |> List.concatMap (\( key, posts ) -> ChipRowItem key :: List.map (listedKey >> PostRowItem) posts)
+    in
     case tab of
         BrowserTab ->
             List.map PostRowItem model.starOrder
 
         ServerTab ->
-            serverGroups model
-                |> List.concatMap
-                    (\( host, posts ) ->
-                        ChipRowItem host :: List.map (\post -> PostRowItem (starKey host post)) posts
-                    )
+            grouped Star
+
+        SavedTab ->
+            grouped Save
 
 
-{-| Every item in either tab, collapsed sections' posts included -- what has to stay mounted so it
+{-| Every item in any tab, collapsed sections' posts included -- what has to stay mounted so it
 can come back.
 -}
 allItems : Model -> List StarredItem
 allItems model =
-    let
-        serverPostItems : List StarredItem
-        serverPostItems =
-            serverGroups model
-                |> List.concatMap (\( host, posts ) -> List.map (\post -> PostRowItem (starKey host post)) posts)
-
-        chips : List StarredItem
-        chips =
-            serverGroups model |> List.map (\( host, _ ) -> ChipRowItem host)
-    in
-    List.map PostRowItem model.starOrder ++ serverPostItems ++ chips
+    List.concatMap (\tab -> tabItems tab model) [ BrowserTab, ServerTab, SavedTab ]
 
 
 allItemKeys : Model -> List String
@@ -2671,7 +4206,7 @@ enterNewlyShownItems before after =
     let
         collapsed : String -> Bool
         collapsed key =
-            Dict.get key after.collapseAnimations |> Maybe.map .removing |> Maybe.withDefault False
+            Dict.get (collapseKey (effectiveTab after) key) after.collapseAnimations |> Maybe.map .removing |> Maybe.withDefault False
     in
     { after
         | starAnimations =
@@ -2699,18 +4234,13 @@ postStatusFor model key =
 
         other ->
             case
-                serverGroups model
-                    |> List.filterMap
-                        (\( host, posts ) ->
-                            posts
-                                |> List.filter (\post -> starKey host post == key)
-                                |> List.head
-                                |> Maybe.map (PostFetchLoaded host)
-                        )
+                Dict.values model.serverStars
+                    |> List.concatMap everyListed
+                    |> List.filter (\listed -> listed.loaded && listedKey listed == key)
                     |> List.head
             of
-                Just loaded ->
-                    Just loaded
+                Just listed ->
+                    Just (PostFetchLoaded listed.host listed.post)
 
                 Nothing ->
                     other
@@ -2735,30 +4265,31 @@ view time browserName accountsPanelModel currentPostKey currentOccasionId model 
         stateClass =
             openClosedClass model.showStarredPanel
 
-        hasBrowser : Bool
-        hasBrowser =
-            not (Set.isEmpty model.starredPostIds)
-
-        hasServer : Bool
-        hasServer =
-            not (List.isEmpty (serverGroups model))
-
         tab : StarredTab
         tab =
             effectiveTab model
+
+        tabButton : StarredTab -> Html Msg
+        tabButton candidate =
+            case candidate of
+                BrowserTab ->
+                    starredTabButton tab candidate browserName (String.fromInt (browserStarCount model))
+
+                ServerTab ->
+                    starredTabButton tab candidate "Server" (countText (listedCount Star model) (listsHaveMore Star model))
+
+                SavedTab ->
+                    starredTabButton tab candidate "Saved" (countText (listedCount Save model) (listsHaveMore Save model))
     in
     div [ classes [ "starred-panel", "nav-panel", stateClass ] ]
         (div [ class "starred-panel-header" ]
             (text "Starred"
-                :: (if hasBrowser && hasServer then
-                        [ div [ class "starred-panel-tabs" ]
-                            [ starredTabButton tab BrowserTab browserName (String.fromInt (browserStarCount model))
-                            , starredTabButton tab ServerTab "Server" (countText (serverTabCount model) (serverTabHasMore model))
-                            ]
-                        ]
+                :: (case availableTabs model of
+                        (_ :: _ :: _) as tabs ->
+                            [ div [ class "starred-panel-tabs" ] (List.map tabButton tabs) ]
 
-                    else
-                        []
+                        _ ->
+                            []
                    )
                 -- Always mounted, toggling `hidden` (which animates it to nothing) rather than
                 -- appearing/disappearing -- same as `EventsPage`'s filter button.
@@ -2794,11 +4325,20 @@ view time browserName accountsPanelModel currentPostKey currentOccasionId model 
                    )
             )
             :: serverStarErrorView model.serverStarError
-            :: (if not hasBrowser && not hasServer then
-                    [ div [ class "starred-panel-empty" ] [ text "No starred posts yet." ] ]
+            :: (if not (List.isEmpty (tabItems tab model)) then
+                    text ""
+
+                else if tab == SavedTab then
+                    div [ class "starred-panel-empty" ] [ text "Nothing saved yet." ]
 
                 else
-                    -- One FLIP list for both tabs: every item of either tab stays mounted, the
+                    div [ class "starred-panel-empty" ] [ text "Nothing starred yet." ]
+               )
+            :: (if not (hasAnyStars model) then
+                    []
+
+                else
+                    -- One FLIP list for every tab: every item of any tab stays mounted, the
                     -- showing tab's first (in its own order) and the rest instantly hidden, so
                     -- switching tabs is just a reorder + show/hide -- see `beginViewChange`.
                     [ Html.Keyed.node "div"
@@ -2895,7 +4435,7 @@ hiddenFlipState =
 
 
 {-| The enter/leave state `key`'s row renders with: instantly hidden if the showing tab doesn't show it;
-else its own (enter / unstar-fade) state while that's removing; else, on the Server tab, its section's
+else its own (enter / unstar-fade) state while that's removing; else, on the Server and Saved tabs, its section's
 collapse state (if it has one); else its own.
 -}
 effectiveFlipState : Model -> StarredTab -> Bool -> String -> UI.Flip.State Msg
@@ -2909,11 +4449,11 @@ effectiveFlipState model tab shown key =
             own =
                 Dict.get key model.starAnimations |> Maybe.withDefault UI.Flip.restingState
         in
-        if own.removing || own.entering || tab /= ServerTab then
+        if own.removing || own.entering || tab == BrowserTab then
             own
 
         else
-            Dict.get key model.collapseAnimations |> Maybe.withDefault own
+            Dict.get (collapseKey tab key) model.collapseAnimations |> Maybe.withDefault own
 
 
 {-| One row of the unified list, wrapped in `UI.Flip`'s enter/leave item (fading/scaling/collapsing
@@ -2957,28 +4497,36 @@ renderStarredItem time accountsPanelModel currentPostKey currentOccasionId model
     )
 
 
-{-| An account's heading on the Server tab: avatar + name + instance/handle, styled with
+{-| An account's heading on the Server and Saved tabs: avatar + name + server/handle, styled with
 `accounts_panel.css`' own `.account-row` classes so it reads like the Accounts panel's row (see
-`UI.mastodonAccountRow`/`blueskyAccountRow`), plus the collapse chevron -- one static glyph rotated
+`UI.accountRow`/`UI.mastodonAccountRow`/`blueskyAccountRow`), plus the collapse chevron -- one static glyph rotated
 by CSS (`.expandable-section-arrow`, as in `SettingsTab`'s collapsible sections). Clicking collapses
 or expands that account's posts (`ToggleServerGroupCollapsed`).
 -}
 serverChipView : AccountsPanel.Model -> Model -> String -> Html Msg
-serverChipView accountsPanelModel model host =
+serverChipView accountsPanelModel model key =
     let
-        mainHostClass : String
-        mainHostClass =
-            hostnameToCSSClass accountsPanelModel.mainFrontendHost
+        host : String
+        host =
+            Tuple.second (parseListKey key)
+
+        colorHost : String
+        colorHost =
+            if Posts.isFederatedHost host then
+                accountsPanelModel.mainFrontendHost
+
+            else
+                host
 
         collapsed : Bool
         collapsed =
-            Set.member host model.collapsedServerGroups
+            Set.member key model.collapsedServerGroups
 
         chip : ( Maybe String, String, String ) -> Html Msg
         chip ( avatarUrl, name, badge ) =
             div
-                [ classes [ "starred-server-account-chip", "account-row", "federated-account-row", mainHostClass, "background-color-nav", "border-color-accent" ]
-                , onClick (ToggleServerGroupCollapsed host)
+                [ classes [ "starred-server-account-chip", "account-row", "federated-account-row", hostnameToCSSClass colorHost, "background-color-nav", "border-color-accent" ]
+                , onClick (ToggleServerGroupCollapsed key)
                 ]
                 [ div [ class "account-row-main" ]
                     [ case avatarUrl of
@@ -2988,23 +4536,34 @@ serverChipView accountsPanelModel model host =
                         Nothing ->
                             div [ classes [ "placeholder", "account-avatar" ] ] [ text (RellmServers.initialLetter name) ]
                     , div [ class "account-row-label" ]
-                        [ div [ class "account-row-username" ] [ text ("⇄ " ++ name) ]
-                        , div [ classes [ "account-row-server-badge", mainHostClass, "background-color-primary" ] ] [ text badge ]
+                        [ div [ class "account-row-username" ]
+                            [ text
+                                (if Posts.isFederatedHost host then
+                                    "⇄ " ++ name
+
+                                 else
+                                    name
+                                )
+                            ]
+                        , div [ classes [ "account-row-server-badge", hostnameToCSSClass colorHost, "background-color-primary" ] ] [ text badge ]
                         ]
                     , div [ class "starred-server-group-arrow" ]
                         [ span [ classes [ "expandable-section-arrow", openClosedClass (not collapsed) ] ] [ text "▼" ] ]
                     ]
                 ]
     in
-    case serverAccountFor accountsPanelModel host of
-        Just (MastodonServerAccount a) ->
+    case ( serverAccountFor accountsPanelModel host, RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts host ) of
+        ( Just (MastodonServerAccount a), _ ) ->
             chip ( Nothing, "@" ++ a.username, a.instanceHost )
 
-        Just (BlueskyServerAccount a) ->
+        ( Just (BlueskyServerAccount a), _ ) ->
             chip ( a.avatarUrl, a.displayName |> Maybe.withDefault ("@" ++ a.handle), "@" ++ a.handle )
 
-        Nothing ->
-            chip ( Nothing, String.dropLeft 1 (String.fromList (List.drop 8 (String.toList host))), host )
+        ( Nothing, Just a ) ->
+            chip ( RellmAccounts.rellmAccountAvatarUrl accountsPanelModel.servers a, RellmAccounts.rellmAccountDisplayName a, a.server )
+
+        ( Nothing, Nothing ) ->
+            chip ( Nothing, host, host )
 
 
 {-| Wraps `starredPostView`'s content with `UI.Flip`'s slide-on-reorder
@@ -3044,7 +4603,7 @@ starredPostRow time accountsPanelModel currentPostKey currentOccasionId model me
                         else
                             []
                        )
-                    ++ (if tab == ServerTab then
+                    ++ (if tab /= BrowserTab then
                             [ "starred-post-row-grouped", "border-color-primary-anchor-50" ]
 
                         else
@@ -3071,30 +4630,25 @@ starredPostRow time accountsPanelModel currentPostKey currentOccasionId model me
                 else
                     []
             }
-        , starredPostView time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel key
+        , starredPostView time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel tab key
         ]
 
 
-starredPostView : SharedTime.Model -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> String -> Html Msg
-starredPostView time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel key =
+starredPostView : SharedTime.Model -> AccountsPanel.Model -> Maybe String -> Maybe String -> Model -> MediaRenderer.Model -> StarredTab -> String -> Html Msg
+starredPostView time accountsPanelModel currentPostKey currentOccasionId model mediaRendererModel tab key =
     case postStatusFor model key of
         Just (PostFetchLoaded host post) ->
-            if post.context == OCCASION then
-                starredOccasionView time accountsPanelModel currentOccasionId model mediaRendererModel key host post
+            if MediaId.isMedia post.id then
+                starredMediaView accountsPanelModel model mediaRendererModel host post
+
+            else if post.context == OCCASION then
+                starredOccasionView time accountsPanelModel currentOccasionId model mediaRendererModel tab key host post
 
             else
                 let
-                    starred : Bool
-                    starred =
-                        isStarred host post model
-
                     current : Bool
                     current =
                         currentPostKey == Just key
-
-                    onStarClicked : Maybe Msg
-                    onStarClicked =
-                        toggleStarMsg accountsPanelModel host post
 
                     maybeServer : Maybe RellmServer
                     maybeServer =
@@ -3119,7 +4673,7 @@ starredPostView time accountsPanelModel currentPostKey currentOccasionId model m
 
                         Nothing ->
                             text ""
-                    , Posts.postCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount onMediaClicked mediaRendererModel onMediaPlayClicked True current starred onStarClicked False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) (text "") post
+                    , Posts.postCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount onMediaClicked mediaRendererModel onMediaPlayClicked True current (starsView accountsPanelModel model host post) False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) (text "") post
                     ]
 
         Just FetchingPost ->
@@ -3135,8 +4689,14 @@ starredPostView time accountsPanelModel currentPostKey currentOccasionId model m
                         |> Maybe.withDefault ""
             in
             div [ classes [ hostnameToCSSClass host, "starred-post-entry", "post-error" ] ]
-                [ text ("Couldn't load Post " ++ key ++ ". Maybe it doesn't exist, or maybe you need to be logged in?")
-                , button [ onClick (UnstarFailedPost key), classes [ "background-color-primary", hostnameToCSSClass host ] ] [ text "Unstar" ]
+                [ text ((if MediaId.isMedia key then
+                                "Couldn't load media item "
+
+                              else
+                                "Couldn't load Post "
+                             )
+                                ++ key ++ ". Maybe it doesn't exist, or maybe you need to be logged in?")
+                , removeFailedButton tab host key
                 ]
 
         Just ServerUnavailable ->
@@ -3183,6 +4743,77 @@ starredPostView time accountsPanelModel currentPostKey currentOccasionId model m
             text ""
 
 
+{-| A starred or saved media item: the item as a post would show it (a track plays in the audio player), its name, whose it is, and its marks.
+-}
+starredMediaView : AccountsPanel.Model -> Model -> MediaRenderer.Model -> String -> Post -> Html Msg
+starredMediaView accountsPanelModel model mediaRendererModel host post =
+    let
+        maybeServer : Maybe RellmServer
+        maybeServer =
+            RellmServers.rellmServerForHost accountsPanelModel.servers host
+
+        maybeAccount : Maybe RellmAccount
+        maybeAccount =
+            RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts host
+
+        open : List (Html.Attribute Msg)
+        open =
+            case post.media of
+                item :: _ ->
+                    [ onClick (MediaClicked host post item.id) ]
+
+                [] ->
+                    []
+    in
+    div [ class "starred-post-entry" ]
+        [ div [ class "starred-post-context" ] [ text (mediaKindLabel post.media) ]
+        , div [ classes [ "post-card", "starred-media-card", hostnameToCSSClass host, "border-color-primary-anchor-50", "background-color-primary-5" ] ]
+            [ case maybeServer of
+                Just server ->
+                    MultiMediaRenderer.previewExtraSmall server maybeAccount mediaRendererModel (MediaRenderer.PlayClicked >> MediaRendererMsg) (MediaClicked host post) post.media
+
+                Nothing ->
+                    text ""
+            , button (class "starred-media-title" :: open) [ text (post.title |> Maybe.withDefault "Untitled") ]
+            , div [ class "post-card-meta" ]
+                [ Authors.link accountsPanelModel.mainFrontendHost host maybeServer maybeAccount post.author
+                , Posts.starButton host (starsView accountsPanelModel model host post)
+                ]
+            ]
+        ]
+
+
+mediaKindLabel : List MediaReference -> String
+mediaKindLabel media =
+    case List.head media |> Maybe.map (MediaRenderer.contentTypeOf >> String.split "/" >> List.head >> Maybe.withDefault "") of
+        Just "video" ->
+            "Video"
+
+        Just "audio" ->
+            "Audio"
+
+        Just "image" ->
+            "Image"
+
+        _ ->
+            "Media"
+
+
+{-| Takes a post that couldn't be loaded off the list it is shown in -- the only thing left to do with it.
+-}
+removeFailedButton : StarredTab -> String -> String -> Html Msg
+removeFailedButton tab host key =
+    let
+        ( mark, label ) =
+            if tab == SavedTab then
+                ( Save, "Unsave" )
+
+            else
+                ( Star, "Unstar" )
+    in
+    button [ onClick (RemoveFailedPost mark key), classes [ "background-color-primary", hostnameToCSSClass host ] ] [ text label ]
+
+
 {-| `starredPostView`'s branch for a starred post whose own `context` is
 `OCCASION` -- renders `Components.Events.eventCard` (the same card
 `Components.Pages.EventsPage` uses for its own listing) instead of
@@ -3196,22 +4827,14 @@ which updates `model.posts` directly) shows immediately without waiting on a
 whole fresh `GetEvents` round-trip, mirroring
 `Components.Pages.EventsPage.eventCardView`'s own `displayOccasion` swap.
 -}
-starredOccasionView : SharedTime.Model -> AccountsPanel.Model -> Maybe String -> Model -> MediaRenderer.Model -> String -> String -> Post -> Html Msg
-starredOccasionView time accountsPanelModel currentOccasionId model mediaRendererModel key host post =
+starredOccasionView : SharedTime.Model -> AccountsPanel.Model -> Maybe String -> Model -> MediaRenderer.Model -> StarredTab -> String -> String -> Post -> Html Msg
+starredOccasionView time accountsPanelModel currentOccasionId model mediaRendererModel tab key host post =
     case Dict.get key model.events of
         Just (EventFetchLoaded event occasion) ->
             let
-                starred : Bool
-                starred =
-                    isStarred host post model
-
                 current : Bool
                 current =
                     currentOccasionId == (occasion.post |> Maybe.map .id)
-
-                onStarClicked : Maybe Msg
-                onStarClicked =
-                    toggleStarMsg accountsPanelModel host post
 
                 maybeServer : Maybe RellmServer
                 maybeServer =
@@ -3245,7 +4868,7 @@ starredOccasionView time accountsPanelModel currentOccasionId model mediaRendere
 
                     Nothing ->
                         text ""
-                , Events.eventCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount onMediaClicked mediaRendererModel onMediaPlayClicked MediaRenderer.ExtraSmall starred onStarClicked current False False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) Events.noCardSlots event displayOccasion
+                , Events.eventCard time accountsPanelModel.mainFrontendHost host maybeServer maybeAccount onMediaClicked mediaRendererModel onMediaPlayClicked MediaRenderer.ExtraSmall (starsView accountsPanelModel model host post) current False False Nothing (\_ -> False) (\_ -> Nothing) (\_ -> NoOp) (\_ _ -> NoOp) Events.noCardSlots event displayOccasion
                 ]
 
         Just FetchingEvent ->
@@ -3254,7 +4877,7 @@ starredOccasionView time accountsPanelModel currentOccasionId model mediaRendere
         Just EventFetchFailed ->
             div [ class "starred-post-entry post-error" ]
                 [ text ("Couldn't load Event for Post " ++ key ++ ".")
-                , button [ onClick (UnstarFailedPost key), classes [ "background-color-primary", hostnameToCSSClass host ] ] [ text "Unstar" ]
+                , removeFailedButton tab host key
                 ]
 
         Nothing ->
@@ -3323,13 +4946,53 @@ rawKey postId host =
     postId ++ "@" ++ canonicalHost host
 
 
-{-| Starred in this browser _or_ on the connected Mastodon/Bluesky account's own server -- see
-`serverStars`.
+{-| Starred on this device, or by any account of the viewer's that this app can see: on the post's own server or network, or on any
+other Rellm server that is switched on.
 -}
 isStarred : String -> Post -> Model -> Bool
-isStarred frontendHost post model =
-    Set.member (starKey frontendHost post) model.starredPostIds
-        || serverStarContains frontendHost post model
+isStarred host post model =
+    Set.member (starKey host post) model.starredPostIds || isMarked Star host post model
+
+
+{-| Saved by any of the viewer's accounts. There are no saves without one.
+-}
+isSaved : String -> Post -> Model -> Bool
+isSaved =
+    isMarked Save
+
+
+isMarked : Mark -> String -> Post -> Model -> Bool
+isMarked mark host post model =
+    let
+        id : String
+        id =
+            PostId.forPost host post
+    in
+    hasOwnMark mark (freshestPost host post model)
+        || not (List.isEmpty (listsWith mark host post model))
+        || List.any (\server -> Dict.get id server.stars |> Maybe.map (markedHere mark) |> Maybe.withDefault False) (Dict.values model.otherServers)
+
+
+{-| What the post itself says about the viewer: only its own Rellm server fills these in.
+-}
+hasOwnMark : Mark -> Post -> Bool
+hasOwnMark mark post =
+    case mark of
+        Star ->
+            post.currentUserStarredAt /= Nothing
+
+        Save ->
+            post.currentUserSavedAt /= Nothing
+
+
+markedHere : Mark -> OtherServerStars -> Bool
+markedHere mark stars =
+    case mark of
+        Star ->
+            stars.starred
+
+        Save ->
+            stars.saved
 
 
 {-| The freshest known version of `post` -- if it's ever been starred/unstarred
@@ -3373,24 +5036,14 @@ hasPendingFetches model =
     let
         postPending : Bool
         postPending =
-            model.starredPostIds
-                |> Set.toList
+            wantedKeys model
                 |> List.filterMap parseStarKey
                 |> List.any (\( postId, host ) -> needsFetch model.posts (rawKey postId host))
 
         eventPending : Bool
         eventPending =
-            model.posts
-                |> Dict.toList
-                |> List.any
-                    (\( key, status ) ->
-                        case status of
-                            PostFetchLoaded _ post ->
-                                post.context == OCCASION && needsEventFetch model.events key
-
-                            _ ->
-                                False
-                    )
+            loadedOccasions model
+                |> List.any (\( host, post ) -> needsEventFetch model.events (starKey host post))
     in
     postPending || eventPending
 
@@ -3449,27 +5102,109 @@ parseStarKey key =
             Nothing
 
 
-{-| `ToggleStar`, if `host` currently resolves to a connected `Server` --
-falls back to `ToggleFederatedStar` if `host` is a Mastodon/Bluesky host
-instead (see `Components.Posts.isFederatedHost`), and only `Nothing` if
-it's neither (nothing to star it against). Shared by every page that
-renders a `postCard`/`postDetail` (`Pages.Home_`, `Pages.Post.PostId_`,
-`Components.Mastodon.MastodonPostPage`/`BlueskyPostPage`, and this module's own
-`starredPostView`) so each doesn't re-derive the same "look up the server,
-then wrap `ToggleStar`" logic.
+{-| Stars `post` or takes its star off -- `Nothing` if `host` is neither a server this app knows nor Mastodon/Bluesky, so there is
+nothing to star it against. See `ToggleStar`.
 -}
 toggleStarMsg : AccountsPanel.Model -> String -> Post -> Maybe Msg
 toggleStarMsg accountsPanelModel host post =
-    case RellmServers.rellmServerForHost accountsPanelModel.servers host of
-        Just server ->
-            Just (ToggleStar server post)
+    if Posts.isFederatedHost host || RellmServers.rellmServerForHost accountsPanelModel.servers host /= Nothing then
+        Just (ToggleStar host post)
+
+    else
+        Nothing
+
+
+{-| Everything a card's or page's star and save buttons need, for `post` as read from `host` -- what every page hands
+`Components.Posts`/`Components.Events`, so they all count and act alike.
+
+The count is the post's own (its server's, or its network's) plus the stars given on every other Rellm server that is switched on:
+that is what makes counts move as servers are switched on and off.
+
+-}
+starsView : AccountsPanel.Model -> Model -> String -> Post -> Posts.StarsView Msg
+starsView accountsPanelModel model host post =
+    let
+        starred : Bool
+        starred =
+            isStarred host post model
+
+        saved : Bool
+        saved =
+            isSaved host post model
+    in
+    { count = starCount host post model
+    , starred = starred
+    , onStar =
+        if starred || markTarget accountsPanelModel Star host post.id model /= Nothing then
+            toggleStarMsg accountsPanelModel host post
+
+        else
+            Nothing
+    , saved = saved
+    , onSave =
+        -- Only an account can save, so with none there is no button at all.
+        if saved || markTarget accountsPanelModel Save host post.id model /= Nothing then
+            Just (ToggleSave host post)
+
+        else
+            Nothing
+    }
+
+
+{-| The media in the list of stars or saves of the account on `server`, in its order, each with the host it is on -- what My Media's Starred
+and Saved tabs show. For a Mastodon or Bluesky account, the posts in it that have any. Whether the list is still being read, or
+couldn't be, comes with it.
+-}
+markedMedia : Mark -> String -> Model -> { loading : Bool, failed : Bool, media : List ( String, Post ) }
+markedMedia mark server model =
+    case Dict.get (listKey mark server) model.serverStars of
+        Just stars ->
+            let
+                shown : Listed -> Maybe ( String, Post )
+                shown listed =
+                    case postStatusFor model (listedKey listed) of
+                        Just (PostFetchLoaded host post) ->
+                            Just ( host, post )
+
+                        _ ->
+                            Nothing
+
+                isShown : Post -> Bool
+                isShown post =
+                    if Posts.isFederatedHost server then
+                        not (List.isEmpty post.media)
+
+                    else
+                        MediaId.isMedia post.id
+            in
+            { loading = stars.status == ServerStarsFetching
+            , failed = stars.status == ServerStarsFailed
+            , media = everyListed stars |> List.filterMap shown |> List.filter (Tuple.second >> isShown)
+            }
 
         Nothing ->
-            if Posts.isFederatedHost host then
-                Just (ToggleFederatedStar host post)
+            { loading = False, failed = False, media = [] }
 
-            else
-                Nothing
+
+starCount : String -> Post -> Model -> Int
+starCount host post model =
+    Posts.postStarCount (freshestPost host post model) + otherServersStarCount host post model
+
+
+{-| The stars given on the switched-on Rellm servers `post` doesn't live on.
+-}
+otherServersStarCount : String -> Post -> Model -> Int
+otherServersStarCount host post model =
+    let
+        id : String
+        id =
+            PostId.forPost host post
+    in
+    model.otherServers
+        |> Dict.values
+        |> List.filterMap (\server -> Dict.get id server.stars)
+        |> List.map .count
+        |> List.sum
 
 
 {-| Whether the starred entry `key` is a starred Event (i.e. its fetched

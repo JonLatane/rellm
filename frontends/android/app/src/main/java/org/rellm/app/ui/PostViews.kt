@@ -24,8 +24,6 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.ui.draw.blur
 import androidx.compose.material3.Icon
@@ -153,20 +151,14 @@ fun PostActions(post: FeedPost, onReply: (() -> Unit)? = null) {
     val model = LocalModel.current
     val nav = LocalNav.current
     val context = LocalContext.current
-    val starred = model.stars.isStarred(post)
     val link = webLink(post, model.endpoint.host)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onReply ?: { nav.push(routeOf(post)) }) {
             Icon(Icons.AutoMirrored.Filled.Reply, null, Modifier.size(18.dp)); Text(if (post.replyCount > 0) " ${post.replyCount}" else " Reply", fontSize = 13.sp)
         }
         if (post.shareCount > 0) Text("↻ ${post.shareCount}", fontSize = 13.sp, color = theme.muted, modifier = Modifier.padding(end = 8.dp))
-        // A Mastodon/Bluesky post's heart is its star: it bookmarks the post on this device and, with an account of that network, also
-        // favourites/likes it there. A Rellm post has the plain star.
-        if (post.source.kind != SourceKind.RELLM) FederatedStarButton(post)
+        MarkButtons(post)
         Box(Modifier.weight(1f))
-        if (post.source.kind == SourceKind.RELLM) IconButton(onClick = { model.stars.toggle(post); model.refreshStarBadges() }) {
-            Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarBorder, if (starred) "Unstar" else "Star", tint = if (starred) Color(0xFFE5A100) else theme.muted)
-        }
         if (link != null) {
             IconButton(onClick = {
                 context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null))
@@ -174,34 +166,6 @@ fun PostActions(post: FeedPost, onReply: (() -> Unit)? = null) {
             IconButton(onClick = { nav.externalLink = link }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open in browser", tint = theme.muted) }
         }
     }
-}
-
-/**
- * The star of a Mastodon/Bluesky post: bookmarks it on this device and, with a connected account of that network, favourites/likes it there
- * too. With no such account the network's own count is left alone.
- */
-@Composable
-private fun FederatedStarButton(post: FeedPost) {
-    val theme = LocalAppTheme.current
-    val starred = LocalModel.current.starredModel
-    val account = starred.serverStarAccount(post)
-    val liked = starred.isFederatedStarred(post)
-    val count = starred.serverStarCount(post, account)
-    val noun = if (post.source.kind == SourceKind.BLUESKY) "likes" else "favourites"
-    val hint = if (account != null) "Stars it on this device and ${if (post.source.kind == SourceKind.BLUESKY) "likes" else "favourites"} it from your account" else "Keeps it in your Starred posts on this device"
-    TextButton(
-        onClick = { starred.toggleFederatedStar(post) },
-        modifier = Modifier.semantics {
-            contentDescription = "${if (liked) "Starred" else "Star"}, $count $noun"
-            stateDescription = hint
-        },
-    ) {
-        Text(if (count > 0 || account != null) "${if (liked) "♥" else "♡"} $count" else if (liked) "♥" else "♡", fontSize = 13.sp, color = if (liked) theme.primary else theme.muted)
-    }
-    ReportError(
-        starred.serverStarError?.takeIf { it.first == post.id }?.second,
-        retry = if (starred.hasFailedStar(post)) ({ starred.retryFailedStar(post) }) else null,
-    ) { starred.serverStarError = null }
 }
 
 @Composable
@@ -243,11 +207,13 @@ private fun galleryMedia(media: List<org.rellm.core.feed.FeedMedia>): List<org.r
 
 /** A post's attachments: photos in a grid, videos that play in the post, GIFs that loop, audio that plays in the mini player -- photos and videos open one swipeable gallery. */
 @Composable
-fun MediaGrid(post: FeedPost) = MediaGrid(post.id, post.media, post.source, post.author.name, post.sensitive)
+fun MediaGrid(post: FeedPost) = MediaGrid(post.id, post.media, post.source, post.author.name, post.sensitive, post = post)
 
-/** The same for whatever has attachments (an event's card): [id] names it, and a video or lone photo is at least [minAspect] wide for its height. */
+/** The same for whatever has attachments (an event's card): [id] names it, a video or lone photo is at least [minAspect] wide for its height, and [post] is
+ * the post it is in, if it is one. */
 @Composable
-fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, source: org.rellm.core.feed.FeedSource, authorName: String, sensitive: Boolean = false, minAspect: Float = 0.5f) {
+fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, source: org.rellm.core.feed.FeedSource, authorName: String, sensitive: Boolean = false, minAspect: Float = 0.5f, post: FeedPost? = null) {
+    fun itemOf(media: org.rellm.core.feed.FeedMedia) = MediaItem.ofAttachment(media, source, post)
     val model = LocalModel.current
     val center = model.video
     val scope = LocalMediaScope.current
@@ -260,7 +226,7 @@ fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, sour
     /** Opens the gallery on a page, handing a video that is playing in its tile over to the page (it carries on from the same moment). */
     fun openGallery(media: org.rellm.core.feed.FeedMedia) {
         val index = pages.indexOfFirst { it.url == media.url }.takeIf { it >= 0 } ?: return
-        if (media.kind == FeedMediaKind.VIDEO && center.inlineHost == tileKey(media) && center.item?.id == MediaItem.ofAttachment(media, source).id) center.moveInline(galleryKey(media))
+        if (media.kind == FeedMediaKind.VIDEO && center.inlineHost == tileKey(media) && center.item?.id == itemOf(media).id) center.moveInline(galleryKey(media))
         gallery = index
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -274,7 +240,7 @@ fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, sour
         }
         for (media in attachments) when (media.kind) {
             FeedMediaKind.VIDEO -> {
-                val item = MediaItem.ofAttachment(media, source)
+                val item = itemOf(media)
                 if (revealed) {
                     val aspect = (media.aspectRatio ?: 16.0 / 9.0).toFloat().coerceIn(minAspect, 2.4f)
                     if (item.isLoopingClip) GifvPlayer(item, aspect = aspect, concealed = !revealed)
@@ -282,9 +248,9 @@ fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, sour
                 }
             }
             FeedMediaKind.AUDIO -> {
-                val item = MediaItem.ofAttachment(media, source).copy(authorName = authorName)
+                val item = itemOf(media).copy(authorName = authorName)
                 val audio = attachments.filter { it.kind == FeedMediaKind.AUDIO }
-                AudioTile(media, item, audio.map { MediaItem.ofAttachment(it, source).copy(authorName = authorName) }, single = attachments.size == 1)
+                AudioTile(media, item, audio.map { itemOf(it).copy(authorName = authorName) }, single = attachments.size == 1)
             }
             FeedMediaKind.OTHER -> {
                 val nav = LocalNav.current
@@ -299,13 +265,17 @@ fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, sour
         suspend fun close() {
             val open = center.item?.id
             val inGallery = center.inlineHost?.startsWith(GALLERY_HOST_PREFIX) == true
-            if (inGallery && open != null) videoItems().firstOrNull { MediaItem.ofAttachment(it, source).id == open }?.let { center.moveInline(tileKey(it)); center.awaitPicture() }
+            if (inGallery && open != null) videoItems().firstOrNull { itemOf(it).id == open }?.let { center.moveInline(tileKey(it)); center.awaitPicture() }
             gallery = null
         }
         ImageGallery(
             pages.map { it.url }, pages.map { if (it.kind == FeedMediaKind.IMAGE) it.alt else "" }, i,
-            videoAt = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { MediaItem.ofAttachment(it, source) to galleryKey(it) } },
-            actions = { page -> pages.getOrNull(page)?.let { GalleryEditButton(MediaItem.ofAttachment(it, source)) } },
+            videoAt = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { itemOf(it) to galleryKey(it) } },
+            actions = { page -> pages.getOrNull(page)?.let {
+                val item = itemOf(it)
+                MarkButtons(item, Modifier.background(Color.Black.copy(alpha = 0.5f), CircleShape), onDark = true)
+                GalleryEditButton(item)
+            } },
             // (Out of its tile and back into it.)
             tileOf = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { center.hostBounds[tileKey(it)] } },
             onClose = ::close,

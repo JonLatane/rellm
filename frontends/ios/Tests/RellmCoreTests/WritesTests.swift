@@ -221,23 +221,6 @@ final class WritesTests: XCTestCase {
         XCTAssertTrue(fake.calls("UpdatePost").isEmpty)
     }
 
-    func testStarringReturnsTheServersCountAndUsesTheRightMethod() async throws {
-        let (fake, data) = harness()
-        fake.on("StarPost") { _ in
-            var post = Rellm_Post()
-            post.unauthenticatedStarCount = 5
-            return post
-        }
-        fake.on("UnstarPost") { _ in
-            var post = Rellm_Post()
-            post.unauthenticatedStarCount = 4
-            return post
-        }
-        let up = try await data.setStarred(postId: "p1", starred: true)
-        let down = try await data.setStarred(postId: "p1", starred: false)
-        XCTAssertEqual([up, down], [5, 4])
-    }
-
     // MARK: Events and RSVPs
 
     private func event() -> Rellm_Event {

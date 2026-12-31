@@ -60,10 +60,10 @@ data class FeedTag(val user: FeedAuthor, val status: Status) {
 }
 
 /**
- * What the account a post was read *as* says about its own star on it: Mastodon's `favourited`, Bluesky's `viewer.like` (with the like
- * record's address, which an unlike needs). Absent for a read made anonymously, which says nothing.
+ * What the account a post was read *as* says about its own star and save on it: Mastodon's `favourited` and `bookmarked`, Bluesky's `viewer`
+ * (with the like record's address, which an unlike needs). [saved] is null if the network didn't say. Absent for a read made anonymously, which says nothing.
  */
-data class ViewerStar(val accountId: String, val starred: Boolean, val recordUri: String? = null)
+data class ViewerStar(val accountId: String, val starred: Boolean, val recordUri: String? = null, val saved: Boolean? = null)
 
 data class FeedPost(
     /** Unique across sources: `<source id>/<post id>`. */
@@ -80,7 +80,15 @@ data class FeedPost(
     val media: List<FeedMedia> = emptyList(),
     val card: FeedLinkCard? = null,
     val replyCount: Int = 0,
+    /** Likes / favourites / stars. */
     val likeCount: Int = 0,
+    /** Rellm: whether the account the post was read as, on its own server, has starred and saved it. */
+    val starredHere: Boolean = false,
+    val savedHere: Boolean = false,
+    /** When this copy was asked for, which tells whether its stars are from before or after one given here ([StarsState]). */
+    val readAt: Instant = Instant.now(),
+    /** Rellm: the post belongs to one date of an event (it has no title of its own unless that date does). */
+    val isOccasion: Boolean = false,
     val shareCount: Int = 0,
     /** The post's own page on its network (for Share / Open in Browser). */
     val permalink: String? = null,
@@ -91,7 +99,7 @@ data class FeedPost(
     val quoted: List<FeedPost> = emptyList(),
     /** When a boost put it in the reader's feed. */
     val listedAt: Instant? = null,
-    /** The reading account's own star on a Mastodon/Bluesky post, so a post it already liked shows a filled heart before its list is read. */
+    /** The reading account's own star on a Mastodon/Bluesky post, so a post it already liked shows a filled star before its list is read. */
     val viewerStar: ViewerStar? = null,
     /** When the post was last edited on its network (Mastodon's `edited_at`, Bluesky's `editedAt`); null if never. */
     val editedAt: Instant? = null,
@@ -118,6 +126,8 @@ data class FeedEvent(
     val goingCount: Int = 0,
     val interestedCount: Int = 0,
     val occasionCount: Int = 1,
+    /** This date's own post as something to star or save, as on the web; null for an event of another network. */
+    val markable: Markable? = null,
 ) {
     val isLong: Boolean get() = Duration.between(startsAt, endsAt) > LONG_EVENT
     fun hasStarted(now: Instant) = !startsAt.isAfter(now)

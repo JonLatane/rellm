@@ -1,4 +1,4 @@
-module Components.PinnedPosts exposing (Model, Msg, init, subscriptions, syncIds, update, view)
+module Components.PinnedPosts exposing (Model, Msg, init, shownPosts, subscriptions, syncIds, update, view)
 
 {-| Fetches and renders `CustomHomePage.pinned_post_ids` -- the Posts `mainFrontendHost`'s admin has
 pinned to the top of the Home page, above whatever `Pages.Home_`'s `home.target` otherwise renders
@@ -18,7 +18,7 @@ thinner than `StarredPanel` otherwise -- no starring/reordering/FLIP-reorder mac
 applies here (an admin, not this browser's viewer, controls the set and its order); a pinned post can
 still be starred/unstarred by the viewer via the ordinary star button `view` renders, same as any
 other post, but that's `Shared.StarredPanel`'s own concern, threaded through here only via the
-`isStarred`/`onStarClicked` callbacks `view` takes. The viewer's own collapse choices (whole-section
+`stars` callback `view` takes. The viewer's own collapse choices (whole-section
 and per-post alike -- see `isSectionCollapsed`/`expandedPostIds`) are the one piece of local state this
 module does keep, the whole-section half of it persisted via `Shared.UserPreferences`'s own
 `pinnedPostsCollapsedToHidePostIds` the same way `prefersCalendar`/`postsBefore`/`eventsAfter` are.
@@ -144,6 +144,22 @@ init shared postIds =
         , measureAttempted = []
         , expandedPostIds = []
         }
+
+
+{-| Every pinned post that has loaded, for `Components.ShownStars`.
+-}
+shownPosts : Model -> List ( String, Post )
+shownPosts model =
+    Dict.values model.posts
+        |> List.filterMap
+            (\status ->
+                case status of
+                    PostFetchLoaded post ->
+                        Just ( model.host, post )
+
+                    _ ->
+                        Nothing
+            )
 
 
 {-| Reconciles `model` with a freshly re-read `home.pinnedPostIds` -- `Pages.Home_` calls this on
@@ -492,13 +508,12 @@ view :
         , viewingServerHost : String
         , maybeServer : Maybe RellmServer
         , maybeAccount : Maybe RellmAccount
-        , isStarred : Post -> Bool
-        , onStarClicked : Post -> Maybe msg
+        , stars : Post -> Posts.StarsView msg
         , onMediaClicked : Post -> String -> msg
 
         -- `Components.MediaRenderer`'s own click-to-play state/action -- see its module doc.
         -- `mediaPlayState` is just `shared.mediaRenderer`, passed straight through the same way
-        -- `isStarred`/`onStarClicked` are built from `Shared.StarredPanel`'s state, since this module
+        -- `stars` is built from `Shared.StarredPanel`'s state, since this module
         -- can't reach `Shared.Model` itself either (it only ever sees the pieces `config` hands it).
         , mediaPlayState : MediaRenderer.Model
         , onMediaPlayClicked : String -> msg
@@ -566,8 +581,7 @@ pinnedPostView :
         , viewingServerHost : String
         , maybeServer : Maybe RellmServer
         , maybeAccount : Maybe RellmAccount
-        , isStarred : Post -> Bool
-        , onStarClicked : Post -> Maybe msg
+        , stars : Post -> Posts.StarsView msg
         , onMediaClicked : Post -> String -> msg
         , mediaPlayState : MediaRenderer.Model
         , onMediaPlayClicked : String -> msg
@@ -625,8 +639,7 @@ pinnedPostView config model postId =
                             config.noOp
                             Nothing
                             (\_ -> config.noOp)
-                            (config.isStarred post)
-                            (config.onStarClicked post)
+                            (config.stars post)
                             config.noOp
                             Nothing
                             (text "")
@@ -659,8 +672,7 @@ pinnedOccasionView :
         , viewingServerHost : String
         , maybeServer : Maybe RellmServer
         , maybeAccount : Maybe RellmAccount
-        , isStarred : Post -> Bool
-        , onStarClicked : Post -> Maybe msg
+        , stars : Post -> Posts.StarsView msg
         , onMediaClicked : Post -> String -> msg
         , mediaPlayState : MediaRenderer.Model
         , onMediaPlayClicked : String -> msg
@@ -695,8 +707,7 @@ pinnedOccasionView config model postId rawPost =
                         config.mediaPlayState
                         config.onMediaPlayClicked
                         MediaRenderer.ExtraSmall
-                        (config.isStarred post)
-                        (config.onStarClicked post)
+                        (config.stars post)
                         False
                         False
                         False

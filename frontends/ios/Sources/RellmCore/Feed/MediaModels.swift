@@ -67,6 +67,8 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
     var author: FeedAuthor?
     /// The Mastodon or Bluesky post it came in, by its ID on `source` (nil for a file of a library).
     var postId: String?
+    /// That post, which is what starring or saving the file does it to.
+    var carrier: CarrierPost?
 
     /// What to call it when it has no name.
     var title: String {

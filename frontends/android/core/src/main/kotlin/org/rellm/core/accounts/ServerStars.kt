@@ -1,13 +1,13 @@
 package org.rellm.core.accounts
 
 import org.rellm.core.federation.BlueskyException
-import org.rellm.core.federation.MastodonException
 import org.rellm.core.federation.get
 import org.rellm.core.federation.int
-import org.rellm.core.federation.text
 import org.rellm.core.feed.FeedPost
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.SourceKind
+import org.rellm.core.feed.localStatusId
+import org.rellm.core.feed.mastodonReference
 
 // Starring a Mastodon or Bluesky post favourites / likes it on the network, through a connected account -- the web app's `StarredPanel.pushServerStar`.
 // Which account: for Mastodon one on the post's own instance, else any usable one (it then looks the post up on its own instance first); for Bluesky the
@@ -38,23 +38,10 @@ fun AccountBook.serverStarAccountId(source: FeedSource): String? = when (source.
 suspend fun AccountService.setServerStar(starring: Boolean, post: FeedPost, accountId: String, knownLike: String? = null): ServerStarResult {
     when (post.source.kind) {
         SourceKind.MASTODON -> {
-            val account = book.mastodon.firstOrNull { it.id == accountId } ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
-            val sameInstance = account.instanceHost.equals(post.source.host, ignoreCase = true)
-            // A status ID means something only to the instance that served it: one seen through another instance is found on the account's own by its
-            // ActivityPub `uri` (from its origin instance; its web address if that can't be read).
-            var reference: String? = null
-            if (!sameInstance) {
-                val origin = runCatching { mastodonApi.status(post.sourceId, post.source.host, null) }.getOrNull()
-                reference = origin["uri"].text ?: post.permalink
-                if (reference == null) throw MastodonException(MastodonException.Kind.HTTP, 404)
-            }
-            val target = reference
-            val status = performMastodon(accountId) { current ->
-                var id = post.sourceId
-                if (target != null) {
-                    id = mastodonApi.resolveStatusId(target, current.instanceHost, current.accessToken) ?: throw MastodonException(MastodonException.Kind.HTTP, 404)
-                }
-                mastodonApi.setFavourite(starring, id, current.instanceHost, current.accessToken)
+            // A status ID means something only to the instance that served it.
+            val reference = mastodonReference(post.source, post.sourceId, post.permalink, accountId)
+            val status = performMastodon(accountId) { account ->
+                mastodonApi.setFavourite(starring, mastodonApi.localStatusId(post.sourceId, reference, account), account.instanceHost, account.accessToken)
             }
             return ServerStarResult.Mastodon(status["favourites_count"].int)
         }

@@ -1911,7 +1911,10 @@ struct VideoViewer: View {
     @State private var isPlaying = false
     @State private var pointer = Pointer()
 
-    private static let barHeight: CGFloat = 48
+    private static let buttonRowHeight: CGFloat = 48
+    /// The title, and the star and save buttons.
+    private static let titleRowHeight: CGFloat = 36
+    private static let barHeight = buttonRowHeight + titleRowHeight
 
     /// A mouse over the viewer. (An object nothing observes: it moves many times a second.)
     private final class Pointer {
@@ -1934,31 +1937,39 @@ struct VideoViewer: View {
     }
 
     private var bar: some View {
-        HStack(spacing: 12) {
-            Button { close() } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Close")
-            Text(center.item?.title ?? "")
-                .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
-            Spacer(minLength: 0)
-            if playback.hasPrevious { barButton("backward.end.fill", "Previous") { playback.previous() } }
-            if playback.hasNext { barButton("forward.end.fill", "Next") { playback.next() } }
-            if center.canPictureInPicture { barButton("pip.enter", "Picture in Picture") { floatOut() } }
-            if let route = center.item?.postRoute {
-                barButton("text.bubble", "View Post") {
-                    close {
-                        playback.showsFullPlayer = false
-                        session.showOverPages(route)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button { close() } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Close")
+                Spacer(minLength: 0)
+                if playback.hasPrevious { barButton("backward.end.fill", "Previous") { playback.previous() } }
+                if playback.hasNext { barButton("forward.end.fill", "Next") { playback.next() } }
+                if center.canPictureInPicture { barButton("pip.enter", "Picture in Picture") { floatOut() } }
+                if let route = center.item?.postRoute {
+                    barButton("text.bubble", "View Post") {
+                        close {
+                            playback.showsFullPlayer = false
+                            session.showOverPages(route)
+                        }
                     }
                 }
+                barButton("list.bullet", "Queue") { showsQueue = true }
             }
-            barButton("list.bullet", "Queue") { showsQueue = true }
+            .padding(.horizontal, 8)
+            .frame(minHeight: Self.buttonRowHeight)
+            HStack(spacing: 12) {
+                Text(center.item?.title ?? "")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                Spacer(minLength: 0)
+                if let item = center.item, let marks = MarkButtons(media: item, style: .onDark, spacing: 18) { marks }
+            }
+            .padding(.horizontal, 18)
+            .frame(minHeight: Self.titleRowHeight)
         }
-        .padding(.horizontal, 8)
-        .frame(minHeight: Self.barHeight)
         .background {
             // (Read over a bright picture, too.)
             LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
@@ -2013,6 +2024,7 @@ struct VideoViewer: View {
             if !showsBar { barAsks += 1 }
         }
         .onReceive(center.progress.$isPlaying.removeDuplicates()) { isPlaying = $0 }
+        .errorPopoverHost()
         .background(Color.black.ignoresSafeArea().modifier(VideoPullFade(pull: pull)))
         // (The black is faded by the pull, so the cover itself has none: the page behind shows through.)
         .presentationBackground(.clear)

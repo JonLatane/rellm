@@ -15,6 +15,7 @@ audio at all.
 
 -}
 
+import Components.MarkedMedia as MarkedMedia
 import Components.MediaRenderer as MediaRenderer
 import Components.Posts as Posts
 import Dict
@@ -34,6 +35,7 @@ import Shared.Federation.Common exposing (sensitiveMediaHiddenId)
 import Shared.Federation.Mastodon as Mastodon exposing (MastodonVisibility(..))
 import Shared.Federation.Media as FedMedia
 import Shared.MediaViewerPanel as MediaViewerPanel
+import Shared.StarredPanel as StarredPanel
 import Task
 import UI.Classes exposing (classes)
 import UI.Glyph as Glyph
@@ -89,6 +91,9 @@ type alias Model =
     , confirmingDelete : Maybe String
     , deleting : Bool
     , actionError : Maybe String
+
+    -- The account's own files, or those of the posts it starred or saved.
+    , tab : MarkedMedia.Tab
     }
 
 
@@ -96,6 +101,9 @@ type Msg
     = -- Every async reply carries the `Actions.accountId` of the account it was made as: a reply that lands after
       -- another account was picked is dropped (see `update`), so one account's media never shows under another.
       GotPage String Int Bool (Result Http.Error ( Maybe AccountsPanel.Msg, List Post, Maybe String ))
+    | TabClicked MarkedMedia.Tab
+    | MarkedMediaClicked (List MediaReference) (Maybe Post) String String
+    | StarredPanelMsg StarredPanel.Msg
     | LoadMoreClicked
     | CaptionChanged String
     | DescriptionChanged String
@@ -127,6 +135,7 @@ init account =
       , confirmingDelete = Nothing
       , deleting = False
       , actionError = Nothing
+      , tab = MarkedMedia.Uploads
       }
     , fetchPage account 1 False Nothing
     )
@@ -273,6 +282,15 @@ update shared msg unrefreshed =
 
                     Err err ->
                         ( { model | status = Failed (Actions.writeErrorText err), loadingMore = False }, Effect.none )
+
+        TabClicked tab ->
+            ( { model | tab = tab }, Effect.none )
+
+        MarkedMediaClicked media maybePost mediaId host ->
+            ( model, Effect.fromShared (Shared.MediaViewerPanelMsg (MediaViewerPanel.Open media maybePost mediaId host)) )
+
+        StarredPanelMsg subMsg ->
+            ( model, Effect.fromShared (Shared.StarredPanelMsg subMsg) )
 
         LoadMoreClicked ->
             case model.next of
@@ -425,6 +443,27 @@ update shared msg unrefreshed =
 
 view : Shared.Model -> Model -> Html Msg
 view shared model =
+    if model.tab == MarkedMedia.Uploads then
+        uploadsView shared model
+
+    else
+        div [ class "federated-my-media" ]
+            (MarkedMedia.tabs model.tab TabClicked
+                :: MarkedMedia.view
+                    { accounts = shared.accounts
+                    , starred = shared.panels.starredPanel
+                    , listHost = StarredPanel.serverHostOf model.account
+                    , search = ""
+                    , zoom = 238
+                    , onOpen = MarkedMediaClicked
+                    , onStarred = StarredPanelMsg
+                    }
+                    model.tab
+            )
+
+
+uploadsView : Shared.Model -> Model -> Html Msg
+uploadsView shared model =
     let
         platform : String
         platform =
@@ -436,7 +475,8 @@ view shared model =
                     "Bluesky"
     in
     div [ class "federated-my-media" ]
-        [ div [ class "federated-my-media-warning", attribute "role" "note" ]
+        [ MarkedMedia.tabs model.tab TabClicked
+        , div [ class "federated-my-media-warning", attribute "role" "note" ]
             [ text
                 (case model.account of
                     MastodonServerAccount _ ->

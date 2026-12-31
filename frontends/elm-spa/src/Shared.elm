@@ -9,11 +9,13 @@ module Shared exposing
     , effectiveDarkMode
     , forcedDarkMode
     , init
-    , isCountabilibarSync
+    , isPageReport
     , notifiesPages
+    , playerItem
     , subscriptions
     , themePreferenceLabel
     , update
+    , viewerItem
     )
 
 {-| The app-wide state: composes `Shared.AccountsPanel` (known servers,
@@ -54,6 +56,7 @@ import Shared.AudioPlayerPanel as AudioPlayerPanel
 import Shared.VideoPlayerPanel as VideoPlayerPanel
 import Shared.Breadcrumbs as Breadcrumbs
 import Shared.Federation.Actions as FederationActions
+import Shared.Federation.MediaId as MediaId
 import Shared.Federation.RellmLinks as RellmLinks
 import Shared.BrowserInfo as BrowserInfo
 import Shared.Countabilibar as Countabilibar
@@ -240,7 +243,7 @@ type Msg
       -- What `PostsPage`/`EventsPage` send to keep the counts in step with what they show (see
       -- `Countabilibar.syncMsg`) -- applied exactly like `CountabilibarMsg`, but a separate constructor
       -- because it must never be forwarded back into a page (see `notifiesPages`) or mistaken for an
-      -- echo of one (see `isCountabilibarSync`).
+      -- echo of one (see `isPageReport`).
     | CountabilibarSync Countabilibar.Msg
     | ThemePreferenceClicked
     | SystemPrefersDarkChanged Bool
@@ -730,7 +733,7 @@ subscriptions model =
             Sub.none
         , Sub.map VideoPlayerPanelMsg VideoPlayerPanel.subscriptions
         , AudioPlayerPanel.handoffSubscription AudioHandoffRequested
-        , Sub.map MyMediaPanelMsg (MyMediaPanel.subscriptions model.panels.myMediaPanel)
+        , Sub.map MyMediaPanelMsg (MyMediaPanel.subscriptions model.panels.starredPanel model.panels.myMediaPanel)
         , Sub.map MessagingPanelMsg (MessagingPanel.subscriptions model.panels.messagingPanel)
         , Sub.map InboxStreamsMsg InboxStreams.subscriptions
         , Sub.map MarkdownPanelMsg (MarkdownPanel.subscriptions model.panels.markdownPanel)
@@ -761,8 +764,15 @@ update req msg model =
 
         -- Cover art picking spans three panels (the audio player, the viewer's edit form and
         -- `Shared.MyMediaPanel`'s chooser), so its hand-offs are chained here -- see `coverArtFollowUp`.
-        ( followedModel, followCmd ) =
+        ( coveredModel, coverCmd ) =
             coverArtFollowUp req msg model newModel
+
+        ( followedModel, starsCmd ) =
+            mediaMarksFollowUp req msg model coveredModel
+
+        followCmd : Cmd Msg
+        followCmd =
+            Cmd.batch [ coverCmd, starsCmd ]
 
         -- `#track-<id>` links, both ways: fetch a linked track once its server is connected, and mirror the
         -- player's expanded track into the URL.
@@ -1237,6 +1247,110 @@ trackHashSync req before after =
             ( after, Cmd.none )
 
 
+{-| What the media viewer shows, as `StarredPanel` stars and saves it: the media item (see `Shared.Federation.MediaId`), or the post a
+Mastodon/Bluesky file is in.
+-}
+viewerItem : Model -> Maybe ( String, Post )
+viewerItem model =
+    let
+        viewer : MediaViewerPanel.Model
+        viewer =
+            model.panels.mediaViewerPanel
+    in
+    if Posts.isFederatedHost viewer.targetHost then
+        Maybe.map (Tuple.pair viewer.targetHost) viewer.maybePost
+
+    else
+        viewer.media
+            |> List.filter (\media -> Just media.id == viewer.currentMediaReference)
+            |> List.head
+            |> Maybe.map (\media -> ( viewer.targetHost, MediaId.referenceAsPost media ))
+
+
+{-| The same for the player's track or video. It doesn't know the post of a Mastodon/Bluesky one, which so has no buttons there (its card and
+its post do).
+-}
+playerItem : Model -> Maybe ( String, Post )
+playerItem model =
+    let
+        player : AudioPlayerPanel.Model
+        player =
+            model.panels.audioPlayerPanel
+
+        onRellm : String -> Proto.Rellm.MediaReference -> Maybe ( String, Post )
+        onRellm host media =
+            if host == "" || Posts.isFederatedHost host then
+                Nothing
+
+            else
+                Just ( host, MediaId.referenceAsPost media )
+    in
+    case ( AudioPlayerPanel.currentVideo player, AudioPlayerPanel.currentMedia player ) of
+        ( Just { video }, Just media ) ->
+            video.mediaId |> Maybe.andThen (\id -> onRellm video.host { media | id = id })
+
+        ( Nothing, Just media ) ->
+            onRellm player.targetHost media
+
+        _ ->
+            Nothing
+
+
+{-| The viewer's and the player's star and save buttons are `StarredPanel`'s to handle, and what they show is reported to it like a page's
+posts, so that its stars are asked for.
+-}
+mediaMarksFollowUp : Request -> Msg -> Model -> Model -> ( Model, Cmd Msg )
+mediaMarksFollowUp req msg before after =
+    let
+        toggled : (String -> Post -> StarredPanel.Msg) -> Maybe ( String, Post ) -> List StarredPanel.Msg
+        toggled toMsg item =
+            item |> Maybe.map (\( host, post ) -> [ toMsg host post ]) |> Maybe.withDefault []
+
+        key : Maybe ( String, Post ) -> Maybe String
+        key =
+            Maybe.map (\( host, post ) -> StarredPanel.rawKey post.id host)
+
+        shownBy : (Model -> Maybe ( String, Post )) -> List ( String, Post )
+        shownBy item =
+            case item after of
+                Just shown ->
+                    if key (item before) == key (Just shown) then
+                        []
+
+                    else
+                        [ shown ]
+
+                Nothing ->
+                    []
+
+        next : List StarredPanel.Msg
+        next =
+            case msg of
+                MediaViewerPanelMsg MediaViewerPanel.StarClicked ->
+                    toggled StarredPanel.ToggleStar (viewerItem after)
+
+                MediaViewerPanelMsg MediaViewerPanel.SaveClicked ->
+                    toggled StarredPanel.ToggleSave (viewerItem after)
+
+                AudioPlayerPanelMsg AudioPlayerPanel.StarClicked ->
+                    toggled StarredPanel.ToggleStar (playerItem after)
+
+                AudioPlayerPanelMsg AudioPlayerPanel.SaveClicked ->
+                    toggled StarredPanel.ToggleSave (playerItem after)
+
+                _ ->
+                    StarredPanel.postsShownMsg (shownBy viewerItem ++ shownBy playerItem) after.panels.starredPanel
+                        |> Maybe.map List.singleton
+                        |> Maybe.withDefault []
+    in
+    List.foldl
+        (\starredMsg ( model, cmd ) ->
+            sharedUpdate req (StarredPanelMsg starredMsg) model |> Tuple.mapSecond (\nextCmd -> Cmd.batch [ cmd, nextCmd ])
+        )
+        ( after, Cmd.none )
+        next
+
+
 {-| Follow-on messages between the audio player, the viewer and the media chooser, dispatched after
 `sharedUpdate` has handled `msg` itself:
 
@@ -1294,16 +1408,19 @@ coverArtFollowUp req msg oldModel newModel =
             ( newModel, Cmd.none )
 
 
-{-| Whether `msg` is a page reporting what it's showing to `Shared.Countabilibar` (see
-`CountabilibarSync`) -- as opposed to an echo of a message that was just delivered to it. `Main` and
+{-| Whether `msg` is a page reporting what it's showing, to `Shared.Countabilibar` (see
+`CountabilibarSync`) or `Shared.StarredPanel` (`PostsShown`) -- as opposed to an echo of a message that was just delivered to it. `Main` and
 `Pages.Home_` drop the latter from a page's effects (see `Main.notifyPageOfSharedMsg`) but must keep
 these: a page updated by a forwarded message (e.g. a server just disabled) may have changed what it
 shows with no later update of its own to report it.
 -}
-isCountabilibarSync : Msg -> Bool
-isCountabilibarSync msg =
+isPageReport : Msg -> Bool
+isPageReport msg =
     case msg of
         CountabilibarSync _ ->
+            True
+
+        StarredPanelMsg (StarredPanel.PostsShown _) ->
             True
 
         _ ->
@@ -1319,6 +1436,9 @@ notifiesPages : Msg -> Bool
 notifiesPages msg =
     case msg of
         CountabilibarSync _ ->
+            False
+
+        StarredPanelMsg (StarredPanel.PostsShown _) ->
             False
 
         PostsCacheMsg _ ->
@@ -2381,6 +2501,10 @@ sharedUpdate req msg model =
                         Just (MyMediaPanel.PlayerRequest playerMsg) ->
                             sharedUpdate req (AudioPlayerPanelMsg playerMsg) updated
                                 |> Tuple.mapSecond (\playerCmd -> Cmd.batch [ cmd, playerCmd ])
+
+                        Just (MyMediaPanel.StarredRequest starredMsg) ->
+                            sharedUpdate req (StarredPanelMsg starredMsg) updated
+                                |> Tuple.mapSecond (\starredCmd -> Cmd.batch [ cmd, starredCmd ])
 
                         _ ->
                             ( updated, cmd )

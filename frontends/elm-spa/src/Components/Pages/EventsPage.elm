@@ -50,6 +50,7 @@ import Components.FederatedAuthors as FederatedAuthors exposing (FederatedAuthor
 import Components.Pages.EventsPage.CalendarGrouping as Grouping
 import Components.MediaRenderer as MediaRenderer
 import Components.Posts as Posts
+import Components.ShownStars as ShownStars
 import Components.Rsvps as Rsvps
 import Components.Users exposing (usernameHref)
 import Components.Users.ProfileHeading as ProfileHeading
@@ -65,7 +66,7 @@ import Json.Encode as Encode
 import Ports
 import Process
 import Proto.Google.Protobuf exposing (Timestamp)
-import Proto.Rellm exposing (Event, Occasion, SyncDestination, User)
+import Proto.Rellm exposing (Event, Occasion, SyncDestination, User, defaultPost)
 import Proto.Rellm.CalendarDisplayMode as CalendarDisplayMode exposing (CalendarDisplayMode(..))
 import Set exposing (Set)
 import Shared
@@ -1055,6 +1056,7 @@ update shared msg model =
                 , calendarRenderEffect shared model newModel
                 , pendingCalendarPreviewScrollEffect model newModel
                 , countabilibarEffect shared msg newModel
+                , shownStarsEffect shared msg newModel
                 ]
             )
 
@@ -1079,6 +1081,30 @@ applyHidden shared model =
 
     else
         syncAnimations { model | hidden = current }
+
+
+{-| Has other servers' stars on the dates whose cards are being shown (the calendar's, only the open preview's) counted in -- see
+`Components.ShownStars`.
+-}
+shownStarsEffect : Shared.Model -> Msg -> Model -> Effect Msg
+shownStarsEffect shared msg model =
+    case msg of
+        Animate _ ->
+            Effect.none
+
+        AnimateMove _ ->
+            Effect.none
+
+        _ ->
+            ShownStars.effect shared
+                ((if model.mode == Calendar then
+                    calendarPreviewEvents model
+
+                  else
+                    Dict.values model.eventAnimations |> List.map (\anim -> ( anim.host, anim.event, anim.occasion ))
+                 )
+                    |> List.filterMap (\( host, _, occasion ) -> Maybe.map (Tuple.pair host) occasion.post)
+                )
 
 
 {-| Keeps `Shared.Countabilibar`'s counts in step with what this page is showing -- mirrors
@@ -4616,8 +4642,8 @@ eventAnimationView shared embeddedPage showSyncSources showSyncDestinations avai
 `StarredPanel.freshestPost`'s copy of it (same "the freshest known copy always
 wins" convention `Components.Pages.PostsPage.postCardView` uses for a plain
 `Post`) before handing `occasion` to `eventCard`, so both the star button's
-`starred` state and the count it (and the comment count) displays come from
-the same post, rather than `starred` alone reflecting a just-toggled state
+star state and the count it (and the comment count) displays come from
+the same post, rather than the star alone reflecting a just-toggled state
 the rendered count doesn't yet.
 -}
 eventCardView : Shared.Model -> Bool -> Bool -> Bool -> Bool -> Maybe (List SyncDestination) -> Dict String SubmitStatus -> Model -> ( String, Event, Occasion ) -> Html Msg
@@ -4652,21 +4678,6 @@ eventCardView shared embeddedPage current showSyncSources showSyncDestinations a
 
                 Nothing ->
                     occasion
-
-        starred : Bool
-        starred =
-            case displayOccasion.post of
-                Just occasionPost ->
-                    StarredPanel.isStarred host occasionPost shared.panels.starredPanel
-
-                Nothing ->
-                    False
-
-        onStarClicked : Maybe Msg
-        onStarClicked =
-            displayOccasion.post
-                |> Maybe.andThen (StarredPanel.toggleStarMsg shared.accounts host)
-                |> Maybe.map (Shared.StarredPanelMsg >> SharedMsg)
 
         mediaSizing : MediaRenderer.MediaSize
         mediaSizing =
@@ -4750,8 +4761,7 @@ eventCardView shared embeddedPage current showSyncSources showSyncDestinations a
         shared.mediaRenderer
         onMediaPlayClicked
         mediaSizing
-        starred
-        onStarClicked
+        (StarredPanel.starsView shared.accounts shared.panels.starredPanel host (displayOccasion.post |> Maybe.withDefault defaultPost) |> Posts.mapStarsView (Shared.StarredPanelMsg >> SharedMsg))
         current
         showSyncSources
         showSyncDestinations

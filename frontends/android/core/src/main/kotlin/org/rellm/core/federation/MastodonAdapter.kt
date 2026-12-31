@@ -49,7 +49,7 @@ class MastodonAdapter(val instance: String, private val viewerAccountId: String?
             replyCount = status["replies_count"].int ?: 0, likeCount = status["favourites_count"].int ?: 0, shareCount = status["reblogs_count"].int ?: 0,
             permalink = link?.let { LinkSafety.safeUrl(it) },
             editedAt = status["edited_at"].date,
-            viewerStar = viewerAccountId?.let { who -> status["favourited"].bool?.let { ViewerStar(who, it) } },
+            viewerStar = viewerAccountId?.let { who -> status["favourited"].bool?.let { ViewerStar(who, it, saved = status["bookmarked"].bool) } },
         )
     }
 

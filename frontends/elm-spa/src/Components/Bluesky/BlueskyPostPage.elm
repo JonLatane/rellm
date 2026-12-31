@@ -21,6 +21,7 @@ import Components.MediaRenderer as MediaRenderer
 import Components.MultiMediaRenderer as MultiMediaRenderer
 import Components.PostReplies as PostReplies
 import Components.Posts as Posts
+import Components.ShownStars as ShownStars
 import Components.QuotedLink as QuotedLink
 import Effect exposing (Effect)
 import Html exposing (Html, a, button, div, p, span, text)
@@ -179,6 +180,31 @@ subscriptions model =
 
 update : Shared.Model -> Msg -> Model -> ( Model, Effect Msg )
 update shared msg model =
+    let
+        ( newModel, effect ) =
+            updateInner shared msg model
+    in
+    ( newModel, Effect.batch [ effect, ShownStars.effect shared (shownPosts newModel) ] )
+
+
+{-| The post, what it answers and its replies, for `Components.ShownStars`.
+-}
+shownPosts : Model -> List ( String, Post )
+shownPosts model =
+    (case model.postStatus of
+        PostLoaded post _ ->
+            [ post ]
+
+        _ ->
+            []
+    )
+        ++ model.thread.ancestors
+        ++ PostReplies.shownPosts model.replies
+        |> List.map (Tuple.pair starHost)
+
+
+updateInner : Shared.Model -> Msg -> Model -> ( Model, Effect Msg )
+updateInner shared msg model =
     case msg of
         GotPost _ (Ok ( maybeRefreshedAccount, ( post, sensitive ), thread )) ->
             ( { model | postStatus = PostLoaded post sensitive, thread = thread, replies = PostReplies.initStatic "bluesky:" thread.replies }
@@ -353,14 +379,6 @@ federatedPostView shared sensitiveMediaRevealed sensitive post =
         gated : Bool
         gated =
             sensitive && not sensitiveMediaRevealed && (not (List.isEmpty post.media) || hasEmbed)
-
-        starred : Bool
-        starred =
-            StarredPanel.isStarred starHost post shared.panels.starredPanel
-
-        onStarClicked : Maybe Msg
-        onStarClicked =
-            StarredPanel.toggleStarMsg shared.accounts starHost post |> Maybe.map StarredPanelMsg
     in
     div []
         [ div [ class "post-detail" ]
@@ -391,9 +409,10 @@ federatedPostView shared sensitiveMediaRevealed sensitive post =
 
             -- Date and star at the bottom right, like a post card.
             , div [ classes [ "post-detail-meta", "federated-post-footer" ] ]
-                [ span [ class "post-meta-right" ]
+                [ StarredPanel.starredByView shared.accounts shared.panels.starredPanel starHost post |> Html.map StarredPanelMsg
+                , span [ class "post-meta-right" ]
                     [ Posts.timestampsText shared.time post
-                    , Posts.starButton starHost starred onStarClicked post
+                    , Posts.starButton starHost (StarredPanel.starsView shared.accounts shared.panels.starredPanel starHost post |> Posts.mapStarsView StarredPanelMsg)
                     ]
                 ]
             ]

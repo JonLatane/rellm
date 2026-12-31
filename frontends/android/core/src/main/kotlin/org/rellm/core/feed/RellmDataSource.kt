@@ -51,6 +51,9 @@ class RellmDataSource(
     val source = FeedSource(SourceKind.RELLM, endpoint.host)
     val adapter = RellmAdapter(endpoint)
 
+    /** The adapter for posts and events that are about to be asked for, which says so in each ([FeedPost.readAt]). */
+    fun adapterNow() = RellmAdapter(endpoint, Instant.now())
+
     fun activeAccount(): RellmAccount? {
         if (anonymous) return null
         val book = accounts.book
@@ -110,11 +113,13 @@ class RellmDataSource(
             request.searchText = options.searchText
             if (options.listing == Posts.PostListingType.ALL_ACCESSIBLE_POSTS) request.listingType = Posts.PostListingType.TEXT_SEARCH
         }
+        val adapter = adapterNow()
         val response = call("GetPosts", request.build()) { Posts.GetPostsResponse.parseFrom(it) }
         return PostsResult(response.postsList.map(adapter::post), hasNextPage(if (response.hasHasNextPage()) response.hasNextPage else null, response.postsCount, PAGE_SIZE))
     }
 
     suspend fun post(id: String): FeedPost? {
+        val adapter = adapterNow()
         val response = call("GetPosts", Posts.GetPostsRequest.newBuilder().setPostId(id).build()) { Posts.GetPostsResponse.parseFrom(it) }
         return response.postsList.firstOrNull()?.let(adapter::post)
     }
@@ -145,6 +150,7 @@ class RellmDataSource(
         fun reached(): Instant? = if (options.searchText?.trim().isNullOrEmpty()) events.maxOfOrNull { it.startsAt } else null
         for (page in 0 until MAX_EVENT_PAGES) {
             val request = eventsRequest(options).setPage(page).build()
+            val adapter = adapterNow()
             val response = try {
                 call("GetEvents", request) { Events.GetEventsResponse.parseFrom(it) }
             } catch (e: Exception) {
@@ -316,14 +322,15 @@ class RellmDataSource(
     suspend fun thread(postId: String, depth: Int = 4): PostThread? = coroutineScope {
         val postRequest = Posts.GetPostsRequest.newBuilder().setPostId(postId).build()
         val repliesRequest = postRequest.toBuilder().setReplyDepth(maxOf(1, depth)).build()
+        val adapter = adapterNow()
         val found = async { call("GetPosts", postRequest) { Posts.GetPostsResponse.parseFrom(it) } }
         val replies = async { call("GetPosts", repliesRequest) { Posts.GetPostsResponse.parseFrom(it) } }
         val post = found.await().postsList.firstOrNull { it.id == postId } ?: return@coroutineScope null
-        thread(post.toBuilder().clearReplies().addAllReplies(replies.await().postsList).build())
+        thread(post.toBuilder().clearReplies().addAllReplies(replies.await().postsList).build(), adapter)
     }
 
-    private fun thread(post: Posts.Post): PostThread =
-        PostThread(adapter.post(post), EditablePost(post), post.repliesList.sortedBy { it.createdAt.seconds * 1_000_000_000 + it.createdAt.nanos }.map(::thread))
+    private fun thread(post: Posts.Post, adapter: RellmAdapter): PostThread =
+        PostThread(adapter.post(post), EditablePost(post), post.repliesList.sortedBy { it.createdAt.seconds * 1_000_000_000 + it.createdAt.nanos }.map { thread(it, adapter) })
 
     data class PostDraft(
         val title: String = "", val content: String = "", val link: String = "", val visibility: VisibilityModeration.Visibility = VisibilityModeration.Visibility.GLOBAL_PUBLIC,
@@ -345,7 +352,7 @@ class RellmDataSource(
     }
 
     suspend fun createPost(draft: PostDraft, authorId: String? = null): FeedPost =
-        adapter.post(call("CreatePost", draft.proto(authorId = authorId)) { Posts.Post.parseFrom(it) })
+        adapterNow().post(call("CreatePost", draft.proto(authorId = authorId)) { Posts.Post.parseFrom(it) })
 
     suspend fun currentPost(id: String): Posts.Post {
         val request = Posts.GetPostsRequest.newBuilder().setPostId(id).setReplyDepth(0).build()
@@ -358,7 +365,7 @@ class RellmDataSource(
         edited.visibility?.let { post.visibility = it }
         post.clearMedia()
         edited.mediaIds.forEach { post.addMedia(MediaOuterClass.MediaReference.newBuilder().setId(it)) }
-        return adapter.post(call("UpdatePost", post.build()) { Posts.Post.parseFrom(it) })
+        return adapterNow().post(call("UpdatePost", post.build()) { Posts.Post.parseFrom(it) })
     }
 
     /** Changes the moderation status only (an admin or a moderator). */
@@ -373,9 +380,6 @@ class RellmDataSource(
     suspend fun deletePost(id: String) {
         call("DeletePost", Posts.Post.newBuilder().setId(id).build()) { }
     }
-
-    suspend fun setStarred(postId: String, starred: Boolean): Int =
-        call(if (starred) "StarPost" else "UnstarPost", Posts.Post.newBuilder().setId(postId).build()) { Posts.Post.parseFrom(it) }.unauthenticatedStarCount.toInt()
 
     // Events
 
@@ -394,10 +398,11 @@ class RellmDataSource(
 
     suspend fun eventDetail(eventId: String): EventDetail? {
         val request = Events.GetEventsRequest.newBuilder().setPostId(eventId).build()
-        return call("GetEvents", request) { Events.GetEventsResponse.parseFrom(it) }.eventsList.firstOrNull()?.let(::eventDetail)
+        val adapter = adapterNow()
+        return call("GetEvents", request) { Events.GetEventsResponse.parseFrom(it) }.eventsList.firstOrNull()?.let { eventDetail(adapter, it) }
     }
 
-    fun eventDetail(event: Events.Event): EventDetail {
+    private fun eventDetail(adapter: RellmAdapter, event: Events.Event): EventDetail {
         val info = if (event.hasInfo()) event.info else null
         val occasions = event.occasionsList.map { occasion ->
             val own = if (occasion.hasPost()) occasion.post else event.post
@@ -433,7 +438,7 @@ class RellmDataSource(
     }
 
     suspend fun createEvent(draft: EventDraft, authorId: String? = null): EventDetail =
-        eventDetail(call("CreateEvent", draft.proto(authorId)) { Events.Event.parseFrom(it) })
+        eventDetail(adapterNow(), call("CreateEvent", draft.proto(authorId)) { Events.Event.parseFrom(it) })
 
     suspend fun deleteEvent(id: String) {
         call("DeleteEvent", Events.Event.newBuilder().setPost(Posts.Post.newBuilder().setId(id)).build()) { }
@@ -452,7 +457,7 @@ class RellmDataSource(
             .setAllowsRsvps(allowsRsvps).setAllowsAnonymousRsvps(allowsAnonymousRsvps)
         if (maxAttendees != null) info.maxAttendees = maxOf(0, maxAttendees) else info.clearMaxAttendees()
         val event = current.toBuilder().clearOccasions().setInfo(info).build()
-        return eventDetail(call("UpdateEventDetails", event) { Events.Event.parseFrom(it) })
+        return eventDetail(adapterNow(), call("UpdateEventDetails", event) { Events.Event.parseFrom(it) })
     }
 
     /** Changes one occasion's time, place and/or title, starting from the occasion as it is. */
@@ -471,7 +476,7 @@ class RellmDataSource(
         if (address.isEmpty()) occasion.clearLocation()
         else occasion.location = rellm.LocationOuterClass.Location.newBuilder().setUniformlyFormattedAddress(address).build()
         val event = Events.Event.newBuilder().setPost(Posts.Post.newBuilder().setId(eventId)).addOccasions(occasion).build()
-        return eventDetail(call("UpdateOccasions", event) { Events.Event.parseFrom(it) })
+        return eventDetail(adapterNow(), call("UpdateOccasions", event) { Events.Event.parseFrom(it) })
     }
 
     /** The post of the occasion [occasionId] as a template for another date: the fields a new occasion post takes, without its ID, replies or tags. */
@@ -501,13 +506,13 @@ class RellmDataSource(
             if (last.location.isNotEmpty()) occasion.location = rellm.LocationOuterClass.Location.newBuilder().setUniformlyFormattedAddress(last.location).build()
             event.addOccasions(occasion)
         }
-        return eventDetail(call("CreateNewOccasions", event.build()) { Events.Event.parseFrom(it) })
+        return eventDetail(adapterNow(), call("CreateNewOccasions", event.build()) { Events.Event.parseFrom(it) })
     }
 
     /** Deletes one occasion and nothing else (`DeleteOccasion` names just that date and its event). */
     suspend fun deleteOccasion(occasionId: String, from: EventDetail): EventDetail {
         val occasion = Events.Occasion.newBuilder().setEventId(from.id).setPost(Posts.Post.newBuilder().setId(occasionId)).build()
-        return eventDetail(call("DeleteOccasion", occasion) { Events.Event.parseFrom(it) })
+        return eventDetail(adapterNow(), call("DeleteOccasion", occasion) { Events.Event.parseFrom(it) })
     }
 
     // RSVPs

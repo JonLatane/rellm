@@ -98,11 +98,13 @@ server's short name and, in the primary color's contrasting text color, **Messag
 corners: unread messages, tags to approve, unread notes on your subscriptions and, for admins, on any subscription),
 **Starred** (star, with how many you've starred) and a **+** menu (new post, event or message). Messages and Starred drop
 down from their buttons as **popovers** over the app (`TopPanelCard`), each with a button that opens the same thing as a
-full page: a screen of its own after the tabs, with a button beside Accounts only while it is shown. The Messages page has Messages, Tags and -- when you have subscriptions / are an admin with orders --
+full page: a screen of its own after the tabs, with a button beside Accounts only while it is shown. **Starred** lists
+posts, events and media together, by when they were marked: what is starred on this device, every account's stars, and
+**Saved**, what the accounts have saved (Mastodon bookmarks and Bluesky saved posts included). The Messages page has Messages, Tags and -- when you have subscriptions / are an admin with orders --
 **Subscriptions** and **Fulfillment** tabs (a subscription's chat with the host admins; admins add notes and move hosting
 orders along, as on the web). The reply box stays above the bottom bar, the mini player and the keyboard. Markdown renders
 HTML tables, GFM pipe tables and inline `<a>`/`<b>`/`<i>`/`<code>`/`<br>`/`<img>` like the web app. Tapping a post or event opens its page (replies, edit/delete, moderation,
-tags, star, RSVP and occasions); a profile for a Rellm user shows follow state, counts (followers, following, friends,
+tags, star, save, who starred it, RSVP and occasions); a profile for a Rellm user shows follow state, counts (followers, following, friends,
 follow requests), contacts, "Message" and, for yourself, **Edit Profile** (picture, name, username, bio, visibility,
 email/phone with verification and sign-in switches, password, signed-in devices, delete account). On the About tab an
 admin gets **Server Settings**: About, Theme (colors, logo, navigation tabs and home page), Features (People, Groups,
@@ -370,7 +372,7 @@ The native app reads and browses; it does **not yet**:
 
 * Edit the server's **custom CSS** (web only, by design), or the other web-only admin tools: sync sources/destinations, AI
   providers, subdomain settings, "Generate Media", admin editing of
-  *another* user's account, and Mastodon/Bluesky post stars (the Starred page lists Rellm posts and events).
+  *another* user's account.
 * Hosting products on the Market are bought on the web; products without an App Store product ID aren't sold in the app.
 * Sign in to Rellm with an SMS/email code (password only) or handle two-factor challenges.
 * Receive push notifications. The inbox (Messages, tags) refreshes by polling every 30 s while the app is open instead of

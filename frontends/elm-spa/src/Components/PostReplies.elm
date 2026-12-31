@@ -1,4 +1,4 @@
-module Components.PostReplies exposing (Model, Msg, ReplyLoadStatus, init, initStatic, refresh, subscriptions, update, updateStatic, view)
+module Components.PostReplies exposing (Model, Msg, ReplyLoadStatus, init, initStatic, refresh, shownPosts, subscriptions, update, updateStatic, view)
 
 {-| Threaded replies for a single Post (see `Pages.Post.PostId_`) -- the
 `Post` proto is itself recursive/graph-shaped via its own `replies` field (see
@@ -290,6 +290,14 @@ syncAnimations model =
 
 
 
+{-| Every reply being shown, for `Components.ShownStars`.
+-}
+shownPosts : Model -> List Post
+shownPosts model =
+    Dict.values model.replyAnimations |> List.map .post
+
+
+
 -- VIEW
 
 
@@ -429,10 +437,7 @@ replyAnimationView config model ( depth, animPost, flip ) =
                 (config.onDeleteClicked post)
                 (Just (config.toMsg (LoadRepliesClicked post.id)))
                 (Just (config.toMsg (ToggleCollapsed post.id)))
-                (StarredPanel.isStarred config.postServerHost post config.starredPanel)
-                (StarredPanel.toggleStarMsg config.accounts config.postServerHost post
-                    |> Maybe.map config.onStarredPanelMsg
-                )
+                (StarredPanel.starsView config.accounts config.starredPanel config.postServerHost post |> Posts.mapStarsView config.onStarredPanelMsg)
                 post
             ]
         ]
