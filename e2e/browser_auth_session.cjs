@@ -161,6 +161,7 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     check("the profile lists each signed-in device", (await rows.count()) === 3, `${await rows.count()} rows`);
     check("...marking this one", (await page.locator(".profile-session-this-device").count()) === 1);
     await page.locator(".profile-session-sign-out").first().click();
+    await page.locator(".confirm-delete-button").click(); // (every sign-out asks first)
     await page.waitForFunction(() => document.querySelectorAll(".profile-session-row").length === 2, null, { timeout: 15000 }).catch(() => {});
     check("signing a device out drops it from the list", (await rows.count()) === 2, `${await rows.count()} rows`);
     const aAlive = (await accessTokenRpc(HOST, otherA.refresh.token)).ok;
