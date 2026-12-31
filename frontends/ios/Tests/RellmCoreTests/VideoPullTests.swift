@@ -65,4 +65,18 @@ final class VideoPullTests: XCTestCase {
         XCTAssertNil(VideoExpansion.place(
             tileX: 0, tileY: 0, tileWidth: 10, tileHeight: 10, screenX: 0, screenY: 0, screenWidth: 400, screenHeight: 800, aspect: .nan))
     }
+
+    func testABarIsOverThePictureOnlyWhereItReachesThatHigh() {
+        // An iPhone held upright: a wide video is far below the bar, one filmed upright (nearly as tall as the screen) isn't.
+        XCTAssertFalse(VideoScreen.isCovered(top: 107, width: 402, height: 874, aspect: 16.0 / 9))
+        XCTAssertTrue(VideoScreen.isCovered(top: 107, width: 402, height: 874, aspect: 9.0 / 16))
+        // On its side, a wide video fills the height.
+        XCTAssertTrue(VideoScreen.isCovered(top: 48, width: 874, height: 402, aspect: 16.0 / 9))
+        // The iPhone Duo on its side, closed and open.
+        XCTAssertTrue(VideoScreen.isCovered(top: 48, width: 678, height: 466, aspect: 16.0 / 9))
+        XCTAssertFalse(VideoScreen.isCovered(top: 48, width: 951, height: 669, aspect: 16.0 / 9))
+        // Nothing known.
+        XCTAssertFalse(VideoScreen.isCovered(top: 48, width: 0, height: 0, aspect: 1))
+        XCTAssertFalse(VideoScreen.isCovered(top: 48, width: 400, height: 800, aspect: .nan))
+    }
 }
