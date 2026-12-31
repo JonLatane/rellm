@@ -364,8 +364,7 @@ struct MediaGrid: View {
             let shown = galleryMedia
             MediaGallery(
                 items: shown.map { MediaItem(attachment: $0, source: source) }, start: start, zoomSpace: zoomSpace,
-                videoHostKey: galleryHostKey,
-                aspectRatios: Dictionary(shown.compactMap { media in media.aspectRatio.map { (MediaItem(attachment: media, source: source).id, $0) } }, uniquingKeysWith: { first, _ in first }))
+                videoHostKey: galleryHostKey)
         }
     }
 
