@@ -19,6 +19,7 @@ use rocket::{http::RawStr, tokio::sync::Mutex};
 use serde_json::Value;
 
 use super::RellmSummary;
+use crate::marshaling::FederatedPostId;
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum FederatedPost {
@@ -34,62 +35,21 @@ impl FederatedPost {
 }
 
 /// Recognizes `{id}@bluesky:` (or `{id}@bluesky`) / `{id}@mastodon:{host}` -- the id half of a federated post's route segment (no leading
-/// `~`) -- percent-encoded or not. A Bluesky id is `{did}~{rkey}`; a Mastodon id is the
-/// status id. Everything is validated, since it ends up in a lookup URL (Bluesky) or on a page (both).
+/// `~`) -- percent-encoded or not. `FederatedPostId` validates every part, which matters here since it ends up in a lookup URL
+/// (Bluesky) or on a page (both).
 pub fn parse_federated_id(raw: &str) -> Option<FederatedPost> {
-    let decoded = RawStr::new(raw).percent_decode_lossy();
-    let (id, host) = decoded.split_once('@')?;
-    if let Some(instance) = host.strip_prefix("mastodon:") {
-        let host = instance.to_ascii_lowercase();
-        return if is_hostname(&host) && is_digits(id) {
-            Some(FederatedPost::Mastodon {
-                host,
-                status_id: id.to_string(),
-            })
-        } else {
-            None
-        };
-    }
-    // A bare `@bluesky` means the same as `@bluesky:` (nothing is hosted at a host literally named `bluesky`).
-    if host != "bluesky:" && host != "bluesky" {
+    let raw = RawStr::new(raw).percent_decode_lossy();
+    // Pages have never had the `at://` spelling in their address, and Mastodon's own status IDs are numbers.
+    if raw.starts_with("at://") {
         return None;
     }
-    let (did, rkey) = id.split_once('~')?;
-    if is_did(did) && is_record_key(rkey) {
-        Some(FederatedPost::Bluesky {
-            did: did.to_string(),
-            rkey: rkey.to_string(),
-        })
-    } else {
-        None
+    match FederatedPostId::parse(&raw)? {
+        FederatedPostId::Bluesky { did, rkey } => Some(FederatedPost::Bluesky { did, rkey }),
+        FederatedPostId::Mastodon { status_id, .. } if !status_id.bytes().all(|b| b.is_ascii_digit()) => None,
+        FederatedPostId::Mastodon { status_id, host } => Some(FederatedPost::Mastodon { host, status_id }),
+        // A post of another Rellm server has no preview of this kind.
+        FederatedPostId::Rellm { .. } => None,
     }
-}
-
-fn is_digits(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 30 && s.chars().all(|c| c.is_ascii_digit())
-}
-
-fn is_hostname(s: &str) -> bool {
-    s.len() <= 253
-        && s.contains('.')
-        && !s.starts_with('.')
-        && !s.ends_with('.')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-}
-
-fn is_did(s: &str) -> bool {
-    s.starts_with("did:")
-        && s.len() <= 128
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '-' | '_'))
-}
-
-fn is_record_key(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 512
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '~' | ':'))
 }
 
 /// What a Bluesky post's preview shows.

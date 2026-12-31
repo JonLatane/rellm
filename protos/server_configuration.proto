@@ -760,6 +760,12 @@ message PostSettings {
   // (or the `sort` URL query parameter). Feeds scoped to a user's profile stay on Recent. Users can
   // override this in their own preferences. Defaults to `DEFAULT_POSTS_SORT_RECENT`.
   DefaultPostsSort default_sort = 7;
+
+  // Whether stars given by people who aren't signed in count. Applies to events (and their dates) as well as posts. Unset means
+  // `true`. While `false`, an unauthenticated [`StarPost`](#grpc-api-StarPost)/[`UnstarPost`](#grpc-api-UnstarPost) succeeds but changes nothing,
+  // `Post.unauthenticated_star_count` is `0` everywhere, and popularity ranking leaves unauthenticated stars out. What was
+  // counted before is kept, and shows again when this is turned back on.
+  optional bool unauthenticated_star_counts_enabled = 8;
 }
 
 // The feed the Posts page shows by default. See `PostSettings.default_sort`.

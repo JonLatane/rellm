@@ -149,6 +149,14 @@ pub fn get_events_scoped(
     attach_occasion_rsvps(&result, &mut events, &request, user, conn);
     attach_occasion_counts(&result, &mut events, user, conn);
     crate::logic::attach_tags(events.iter_mut().filter_map(|e| e.post.as_mut()).collect(), user, conn);
+    crate::logic::stars::attach_stars(
+        events
+            .iter_mut()
+            .flat_map(|e| e.post.as_mut().into_iter().chain(e.occasions.iter_mut().filter_map(|o| o.post.as_mut())))
+            .collect(),
+        user,
+        conn,
+    );
     Ok(GetEventsResponse { events, has_next_page: Some(has_next_page) })
 }
 

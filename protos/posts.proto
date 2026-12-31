@@ -87,8 +87,8 @@ enum PostListingType {
   // Returns posts published recently (within the last 14 days, or, if `published_or_created_before`
   // is given, the 14 days before that time), scoped the same way ALL_ACCESSIBLE_POSTS is (plus
   // author_user_id, if provided), ranked by popularity rather than strictly by recency. A post's score
-  // is `(unauthenticated_star_count + 2 * response_count + 1) / (age_in_hours + 2) ^ 1.5` - engagement
-  // (stars, and responses to the post, which count double) decayed by how long ago it was published
+  // is `(stars + 2 * response_count + 1) / (age_in_hours + 2) ^ 1.5` - engagement
+  // (this server's stars, unauthenticated ones only while the server counts them, and responses to the post, which count double) decayed by how long ago it was published
   // (`published_at`, falling back to `created_at`), like Hacker News' ranking. The `+ 1` means a post
   // with no engagement still scores, just lower, and ties fall to recency - so on a quiet server this
   // degrades gracefully to roughly ALL_ACCESSIBLE_POSTS. Like every listing, returns at most one
@@ -203,7 +203,9 @@ message Post {
   // The time the post was last interacted with (replied to, etc.)
   google.protobuf.Timestamp last_activity_at = 23;
 
-  // The number of unauthenticated stars on the post.
+  // The number of *unauthenticated* stars on the post: ones given by people who weren't signed in to any account. `0` while the
+  // server's `PostSettings.unauthenticated_star_counts_enabled` is off. The post's stars on its own server are this plus
+  // `authenticated_star_count`; other servers' accounts may have starred it too, see [`GetFederatedStars`](#grpc-api-GetFederatedStars).
   int64 unauthenticated_star_count = 24;
 
   // SyncDestinations this post has been synced (cross-posted) to, and their status.
@@ -238,6 +240,128 @@ message Post {
   // and never writes back an older copy of what the author has edited since they read it. Without it an Admin's update replaces all
   // of those fields (as it always has).
   optional bool moderation_only = 29;
+
+  // The number of this server's accounts that starred the post with [`StarPost`](#grpc-api-StarPost), each counted once. Like
+  // `unauthenticated_star_count`, for an event this is about the event's own post, and each date's post has its own.
+  // *Ignored on requests.*
+  int64 authenticated_star_count = 30;
+  // When the current user starred the post; unset if they haven't (or nobody is signed in). Set in the response to an
+  // *authenticated* [`StarPost`](#grpc-api-StarPost): a response without it means the star was counted anonymously (as a server
+  // that predates this field does for everyone), so the client has to remember it itself. *Ignored on requests.*
+  optional google.protobuf.Timestamp current_user_starred_at = 31;
+  // When the current user saved the post; unset if they haven't. Only ever shown to that user. *Ignored on requests.*
+  optional google.protobuf.Timestamp current_user_saved_at = 32;
+}
+
+// Names one post on *any* network Rellm federates with, for the `*FederatedPost` RPCs.
+message FederatedPostRequest {
+  // The **federated post ID**: a post's ID and where it lives, exactly as it appears in the web app's `/post/{id}` addresses.
+  //
+  // | Network  | Form                         | Example                                                    |
+  // |----------|------------------------------|------------------------------------------------------------|
+  // | Rellm    | `{post id}@{frontend host}`  | `4rAfoSKAuJo@bullcity.social`                              |
+  // | Mastodon | `{status id}@mastodon:{host}`| `113700000000000000@mastodon:mastodon.social`              |
+  // | Bluesky  | `{did}~{rkey}@bluesky`       | `did:plc:z72i7hdynmk6r22z27h6tvur~3lbqexample2x@bluesky`   |
+  //
+  // An ID is validated (`INVALID_ARGUMENT`, `invalid_federated_post_id`) and stored in one canonical spelling: hosts are
+  // lower-cased, and Bluesky's `@bluesky:`, `@bluesky:{handle}` and `at://{did}/app.bsky.feed.post/{rkey}` forms are accepted and become the one
+  // above. Responses always carry the canonical spelling. The server never contacts the other network: that the post
+  // exists isn't checked.
+  //
+  // **A Mastodon status has a different ID on every instance.** Clients must send the one of the instance the status was
+  // *written* on, which is in its ActivityPub `uri` (`https://{host}/users/{name}/statuses/{status id}`, or
+  // `https://{host}/ap/users/{number}/statuses/{status id}`), not the ID and host of
+  // the instance they happen to read it through; otherwise one post's stars are split over several IDs. Only when the `uri`
+  // has another form (other ActivityPub software) is the reading instance's ID and host the fallback. A client that has only
+  // the status's `url` finds the same ID there (`https://{host}/@{name}/{status id}`).
+  //
+  // A post of the server being asked -- `{post id}` with no host, or with the server's own -- is handled like
+  // [`StarPost`](#grpc-api-StarPost)/[`SavePost`](#grpc-api-SavePost) would.
+  string post_id = 1;
+}
+
+// One server's stars on one post of any network. See [`GetFederatedStars`](#grpc-api-GetFederatedStars).
+message FederatedPostStars {
+  // The federated post ID (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), in its canonical spelling. For a post of
+  // this very server, its plain ID.
+  string post_id = 1;
+  // How many of *this server's* accounts starred the post.
+  int64 star_count = 2;
+  // Unauthenticated stars; only ever non-zero for this server's own posts (see `Post.unauthenticated_star_count`).
+  int64 unauthenticated_star_count = 3;
+  // When the current user starred the post; unset if they haven't.
+  optional google.protobuf.Timestamp current_user_starred_at = 4;
+  // When the current user saved the post; unset if they haven't.
+  optional google.protobuf.Timestamp current_user_saved_at = 5;
+}
+
+// Asks one server how many of its accounts starred some posts, and -- for a single post -- who.
+message GetFederatedStarsRequest {
+  // Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. An
+  // ID that isn't valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_post_id`).
+  repeated string post_ids = 1;
+  // With exactly one `post_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise.
+  uint32 page = 2;
+}
+
+// See [`GetFederatedStars`](#grpc-api-GetFederatedStars).
+message GetFederatedStarsResponse {
+  // One entry per requested post, in the order asked, zeroes included; an ID given twice is answered once. A post of this
+  // server that the caller can't see is left out.
+  repeated FederatedPostStars stars = 1;
+  // Who starred the post, newest star first. *Only set when exactly one post was asked about.* Only users whose profile the
+  // caller may see are named -- `GLOBAL_PUBLIC` ones; for a signed-in caller also `SERVER_PUBLIC` ones and themself -- so
+  // there may be fewer than `star_count`.
+  repeated PostStar starred_by = 2;
+  // Whether another page of `starred_by` follows.
+  bool has_next_page = 3;
+}
+
+// One user's star on a post.
+message PostStar {
+  // The user who starred it.
+  Author user = 1;
+  // When they did.
+  google.protobuf.Timestamp starred_at = 2;
+}
+
+// A post the current user starred or saved -- one of this server's, or a federated one. See
+// [`GetStarredPosts`](#grpc-api-GetStarredPosts) and [`GetSavedPosts`](#grpc-api-GetSavedPosts).
+message MarkedPost {
+  // The plain ID of a post of this server, or a federated post ID (see
+  // [`FederatedPostRequest`](#rellm-FederatedPostRequest)), which always has an `@`.
+  string post_id = 1;
+  // The post, if it is this server's and the user can (still) see it. A federated post is the client's to fetch from its own
+  // server. Unset for a post of this server that is no longer visible to the user.
+  optional Post post = 2;
+  // When the user starred or saved it.
+  google.protobuf.Timestamp marked_at = 3;
+}
+
+// Gets the posts the current user starred.
+message GetStarredPostsRequest {
+  // The page of results to return (100 posts per page). Defaults to 0.
+  uint32 page = 1;
+}
+
+// The posts the current user starred, most recently starred first.
+message GetStarredPostsResponse {
+  repeated MarkedPost posts = 1;
+  // Whether another page follows (the next `page` number).
+  bool has_next_page = 2;
+}
+
+// Gets the posts the current user saved.
+message GetSavedPostsRequest {
+  // The page of results to return (100 posts per page). Defaults to 0.
+  uint32 page = 1;
+}
+
+// The posts the current user saved, most recently saved first.
+message GetSavedPostsResponse {
+  repeated MarkedPost posts = 1;
+  // Whether another page follows (the next `page` number).
+  bool has_next_page = 2;
 }
 
 // A user tagged in a [`Post`](#rellm-Post) or [`Event`](#rellm-Event) (an event is tagged through its own `post`).

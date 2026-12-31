@@ -25,6 +25,12 @@ pub use event_models::*;
 mod sync_models;
 pub use sync_models::*;
 
+mod media_star_models;
+pub use media_star_models::*;
+
+mod star_models;
+pub use star_models::*;
+
 mod tag_models;
 pub use tag_models::*;
 

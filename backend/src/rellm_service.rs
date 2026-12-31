@@ -234,14 +234,33 @@ macro_rules! cluster_rpc_or_authenticated {
     }};
 }
 
-macro_rules! unauthenticated_unlogged_rpc {
-    ($self: expr, $rpc:expr, $request:expr) => {{
+/// For the RPCs that take federated post or media IDs: also hands `$rpc` the hosts this server is known by (`logic::stars::own_hosts`), so
+/// that an ID naming one of its own is recognized. `$user` turns the optional caller into what `$rpc` takes, or fails.
+macro_rules! federated_id_rpc {
+    ($self: expr, $rpc:expr, $request:expr, $user:expr) => {{
         let mut conn = get_connection(&$self.pool)?;
-        let user: Option<models::User> = auth::get_auth_user(&$request, &mut conn).ok().flatten();
-        let inner = $request.into_inner();
-        let result = $rpc(inner, &user.as_ref(), &mut conn);
+        let caller: Option<models::User> = auth::get_auth_user(&$request, &mut conn)?;
+        let user = $user(&caller)?;
+        let request_host =
+            $request.extensions().get::<crate::logic::subdomains::RequestHost>().map(|h| h.0.clone());
+        let own_hosts = crate::logic::stars::own_hosts(request_host.as_deref(), &mut conn);
+        let result = $rpc($request.into_inner(), &user, &own_hosts, &mut conn);
+        log::info!(
+            "Federated ID RPC: {} user_id={:?} {}",
+            stringify!($rpc),
+            caller.as_ref().map(|u| u.id),
+            rpc_outcome(&result)
+        );
         result.map(Response::new)
     }};
+}
+
+fn required_user(caller: &Option<models::User>) -> Result<&models::User, Status> {
+    caller.as_ref().ok_or(Status::new(Code::Unauthenticated, "authentication_required"))
+}
+
+fn optional_user(caller: &Option<models::User>) -> Result<Option<&models::User>, Status> {
+    Ok(caller.as_ref())
 }
 
 #[tonic::async_trait]
@@ -564,6 +583,43 @@ impl Rellm for RellmService {
         authenticated_bucket_rpc!(self, rpcs::delete_media_sizes, request)
     }
 
+    async fn star_media(&self, request: Request<MediaStarRequest>) -> Result<Response<MediaStars>, Status> {
+        federated_id_rpc!(self, rpcs::star_media, request, required_user)
+    }
+
+    async fn unstar_media(&self, request: Request<MediaStarRequest>) -> Result<Response<MediaStars>, Status> {
+        federated_id_rpc!(self, rpcs::unstar_media, request, required_user)
+    }
+
+    async fn save_media(&self, request: Request<MediaStarRequest>) -> Result<Response<MediaStars>, Status> {
+        federated_id_rpc!(self, rpcs::save_media, request, required_user)
+    }
+
+    async fn unsave_media(&self, request: Request<MediaStarRequest>) -> Result<Response<MediaStars>, Status> {
+        federated_id_rpc!(self, rpcs::unsave_media, request, required_user)
+    }
+
+    async fn get_media_stars(
+        &self,
+        request: Request<GetMediaStarsRequest>,
+    ) -> Result<Response<GetMediaStarsResponse>, Status> {
+        federated_id_rpc!(self, rpcs::get_media_stars, request, optional_user)
+    }
+
+    async fn get_starred_media(
+        &self,
+        request: Request<GetStarredMediaRequest>,
+    ) -> Result<Response<GetStarredMediaResponse>, Status> {
+        authenticated_rpc!(self, rpcs::get_starred_media, request)
+    }
+
+    async fn get_saved_media(
+        &self,
+        request: Request<GetSavedMediaRequest>,
+    ) -> Result<Response<GetSavedMediaResponse>, Status> {
+        authenticated_rpc!(self, rpcs::get_saved_media, request)
+    }
+
     async fn get_groups(
         &self,
         request: Request<GetGroupsRequest>,
@@ -643,11 +699,68 @@ impl Rellm for RellmService {
     }
 
     async fn star_post(&self, request: Request<Post>) -> Result<Response<Post>, Status> {
-        unauthenticated_unlogged_rpc!(self, rpcs::star_post, request)
+        unauthenticated_rpc!(self, rpcs::star_post, request)
     }
 
     async fn unstar_post(&self, request: Request<Post>) -> Result<Response<Post>, Status> {
-        unauthenticated_unlogged_rpc!(self, rpcs::unstar_post, request)
+        unauthenticated_rpc!(self, rpcs::unstar_post, request)
+    }
+
+    async fn save_post(&self, request: Request<Post>) -> Result<Response<Post>, Status> {
+        authenticated_rpc!(self, rpcs::save_post, request)
+    }
+
+    async fn unsave_post(&self, request: Request<Post>) -> Result<Response<Post>, Status> {
+        authenticated_rpc!(self, rpcs::unsave_post, request)
+    }
+
+    async fn star_federated_post(
+        &self,
+        request: Request<FederatedPostRequest>,
+    ) -> Result<Response<FederatedPostStars>, Status> {
+        federated_id_rpc!(self, rpcs::star_federated_post, request, required_user)
+    }
+
+    async fn unstar_federated_post(
+        &self,
+        request: Request<FederatedPostRequest>,
+    ) -> Result<Response<FederatedPostStars>, Status> {
+        federated_id_rpc!(self, rpcs::unstar_federated_post, request, required_user)
+    }
+
+    async fn save_federated_post(
+        &self,
+        request: Request<FederatedPostRequest>,
+    ) -> Result<Response<FederatedPostStars>, Status> {
+        federated_id_rpc!(self, rpcs::save_federated_post, request, required_user)
+    }
+
+    async fn unsave_federated_post(
+        &self,
+        request: Request<FederatedPostRequest>,
+    ) -> Result<Response<FederatedPostStars>, Status> {
+        federated_id_rpc!(self, rpcs::unsave_federated_post, request, required_user)
+    }
+
+    async fn get_federated_stars(
+        &self,
+        request: Request<GetFederatedStarsRequest>,
+    ) -> Result<Response<GetFederatedStarsResponse>, Status> {
+        federated_id_rpc!(self, rpcs::get_federated_stars, request, optional_user)
+    }
+
+    async fn get_starred_posts(
+        &self,
+        request: Request<GetStarredPostsRequest>,
+    ) -> Result<Response<GetStarredPostsResponse>, Status> {
+        authenticated_rpc!(self, rpcs::get_starred_posts, request)
+    }
+
+    async fn get_saved_posts(
+        &self,
+        request: Request<GetSavedPostsRequest>,
+    ) -> Result<Response<GetSavedPostsResponse>, Status> {
+        authenticated_rpc!(self, rpcs::get_saved_posts, request)
     }
 
     async fn create_group_post(

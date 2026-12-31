@@ -199,6 +199,7 @@ pub fn get_posts_scoped(
 
     let mut posts = convert_posts(&result, conn);
     crate::logic::attach_tags(posts.iter_mut().collect(), user, conn);
+    crate::logic::stars::attach_stars(posts.iter_mut().collect(), user, conn);
     Ok(GetPostsResponse { posts, has_next_page: Some(has_next_page) })
 }
 
@@ -268,6 +269,45 @@ fn get_by_post_id(
     Ok(result)
 }
 
+/// Those of `post_ids` the user can see, by the same rule as `GetPosts` with a `post_id`.
+pub fn visible_post_ids(
+    user: &Option<&models::User>,
+    post_ids: &[i64],
+    conn: &mut PgPooledConnection,
+) -> Result<Vec<i64>, Status> {
+    if post_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    query_visible_posts_unlimited!(user)
+        .filter(posts::id.eq_any(post_ids))
+        .select(posts::id)
+        .load::<i64>(conn)
+        .map_err(|_| Status::new(Code::Internal, "error_loading_posts"))
+}
+
+/// Those of `post_ids` the user can see, complete (tags, stars), in no particular order.
+pub fn get_visible_posts(
+    user: &Option<&models::User>,
+    post_ids: &[i64],
+    conn: &mut PgPooledConnection,
+) -> Result<Vec<Post>, Status> {
+    if post_ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let result: Vec<MarshalablePost> = query_visible_posts_unlimited!(user)
+        .filter(posts::id.eq_any(post_ids))
+        .select((models::POST_COLUMNS, models::AUTHOR_COLUMNS.nullable()))
+        .load::<(models::Post, Option<models::Author>)>(conn)
+        .map_err(|_| Status::new(Code::Internal, "error_loading_posts"))?
+        .into_iter()
+        .map(|(post, author)| MarshalablePost(post, author, None, None, vec![]))
+        .collect();
+    let mut posts = convert_posts(&result, conn);
+    crate::logic::attach_tags(posts.iter_mut().collect(), user, conn);
+    crate::logic::stars::attach_stars(posts.iter_mut().collect(), user, conn);
+    Ok(posts)
+}
+
 // `request.context()` defaults to `Post` (see `GetPostsRequest.context`'s proto doc comment).
 // The `parent_post_id IS NULL` filter only makes sense for that default POST case - it's what
 // keeps this a feed of top-level posts; a real REPLY always has a parent, so requesting REPLY
@@ -330,13 +370,16 @@ const RECENTLY_POPULAR_WINDOW: Duration = Duration::from_secs(14 * 24 * 60 * 60)
 // select list -- which it only recognizes for structurally identical expressions, and two bind
 // placeholders never are (see `get_search_posts`' own comment on `ts_rank_cd`). The only interpolated
 // value is a number we formatted ourselves, so there's nothing to inject.
-fn popularity_score_sql(reference_epoch_secs: Option<f64>) -> String {
+//
+// `stars` are the server's accounts' and -- unless `PostSettings.unauthenticated_star_counts_enabled` is off -- everyone else's.
+fn popularity_score_sql(reference_epoch_secs: Option<f64>, count_unauthenticated: bool) -> String {
+    let unauthenticated = if count_unauthenticated { "posts.unauthenticated_star_count + " } else { "" };
     let reference = match reference_epoch_secs {
         Some(secs) => format!("{secs:.3}"),
         None => "extract(epoch from now())::float8".to_string(),
     };
     format!(
-        "((posts.unauthenticated_star_count + 2 * posts.response_count + 1)::float8 \
+        "(({unauthenticated}posts.authenticated_star_count + 2 * posts.response_count + 1)::float8 \
          / power(greatest(({reference} - extract(epoch from posts.sort_published_at)::float8) / 3600.0, 0.0) + 2.0, 1.5))"
     )
 }
@@ -367,7 +410,7 @@ fn get_recently_popular_posts(
             .map(|d| d.as_secs_f64())
             .unwrap_or(0.0)
     });
-    let score = popularity_score_sql(reference_epoch_secs);
+    let score = popularity_score_sql(reference_epoch_secs, crate::logic::stars::unauthenticated_star_counts_enabled(conn));
 
     // `posts::sort_published_at` is selected (though unused below) for the same `SELECT DISTINCT` /
     // `ORDER BY` reason `get_public_and_following_posts` documents.

@@ -578,6 +578,7 @@ diesel::table! {
         sync_source_id -> Nullable<Int8>,
         sync_source_uid -> Nullable<Varchar>,
         sync_source_recurrence_anchor -> Nullable<Timestamp>,
+        authenticated_star_count -> Int8,
     }
 }
 
@@ -730,6 +731,74 @@ diesel::table! {
 }
 
 diesel::table! {
+    user_saved_federated_media (user_id, federated_media_id) {
+        user_id -> Int8,
+        #[max_length = 400]
+        federated_media_id -> Varchar,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    user_saved_federated_posts (user_id, federated_post_id) {
+        user_id -> Int8,
+        #[max_length = 800]
+        federated_post_id -> Varchar,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    user_saved_media (user_id, media_id) {
+        user_id -> Int8,
+        media_id -> Int8,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    user_saved_posts (user_id, post_id) {
+        user_id -> Int8,
+        post_id -> Int8,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    user_starred_federated_media (user_id, federated_media_id) {
+        user_id -> Int8,
+        #[max_length = 400]
+        federated_media_id -> Varchar,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    user_starred_federated_posts (user_id, federated_post_id) {
+        user_id -> Int8,
+        #[max_length = 800]
+        federated_post_id -> Varchar,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    user_starred_media (user_id, media_id) {
+        user_id -> Int8,
+        media_id -> Int8,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
+    user_starred_posts (user_id, post_id) {
+        user_id -> Int8,
+        post_id -> Int8,
+        created_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     user_subdomains (user_id) {
         user_id -> Int8,
         subdomain -> Nullable<Varchar>,
@@ -848,6 +917,18 @@ diesel::joinable!(user_posts -> posts (post_id));
 diesel::joinable!(user_posts -> users (user_id));
 diesel::joinable!(user_profile_embeddings -> users (user_id));
 diesel::joinable!(user_refresh_tokens -> users (user_id));
+diesel::joinable!(user_saved_federated_media -> users (user_id));
+diesel::joinable!(user_saved_federated_posts -> users (user_id));
+diesel::joinable!(user_saved_media -> media (media_id));
+diesel::joinable!(user_saved_media -> users (user_id));
+diesel::joinable!(user_saved_posts -> posts (post_id));
+diesel::joinable!(user_saved_posts -> users (user_id));
+diesel::joinable!(user_starred_federated_media -> users (user_id));
+diesel::joinable!(user_starred_federated_posts -> users (user_id));
+diesel::joinable!(user_starred_media -> media (media_id));
+diesel::joinable!(user_starred_media -> users (user_id));
+diesel::joinable!(user_starred_posts -> posts (post_id));
+diesel::joinable!(user_starred_posts -> users (user_id));
 diesel::joinable!(user_subdomains -> users (user_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
@@ -908,6 +989,14 @@ diesel::allow_tables_to_appear_in_same_query!(
     user_posts,
     user_profile_embeddings,
     user_refresh_tokens,
+    user_saved_federated_media,
+    user_saved_federated_posts,
+    user_saved_media,
+    user_saved_posts,
+    user_starred_federated_media,
+    user_starred_federated_posts,
+    user_starred_media,
+    user_starred_posts,
     user_subdomains,
     users,
 );

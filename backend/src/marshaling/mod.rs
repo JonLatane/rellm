@@ -1,6 +1,12 @@
 mod id_marshaling;
 pub use id_marshaling::*;
 
+mod federated_media_id_marshaling;
+pub use federated_media_id_marshaling::*;
+
+mod federated_post_id_marshaling;
+pub use federated_post_id_marshaling::*;
+
 mod time_marshaling;
 pub use time_marshaling::*;
 

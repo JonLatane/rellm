@@ -1922,6 +1922,19 @@ nonisolated struct Rellm_PostSettings: Sendable {
   /// override this in their own preferences. Defaults to `DEFAULT_POSTS_SORT_RECENT`.
   var defaultSort: Rellm_DefaultPostsSort = .recent
 
+  /// Whether stars given by people who aren't signed in count. Applies to events (and their dates) as well as posts. Unset means
+  /// `true`. While `false`, an unauthenticated [`StarPost`](#grpc-api-StarPost)/[`UnstarPost`](#grpc-api-UnstarPost) succeeds but changes nothing,
+  /// `Post.unauthenticated_star_count` is `0` everywhere, and popularity ranking leaves unauthenticated stars out. What was
+  /// counted before is kept, and shows again when this is turned back on.
+  var unauthenticatedStarCountsEnabled: Bool {
+    get {_unauthenticatedStarCountsEnabled ?? false}
+    set {_unauthenticatedStarCountsEnabled = newValue}
+  }
+  /// Returns true if `unauthenticatedStarCountsEnabled` has been explicitly set.
+  var hasUnauthenticatedStarCountsEnabled: Bool {self._unauthenticatedStarCountsEnabled != nil}
+  /// Clears the value of `unauthenticatedStarCountsEnabled`. Subsequent reads from it will return its default value.
+  mutating func clearUnauthenticatedStarCountsEnabled() {self._unauthenticatedStarCountsEnabled = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1929,6 +1942,7 @@ nonisolated struct Rellm_PostSettings: Sendable {
   fileprivate var _aliasSingular: String? = nil
   fileprivate var _aliasPlural: String? = nil
   fileprivate var _enableReplies: Bool? = nil
+  fileprivate var _unauthenticatedStarCountsEnabled: Bool? = nil
 }
 
 /// Specific settings for Events.
@@ -4246,7 +4260,7 @@ nonisolated extension Rellm_FeatureSettings: SwiftProtobuf.Message, SwiftProtobu
 
 nonisolated extension Rellm_PostSettings: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".PostSettings"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}visible\0\u{3}default_moderation\0\u{3}default_visibility\0\u{3}alias_singular\0\u{3}alias_plural\0\u{3}enable_replies\0\u{3}default_sort\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}visible\0\u{3}default_moderation\0\u{3}default_visibility\0\u{3}alias_singular\0\u{3}alias_plural\0\u{3}enable_replies\0\u{3}default_sort\0\u{3}unauthenticated_star_counts_enabled\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -4261,6 +4275,7 @@ nonisolated extension Rellm_PostSettings: SwiftProtobuf.Message, SwiftProtobuf._
       case 5: try { try decoder.decodeSingularStringField(value: &self._aliasPlural) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self._enableReplies) }()
       case 7: try { try decoder.decodeSingularEnumField(value: &self.defaultSort) }()
+      case 8: try { try decoder.decodeSingularBoolField(value: &self._unauthenticatedStarCountsEnabled) }()
       default: break
       }
     }
@@ -4292,6 +4307,9 @@ nonisolated extension Rellm_PostSettings: SwiftProtobuf.Message, SwiftProtobuf._
     if self.defaultSort != .recent {
       try visitor.visitSingularEnumField(value: self.defaultSort, fieldNumber: 7)
     }
+    try { if let v = self._unauthenticatedStarCountsEnabled {
+      try visitor.visitSingularBoolField(value: v, fieldNumber: 8)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -4303,6 +4321,7 @@ nonisolated extension Rellm_PostSettings: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs._aliasPlural != rhs._aliasPlural {return false}
     if lhs._enableReplies != rhs._enableReplies {return false}
     if lhs.defaultSort != rhs.defaultSort {return false}
+    if lhs._unauthenticatedStarCountsEnabled != rhs._unauthenticatedStarCountsEnabled {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

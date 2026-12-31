@@ -897,6 +897,243 @@ nonisolated struct Rellm_GetMediaResponse: Sendable {
   init() {}
 }
 
+/// Names one media item to star or save: this server's, or another Rellm server's.
+///
+/// Files in Mastodon and Bluesky posts have no lasting ID of their own there. Clients showing one star or save the *post* it is in
+/// (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)).
+nonisolated struct Rellm_MediaStarRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// `{media id}` or `{media id}@{this server's host}` for this server's media; the **federated media ID**
+  /// `{media id}@{frontend host}` (`4rAfoSKAuJo@bullcity.social`) for another Rellm server's. It is validated
+  /// (`INVALID_ARGUMENT`, `invalid_federated_media_id`) and stored with the host in lower case. The other server is never
+  /// contacted: that the item exists there isn't checked.
+  var mediaID: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// One server's stars on one media item. See [`GetMediaStars`](#grpc-api-GetMediaStars).
+nonisolated struct Rellm_MediaStars: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The federated media ID (see [`MediaStarRequest`](#rellm-MediaStarRequest)), in its canonical spelling. For an item of this very
+  /// server, its plain ID.
+  var mediaID: String = String()
+
+  /// How many of *this server's* accounts starred the item. There are no unauthenticated media stars.
+  var starCount: Int64 = 0
+
+  /// When the current user starred the item; unset if they haven't.
+  var currentUserStarredAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_currentUserStarredAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_currentUserStarredAt = newValue}
+  }
+  /// Returns true if `currentUserStarredAt` has been explicitly set.
+  var hasCurrentUserStarredAt: Bool {self._currentUserStarredAt != nil}
+  /// Clears the value of `currentUserStarredAt`. Subsequent reads from it will return its default value.
+  mutating func clearCurrentUserStarredAt() {self._currentUserStarredAt = nil}
+
+  /// When the current user saved the item; unset if they haven't. Only ever shown to that user.
+  var currentUserSavedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_currentUserSavedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_currentUserSavedAt = newValue}
+  }
+  /// Returns true if `currentUserSavedAt` has been explicitly set.
+  var hasCurrentUserSavedAt: Bool {self._currentUserSavedAt != nil}
+  /// Clears the value of `currentUserSavedAt`. Subsequent reads from it will return its default value.
+  mutating func clearCurrentUserSavedAt() {self._currentUserSavedAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _currentUserStarredAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _currentUserSavedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// Asks one server how many of its accounts starred some media items, and -- for a single item -- who.
+nonisolated struct Rellm_GetMediaStarsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server's and others' in any mix; at most 500. An ID that
+  /// isn't valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_media_id`).
+  var mediaIds: [String] = []
+
+  /// With exactly one `media_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise.
+  var page: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// See [`GetMediaStars`](#grpc-api-GetMediaStars).
+nonisolated struct Rellm_GetMediaStarsResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// One entry per requested item, in the order asked, zeroes included; an ID given twice is answered once. An item of this server
+  /// that the caller can't see is left out.
+  var stars: [Rellm_MediaStars] = []
+
+  /// Who starred the item, newest star first. *Only set when exactly one item was asked about*, and only naming users whose profile
+  /// the caller may see, exactly as [`GetFederatedStarsResponse`](#rellm-GetFederatedStarsResponse)`.starred_by` does.
+  var starredBy: [Rellm_MediaStar] = []
+
+  /// Whether another page of `starred_by` follows.
+  var hasNextPage_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// One user's star on a media item.
+nonisolated struct Rellm_MediaStar: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The user who starred it.
+  var user: Rellm_Author {
+    get {_user ?? Rellm_Author()}
+    set {_user = newValue}
+  }
+  /// Returns true if `user` has been explicitly set.
+  var hasUser: Bool {self._user != nil}
+  /// Clears the value of `user`. Subsequent reads from it will return its default value.
+  mutating func clearUser() {self._user = nil}
+
+  /// When they did.
+  var starredAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_starredAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_starredAt = newValue}
+  }
+  /// Returns true if `starredAt` has been explicitly set.
+  var hasStarredAt: Bool {self._starredAt != nil}
+  /// Clears the value of `starredAt`. Subsequent reads from it will return its default value.
+  mutating func clearStarredAt() {self._starredAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _user: Rellm_Author? = nil
+  fileprivate var _starredAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
+/// A media item the current user starred or saved -- one of this server's, or another Rellm server's. See
+/// [`GetStarredMedia`](#grpc-api-GetStarredMedia) and [`GetSavedMedia`](#grpc-api-GetSavedMedia).
+nonisolated struct Rellm_MarkedMedia: @unchecked Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The plain ID of an item of this server, or a federated media ID (see [`MediaStarRequest`](#rellm-MediaStarRequest)), which always
+  /// has an `@`.
+  var mediaID: String {
+    get {_storage._mediaID}
+    set {_uniqueStorage()._mediaID = newValue}
+  }
+
+  /// The item, if it is this server's and the user can (still) see it. Another server's is the client's to fetch from there.
+  var media: Rellm_Media {
+    get {_storage._media ?? Rellm_Media()}
+    set {_uniqueStorage()._media = newValue}
+  }
+  /// Returns true if `media` has been explicitly set.
+  var hasMedia: Bool {_storage._media != nil}
+  /// Clears the value of `media`. Subsequent reads from it will return its default value.
+  mutating func clearMedia() {_uniqueStorage()._media = nil}
+
+  /// When the user starred or saved it. Clients list posts and media together by it (see
+  /// [`MarkedPost`](#rellm-MarkedPost)`.marked_at`).
+  var markedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_storage._markedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_uniqueStorage()._markedAt = newValue}
+  }
+  /// Returns true if `markedAt` has been explicitly set.
+  var hasMarkedAt: Bool {_storage._markedAt != nil}
+  /// Clears the value of `markedAt`. Subsequent reads from it will return its default value.
+  mutating func clearMarkedAt() {_uniqueStorage()._markedAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _storage = _StorageClass.defaultInstance
+}
+
+/// Gets the media the current user starred.
+nonisolated struct Rellm_GetStarredMediaRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The page of results to return (100 items per page). Defaults to 0.
+  var page: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The media the current user starred, most recently starred first.
+nonisolated struct Rellm_GetStarredMediaResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var media: [Rellm_MarkedMedia] = []
+
+  /// Whether another page follows (the next `page` number).
+  var hasNextPage_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Gets the media the current user saved.
+nonisolated struct Rellm_GetSavedMediaRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The page of results to return (100 items per page). Defaults to 0.
+  var page: UInt32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The media the current user saved, most recently saved first.
+nonisolated struct Rellm_GetSavedMediaResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var media: [Rellm_MarkedMedia] = []
+
+  /// Whether another page follows (the next `page` number).
+  var hasNextPage_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "rellm"
@@ -1611,6 +1848,413 @@ nonisolated extension Rellm_GetMediaResponse: SwiftProtobuf.Message, SwiftProtob
   }
 
   static func ==(lhs: Rellm_GetMediaResponse, rhs: Rellm_GetMediaResponse) -> Bool {
+    if lhs.media != rhs.media {return false}
+    if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_MediaStarRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".MediaStarRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}media_id\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.mediaID) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.mediaID.isEmpty {
+      try visitor.visitSingularStringField(value: self.mediaID, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_MediaStarRequest, rhs: Rellm_MediaStarRequest) -> Bool {
+    if lhs.mediaID != rhs.mediaID {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_MediaStars: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".MediaStars"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}media_id\0\u{3}star_count\0\u{3}current_user_starred_at\0\u{3}current_user_saved_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.mediaID) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.starCount) }()
+      case 3: try { try decoder.decodeSingularMessageField(value: &self._currentUserStarredAt) }()
+      case 4: try { try decoder.decodeSingularMessageField(value: &self._currentUserSavedAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.mediaID.isEmpty {
+      try visitor.visitSingularStringField(value: self.mediaID, fieldNumber: 1)
+    }
+    if self.starCount != 0 {
+      try visitor.visitSingularInt64Field(value: self.starCount, fieldNumber: 2)
+    }
+    try { if let v = self._currentUserStarredAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+    } }()
+    try { if let v = self._currentUserSavedAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_MediaStars, rhs: Rellm_MediaStars) -> Bool {
+    if lhs.mediaID != rhs.mediaID {return false}
+    if lhs.starCount != rhs.starCount {return false}
+    if lhs._currentUserStarredAt != rhs._currentUserStarredAt {return false}
+    if lhs._currentUserSavedAt != rhs._currentUserSavedAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetMediaStarsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetMediaStarsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}media_ids\0\u{1}page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedStringField(value: &self.mediaIds) }()
+      case 2: try { try decoder.decodeSingularUInt32Field(value: &self.page) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.mediaIds.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.mediaIds, fieldNumber: 1)
+    }
+    if self.page != 0 {
+      try visitor.visitSingularUInt32Field(value: self.page, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetMediaStarsRequest, rhs: Rellm_GetMediaStarsRequest) -> Bool {
+    if lhs.mediaIds != rhs.mediaIds {return false}
+    if lhs.page != rhs.page {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetMediaStarsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetMediaStarsResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}stars\0\u{3}starred_by\0\u{3}has_next_page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.stars) }()
+      case 2: try { try decoder.decodeRepeatedMessageField(value: &self.starredBy) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.hasNextPage_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.stars.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.stars, fieldNumber: 1)
+    }
+    if !self.starredBy.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.starredBy, fieldNumber: 2)
+    }
+    if self.hasNextPage_p != false {
+      try visitor.visitSingularBoolField(value: self.hasNextPage_p, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetMediaStarsResponse, rhs: Rellm_GetMediaStarsResponse) -> Bool {
+    if lhs.stars != rhs.stars {return false}
+    if lhs.starredBy != rhs.starredBy {return false}
+    if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_MediaStar: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".MediaStar"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}user\0\u{3}starred_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._user) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._starredAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._user {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    try { if let v = self._starredAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_MediaStar, rhs: Rellm_MediaStar) -> Bool {
+    if lhs._user != rhs._user {return false}
+    if lhs._starredAt != rhs._starredAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_MarkedMedia: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".MarkedMedia"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}media_id\0\u{1}media\0\u{3}marked_at\0")
+
+  fileprivate class _StorageClass {
+    var _mediaID: String = String()
+    var _media: Rellm_Media? = nil
+    var _markedAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+
+      // This property is used as the initial default value for new instances of the type.
+      // The type itself is protecting the reference to its storage via CoW semantics.
+      // This will force a copy to be made of this reference when the first mutation occurs;
+      // hence, it is safe to mark this as `nonisolated(unsafe)`.
+      static nonisolated(unsafe) let defaultInstance = _StorageClass()
+
+    private init() {}
+
+    init(copying source: _StorageClass) {
+      _mediaID = source._mediaID
+      _media = source._media
+      _markedAt = source._markedAt
+    }
+  }
+
+  fileprivate mutating func _uniqueStorage() -> _StorageClass {
+    if !isKnownUniquelyReferenced(&_storage) {
+      _storage = _StorageClass(copying: _storage)
+    }
+    return _storage
+  }
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    _ = _uniqueStorage()
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      while let fieldNumber = try decoder.nextFieldNumber() {
+        // The use of inline closures is to circumvent an issue where the compiler
+        // allocates stack space for every case branch when no optimizations are
+        // enabled. https://github.com/apple/swift-protobuf/issues/1034
+        switch fieldNumber {
+        case 1: try { try decoder.decodeSingularStringField(value: &_storage._mediaID) }()
+        case 2: try { try decoder.decodeSingularMessageField(value: &_storage._media) }()
+        case 3: try { try decoder.decodeSingularMessageField(value: &_storage._markedAt) }()
+        default: break
+        }
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    try withExtendedLifetime(_storage) { (_storage: _StorageClass) in
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every if/case branch local when no optimizations
+      // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+      // https://github.com/apple/swift-protobuf/issues/1182
+      if !_storage._mediaID.isEmpty {
+        try visitor.visitSingularStringField(value: _storage._mediaID, fieldNumber: 1)
+      }
+      try { if let v = _storage._media {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+      } }()
+      try { if let v = _storage._markedAt {
+        try visitor.visitSingularMessageField(value: v, fieldNumber: 3)
+      } }()
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_MarkedMedia, rhs: Rellm_MarkedMedia) -> Bool {
+    if lhs._storage !== rhs._storage {
+      let storagesAreEqual: Bool = withExtendedLifetime((lhs._storage, rhs._storage)) { (_args: (_StorageClass, _StorageClass)) in
+        let _storage = _args.0
+        let rhs_storage = _args.1
+        if _storage._mediaID != rhs_storage._mediaID {return false}
+        if _storage._media != rhs_storage._media {return false}
+        if _storage._markedAt != rhs_storage._markedAt {return false}
+        return true
+      }
+      if !storagesAreEqual {return false}
+    }
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetStarredMediaRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetStarredMediaRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.page) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.page != 0 {
+      try visitor.visitSingularUInt32Field(value: self.page, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetStarredMediaRequest, rhs: Rellm_GetStarredMediaRequest) -> Bool {
+    if lhs.page != rhs.page {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetStarredMediaResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetStarredMediaResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}media\0\u{3}has_next_page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.media) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.hasNextPage_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.media.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.media, fieldNumber: 1)
+    }
+    if self.hasNextPage_p != false {
+      try visitor.visitSingularBoolField(value: self.hasNextPage_p, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetStarredMediaResponse, rhs: Rellm_GetStarredMediaResponse) -> Bool {
+    if lhs.media != rhs.media {return false}
+    if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetSavedMediaRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetSavedMediaRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self.page) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.page != 0 {
+      try visitor.visitSingularUInt32Field(value: self.page, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetSavedMediaRequest, rhs: Rellm_GetSavedMediaRequest) -> Bool {
+    if lhs.page != rhs.page {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetSavedMediaResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetSavedMediaResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}media\0\u{3}has_next_page\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.media) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.hasNextPage_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.media.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.media, fieldNumber: 1)
+    }
+    if self.hasNextPage_p != false {
+      try visitor.visitSingularBoolField(value: self.hasNextPage_p, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetSavedMediaResponse, rhs: Rellm_GetSavedMediaResponse) -> Bool {
     if lhs.media != rhs.media {return false}
     if lhs.hasNextPage_p != rhs.hasNextPage_p {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}

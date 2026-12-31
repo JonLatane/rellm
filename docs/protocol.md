@@ -60,11 +60,21 @@
     - [Author](#rellm-Author)
     - [GetMediaRequest](#rellm-GetMediaRequest)
     - [GetMediaResponse](#rellm-GetMediaResponse)
+    - [GetMediaStarsRequest](#rellm-GetMediaStarsRequest)
+    - [GetMediaStarsResponse](#rellm-GetMediaStarsResponse)
+    - [GetSavedMediaRequest](#rellm-GetSavedMediaRequest)
+    - [GetSavedMediaResponse](#rellm-GetSavedMediaResponse)
+    - [GetStarredMediaRequest](#rellm-GetStarredMediaRequest)
+    - [GetStarredMediaResponse](#rellm-GetStarredMediaResponse)
     - [License](#rellm-License)
+    - [MarkedMedia](#rellm-MarkedMedia)
     - [Media](#rellm-Media)
     - [MediaMetadata](#rellm-MediaMetadata)
     - [MediaReference](#rellm-MediaReference)
     - [MediaSize](#rellm-MediaSize)
+    - [MediaStar](#rellm-MediaStar)
+    - [MediaStarRequest](#rellm-MediaStarRequest)
+    - [MediaStars](#rellm-MediaStars)
   
     - [MediaConversion](#rellm-MediaConversion)
   
@@ -92,14 +102,24 @@
   
 - [posts.proto](#posts-proto)
     - [DeletePostSyncDestinationRequest](#rellm-DeletePostSyncDestinationRequest)
+    - [FederatedPostRequest](#rellm-FederatedPostRequest)
+    - [FederatedPostStars](#rellm-FederatedPostStars)
+    - [GetFederatedStarsRequest](#rellm-GetFederatedStarsRequest)
+    - [GetFederatedStarsResponse](#rellm-GetFederatedStarsResponse)
     - [GetGroupPostsRequest](#rellm-GetGroupPostsRequest)
     - [GetGroupPostsResponse](#rellm-GetGroupPostsResponse)
     - [GetPostsRequest](#rellm-GetPostsRequest)
     - [GetPostsResponse](#rellm-GetPostsResponse)
+    - [GetSavedPostsRequest](#rellm-GetSavedPostsRequest)
+    - [GetSavedPostsResponse](#rellm-GetSavedPostsResponse)
+    - [GetStarredPostsRequest](#rellm-GetStarredPostsRequest)
+    - [GetStarredPostsResponse](#rellm-GetStarredPostsResponse)
     - [GetTagsRequest](#rellm-GetTagsRequest)
     - [GetTagsResponse](#rellm-GetTagsResponse)
     - [GroupPost](#rellm-GroupPost)
+    - [MarkedPost](#rellm-MarkedPost)
     - [Post](#rellm-Post)
+    - [PostStar](#rellm-PostStar)
     - [SetPostTagsRequest](#rellm-SetPostTagsRequest)
     - [SyncPostRequest](#rellm-SyncPostRequest)
     - [Tag](#rellm-Tag)
@@ -1437,6 +1457,13 @@ that the sign-in was meant for an app, since a web browser holds no key for it.
 | DeleteMedia | [Media](#rellm-Media) | [.google.protobuf.Empty](#google-protobuf-Empty) | Deletes a media item by ID. *Authenticated.* Note that media may still be accessible for 12 hours after deletes are requested, as separate jobs clean it up from S3/object storage. Deleting other users&#39; media requires `ADMIN` permissions. |
 | UpdateMedia | [Media](#rellm-Media) | [Media](#rellm-Media) | Updates a Media item&#39;s `name`/`description`/`metadata.video_preview_time_ms` by ID. *Authenticated.* Every other field (visibility, moderation, `sizes`, etc.) is ignored -- use other RPCs (or, for `sizes`, `DeleteMediaSizes`) to change them. If `metadata` is set and its `video_preview_time_ms` differs from the item&#39;s current value, any existing `VIDEO_PREVIEW_THUMBNAIL_*` sizes are deleted (both from `sizes` and their backing object storage objects) so `convert_media_sizes` regenerates them at the new time -- see `MediaMetadata` and `MediaConversion`&#39;s own docs. Updating other users&#39; media requires `ADMIN` permissions. |
 | DeleteMediaSizes | [Media](#rellm-Media) | [Media](#rellm-Media) | Deletes only the given `sizes` (matched by `conversion`) of a Media item by ID, e.g. to reclaim space by dropping `MEDIA_CONVERSION_ORIGINAL` once converted copies exist to serve in its place. *Authenticated.* Deleting other users&#39; media requires `ADMIN` permissions. Errors if this would leave the Media item with no `sizes` at all -- use `DeleteMedia` to remove the whole item instead. |
+| StarMedia | [MediaStarRequest](#rellm-MediaStarRequest) | [MediaStars](#rellm-MediaStars) | Stars a media item of this or another Rellm server as the current user of this server. *Authenticated.* The star is public, kept once per user with its time, and kept and counted only here: another server isn&#39;t told. An item of this server must be visible to the user. As with posts, a client should record *one* star per person: with their account on the item&#39;s own server if they have one, else with one on some other Rellm server (see [`StarPost`](#grpc-api-StarPost)). |
+| UnstarMedia | [MediaStarRequest](#rellm-MediaStarRequest) | [MediaStars](#rellm-MediaStars) | Takes back a star of [`StarMedia`](#grpc-api-StarMedia) (nothing happens if there is none). *Authenticated.* |
+| SaveMedia | [MediaStarRequest](#rellm-MediaStarRequest) | [MediaStars](#rellm-MediaStars) | Saves a media item of this or another Rellm server for later. *Authenticated.* Saves are private: nobody but the user sees them, nobody is told and there is no count. |
+| UnsaveMedia | [MediaStarRequest](#rellm-MediaStarRequest) | [MediaStars](#rellm-MediaStars) | Takes a media item out of the user&#39;s saved media (nothing happens if it isn&#39;t there). *Authenticated.* |
+| GetMediaStars | [GetMediaStarsRequest](#rellm-GetMediaStarsRequest) | [GetMediaStarsResponse](#rellm-GetMediaStarsResponse) | Gets how many of this server&#39;s accounts starred each of a list of media items, wherever they live, and, when asked about a single one, who they are. *Publicly accessible **or** Authenticated.* This is the only place media&#39;s stars are given, its own server&#39;s included: a client adds up the answers of every Rellm server that is switched on. |
+| GetStarredMedia | [GetStarredMediaRequest](#rellm-GetStarredMediaRequest) | [GetStarredMediaResponse](#rellm-GetStarredMediaResponse) | Gets the media the current user starred, on this server and elsewhere, most recently starred first. *Authenticated.* |
+| GetSavedMedia | [GetSavedMediaRequest](#rellm-GetSavedMediaRequest) | [GetSavedMediaResponse](#rellm-GetSavedMediaResponse) | Gets the media the current user saved, on this server and elsewhere, most recently saved first. *Authenticated.* |
 | GetUsers | [GetUsersRequest](#rellm-GetUsersRequest) | [GetUsersResponse](#rellm-GetUsersResponse) | Gets Users. *Publicly accessible **or** Authenticated.* Unauthenticated calls only return Users of `GLOBAL_PUBLIC` visibility. |
 | UpdateUser | [User](#rellm-User) | [User](#rellm-User) | Update a user by ID. *Authenticated.* Updating other users requires `ADMIN` permissions. |
 | SaveSubdomainSettings | [SaveSubdomainSettingsRequest](#rellm-SaveSubdomainSettingsRequest) | [UserSubdomain](#rellm-UserSubdomain) | Saves the caller&#39;s own Rellm Subdomain settings ([`SubdomainSettings`](#rellm-SubdomainSettings): custom CSS, the site&#39;s name/short name/description, its custom navigation tabs, logo, colors, privacy/media policy, and Countabilibar, its own domain and the `share_content_from_*` toggles), which live on the user. The CSS is validated like `ConfigureCustomCSS` (at most 64 KiB of CSS, 32 `GLOBAL_PUBLIC` `media_ids`, not both forced themes) and an unset `custom_css` keeps the stored stylesheet; the site&#39;s name, description, navigation, logo, colors and policies have their own limits (see `SubdomainSettings`), and each is kept when unset. Nothing is written if any part is refused. *Authenticated* -- the caller&#39;s own subdomain only (even an Admin edits just their own), and it must be enabled (`FailedPrecondition` `subdomain_not_enabled` otherwise): the caller has a `PURCHASE_TYPE_SUBDOMAIN` subscription in force or an Admin enabled it ([`SetUserSubdomain`](#grpc-api-SetUserSubdomain)). On a subdomain&#39;s own host the owner&#39;s saves are the &#34;admin&#34; of that virtual server -- its Theme and About tabs call this. Returns the updated [`UserSubdomain`](#rellm-UserSubdomain). |
@@ -1471,8 +1498,21 @@ that the sign-in was meant for an app, since a web browser holds no key for it.
 | CreatePost | [Post](#rellm-Post) | [Post](#rellm-Post) | Creates a Post. *Authenticated.* |
 | UpdatePost | [Post](#rellm-Post) | [Post](#rellm-Post) | Updates a Post. *Authenticated.* |
 | DeletePost | [Post](#rellm-Post) | [Post](#rellm-Post) | (TODO) (Soft) deletes a Post. Returns the deleted version of the Post. *Authenticated.* |
-| StarPost | [Post](#rellm-Post) | [Post](#rellm-Post) | Star a Post. *Unauthenticated.* |
-| UnstarPost | [Post](#rellm-Post) | [Post](#rellm-Post) | Unstar a Post. *Unauthenticated.* |
+| StarPost | [Post](#rellm-Post) | [Post](#rellm-Post) | Stars a Post of this server (or an event, through its own post). *Publicly accessible **or** Authenticated.* Only the request&#39;s `id` is read; the response is the request with the post&#39;s fresh star counts and `current_user_*` fields.
+
+*Authenticated*, the star is the user&#39;s: it is kept once per user with its time, counted in `Post.authenticated_star_count`, listed by [`GetStarredPosts`](#grpc-api-GetStarredPosts), and starring twice changes nothing. The user must be able to see the post. *Unauthenticated*, it only adds one to `Post.unauthenticated_star_count` (unless the server&#39;s `PostSettings.unauthenticated_star_counts_enabled` is off), and it is up to the client to remember it did. An access token that is no longer valid fails `UNAUTHENTICATED` rather than being counted anonymously.
+
+A client starring on behalf of someone with several accounts should record *one* star, or that person is counted several times: with their account on the post&#39;s own server or network if they have one there, else with [`StarFederatedPost`](#grpc-api-StarFederatedPost) on one Rellm server they are signed in to, else unauthenticated. |
+| UnstarPost | [Post](#rellm-Post) | [Post](#rellm-Post) | Takes back a star of [`StarPost`](#grpc-api-StarPost). *Publicly accessible **or** Authenticated.* *Authenticated*, it removes the user&#39;s own star (nothing happens if there is none; an anonymous star made earlier is taken back by calling this *without* credentials). *Unauthenticated*, it takes one off `Post.unauthenticated_star_count`, never below 0. |
+| SavePost | [Post](#rellm-Post) | [Post](#rellm-Post) | Saves a Post of this server for later. *Authenticated.* Only the request&#39;s `id` is read. Saves are private: nobody but the user sees them, nobody is told and there is no count. |
+| UnsavePost | [Post](#rellm-Post) | [Post](#rellm-Post) | Takes a Post out of the user&#39;s saved posts (nothing happens if it isn&#39;t there). *Authenticated.* |
+| StarFederatedPost | [FederatedPostRequest](#rellm-FederatedPostRequest) | [FederatedPostStars](#rellm-FederatedPostStars) | Stars a post of another Rellm server, a Mastodon status or a Bluesky post as the current user *of this server*. *Authenticated.* The star is kept and counted only here, once per user, with its time; the post&#39;s own server or network isn&#39;t told. |
+| UnstarFederatedPost | [FederatedPostRequest](#rellm-FederatedPostRequest) | [FederatedPostStars](#rellm-FederatedPostStars) | Takes back a star of [`StarFederatedPost`](#grpc-api-StarFederatedPost) (nothing happens if there is none). *Authenticated.* |
+| SaveFederatedPost | [FederatedPostRequest](#rellm-FederatedPostRequest) | [FederatedPostStars](#rellm-FederatedPostStars) | Saves a post of another Rellm server, a Mastodon status or a Bluesky post for later. *Authenticated.* Private, like [`SavePost`](#grpc-api-SavePost). |
+| UnsaveFederatedPost | [FederatedPostRequest](#rellm-FederatedPostRequest) | [FederatedPostStars](#rellm-FederatedPostStars) | Takes a federated post out of the user&#39;s saved posts (nothing happens if it isn&#39;t there). *Authenticated.* |
+| GetFederatedStars | [GetFederatedStarsRequest](#rellm-GetFederatedStarsRequest) | [GetFederatedStarsResponse](#rellm-GetFederatedStarsResponse) | Gets how many of this server&#39;s accounts starred each of a list of posts from any network and, when asked about a single post, who they are. *Publicly accessible **or** Authenticated.* A client showing posts while several Rellm servers are switched on adds each server&#39;s counts to what the post&#39;s own server or network says. |
+| GetStarredPosts | [GetStarredPostsRequest](#rellm-GetStarredPostsRequest) | [GetStarredPostsResponse](#rellm-GetStarredPostsResponse) | Gets the posts the current user starred, on this server and elsewhere, most recently starred first. *Authenticated.* |
+| GetSavedPosts | [GetSavedPostsRequest](#rellm-GetSavedPostsRequest) | [GetSavedPostsResponse](#rellm-GetSavedPostsResponse) | Gets the posts the current user saved, on this server and elsewhere, most recently saved first. *Authenticated.* |
 | SyncPost | [SyncPostRequest](#rellm-SyncPostRequest) | [Post](#rellm-Post) | Syncs (cross-posts) a Post to a SyncDestination. *Authenticated* (destination owner, or Admin), requires `SYNC_POSTS_TO_FACEBOOK` (or Admin). |
 | DeletePostSyncDestination | [DeletePostSyncDestinationRequest](#rellm-DeletePostSyncDestinationRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Removes a Post&#39;s sync (cross-post) to a SyncDestination, the reverse of [`SyncPost`](#grpc-api-SyncPost). *Authenticated* (destination owner, or Admin), requires `SYNC_POSTS_TO_FACEBOOK` (or Admin). |
 | SetPostTags | [SetPostTagsRequest](#rellm-SetPostTagsRequest) | [Post](#rellm-Post) | Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post. *Authenticated* (the post&#39;s author, or Admin). See [`Tag`](#rellm-Tag) for how tags are moderated. |
@@ -2608,6 +2648,101 @@ Valid GetMediaRequest formats:
 
 
 
+<a name="rellm-GetMediaStarsRequest"></a>
+
+### GetMediaStarsRequest
+Asks one server how many of its accounts starred some media items, and -- for a single item -- who.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media_ids | [string](#string) | repeated | Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server&#39;s and others&#39; in any mix; at most 500. An ID that isn&#39;t valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_media_id`). |
+| page | [uint32](#uint32) |  | With exactly one `media_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise. |
+
+
+
+
+
+
+<a name="rellm-GetMediaStarsResponse"></a>
+
+### GetMediaStarsResponse
+See [`GetMediaStars`](#grpc-api-GetMediaStars).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| stars | [MediaStars](#rellm-MediaStars) | repeated | One entry per requested item, in the order asked, zeroes included; an ID given twice is answered once. An item of this server that the caller can&#39;t see is left out. |
+| starred_by | [MediaStar](#rellm-MediaStar) | repeated | Who starred the item, newest star first. *Only set when exactly one item was asked about*, and only naming users whose profile the caller may see, exactly as [`GetFederatedStarsResponse`](#rellm-GetFederatedStarsResponse)`.starred_by` does. |
+| has_next_page | [bool](#bool) |  | Whether another page of `starred_by` follows. |
+
+
+
+
+
+
+<a name="rellm-GetSavedMediaRequest"></a>
+
+### GetSavedMediaRequest
+Gets the media the current user saved.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| page | [uint32](#uint32) |  | The page of results to return (100 items per page). Defaults to 0. |
+
+
+
+
+
+
+<a name="rellm-GetSavedMediaResponse"></a>
+
+### GetSavedMediaResponse
+The media the current user saved, most recently saved first.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media | [MarkedMedia](#rellm-MarkedMedia) | repeated |  |
+| has_next_page | [bool](#bool) |  | Whether another page follows (the next `page` number). |
+
+
+
+
+
+
+<a name="rellm-GetStarredMediaRequest"></a>
+
+### GetStarredMediaRequest
+Gets the media the current user starred.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| page | [uint32](#uint32) |  | The page of results to return (100 items per page). Defaults to 0. |
+
+
+
+
+
+
+<a name="rellm-GetStarredMediaResponse"></a>
+
+### GetStarredMediaResponse
+The media the current user starred, most recently starred first.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media | [MarkedMedia](#rellm-MarkedMedia) | repeated |  |
+| has_next_page | [bool](#bool) |  | Whether another page follows (the next `page` number). |
+
+
+
+
+
+
 <a name="rellm-License"></a>
 
 ### License
@@ -2623,6 +2758,24 @@ Stored in the `media_licenses` table. A license is *active* while `revoked_at` i
 | media | [MediaReference](#rellm-MediaReference) |  | The licensed media. |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  |  |
 | revoked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When set, the license no longer grants access. |
+
+
+
+
+
+
+<a name="rellm-MarkedMedia"></a>
+
+### MarkedMedia
+A media item the current user starred or saved -- one of this server&#39;s, or another Rellm server&#39;s. See
+[`GetStarredMedia`](#grpc-api-GetStarredMedia) and [`GetSavedMedia`](#grpc-api-GetSavedMedia).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media_id | [string](#string) |  | The plain ID of an item of this server, or a federated media ID (see [`MediaStarRequest`](#rellm-MediaStarRequest)), which always has an `@`. |
+| media | [Media](#rellm-Media) | optional | The item, if it is this server&#39;s and the user can (still) see it. Another server&#39;s is the client&#39;s to fetch from there. |
+| marked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the user starred or saved it. Clients list posts and media together by it (see [`MarkedPost`](#rellm-MarkedPost)`.marked_at`). |
 
 
 
@@ -2768,6 +2921,58 @@ can vary any of them independently of the original.
 | size_bytes | [uint64](#uint64) |  | This copy&#39;s size on disk/in object storage, in bytes. Summed (across every size, of every Media a user owns) into `User.media_storage_bytes_used`. |
 | aspect_ratio | [float](#float) | optional | Width divided by height. Set by the `convert_media_sizes` background job once it&#39;s able to read the media&#39;s dimensions (via ImageMagick/ffprobe); unset until then. |
 | content_type | [string](#string) |  | The MIME content type of this copy specifically. Usually identical across every size of a given `Media`, but not guaranteed to be -- e.g. a future video-thumbnail conversion could produce an `image/jpeg` size for a `video/mp4` original. |
+
+
+
+
+
+
+<a name="rellm-MediaStar"></a>
+
+### MediaStar
+One user&#39;s star on a media item.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| user | [Author](#rellm-Author) |  | The user who starred it. |
+| starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When they did. |
+
+
+
+
+
+
+<a name="rellm-MediaStarRequest"></a>
+
+### MediaStarRequest
+Names one media item to star or save: this server&#39;s, or another Rellm server&#39;s.
+
+Files in Mastodon and Bluesky posts have no lasting ID of their own there. Clients showing one star or save the *post* it is in
+(see [`FederatedPostRequest`](#rellm-FederatedPostRequest)).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media_id | [string](#string) |  | `{media id}` or `{media id}@{this server&#39;s host}` for this server&#39;s media; the **federated media ID** `{media id}@{frontend host}` (`4rAfoSKAuJo@bullcity.social`) for another Rellm server&#39;s. It is validated (`INVALID_ARGUMENT`, `invalid_federated_media_id`) and stored with the host in lower case. The other server is never contacted: that the item exists there isn&#39;t checked. |
+
+
+
+
+
+
+<a name="rellm-MediaStars"></a>
+
+### MediaStars
+One server&#39;s stars on one media item. See [`GetMediaStars`](#grpc-api-GetMediaStars).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| media_id | [string](#string) |  | The federated media ID (see [`MediaStarRequest`](#rellm-MediaStarRequest)), in its canonical spelling. For an item of this very server, its plain ID. |
+| star_count | [int64](#int64) |  | How many of *this server&#39;s* accounts starred the item. There are no unauthenticated media stars. |
+| current_user_starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user starred the item; unset if they haven&#39;t. |
+| current_user_saved_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user saved the item; unset if they haven&#39;t. Only ever shown to that user. |
 
 
 
@@ -3188,6 +3393,81 @@ Does not delete the post already made on the destination (e.g. the Facebook Page
 
 
 
+<a name="rellm-FederatedPostRequest"></a>
+
+### FederatedPostRequest
+Names one post on *any* network Rellm federates with, for the `*FederatedPost` RPCs.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_id | [string](#string) |  | The **federated post ID**: a post&#39;s ID and where it lives, exactly as it appears in the web app&#39;s `/post/{id}` addresses.
+
+| Network | Form | Example | |----------|------------------------------|------------------------------------------------------------| | Rellm | `{post id}@{frontend host}` | `4rAfoSKAuJo@bullcity.social` | | Mastodon | `{status id}@mastodon:{host}`| `113700000000000000@mastodon:mastodon.social` | | Bluesky | `{did}~{rkey}@bluesky` | `did:plc:z72i7hdynmk6r22z27h6tvur~3lbqexample2x@bluesky` |
+
+An ID is validated (`INVALID_ARGUMENT`, `invalid_federated_post_id`) and stored in one canonical spelling: hosts are lower-cased, and Bluesky&#39;s `@bluesky:`, `@bluesky:{handle}` and `at://{did}/app.bsky.feed.post/{rkey}` forms are accepted and become the one above. Responses always carry the canonical spelling. The server never contacts the other network: that the post exists isn&#39;t checked.
+
+**A Mastodon status has a different ID on every instance.** Clients must send the one of the instance the status was *written* on, which is in its ActivityPub `uri` (`https://{host}/users/{name}/statuses/{status id}`, or `https://{host}/ap/users/{number}/statuses/{status id}`), not the ID and host of the instance they happen to read it through; otherwise one post&#39;s stars are split over several IDs. Only when the `uri` has another form (other ActivityPub software) is the reading instance&#39;s ID and host the fallback. A client that has only the status&#39;s `url` finds the same ID there (`https://{host}/@{name}/{status id}`).
+
+A post of the server being asked -- `{post id}` with no host, or with the server&#39;s own -- is handled like [`StarPost`](#grpc-api-StarPost)/[`SavePost`](#grpc-api-SavePost) would. |
+
+
+
+
+
+
+<a name="rellm-FederatedPostStars"></a>
+
+### FederatedPostStars
+One server&#39;s stars on one post of any network. See [`GetFederatedStars`](#grpc-api-GetFederatedStars).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_id | [string](#string) |  | The federated post ID (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), in its canonical spelling. For a post of this very server, its plain ID. |
+| star_count | [int64](#int64) |  | How many of *this server&#39;s* accounts starred the post. |
+| unauthenticated_star_count | [int64](#int64) |  | Unauthenticated stars; only ever non-zero for this server&#39;s own posts (see `Post.unauthenticated_star_count`). |
+| current_user_starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user starred the post; unset if they haven&#39;t. |
+| current_user_saved_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user saved the post; unset if they haven&#39;t. |
+
+
+
+
+
+
+<a name="rellm-GetFederatedStarsRequest"></a>
+
+### GetFederatedStarsRequest
+Asks one server how many of its accounts starred some posts, and -- for a single post -- who.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_ids | [string](#string) | repeated | Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. An ID that isn&#39;t valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_post_id`). |
+| page | [uint32](#uint32) |  | With exactly one `post_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise. |
+
+
+
+
+
+
+<a name="rellm-GetFederatedStarsResponse"></a>
+
+### GetFederatedStarsResponse
+See [`GetFederatedStars`](#grpc-api-GetFederatedStars).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| stars | [FederatedPostStars](#rellm-FederatedPostStars) | repeated | One entry per requested post, in the order asked, zeroes included; an ID given twice is answered once. A post of this server that the caller can&#39;t see is left out. |
+| starred_by | [PostStar](#rellm-PostStar) | repeated | Who starred the post, newest star first. *Only set when exactly one post was asked about.* Only users whose profile the caller may see are named -- `GLOBAL_PUBLIC` ones; for a signed-in caller also `SERVER_PUBLIC` ones and themself -- so there may be fewer than `star_count`. |
+| has_next_page | [bool](#bool) |  | Whether another page of `starred_by` follows. |
+
+
+
+
+
+
 <a name="rellm-GetGroupPostsRequest"></a>
 
 ### GetGroupPostsRequest
@@ -3278,6 +3558,68 @@ Used for getting posts.
 
 
 
+<a name="rellm-GetSavedPostsRequest"></a>
+
+### GetSavedPostsRequest
+Gets the posts the current user saved.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| page | [uint32](#uint32) |  | The page of results to return (100 posts per page). Defaults to 0. |
+
+
+
+
+
+
+<a name="rellm-GetSavedPostsResponse"></a>
+
+### GetSavedPostsResponse
+The posts the current user saved, most recently saved first.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| posts | [MarkedPost](#rellm-MarkedPost) | repeated |  |
+| has_next_page | [bool](#bool) |  | Whether another page follows (the next `page` number). |
+
+
+
+
+
+
+<a name="rellm-GetStarredPostsRequest"></a>
+
+### GetStarredPostsRequest
+Gets the posts the current user starred.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| page | [uint32](#uint32) |  | The page of results to return (100 posts per page). Defaults to 0. |
+
+
+
+
+
+
+<a name="rellm-GetStarredPostsResponse"></a>
+
+### GetStarredPostsResponse
+The posts the current user starred, most recently starred first.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| posts | [MarkedPost](#rellm-MarkedPost) | repeated |  |
+| has_next_page | [bool](#bool) |  | Whether another page follows (the next `page` number). |
+
+
+
+
+
+
 <a name="rellm-GetTagsRequest"></a>
 
 ### GetTagsRequest
@@ -3332,6 +3674,24 @@ the time it was cross-posted and the user who did the cross-posting.
 
 
 
+<a name="rellm-MarkedPost"></a>
+
+### MarkedPost
+A post the current user starred or saved -- one of this server&#39;s, or a federated one. See
+[`GetStarredPosts`](#grpc-api-GetStarredPosts) and [`GetSavedPosts`](#grpc-api-GetSavedPosts).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| post_id | [string](#string) |  | The plain ID of a post of this server, or a federated post ID (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), which always has an `@`. |
+| post | [Post](#rellm-Post) | optional | The post, if it is this server&#39;s and the user can (still) see it. A federated post is the client&#39;s to fetch from its own server. Unset for a post of this server that is no longer visible to the user. |
+| marked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the user starred or saved it. |
+
+
+
+
+
+
 <a name="rellm-Post"></a>
 
 ### Post
@@ -3368,7 +3728,7 @@ and Occasions.
 | updated_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The time the post was last updated. |
 | published_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | The time the post was published (its visibility first changed to `SERVER_PUBLIC` or `GLOBAL_PUBLIC`). |
 | last_activity_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | The time the post was last interacted with (replied to, etc.) |
-| unauthenticated_star_count | [int64](#int64) |  | The number of unauthenticated stars on the post. |
+| unauthenticated_star_count | [int64](#int64) |  | The number of *unauthenticated* stars on the post: ones given by people who weren&#39;t signed in to any account. `0` while the server&#39;s `PostSettings.unauthenticated_star_counts_enabled` is off. The post&#39;s stars on its own server are this plus `authenticated_star_count`; other servers&#39; accounts may have starred it too, see [`GetFederatedStars`](#grpc-api-GetFederatedStars). |
 | sync_destinations | [SyncDestinationStatus](#rellm-SyncDestinationStatus) | repeated | SyncDestinations this post has been synced (cross-posted) to, and their status. |
 | sync_source | [SyncSource](#rellm-SyncSource) | optional | If the Post was created/is kept in sync from a [`SyncSource`](#rellm-SyncSource) (an ICS Event/Occasion, or an RSS/Atom feed item), this is the source it was synced from. Only its media should be considered editable for such a Post. |
 | quoted_post | [Post](#rellm-Post) | optional | A post this post quotes (embeds), for posts translated from a federated network such as Bluesky or Mastodon. Only ever set client-side by the Elm frontend&#39;s federation translators -- Rellm servers never populate it. May itself quote another post, up to however many levels the client chose to resolve.
@@ -3376,6 +3736,25 @@ and Occasions.
 A Rellm post quotes another post by putting a link to it in its own `link` -- clients embed it when `link` is (or points at) a `/post/{id}`, `/event/{id}` or short `/{x}{id}` URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm `/post/{id}@bluesky:` / `@mastodon:{host}` route). That&#39;s only meaningful on a `POST`-context post (`link` is invalid for replies). |
 | tags | [Tag](#rellm-Tag) | repeated | Users tagged in this post (or, for an `EVENT`-context post, in the [`Event`](#rellm-Event)). Only ever set on `POST`- and `EVENT`-context posts, and only by `GetPosts`/`GetEvents`/`CreatePost`/`CreateEvent`/`UpdatePost`/etc. responses -- *ignored on requests* except by `CreatePost`/`CreateEvent` (the initial tags, as `Tag.tagged_user`s); after that tags are managed with [`SetPostTags`](#grpc-api-SetPostTags). Everyone sees `APPROVED` tags; the post&#39;s author (and Admins) also see the `PENDING` ones awaiting approval, and each tagged user also sees their own `PENDING`/`REJECTED` tag. `REJECTED` tags are never shown to anyone else. |
 | moderation_only | [bool](#bool) | optional | Request only* ([`UpdatePost`](#grpc-api-UpdatePost)): apply just `moderation` -- the title, link, content, media, visibility and layout this request carries are ignored, so a moderator or Admin deciding on someone else&#39;s post can send only its `id` and the decision, and never writes back an older copy of what the author has edited since they read it. Without it an Admin&#39;s update replaces all of those fields (as it always has). |
+| authenticated_star_count | [int64](#int64) |  | The number of this server&#39;s accounts that starred the post with [`StarPost`](#grpc-api-StarPost), each counted once. Like `unauthenticated_star_count`, for an event this is about the event&#39;s own post, and each date&#39;s post has its own. *Ignored on requests.* |
+| current_user_starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user starred the post; unset if they haven&#39;t (or nobody is signed in). Set in the response to an *authenticated* [`StarPost`](#grpc-api-StarPost): a response without it means the star was counted anonymously (as a server that predates this field does for everyone), so the client has to remember it itself. *Ignored on requests.* |
+| current_user_saved_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the current user saved the post; unset if they haven&#39;t. Only ever shown to that user. *Ignored on requests.* |
+
+
+
+
+
+
+<a name="rellm-PostStar"></a>
+
+### PostStar
+One user&#39;s star on a post.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| user | [Author](#rellm-Author) |  | The user who starred it. |
+| starred_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When they did. |
 
 
 
@@ -3492,7 +3871,7 @@ A high-level enumeration of general ways of requesting posts.
 | DIRECT_POSTS | 3 | Returns `DIRECT` posts that are directly addressed to the user. |
 | POSTS_PENDING_MODERATION | 4 | Returns posts pending moderation by the server-level mods/admins. |
 | TEXT_SEARCH | 5 | Returns posts matching the full-text `search_text` query, scoped the same way ALL_ACCESSIBLE_POSTS is (plus author_user_id, if provided). Requires search_text parameter. |
-| RECENTLY_POPULAR_POSTS | 6 | Returns posts published recently (within the last 14 days, or, if `published_or_created_before` is given, the 14 days before that time), scoped the same way ALL_ACCESSIBLE_POSTS is (plus author_user_id, if provided), ranked by popularity rather than strictly by recency. A post&#39;s score is `(unauthenticated_star_count &#43; 2 * response_count &#43; 1) / (age_in_hours &#43; 2) ^ 1.5` - engagement (stars, and responses to the post, which count double) decayed by how long ago it was published (`published_at`, falling back to `created_at`), like Hacker News&#39; ranking. The `&#43; 1` means a post with no engagement still scores, just lower, and ties fall to recency - so on a quiet server this degrades gracefully to roughly ALL_ACCESSIBLE_POSTS. Like every listing, returns at most one page of results; `page` continues down the same ranking, which drifts a little as time passes (every score depends on the current age of its post), so a client paging through should skip posts it has already seen - or pin `published_or_created_before` to keep the ranking still while it does. |
+| RECENTLY_POPULAR_POSTS | 6 | Returns posts published recently (within the last 14 days, or, if `published_or_created_before` is given, the 14 days before that time), scoped the same way ALL_ACCESSIBLE_POSTS is (plus author_user_id, if provided), ranked by popularity rather than strictly by recency. A post&#39;s score is `(stars &#43; 2 * response_count &#43; 1) / (age_in_hours &#43; 2) ^ 1.5` - engagement (this server&#39;s stars, unauthenticated ones only while the server counts them, and responses to the post, which count double) decayed by how long ago it was published (`published_at`, falling back to `created_at`), like Hacker News&#39; ranking. The `&#43; 1` means a post with no engagement still scores, just lower, and ties fall to recency - so on a quiet server this degrades gracefully to roughly ALL_ACCESSIBLE_POSTS. Like every listing, returns at most one page of results; `page` continues down the same ranking, which drifts a little as time passes (every score depends on the current age of its post), so a client paging through should skip posts it has already seen - or pin `published_or_created_before` to keep the ranking still while it does. |
 | GROUP_POSTS | 10 | Returns posts from a specific group. Requires group_id parameter. |
 | GROUP_POSTS_PENDING_MODERATION | 11 | Returns pending_moderation posts from a specific group. Requires group_id parameter and user must have group (or server) admin permissions. |
 
@@ -4617,6 +4996,7 @@ Specific settings for Posts.
 | alias_plural | [string](#string) | optional | Can be used to rename, e.g. &#34;Posts&#34; to &#34;Splurts&#34; or &#34;Memories&#34; |
 | enable_replies | [bool](#bool) | optional | Controls whether replies are shown in the UI. Note that users&#39; ability to reply is controlled by the `REPLY_TO_POSTS` permission. |
 | default_sort | [DefaultPostsSort](#rellm-DefaultPostsSort) |  | Which feed the unscoped Posts feed -- the standalone Posts page and the one on the home page, both with a Recent/Popular/Following dropdown -- shows when a visitor hasn&#39;t chosen one with it (or the `sort` URL query parameter). Feeds scoped to a user&#39;s profile stay on Recent. Users can override this in their own preferences. Defaults to `DEFAULT_POSTS_SORT_RECENT`. |
+| unauthenticated_star_counts_enabled | [bool](#bool) | optional | Whether stars given by people who aren&#39;t signed in count. Applies to events (and their dates) as well as posts. Unset means `true`. While `false`, an unauthenticated [`StarPost`](#grpc-api-StarPost)/[`UnstarPost`](#grpc-api-UnstarPost) succeeds but changes nothing, `Post.unauthenticated_star_count` is `0` everywhere, and popularity ranking leaves unauthenticated stars out. What was counted before is kept, and shows again when this is turned back on. |
 
 
 
