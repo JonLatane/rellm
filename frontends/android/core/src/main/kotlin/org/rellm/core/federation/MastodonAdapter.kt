@@ -103,6 +103,17 @@ class MastodonAdapter(val instance: String, private val viewerAccountId: String?
 
         fun imageUrl(raw: String?): String? = raw?.let { LinkSafety.safeUrl(it) }?.takeIf { it.startsWith("http") }
 
+        /** A file's width over its height. A picture's is given as such; a video's is only its size, or its preview's. */
+        private fun aspect(meta: JSON?): Double? {
+            for (size in listOf(meta["original"], meta["small"])) {
+                size["aspect"].double?.takeIf { it > 0 }?.let { return it }
+                val width = size["width"].double ?: continue
+                val height = size["height"].double ?: continue
+                if (width > 0 && height > 0) return width / height
+            }
+            return null
+        }
+
         fun media(attachment: JSON): FeedMedia? {
             val url = imageUrl(attachment["url"].text) ?: return null
             val kind = when (attachment["type"].text) {
@@ -113,7 +124,7 @@ class MastodonAdapter(val instance: String, private val viewerAccountId: String?
             }
             return FeedMedia(
                 kind, url, imageUrl(attachment["preview_url"].text), attachment["description"].text ?: "",
-                attachment["meta"]["original"]["aspect"].double, attachment["type"].text == "gifv",
+                aspect(attachment["meta"]), attachment["type"].text == "gifv",
             )
         }
 

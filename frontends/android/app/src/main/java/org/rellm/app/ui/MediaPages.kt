@@ -16,11 +16,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +69,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -401,30 +403,32 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
     LaunchedEffect(readKey) { media.accountsChanged() }
     LaunchedEffect(media.search) { delay(311); media.commitSearch() }
     val fixedKind = media.kind
-    val columns = when (fixedKind) { MediaKind.VIDEO -> GridCells.Adaptive(220.dp); MediaKind.IMAGE -> GridCells.Adaptive(150.dp); else -> GridCells.Fixed(1) }
-    val state = rememberLazyGridState()
+    // (Staggered: each video is as tall as its own shape makes it, and a tall one in a row would leave holes beside it.)
+    val columns = when (fixedKind) { MediaKind.VIDEO -> StaggeredGridCells.Adaptive(220.dp); MediaKind.IMAGE -> StaggeredGridCells.Adaptive(150.dp); else -> StaggeredGridCells.Fixed(1) }
+    val state = rememberLazyStaggeredGridState()
     val showsServers = remember(media.items) { media.items.map { it.source.host }.distinct().size > 1 }
     LaunchedEffect(state, media) {
-        androidx.compose.runtime.snapshotFlow { Triple(state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0, media.items.size, media.loading) }
+        androidx.compose.runtime.snapshotFlow { Triple(state.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: 0, media.items.size, media.loading) }
             .collect { (last, count, _) -> if (last >= count - 6) media.endInSight() }
     }
     if (!manage) TopBarAccessory { CountabilibarView(media.chips, media::toggle, media::toggle) }
     val admins by model.adminAccountIds.collectAsState()
     fun management(item: RellmMedia) =
         Management(mediaEditTarget(book, admins, item)?.let { target -> { editing = target } }, if (manage) ({ deleting = item }) else null)
-    PullToRefreshBox(media.loading && !media.loaded, media::reload, Modifier.fillMaxSize()) {
-        LazyVerticalGrid(columns, Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp)) {
-            title?.let { item(span = { GridItemSpan(maxLineSpan) }) { Text(it, style = androidx.compose.material3.MaterialTheme.typography.titleMedium) } }
-            item(span = { GridItemSpan(maxLineSpan) }) {
+    PullToRefreshBox(media.loading && !media.loaded, media::reload, Modifier.fillMaxSize()) { BoxWithConstraints {
+        val room = maxHeight
+        LazyVerticalStaggeredGrid(columns, Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp), verticalItemSpacing = if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp) {
+            title?.let { item(span = StaggeredGridItemSpan.FullLine) { Text(it, style = androidx.compose.material3.MaterialTheme.typography.titleMedium) } }
+            item(span = StaggeredGridItemSpan.FullLine) {
                 PageSearchField(media.search, media::updateSearch, "Search ${when (fixedKind) { MediaKind.IMAGE -> "images"; null -> "media"; else -> fixedKind.label }}")
             }
-            if (media.failedHosts.isNotEmpty() && media.items.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (media.failedHosts.isNotEmpty() && media.items.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
                 Text("Couldn't load from ${media.failedHosts.joinToString(", ")}", fontSize = 12.sp, color = Color(0xFFE08A1E))
             }
-            media.error?.let { error -> item(span = { GridItemSpan(maxLineSpan) }) { ErrorLine(error, onRetry = media::reload) } }
+            media.error?.let { error -> item(span = StaggeredGridItemSpan.FullLine) { ErrorLine(error, onRetry = media::reload) } }
             items(media.items, key = { it.id }, contentType = { it.kind }) { item ->
                 when (item.kind) {
-                    MediaKind.VIDEO if fixedKind == MediaKind.VIDEO -> VideoCard(item, showsServers, management(item))
+                    MediaKind.VIDEO if fixedKind == MediaKind.VIDEO -> VideoCard(item, showsServers, management(item), room)
                     MediaKind.IMAGE if fixedKind == MediaKind.IMAGE -> ImageCell(item, showsServers, management(item)) { viewing = item }
                     else -> MediaRow(item, showsServers, management(item)) { from ->
                         when (item.kind) {
@@ -439,20 +443,20 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
                     }
                 }
             }
-            if (media.loading) item(span = { GridItemSpan(maxLineSpan) }) { Loading(Modifier.fillMaxWidth().padding(16.dp)) }
-            else if (media.loaded && media.more) item(span = { GridItemSpan(maxLineSpan) }) {
+            if (media.loading) item(span = StaggeredGridItemSpan.FullLine) { Loading(Modifier.fillMaxWidth().padding(16.dp)) }
+            else if (media.loaded && media.more) item(span = StaggeredGridItemSpan.FullLine) {
                 // The list reads on by itself as it is scrolled, but a network's next posts may have had nothing for it to scroll to.
                 Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (media.items.isEmpty()) Text("Nothing in the latest posts.", fontSize = 14.sp, color = LocalAppTheme.current.muted)
                     OutlinedButton({ media.loadMore() }) { Text(if (media.items.isEmpty()) "Keep Looking" else "Load More") }
                 }
-            } else if (media.loaded && media.items.isEmpty() && media.error == null) item(span = { GridItemSpan(maxLineSpan) }) {
+            } else if (media.loaded && media.items.isEmpty() && media.error == null) item(span = StaggeredGridItemSpan.FullLine) {
                 EmptyState(if (media.search.isBlank()) "Nothing here yet" else "No matches", if (media.search.isBlank()) "Pull down to refresh." else "Try another search.")
-            } else if (media.loaded && !media.more && media.items.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            } else if (media.loaded && !media.more && media.items.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
                 Text("That's everything", fontSize = 12.sp, color = LocalAppTheme.current.muted, modifier = Modifier.fillMaxWidth().padding(12.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
-    }
+    } }
     viewing?.let { current ->
         // (Reads the model's items as they stand, so what loads while swiping in the gallery joins it.)
         val images = media.items.filter { it.kind == MediaKind.IMAGE }
@@ -573,11 +577,11 @@ private fun MediaByline(item: RellmMedia, showsServer: Boolean) {
 /** Names a [VideoCard]'s player ([InlineVideo]). */
 private fun videoCardKey(scope: String, item: RellmMedia) = "$scope/media/${item.id}"
 
-/** A video on the Video page: it plays right there, as in a post, and grows to full screen from there. */
+/** A video on the Video page: it plays right there, as in a post, and grows to full screen from there. [room]: the height the page shows at once. */
 @Composable
-private fun VideoCard(item: RellmMedia, showsServer: Boolean, management: Management) {
+private fun VideoCard(item: RellmMedia, showsServer: Boolean, management: Management, room: Dp) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        InlineVideo(item, videoCardKey(LocalMediaScope.current, item))
+        InlineVideo(item, videoCardKey(LocalMediaScope.current, item), room = room)
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
                 Text(item.title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -669,7 +673,8 @@ fun MediaItemPage(route: Route.Media) {
             if (state.item == null) state.failure = FeedFailure.message(e)
         }
     }
-    SourceThemed(FeedSource(SourceKind.RELLM, route.host)) {
+    SourceThemed(FeedSource(SourceKind.RELLM, route.host)) { BoxWithConstraints {
+        val room = maxHeight
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -680,7 +685,7 @@ fun MediaItemPage(route: Route.Media) {
                 item != null -> Box(Modifier.widthIn(max = 700.dp)) {
                     val management = Management(mediaEditTarget(book, admins, item)?.let { target -> { editing = target } }, null)
                     when (item.kind) {
-                        MediaKind.VIDEO -> VideoCard(item, false, management)
+                        MediaKind.VIDEO -> VideoCard(item, false, management, room)
                         MediaKind.IMAGE -> ImageCell(item, false, management) { open(item) }
                         MediaKind.AUDIO, MediaKind.OTHER -> MediaRow(item, false, management) { open(item) }
                     }
@@ -692,7 +697,7 @@ fun MediaItemPage(route: Route.Media) {
         val photo = state.item?.takeIf { viewing }
         if (photo != null) MediaGallery(listOf(photo), 0, 0, false, {}, { state.item = it }) { viewing = false }
         editing?.let { target -> MediaEditorDialog(target, onChanged = { state.item = it }, onClose = { editing = null }) }
-    }
+    } }
 }
 
 /** Audio, and every kind mixed (My Media): a row with the title, byline, kind and size. Files are fetched by the app and handed to the share sheet. */

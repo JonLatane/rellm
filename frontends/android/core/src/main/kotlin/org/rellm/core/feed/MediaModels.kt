@@ -52,6 +52,8 @@ data class MediaItem(
     val author: FeedAuthor? = null,
     /** The Mastodon or Bluesky post it came in, by its ID on [source] (null for a file of a library). */
     val postId: String? = null,
+    /** A picture's or video's width over its height, if its server says. */
+    val aspectRatio: Double? = null,
 ) {
     data class Credit(val label: String, val value: String)
 
@@ -89,7 +91,7 @@ data class MediaItem(
             return MediaItem(
                 id = id, mediaId = mediaId, source = source, name = media.alt.ifEmpty { null }, contentType = contentType, kind = kind, authorId = media.ownerId,
                 thumbnailUrl = media.previewUrl, viewUrl = if (kind == MediaKind.IMAGE) media.url else null, fileUrl = media.url,
-                isExternal = source.kind != SourceKind.RELLM, isLoopingClip = media.isLooping && kind == MediaKind.VIDEO,
+                isExternal = source.kind != SourceKind.RELLM, isLoopingClip = media.isLooping && kind == MediaKind.VIDEO, aspectRatio = media.aspectRatio,
             )
         }
     }
@@ -114,6 +116,7 @@ class MediaAdapter(val endpoint: ServerEndpoint) {
             credits = credits(media.metadata, media.hasMetadata()), thumbnailUrl = thumbnail(media, kind), viewUrl = viewUrl(media, kind),
             fileUrl = fileUrl(media), generated = media.generated, visibility = media.visibility, isExternal = external,
             author = if (media.hasAuthor()) RellmAdapter(endpoint).author(media.author) else null,
+            aspectRatio = original?.takeIf { it.hasAspectRatio() && kind != MediaKind.AUDIO }?.aspectRatio?.toDouble(),
         )
     }
 

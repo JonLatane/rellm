@@ -114,6 +114,16 @@ struct MastodonAdapter: Sendable {
         return URL(string: safe)
     }
 
+    /// A file's width over its height. A picture's is given as such; a video's is only its size, or its preview's.
+    private static func aspect(_ meta: JSON?) -> Double? {
+        for size in [meta?["original"], meta?["small"]] {
+            guard let size else { continue }
+            if let aspect = size["aspect"]?.double, aspect > 0 { return aspect }
+            if let width = size["width"]?.double, let height = size["height"]?.double, width > 0, height > 0 { return width / height }
+        }
+        return nil
+    }
+
     static func media(_ attachment: JSON) -> FeedMedia? {
         guard let url = imageURL(attachment["url"]?.text) else { return nil }
         let kind: FeedMediaKind
@@ -123,10 +133,9 @@ struct MastodonAdapter: Sendable {
         case "audio": kind = .audio
         default: kind = .other
         }
-        let aspect = attachment["meta"]?["original"]?["aspect"]?.double
         return FeedMedia(
             kind: kind, url: url, previewURL: imageURL(attachment["preview_url"]?.text),
-            alt: attachment["description"]?.text ?? "", aspectRatio: aspect,
+            alt: attachment["description"]?.text ?? "", aspectRatio: aspect(attachment["meta"]),
             isLooping: attachment["type"]?.text == "gifv")
     }
 

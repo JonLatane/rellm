@@ -30,12 +30,14 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -98,6 +100,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -115,6 +118,7 @@ import org.rellm.app.R
 import org.rellm.app.media.GALLERY_HOST_PREFIX
 import org.rellm.app.media.PLAYER_HOST
 import org.rellm.app.media.VideoCenter
+import org.rellm.core.feed.VideoShape
 import org.rellm.core.feed.VideoExpansion
 import org.rellm.core.feed.VideoPull
 import org.rellm.core.feed.MediaKind
@@ -178,10 +182,22 @@ fun VideoSurface(
 }
 
 @Composable
-internal fun Poster(item: RellmMedia, modifier: Modifier = Modifier, play: Boolean = true) {
+internal fun Poster(
+    item: RellmMedia, modifier: Modifier = Modifier, play: Boolean = true,
+    /** The whole picture, as the video will be drawn, instead of one that fills the space. */
+    whole: Boolean = false,
+) {
     val model = LocalModel.current
-    Box(modifier.background(Color(0xFF222428)), contentAlignment = Alignment.Center) {
-        item.thumbnailUrl?.let { AsyncImage(model.authorize(item, it), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    Box(modifier.background(if (whole && item.thumbnailUrl != null) Color.Black else Color(0xFF222428)), contentAlignment = Alignment.Center) {
+        item.thumbnailUrl?.let { url ->
+            AsyncImage(
+                model.authorize(item, url), null, Modifier.fillMaxSize(), contentScale = if (whole) ContentScale.Fit else ContentScale.Crop,
+                onSuccess = { loaded ->
+                    if (whole && VideoShape.ratio(item.aspectRatio) == null) loaded.result.image.let { VideoShape.ratio(it.width.toDouble(), it.height.toDouble()) }
+                        ?.let { model.video.previewShapes[item.id] = it.toFloat() }
+                },
+            )
+        }
         if (play) Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(8.dp))
     }
 }
@@ -198,6 +214,8 @@ fun InlineVideo(
     onExpand: (() -> Unit)? = null,
     /** Inside the gallery: already full screen, so no expand button. */
     inGallery: Boolean = false,
+    /** Takes the video's own shape, however long or tall, but no taller than this: the Video page's cards. The preview is then drawn just as the video will be. */
+    room: Dp? = null,
 ) {
     val center = LocalModel.current.video
     val playback = LocalModel.current.playback
@@ -212,12 +230,14 @@ fun InlineVideo(
     DisposableEffect(hostKey) { onDispose { center.inlineVisibility(hostKey, false); center.hostBounds -= hostKey } }
     // On screen for a moment and not started: the server is asked for its beginning ahead.
     LaunchedEffect(visible, current, item.id) { if (visible && !current) { delay(400); center.warm(item) } }
-    Box(modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp)).background(Color.Black).onGloballyPositioned { c -> c.placeInWindow()?.let { center.hostBounds[hostKey] = it } }.reportsVisibleFraction { fraction = it }) {
+    val shape = if (room == null) Modifier.fillMaxWidth().aspectRatio(aspect)
+    else Modifier.ownShape((VideoShape.ratio(item.aspectRatio)?.toFloat() ?: center.previewShapes[item.id] ?: VideoShape.USUAL.toFloat()), room)
+    Box(modifier.then(shape).clip(RoundedCornerShape(10.dp)).background(Color.Black).onGloballyPositioned { c -> c.placeInWindow()?.let { center.hostBounds[hostKey] = it } }.reportsVisibleFraction { fraction = it }) {
         when {
-            !current && !kept -> QueueMenuBox(item, Modifier.fillMaxSize().semantics { contentDescription = "Play video ${item.title}" }, onClick = { center.open(item, inline = true, host = hostKey) }) { Poster(item, Modifier.fillMaxSize()) }
+            !current && !kept -> QueueMenuBox(item, Modifier.fillMaxSize().semantics { contentDescription = "Play video ${item.title}" }, onClick = { center.open(item, inline = true, host = hostKey) }) { Poster(item, Modifier.fillMaxSize(), whole = room != null) }
             else -> {
                 val away = center.inSystemPip || center.inPlayerSheet || (center.presented && !center.handingBack)
-                if (!center.hasPicture) Poster(item, Modifier.fillMaxSize(), play = false)
+                if (!center.hasPicture) Poster(item, Modifier.fillMaxSize(), play = false, whole = room != null)
                 VideoSurface(center.player, Modifier.fillMaxSize(), holds = current && visible && !away, clear = true)
                 if (current && !away) InlineControls(center, if (inGallery) null else (onExpand ?: { center.expand() }), if (inGallery) null else ({ playback.showsFullPlayer = true }))
                 // (A picture left behind still plays the video here when tapped.)
@@ -225,6 +245,14 @@ fun InlineVideo(
             }
         }
     }
+}
+
+/** As wide as there is room for, and as tall as a video of [ratio] then is, up to [room]. */
+private fun Modifier.ownShape(ratio: Float, room: Dp): Modifier = fillMaxWidth().layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val height = VideoShape.height(width.toFloat(), ratio, room.toPx(), 200.dp.toPx()).roundToInt()
+    val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(width, height))
+    layout(width, height) { placeable.place(0, 0) }
 }
 
 /**
