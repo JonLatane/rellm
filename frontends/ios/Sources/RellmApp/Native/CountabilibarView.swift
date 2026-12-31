@@ -77,8 +77,6 @@ private struct CountabilibarContent: View {
     @ObservedObject var expansion: CountabilibarExpansion
 
     @Environment(\.appTheme) private var theme
-    /// Whether chips are scrolled past the pages' leading and trailing edges, under what is there.
-    @State private var isUnder = ChipsUnder()
 
     private var chips: [Countabilibar.SourceCount] { bar.chips }
     private var showsAuthors: Bool { bar.showsAuthors }
@@ -121,39 +119,23 @@ private struct CountabilibarContent: View {
     private func scroller(_ bleed: BarBleed) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             row
+                .modifier(BlursUnderStrip(leading: Self.strip(bleed.leading), trailing: Self.strip(bleed.trailing)))
                 .padding(.leading, Self.margin + bleed.leading)
                 .padding(.trailing, Self.margin + bleed.trailing)
                 .clearingSideColumn()
         }
-        .modifier(ReportsChipsUnder(under: $isUnder))
+        .coordinateSpace(.named(BlursUnderStrip.bar))
+        // (Clipped at its ends only: a blurred chip's edge fades out a little above and below the row.)
+        .scrollClipDisabled()
+        .clipShape(EndsClip())
         // (Only ever as tall as the chips: over the pages it is offered the whole window's height, and would take their touches.)
         .fixedSize(horizontal: false, vertical: true)
-        .overlay(alignment: .leading) { frost(width: bleed.leading, edge: .leading, shown: isUnder.leading) }
-        .overlay(alignment: .trailing) { frost(width: bleed.trailing, edge: .trailing, shown: isUnder.trailing) }
         .animation(Motion.smooth(duration: 0.3), value: chips.map(\.id))
     }
 
-    /// Blurs the chips under the control strip, where the system's clock and battery are drawn over them (the strip's own tabs start
-    /// further down, on glass of their own). Only while there are any, so the strip is otherwise its plain color. A phone's
-    /// camera side has nothing to read over them, and the sidebar is glass itself.
-    @ViewBuilder
-    private func frost(width: CGFloat, edge: HorizontalEdge, shown: Bool) -> some View {
-        if width >= NavBarMetrics.sideStripMinInset {
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Rectangle().fill(theme.bar.opacity(0.45))
-            }
-            .mask(
-                LinearGradient(
-                    stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.2)],
-                    startPoint: edge == .leading ? .trailing : .leading, endPoint: edge == .leading ? .leading : .trailing))
-            .frame(width: width)
-            .opacity(shown ? 1 : 0)
-            .animation(Motion.smooth(duration: 0.2), value: shown)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-    }
+    /// The part of a bleed that is a control strip, whose clock and battery the system draws over the chips. A phone's camera side
+    /// has nothing to read over them, and the sidebar is glass itself.
+    private static func strip(_ width: CGFloat) -> CGFloat { width >= NavBarMetrics.sideStripMinInset ? width : 0 }
 
     private var row: some View {
         HStack(spacing: 8) {
@@ -268,30 +250,70 @@ private struct CountabilibarContent: View {
     }
 }
 
-/// Whether a row of chips is scrolled so that some are under what covers its ends.
-private struct ChipsUnder: Equatable {
-    // (Where the system can't say, before iOS 18, the ends are always frosted.)
-    var leading = true
-    var trailing = true
-}
+/// Blurs what of the row of chips is under a control strip, this wide at either end of the bar (0 for none). It is the chips that
+/// are blurred, not a sheet of material over them: a material has a tint of its own, which drew a grey band across the strip, chips
+/// under it or not. So the row is drawn twice, sharp over the page and blurred under the strip, the one fading into the other.
+private struct BlursUnderStrip: ViewModifier {
+    let leading: CGFloat
+    let trailing: CGFloat
 
-private struct ReportsChipsUnder: ViewModifier {
-    @Binding var under: ChipsUnder
+    /// The bar the row scrolls in.
+    static let bar = "countabilibar"
+    private static let radius: CGFloat = 7
+    /// How far into the strip the one gives way to the other.
+    private static let fade: CGFloat = 14
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.onScrollGeometryChange(for: ChipsUnder.self) { geometry in
-                ChipsUnder(
-                    leading: geometry.contentOffset.x > 1,
-                    trailing: geometry.contentSize.width - geometry.containerSize.width - geometry.contentOffset.x > 1)
-            } action: { _, new in
-                under = new
-            }
+        if leading > 0 || trailing > 0 {
+            content
+                .mask { part(underStrip: false) }
+                .overlay {
+                    content
+                        .blur(radius: Self.radius)
+                        .mask { part(underStrip: true) }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
         } else {
             content
         }
     }
+
+    /// Follows the row as it scrolls: where the bar's ends are, seen from the row.
+    private func part(underStrip: Bool) -> some View {
+        GeometryReader { geometry in
+            if let bar = geometry.bounds(of: .named(Self.bar)), bar.width > 0 {
+                LinearGradient(stops: stops(width: bar.width, underStrip: underStrip), startPoint: .leading, endPoint: .trailing)
+                    .frame(width: bar.width, height: geometry.size.height + 2 * EndsClip.reach)
+                    .offset(x: bar.minX, y: -EndsClip.reach)
+            }
+        }
+    }
+
+    private func stops(width: CGFloat, underStrip: Bool) -> [Gradient.Stop] {
+        let strip = underStrip ? Color.black : Color.clear
+        let page = underStrip ? Color.clear : Color.black
+        var stops: [Gradient.Stop] = []
+        if leading > 0 {
+            stops += [.init(color: strip, location: (leading - Self.fade) / width), .init(color: page, location: leading / width)]
+        } else {
+            stops.append(.init(color: page, location: 0))
+        }
+        if trailing > 0 {
+            stops += [.init(color: page, location: 1 - trailing / width), .init(color: strip, location: 1 - (trailing - Self.fade) / width)]
+        } else {
+            stops.append(.init(color: page, location: 1))
+        }
+        return stops
+    }
+}
+
+/// Clips a row at its two ends, and leaves what reaches a little above and below it.
+private struct EndsClip: Shape {
+    /// How far past the row a blurred chip can reach.
+    static let reach: CGFloat = 16
+    func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -EndsClip.reach)) }
 }
 
 /// The three feeds, as a picker. Following is left out when nobody is signed in anywhere (a segmented control can't grey out one segment).
