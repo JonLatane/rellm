@@ -53,6 +53,16 @@ extension EnvironmentValues {
     }
 }
 
+private struct BarBleedKey: EnvironmentKey { static let defaultValue = BarBleed() }
+
+extension EnvironmentValues {
+    /// How far the pages are from the window's side edges, which the chips in their top bars reach (`BarBleed`).
+    var barBleed: BarBleed {
+        get { self[BarBleedKey.self] }
+        set { self[BarBleedKey.self] = newValue }
+    }
+}
+
 private struct SidebarDragKey: EnvironmentKey { static let defaultValue: FollowingOffset? = nil }
 
 extension EnvironmentValues {
@@ -312,15 +322,16 @@ struct NativeTopBar: View {
     @EnvironmentObject private var session: NativeSession
     @Environment(\.appTheme) private var theme
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.barBleed) private var bleed
 
     var body: some View {
         VStack(spacing: 0) {
             row
             if let accessory {
+                // (It runs under the sidebar and leaves room for it itself; past the pages' edges its chips are drawn over them.)
                 accessory.view
+                    .environment(\.barChipsPlace, bleed.isZero ? .inline : .room)
                     .foregroundStyle(theme.onBar)
-                    // (Under the row, so beside the sidebar.)
-                    .clearingSideColumn()
                     .transition(.opacity)
             }
         }

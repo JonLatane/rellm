@@ -72,7 +72,7 @@ struct PostsBarAccessory: View {
         CountabilibarView(
             chips: model.chips, hasHidden: model.bar.hasHidden,
             toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
-            showAll: { model.showAll() }, failures: model.failures, inset: CountabilibarView.inBar)
+            showAll: { model.showAll() }, failures: model.failures, inBar: true)
     }
 }
 

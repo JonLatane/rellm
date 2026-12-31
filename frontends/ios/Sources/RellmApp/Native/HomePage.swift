@@ -248,7 +248,7 @@ struct HomeCountabilibar: View {
                 if usesStrip { strip.showAll() }
                 if usesEvents { events.showAll() }
             },
-            failures: failures, inset: CountabilibarView.inBar)
+            failures: failures, inBar: true)
     }
 }
 

@@ -22,7 +22,8 @@ name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-s
   app's own server, Username, Password, Log In / Create Account, and for any other "Sign in from <server>…"). Servers you aren't signed in to aren't labelled.
 * **One feed from several networks.** Posts come from every Rellm server you've added, and from the Mastodon and Bluesky
   accounts you've connected, merged into one list (Recent / Popular / Following) with the **Countabilibar** over it: a
-  chip per source (and person) with its post count and a checkbox to hide it.
+  chip per source (and person) with its post count and a checkbox to hide it. The chips scroll to the window's edges, under
+  the sidebar and the Duo's control strip.
 * **The brand is read from the server at launch.** The app doesn't need rebuilding when a server's name, logo, colors
   or navigation change.
 * **One app, iPhone, iPad and Mac.** The Mac version is the same target built as Mac Catalyst

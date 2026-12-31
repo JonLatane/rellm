@@ -2,6 +2,7 @@ package org.rellm.app.ui
 
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,11 +19,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckBox
+import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
@@ -47,8 +51,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -177,39 +183,37 @@ fun CountabilibarView(
 ) {
     if (chips.isEmpty()) return
     val model = LocalModel.current
-    val theme = LocalAppTheme.current
     var expanded by remember { mutableStateOf<String?>(null) }
+    val others by model.otherBrandings.collectAsState()
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fadingHorizontalScroll().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             for (chip in chips) {
-                val host = chip.source.takeIf { it.kind == SourceKind.RELLM }?.host
-                val others by model.otherBrandings.collectAsState()
-                androidx.compose.runtime.LaunchedEffect(host) { host?.let(model::learn) }
-                val look = sourceLook(chip.source, themeFor(host, others), model)
-                androidx.compose.material3.FilterChip(
-                    selected = !chip.isHidden,
-                    onClick = { onToggleSource(chip.source) },
-                    // A finger-sized target: taller than Material's chip.
-                    modifier = Modifier.heightIn(min = 44.dp),
-                    label = { Text("${chip.title}  ${chip.label}", maxLines = 1, color = if (chip.isHidden) theme.muted else look.onChip) },
-                    leadingIcon = if (look.logoUrl != null) ({ AsyncImage(look.logoUrl, null, Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))) }) else null,
-                    trailingIcon = if (chip.authors.size > 1 && onToggleAuthor != null) ({
-                        Box(Modifier.size(40.dp).clip(RoundedCornerShape(20.dp)).clickable { expanded = if (expanded == chip.id) null else chip.id }, contentAlignment = Alignment.Center) {
-                            Icon(if (expanded == chip.id) Icons.Filled.Clear else Icons.Filled.Search, "People", Modifier.size(20.dp))
-                        }
-                    }) else null,
-                    colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(selectedContainerColor = look.chip, containerColor = Color.Transparent),
-                )
+                // (By source, so that a chip keeps its own fading colors when the counts put it somewhere else.)
+                androidx.compose.runtime.key(chip.id) {
+                    val host = chip.source.takeIf { it.kind == SourceKind.RELLM }?.host
+                    androidx.compose.runtime.LaunchedEffect(host) { host?.let(model::learn) }
+                    SourceChip(
+                        chip, themeFor(host, others), isOpen = onToggleAuthor != null && expanded == chip.id, onToggle = { onToggleSource(chip.source) },
+                        onOpen = if (onToggleAuthor != null) ({ expanded = if (expanded == chip.id) null else chip.id }) else null,
+                    )
+                }
             }
         }
         val open = chips.firstOrNull { it.id == expanded }
         if (open != null && onToggleAuthor != null) {
+            // Their checkboxes are in the color of the server the people are on, not of the one being viewed.
+            val server = themeFor(open.source.takeIf { it.kind == SourceKind.RELLM }?.host, others)
             Row(Modifier.fadingHorizontalScroll().padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (author in open.authors) {
                     androidx.compose.material3.FilterChip(
                         selected = !author.isHidden, onClick = { onToggleAuthor(author.author) }, modifier = Modifier.heightIn(min = 44.dp),
-                        label = { Text("${author.author.name}  ${author.label}", maxLines = 1) },
-                        leadingIcon = { Avatar(author.author, 18.dp) },
+                        label = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Avatar(author.author, 18.dp)
+                                Text("${author.author.name}  ${author.label}", maxLines = 1)
+                            }
+                        },
+                        leadingIcon = { Icon(checkbox(!author.isHidden), null, Modifier.size(20.dp), tint = server.anchor) },
                     )
                 }
             }
@@ -217,13 +221,40 @@ fun CountabilibarView(
     }
 }
 
-class SourceLook(val chip: Color, val onChip: Color, val logoUrl: String?)
+private fun checkbox(checked: Boolean) = if (checked) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank
 
-/** A source's chip colors and logo: a Rellm server's own primary and logo, Mastodon/Bluesky a medium grey. */
-fun sourceLook(source: FeedSource, theme: AppTheme, model: org.rellm.app.AppModel): SourceLook = when (source.kind) {
-    SourceKind.RELLM -> SourceLook(theme.primary, theme.onPrimary, theme.branding.squareLogoMediaId(theme.dark)?.let { ServerEndpointUrl.media(source.host, it) })
-    SourceKind.MASTODON -> SourceLook(Color(0xFF7A7D84), Color.White, null)
-    SourceKind.BLUESKY -> SourceLook(Color(0xFF7A7D84), Color.White, null)
+/**
+ * One source's chip, as the iOS app's: a checkbox in its server's navigation color, then its logo, name and count, which open its people
+ * ([onOpen]; without it the whole chip is the checkbox). While they are listed the chip is filled with the navigation color, its text in the
+ * color that contrasts, and the checkbox is in the primary color; all three fade from the one to the other. Mastodon and Bluesky, which have no
+ * theme of their own, wear the app's.
+ */
+@Composable
+private fun SourceChip(chip: Countabilibar.SourceCount, server: AppTheme, isOpen: Boolean, onToggle: () -> Unit, onOpen: (() -> Unit)?) {
+    val fade = androidx.compose.animation.core.tween<Color>(300)
+    val fill by animateColorAsState(if (isOpen) server.nav else server.primary.copy(alpha = if (chip.isHidden) 0.06f else 0.16f), fade, label = "chip")
+    val ink by animateColorAsState(if (isOpen) server.onNav else LocalAppTheme.current.text, fade, label = "chip text")
+    val box by animateColorAsState(if (isOpen) server.anchor else server.navAnchor, fade, label = "chip checkbox")
+    val logo = if (chip.source.kind == SourceKind.RELLM) server.branding.squareLogoMediaId(server.dark)?.let { ServerEndpointUrl.media(chip.source.host, it) } else null
+    val toggles = Modifier.toggleable(!chip.isHidden, role = Role.Checkbox, onValueChange = { onToggle() })
+    Row(
+        Modifier.clip(CircleShape).background(fill).border(1.5.dp, server.cardBorder, CircleShape).then(if (onOpen == null) toggles else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(44.dp).then(if (onOpen != null) toggles else Modifier), contentAlignment = Alignment.Center) {
+            Icon(checkbox(!chip.isHidden), if (onOpen != null) chip.title else null, Modifier.size(22.dp), tint = box)
+        }
+        Row(
+            Modifier.heightIn(min = 44.dp)
+                .then(if (onOpen != null) Modifier.clickable(onClickLabel = if (isOpen) "Hide people" else "Show people", onClick = onOpen) else Modifier)
+                .padding(end = 14.dp).alpha(if (chip.isHidden) 0.6f else 1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (logo != null) AsyncImage(logo, null, Modifier.size(20.dp).clip(RoundedCornerShape(4.dp)))
+            Text(chip.title, maxLines = 1, color = ink, fontSize = 14.sp)
+            Text(chip.label, maxLines = 1, color = ink.copy(alpha = ink.alpha * 0.7f), fontSize = 14.sp)
+        }
+    }
 }
 
 object ServerEndpointUrl {
