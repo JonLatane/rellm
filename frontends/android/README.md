@@ -10,7 +10,7 @@ Accounts / Messages / Starred / Create panels, Custom Tabs for links that leave 
 Picture included), Coil for images.
 
 * **Pages**: Home (the server's configuration: Events strip over the Posts feed, just one of them, or a single post), Posts,
-  Events (Row, List, Grid and Calendar -- month, week, day), Media / Video / Audio / Images, Market (browse; admins manage the products), People, About,
+  Events (List, Grid and Calendar -- month, week, day), Media / Video / Audio / Images, Market (browse; admins manage the products), People, About,
   profiles (Rellm, Mastodon, Bluesky), post / event / federated-post pages, My Media (edit details, delete), Sessions, Edit Profile, Settings.
 * **One feed from several networks**: every Rellm server you've added plus your Mastodon and Bluesky accounts, merged
   (Recent / Popular / Following) with the **Countabilibar**; paging uses the web app's frontier rule (`FeedPager`).
@@ -325,7 +325,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   to system Picture in Picture when the app is left, one queue for audio and video (reorder, remove, Play Next, Add to Queue) with notification and lock-screen controls for the audio, and silent looping
   `gifv` clips.
 * **Home** is one page: a single search, one merged Countabilibar (mixed event / post / person counts), pinned posts, the events strip
-  and the posts feed. **Events** have Row / List / Grid / Calendar (month, week, day) with the started-or-long filter.
+  and the posts feed. **Events** have List / Grid / Calendar (month, week, day) with the started-or-long filter.
 * **Profiles**: follow states (Follow, Follow Back, Requested, Following / Friends), follower / following / friends lists, follow-request
   approval, contact details, federated Rellm profiles (linked Mastodon / Bluesky accounts, cross-checked, with unverified warnings),
   Posts / Events sections, Share and Open in Browser. **Edit Profile** covers picture, username, bio, privacy, email / phone with

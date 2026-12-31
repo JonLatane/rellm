@@ -18,7 +18,8 @@ enum class EventLayout(val label: String) {
     LIST("List"), GRID("Grid"), ROW("Row"), CALENDAR("Calendar");
 
     companion object {
-        fun allowed(embedded: Boolean) = if (embedded) listOf(ROW, CALENDAR) else listOf(LIST, GRID, ROW, CALENDAR)
+        /** The Events tab has the list, the grid and the calendar; an embedded copy (Home, a profile) is a strip: a row or a calendar. */
+        fun allowed(embedded: Boolean) = if (embedded) listOf(ROW, CALENDAR) else listOf(LIST, GRID, CALENDAR)
         fun initial(embedded: Boolean, prefersCalendar: Boolean = true) = if (prefersCalendar) CALENDAR else if (embedded) ROW else LIST
         const val UPCOMING_DAYS = 120
     }
