@@ -1,5 +1,6 @@
 //! Specs for one-time sign-in codes (`logic::sign_in_codes`): `Login` with a `code_challenge`, and `RedeemSignInCode`.
 
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -17,7 +18,9 @@ use crate::tests::factories::*;
 
 type Conn = crate::db_connection::PgPooledConnection;
 
-const PASSWORD: &str = "correct horse battery staple";
+/// Random, so the specs hold no password of their own.
+static PASSWORD: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
+static WRONG_PASSWORD: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
 /// RFC 7636, appendix B: a verifier, and its `S256` challenge.
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
@@ -26,7 +29,7 @@ const OTHER_VERIFIER: &str = "0123456789012345678901234567890123456789012";
 fn user_with_password(conn: &mut Conn, name: &str) -> crate::models::User {
     let user = create_user(conn, name);
     diesel::update(users::table.find(user.id))
-        .set((users::password_salted_hash.eq(bcrypt::hash(PASSWORD, 4).unwrap()), users::has_password.eq(true)))
+        .set((users::password_salted_hash.eq(bcrypt::hash(PASSWORD.as_str(), 4).unwrap()), users::has_password.eq(true)))
         .execute(conn)
         .unwrap();
     users::table.select(crate::models::USER_COLUMNS).find(user.id).first(conn).unwrap()
@@ -49,7 +52,7 @@ fn log_in(conn: &mut Conn, name: &str, password: &str, challenge: Option<&str>, 
 }
 
 fn code_for(conn: &mut Conn, name: &str) -> String {
-    log_in(conn, name, PASSWORD, Some(CHALLENGE), None).unwrap().sign_in_code.unwrap().code
+    log_in(conn, name, &PASSWORD, Some(CHALLENGE), None).unwrap().sign_in_code.unwrap().code
 }
 
 fn redeem(conn: &mut Conn, code: &str, verifier: &str) -> Result<RefreshTokenResponse, Status> {
@@ -83,7 +86,7 @@ fn a_login_with_a_challenge_answers_a_code_and_makes_no_session() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
         let user = user_with_password(conn, "code_login");
-        let response = log_in(conn, "code_login", PASSWORD, Some(CHALLENGE), None).unwrap();
+        let response = log_in(conn, "code_login", &PASSWORD, Some(CHALLENGE), None).unwrap();
 
         assert!(response.refresh_token.is_none() && response.access_token.is_none());
         assert_eq!(response.user.unwrap().username, "code_login");
@@ -106,10 +109,10 @@ fn a_login_without_a_challenge_is_as_before_and_a_wrong_password_gets_no_code() 
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
         let user = user_with_password(conn, "code_plain");
-        let response = log_in(conn, "code_plain", PASSWORD, None, None).unwrap();
+        let response = log_in(conn, "code_plain", &PASSWORD, None, None).unwrap();
         assert!(response.refresh_token.is_some() && response.access_token.is_some() && response.sign_in_code.is_none());
 
-        let refused = log_in(conn, "code_plain", "not the password", Some(CHALLENGE), None).unwrap_err();
+        let refused = log_in(conn, "code_plain", &WRONG_PASSWORD, Some(CHALLENGE), None).unwrap_err();
         assert_eq!(refused.code(), Code::PermissionDenied);
         assert_eq!(sign_in_codes::table.filter(sign_in_codes::user_id.eq(user.id)).count().get_result::<i64>(conn).unwrap(), 0);
         Ok(())
@@ -122,7 +125,7 @@ fn the_code_and_the_verifier_make_a_session_named_for_whoever_redeems_it() {
     conn.test_transaction::<_, Status, _>(|conn| {
         let user = user_with_password(conn, "code_redeem");
         let expiry = SystemTime::now() + Duration::from_secs(30 * 24 * 60 * 60);
-        let code = log_in(conn, "code_redeem", PASSWORD, Some(CHALLENGE), Some(expiry)).unwrap().sign_in_code.unwrap().code;
+        let code = log_in(conn, "code_redeem", &PASSWORD, Some(CHALLENGE), Some(expiry)).unwrap().sign_in_code.unwrap().code;
 
         let response = redeem(conn, &code, VERIFIER).unwrap();
 
@@ -194,7 +197,7 @@ fn a_malformed_challenge_is_refused_before_the_password_is_looked_at() {
     conn.test_transaction::<_, Status, _>(|conn| {
         user_with_password(conn, "code_malformed");
         for challenge in ["", "abc", "not base64url at all, but 43 characters long", &format!("{CHALLENGE}=")] {
-            let status = log_in(conn, "code_malformed", "not the password", Some(challenge), None).unwrap_err();
+            let status = log_in(conn, "code_malformed", &WRONG_PASSWORD, Some(challenge), None).unwrap_err();
             assert_eq!((status.code(), status.message()), (Code::InvalidArgument, "code_challenge_invalid"));
         }
         Ok(())
