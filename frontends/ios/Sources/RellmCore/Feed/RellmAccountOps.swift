@@ -27,6 +27,9 @@ struct SessionItem: Identifiable, Equatable, Sendable {
         push = token.pushRegistrations.map(SessionPush.init)
     }
 
+    /// Its name on screen.
+    var shownName: String { deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Unnamed device" : deviceName }
+
     /// Whether it has not been active for a month (30 days). Never this device, nor one whose server doesn't say when it was last
     /// active: when it signed in says nothing about whether it is still in use.
     func isInactive(now: Date = Date()) -> Bool {

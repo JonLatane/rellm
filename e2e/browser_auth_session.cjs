@@ -242,7 +242,15 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     check("cancelling a rename changes nothing", (await other.locator(".sessions-device-name").textContent()) === "Rellm Flutter App on Android" && (await other.locator(".sessions-rename-input").count()) === 0);
 
     // Sign one other device out.
+    // (Every sign-out asks first; cancelling does nothing.)
+    const dialog = page.locator(".confirm-delete-button");
     await other.getByText("Sign Out", { exact: true }).click();
+    await dialog.waitFor({ timeout: 15000 });
+    await page.locator(".confirm-delete-modal").getByText("Cancel", { exact: true }).click();
+    await sleep(1000);
+    check("cancelling a sign-out leaves the device signed in", (await rows.count()) === 3 && (await accessTokenRpc(HOST, phone.refresh.token)).ok);
+    await other.getByText("Sign Out", { exact: true }).click();
+    await dialog.click();
     await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 2, null, { timeout: 15000 }).catch(() => {});
     check("signing a device out drops it from the page", (await rows.count()) === 2, `${await rows.count()} rows`);
     check("...and ends that session on the server, not the other", !(await accessTokenRpc(HOST, phone.refresh.token)).ok && (await accessTokenRpc(HOST, laptop.refresh.token)).ok);
@@ -255,20 +263,23 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       const tablet = await loginTokens(HOST, name, PASSWORD, undefined, { deviceName: "Old tablet" });
       ageSession(databaseUrl, name, "Old tablet", 40);
       await inactive.waitFor({ timeout: 25000 }).catch(() => {});
-      const listed = await page.locator(".sessions-device-name, .sessions-sign-out-inactive").allTextContents();
-      check("a session not active for a month has the button right above it", listed.indexOf("Old tablet") === listed.indexOf("Sign Out Sessions Inactive For A Month") + 1 && listed.length === 4, listed.join(" | "));
+      const listed = await page.locator(".sessions-device-name, .sessions-sign-out-others, .sessions-sign-out-inactive").allTextContents();
+      check("a session not active for a month has the button right above it", listed.indexOf("Old tablet") === listed.indexOf("Sign Out Sessions Inactive For A Month") + 1 && listed.length === 5, listed.join(" | "));
+      check("...and 'Sign Out Everywhere Else' is right below this device", listed.indexOf("Sign Out Everywhere Else") === 1, listed.join(" | "));
       await inactive.click();
+      await dialog.click();
       await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 2 && !document.querySelector(".sessions-sign-out-inactive"), null, { timeout: 15000 }).catch(() => {});
       check("...which signs it out and goes away", (await rows.count()) === 2 && (await inactive.count()) === 0, `${await rows.count()} rows`);
       check("...on the server too, leaving the sessions in use", !(await accessTokenRpc(HOST, tablet.refresh.token)).ok && (await accessTokenRpc(HOST, laptop.refresh.token)).ok);
     }
 
     // ...and all the others.
-    await page.getByText("Sign Out All Other Devices", { exact: true }).click();
+    await page.getByText("Sign Out Everywhere Else", { exact: true }).click();
+    await dialog.click();
     await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 1, null, { timeout: 15000 }).catch(() => {});
-    check("'Sign Out All Other Devices' leaves only this one", (await rows.count()) === 1, `${await rows.count()} rows`);
+    check("'Sign Out Everywhere Else' leaves only this one", (await rows.count()) === 1, `${await rows.count()} rows`);
     check("...and the server agrees: the last other session is dead, this one alive", !(await accessTokenRpc(HOST, laptop.refresh.token)).ok && (await accessTokenRpc(HOST, tokens.refresh)).ok);
-    check("(and the button is gone with nobody left to sign out)", (await page.getByText("Sign Out All Other Devices", { exact: true }).count()) === 0);
+    check("(and the button is gone with nobody left to sign out)", (await page.getByText("Sign Out Everywhere Else", { exact: true }).count()) === 0);
     await context.close();
   }
 

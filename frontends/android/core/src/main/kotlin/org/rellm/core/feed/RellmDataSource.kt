@@ -975,6 +975,14 @@ class RellmDataSource(
          */
         fun isInactive(now: Instant = Instant.now()): Boolean =
             !isThisDevice && lastActive != null && java.time.Duration.between(lastActive, now) > java.time.Duration.ofDays(30)
+
+        /** Its name on screen. */
+        val shownName: String get() = deviceName.ifBlank { "Unnamed device" }
+
+        companion object {
+            /** This device first, then the most recently active. */
+            val ORDER: Comparator<SessionItem> = compareByDescending<SessionItem> { it.isThisDevice }.thenByDescending { it.lastActive ?: it.createdAt ?: Instant.EPOCH }
+        }
     }
 
     private fun sessionItem(it: Authentication.RefreshTokenMetadata) = SessionItem(
@@ -997,7 +1005,7 @@ class RellmDataSource(
         val response = call("GetCurrentUserRefreshTokens", Empty.getDefaultInstance()) { Authentication.UserRefreshTokensResponse.parseFrom(it) }
         return response.refreshTokensList.map {
             sessionItem(it)
-        }.sortedWith(compareByDescending<SessionItem> { it.isThisDevice }.thenByDescending { it.lastActive ?: Instant.EPOCH })
+        }.sortedWith(SessionItem.ORDER)
     }
 
     /** One account and its sessions, as an admin sees them ([accountSessions]). */
@@ -1013,7 +1021,7 @@ class RellmDataSource(
             response.accountsList.map { entry ->
                 AccountSessionsItem(
                     adapter.author(entry.user), if (entry.hasLastActiveAt()) entry.lastActiveAt.toInstant() else null,
-                    entry.sessionsList.map { sessionItem(it) }.sortedByDescending { it.lastActive ?: Instant.EPOCH },
+                    entry.sessionsList.map { sessionItem(it) }.sortedWith(SessionItem.ORDER),
                 )
             },
             response.hasMore,

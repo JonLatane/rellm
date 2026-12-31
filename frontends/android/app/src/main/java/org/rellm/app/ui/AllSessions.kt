@@ -4,9 +4,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -15,24 +17,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -43,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -64,8 +70,10 @@ import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.RellmDataSource
+import org.rellm.core.feed.SessionListRow
 import org.rellm.core.feed.SessionsOverview
 import org.rellm.core.feed.SessionsRefreshInterval
+import org.rellm.core.feed.SignOutQuestion
 import org.rellm.core.feed.SourceKind
 
 private enum class SessionsTab(val title: String) { MINE("My Sessions"), ADMIN("Admin") }
@@ -118,16 +126,15 @@ fun SessionsPage() {
         if (shownTab == SessionsTab.ADMIN && adminAccount != null) {
             if (admins.size > 1) ServerPicker(admins, adminAccount) { adminHost = it }
             AdminSessionsRows(model.admin(adminAccount), expanded, { scope.launch { model.refresh(true, accounts, adminAccount) } }) { id -> expanded = if (id in expanded) expanded - id else expanded + id }
-        } else if (accounts.isEmpty()) {
-            Text("No one is signed in.", color = theme.muted)
         } else {
-            // (Keyed by account, so the rename dialog stays with the account that opened it when another's section disappears.)
-            for (account in accounts) key(account.id) {
+            // (With its model, so a section on its way out keeps showing what it had.)
+            AnimatedRows(accounts.map { it to model.card(it) }, { it.first.id }, 12.dp) { (account, card) ->
                 AccountSessionsSection(
-                    account, model.card(account), account.id !in collapsed,
+                    account, card, account.id !in collapsed,
                     { collapsed = if (account.id in collapsed) collapsed - account.id else collapsed + account.id },
                 ) { scope.launch { model.refresh(false, accounts, adminAccount) } }
             }
+            if (accounts.isEmpty()) Text("No one is signed in.", color = theme.muted)
         }
     }
 }
@@ -164,6 +171,8 @@ private fun AccountSessionsSection(account: RellmAccount, model: SessionsModel, 
     val theme = LocalAppTheme.current
     val scope = rememberCoroutineScope()
     var renaming by remember { mutableStateOf<RellmDataSource.SessionItem?>(null) }
+    // What the reader is being asked about signing out.
+    var signingOut by remember { mutableStateOf<SessionListRow?>(null) }
     val avatar = account.avatarMediaId?.let { ServerEndpoint(account.host)?.mediaUrl(it, "small") }?.let { app.authorize(it) }
     val items = model.items
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -183,26 +192,25 @@ private fun AccountSessionsSection(account: RellmAccount, model: SessionsModel, 
         if (!unfolded) return@Column
         model.error?.let { ErrorLine(it, onRetry = refresh) }
         if (items == null && model.error == null) Loading(Modifier.fillMaxWidth())
-        // The inactive ones are last anyway: the button that signs them out stands above the first of them.
-        val now = java.time.Instant.now()
-        val firstInactive = items?.firstOrNull { it.isInactive(now) }
-        for (s in items.orEmpty()) {
-            if (s == firstInactive) {
-                OutlinedButton({ scope.launch { model.signOutInactive() } }, enabled = !model.signingOutInactive) { Text("Sign Out Sessions Inactive For A Month") }
+        // One list for the devices and the buttons between them, which come and go with what they sign out.
+        if (items != null) AnimatedRows(SessionListRow.rows(items, java.time.Instant.now()), { it.key }, 8.dp) { row ->
+            when (row) {
+                is SessionListRow.Session -> SessionCard(account.host, row.item, { renaming = row.item }) { signingOut = row }
+                SessionListRow.SignOutEverywhereElse -> SignOutRow(SignOutQuestion.EVERYWHERE_ELSE) { signingOut = row }
+                SessionListRow.SignOutInactive -> SignOutRow(SignOutQuestion.INACTIVE, enabled = !model.signingOutInactive) { signingOut = row }
             }
-            SourceCard(FeedSource(SourceKind.RELLM, account.host)) { _ ->
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(s.deviceName.ifBlank { "Unnamed device" } + if (s.isThisDevice) " (this device)" else "", fontWeight = FontWeight.SemiBold)
-                    s.lastActive?.let { Text("Last active ${timeAgo(it)}", fontSize = 12.sp, color = theme.muted) }
-                    org.rellm.core.feed.SessionPush.summary(s.push)?.let { Text(it, fontSize = 12.sp, color = theme.muted) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton({ renaming = s }) { Text("Rename") }
-                        if (!s.isThisDevice) TextButton({ scope.launch { model.signOut(s) } }) { Text("Sign out") }
-                    }
+        }
+    }
+    signingOut?.let { row ->
+        SignOutDialog(SignOutQuestion.of(row, "${account.username}@${account.host}"), { signingOut = null }) {
+            scope.launch {
+                when (row) {
+                    is SessionListRow.Session -> model.signOut(row.item)
+                    SessionListRow.SignOutEverywhereElse -> model.signOutOthers()
+                    SessionListRow.SignOutInactive -> model.signOutInactive()
                 }
             }
         }
-        if ((items?.size ?: 0) > 1) OutlinedButton({ scope.launch { model.signOutOthers() } }) { Text("Sign out all other devices") }
     }
     renaming?.let { s ->
         var name by remember(s) { mutableStateOf(s.deviceName) }
@@ -215,6 +223,46 @@ private fun AccountSessionsSection(account: RellmAccount, model: SessionsModel, 
     }
 }
 
+@Composable
+private fun SessionCard(host: String, session: RellmDataSource.SessionItem, rename: () -> Unit, signOut: () -> Unit) {
+    val theme = LocalAppTheme.current
+    SourceCard(FeedSource(SourceKind.RELLM, host)) { _ ->
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(session.shownName + if (session.isThisDevice) " (this device)" else "", fontWeight = FontWeight.SemiBold)
+            session.lastActive?.let { Text("Last active ${timeAgo(it)}", fontSize = 12.sp, color = theme.muted) }
+            org.rellm.core.feed.SessionPush.summary(session.push)?.let { Text(it, fontSize = 12.sp, color = theme.muted) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(rename) { Text("Rename") }
+                if (!session.isThisDevice) TextButton(signOut) { Text(SignOutQuestion.ACTION, color = MaterialTheme.colorScheme.error) }
+            }
+        }
+    }
+}
+
+/** A row that is only a button, no taller than it: what it signs out is the sessions below it. */
+@Composable
+private fun SignOutRow(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // (Drawn at 36 dp without the 48 dp room a button otherwise takes; touches just outside it still count.)
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            OutlinedButton(
+                onClick, Modifier.height(36.dp), enabled, contentPadding = PaddingValues(horizontal = 16.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text(label) }
+        }
+    }
+}
+
+/** Asks before signing out (or disconnecting an account), in the words every client uses. */
+@Composable
+internal fun SignOutDialog(question: SignOutQuestion, dismiss: () -> Unit, proceed: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss, title = { Text(question.heading) }, text = { Text(question.message) },
+        confirmButton = { TextButton({ dismiss(); proceed() }) { Text(question.action, color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(dismiss) { Text("Cancel") } },
+    )
+}
+
 /** The admin listing's rows (observing the model, so each poll redraws them). */
 @Composable
 private fun AdminSessionsRows(model: AdminSessionsModel, expanded: Set<String>, retry: () -> Unit, toggle: (String) -> Unit) {
@@ -224,18 +272,23 @@ private fun AdminSessionsRows(model: AdminSessionsModel, expanded: Set<String>, 
     val current = model.listing
     if (current == null) { if (model.error == null) Loading(Modifier.fillMaxWidth()); return }
     if (current.accounts.isEmpty()) Text("No one is signed in.", color = theme.muted)
-    for (entry in current.accounts) {
-        val unfolded = entry.id in expanded
-        Column(Modifier.fillMaxWidth().clickable { toggle(entry.id) }.padding(vertical = 6.dp)) {
-            Text(entry.author.handle.ifEmpty { entry.author.name }, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(
-                (if (entry.sessions.size == 1) "1 session" else "${entry.sessions.size} sessions") + (entry.lastActive?.let { " · ${timeAgo(it)}" } ?: "") + if (unfolded) " ▲" else " ▼",
-                fontSize = 12.sp, color = theme.muted,
-            )
-            if (unfolded) for (s in entry.sessions) Column(Modifier.padding(start = 12.dp, top = 6.dp)) {
-                Text(s.deviceName.ifBlank { "Unnamed device" } + if (s.isThisDevice) " (this device)" else "", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                s.lastActive?.let { Text("Last active ${timeAgo(it)}", fontSize = 12.sp, color = theme.muted) }
-                org.rellm.core.feed.SessionPush.summary(s.push)?.let { Text(it, fontSize = 12.sp, color = theme.muted) }
+    // (Another server's accounts are another list, not this one's leaving.)
+    key(model.account.id) {
+        AnimatedRows(current.accounts, { it.id }, 12.dp) { entry ->
+            val unfolded = entry.id in expanded
+            Column(Modifier.fillMaxWidth().clickable { toggle(entry.id) }.padding(vertical = 6.dp)) {
+                Text(entry.author.handle.ifEmpty { entry.author.name }, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(
+                    (if (entry.sessions.size == 1) "1 session" else "${entry.sessions.size} sessions") + (entry.lastActive?.let { " · ${timeAgo(it)}" } ?: "") + if (unfolded) " ▲" else " ▼",
+                    fontSize = 12.sp, color = theme.muted,
+                )
+                if (unfolded) AnimatedRows(entry.sessions, { it.id.toString() }, 0.dp) { s ->
+                    Column(Modifier.padding(start = 12.dp, top = 6.dp)) {
+                        Text(s.shownName + if (s.isThisDevice) " (this device)" else "", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        s.lastActive?.let { Text("Last active ${timeAgo(it)}", fontSize = 12.sp, color = theme.muted) }
+                        org.rellm.core.feed.SessionPush.summary(s.push)?.let { Text(it, fontSize = 12.sp, color = theme.muted) }
+                    }
+                }
             }
         }
     }

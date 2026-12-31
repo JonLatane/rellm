@@ -129,6 +129,7 @@ import org.rellm.core.federation.MastodonException
 import org.rellm.core.feed.AccountDetails
 import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.SourceKind
+import org.rellm.core.feed.SignOutQuestion
 
 /** The sheets over the app: Accounts, Messages, Starred and Create. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -668,27 +669,27 @@ private fun AccountChip(
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     val id = row.key
-    class Shown(val look: ServerLook, val title: String, val badge: String, val avatar: String?, val problem: String?, val enabled: Boolean, val removeTitle: String, val remove: () -> Unit, val profile: ProfileRef)
+    class Shown(val look: ServerLook, val title: String, val badge: String, val avatar: String?, val problem: String?, val enabled: Boolean, val removeQuestion: SignOutQuestion, val remove: () -> Unit, val profile: ProfileRef)
     val shown: Shown = when (row) {
         is AccountRow.Rellm -> {
             val a = book.rellm.firstOrNull { it.id == id } ?: return
             val look = lookForHost(a.host)
             Shown(look, a.shownName, "${a.host} | ${look.name}", a.avatarMediaId?.let { org.rellm.core.ServerEndpoint(a.host)?.mediaUrl(it, "small")?.let(model::authorize) },
-                if (a.needsPassword) "Signed out. Sign in again below." else null, a.enabled, "Sign out", { scope.launch { controller.signOut(id) } }, ProfileRef.Rellm(a.username, a.host, userId = a.userId, accountId = a.id.takeIf { a.enabled && !a.needsPassword }))
+                if (a.needsPassword) "Signed out. Sign in again below." else null, a.enabled, SignOutQuestion.account("${a.username}@${a.host}"), { scope.launch { controller.signOut(id) } }, ProfileRef.Rellm(a.username, a.host, userId = a.userId, accountId = a.id.takeIf { a.enabled && !a.needsPassword }))
         }
         is AccountRow.Mastodon -> {
             val a = book.mastodon.firstOrNull { it.id == id } ?: return
             Shown(ServerLook.network(a.instanceHost, a.instanceHost, 0x6364FF, dark, logos[a.instanceHost]), a.displayName?.takeIf { it.isNotEmpty() } ?: a.username, a.handle, a.avatarUrl,
-                if (a.needsReauth) "Connect again below." else null, a.enabled, "Disconnect", { scope.launch { controller.disconnectMastodon(id) } }, ProfileRef.Mastodon(a.username, a.instanceHost))
+                if (a.needsReauth) "Connect again below." else null, a.enabled, SignOutQuestion.disconnecting(a.handle), { scope.launch { controller.disconnectMastodon(id) } }, ProfileRef.Mastodon(a.username, a.instanceHost))
         }
         is AccountRow.Bluesky -> {
             val a = book.bluesky.firstOrNull { it.id == id } ?: return
             Shown(ServerLook.network("Bluesky", "bsky.app", 0x0285FF, dark, butterfly = true), a.displayName?.takeIf { it.isNotEmpty() } ?: a.handle, "@${a.handle}", a.avatarUrl,
-                if (a.needsReauth) "Connect again below." else null, a.enabled, "Disconnect", { controller.removeLocal(id) }, ProfileRef.Bluesky(a.did))
+                if (a.needsReauth) "Connect again below." else null, a.enabled, SignOutQuestion.disconnecting("@${a.handle}"), { controller.removeLocal(id) }, ProfileRef.Bluesky(a.did))
         }
     }
     val look = shown.look
-    var menu by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
     Column(
         modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(look.primary.copy(alpha = if (shown.enabled) 1f else 0.55f)).animateContentSize()
             .reorderable(reorder, key = id, onDrop = { dragged, onto -> controller.moveAccountOnto(dragged, onto) }),
@@ -709,8 +710,8 @@ private fun AccountChip(
                 Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = look.onPrimary)
             }
             Box {
-                IconButton({ menu = true }, Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "${shown.removeTitle} ${shown.title}", tint = look.onPrimary, modifier = Modifier.size(18.dp)) }
-                DropdownMenu(menu, { menu = false }) { DropdownMenuItem({ Text(shown.removeTitle, color = MaterialTheme.colorScheme.error) }, { menu = false; shown.remove() }) }
+                IconButton({ confirming = true }, Modifier.size(32.dp)) { Icon(Icons.Filled.Close, "${shown.removeQuestion.action} ${shown.title}", tint = look.onPrimary, modifier = Modifier.size(18.dp)) }
+                if (confirming) SignOutDialog(shown.removeQuestion, { confirming = false }, shown.remove)
             }
         }
         if (expanded) Column(Modifier.fillMaxWidth().background(LocalAppTheme.current.background.copy(alpha = 0.92f)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
