@@ -202,6 +202,10 @@ Liquid Glass on macOS 26 and later and the regular look on macOS 14-15.
 * **One App Store Connect app.** The Mac build keeps the iOS bundle ID (`DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER =
   NO`), so in App Store Connect you add the **macOS** platform to the same app record (*the app -> add macOS*): iOS and
   macOS builds then share one listing, and a purchase covers both. CI uploads both from `main` (below).
+* **Its own file name.** The bundle is named after the brand (`PRODUCT_NAME` = `BRAND_APP_NAME`: `Bull City Social.app`).
+  Every app on a Mac lands in `/Applications`, so brands with one file name replace each other; `generate.sh` refuses a
+  name another brand has. Builds from before this were all `Rellm.app`: a Mac that has one should have every copy
+  deleted before installing the brands again from TestFlight.
 * **Sandboxed.** The Mac app runs in the App Sandbox with only what it needs (`Resources/Rellm.macOS.entitlements`:
   outgoing network connections); it is signed with the hardened runtime. Add a capability there when a feature needs one
   (posting with photos will want the camera and photo-library entitlements back).

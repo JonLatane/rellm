@@ -130,6 +130,16 @@ jobs:
         env:
           BRAND: ${{ matrix.brand }}
         run: scripts/generate.sh "$BRAND"
+      # Every brand's app is installed into the same /Applications on a Mac, so the bundles must not share a file name.
+      - name: Check that the app is named after its brand
+        working-directory: frontends/ios
+        run: |
+          set -euo pipefail
+          name="$(sed -n 's/^BRAND_APP_NAME = //p' Generated/Brand.xcconfig)"
+          settings="$(xcodebuild -project Rellm.xcodeproj -target Rellm -configuration Release -showBuildSettings)"
+          grep -E '^ *(FULL_PRODUCT_NAME|PRODUCT_MODULE_NAME) = ' <<<"$settings"
+          grep -qxE " *FULL_PRODUCT_NAME = $name\.app" <<<"$settings"
+          grep -qxE ' *PRODUCT_MODULE_NAME = Rellm' <<<"$settings"
       - name: swift test
         working-directory: frontends/ios
         run: swift test
