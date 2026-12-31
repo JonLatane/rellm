@@ -17,6 +17,8 @@
 //     until it is, `AccessToken` keeps the name current (a browser or OS update), and once it has been, it doesn't;
 //   * every session says when it was last active (the last time an access token was minted for it), and an admin can list every account's
 //     sessions, most recently active first (`GetAccountSessions`) -- nobody else can; needs E2E_DATABASE_URLS (run.sh sets it) to make an admin;
+//   * a federated sign-in's one-time code (`Login` with a `code_challenge`) comes without tokens, makes a session named for whoever
+//     redeems it, only with the right verifier, and only once;
 //   * five wrong passwords lock password login for that account -- even against the right one -- and a name nobody has is answered
 //     and limited exactly the same way;
 //   * a bad access token fails `invalid_auth_token` (the client's cue to refresh and retry) while a bad refresh token
@@ -24,7 +26,7 @@
 //
 // Usage: HOSTS=127.0.0.2,127.0.0.3 node e2e/auth_session.cjs   (HOSTS defaults to those two)
 
-const { PASSWORD, GRPC_PORT, call, decode, text, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshTokens, updateRefreshToken, listSessions, getAccountSessions, grantAdmin } = require("./grpc_web.cjs");
+const { PASSWORD, GRPC_PORT, call, decode, text, createAccountTokens, loginTokens, loginForCode, redeemSignInCode, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshTokens, updateRefreshToken, listSessions, getAccountSessions, grantAdmin } = require("./grpc_web.cjs");
 
 const HOSTS = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",");
 const UNAUTHENTICATED = "16";
@@ -334,6 +336,25 @@ async function badTokens(host) {
   check(host, "anonymous calls still work", anonymous.ok);
 }
 
+async function signInCodes(host, run) {
+  const { createHash, randomBytes } = require("crypto");
+  const username = `auth_session_${run}`;
+  const account = await createAccountTokens(host, username);
+  const verifier = randomBytes(32).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const signedIn = await loginForCode(host, username, challenge);
+  check(host, "a login with a code challenge answers a code and no tokens", signedIn.ok && !!signedIn.code && !signedIn.refresh && !signedIn.access, describe(signedIn));
+  check(host, "...and makes no session yet", (await listSessions(host, account.access.token)).sessions.length === 1);
+  const refused = (r) => !r.ok && r.statusMessage === "sign_in_code_invalid";
+  check(host, "the code is no good without the verifier", refused(await redeemSignInCode(host, signedIn.code, challenge)));
+  const redeemed = await redeemSignInCode(host, signedIn.code, verifier, { deviceName: "Another Site" });
+  check(host, "with it, the code is good for a session", redeemed.ok && (await getCurrentUser(host, redeemed.access.token)).ok, describe(redeemed));
+  check(host, "...named for whoever redeemed it", (await listSessions(host, account.access.token)).sessions.some((s) => s.deviceName === "Another Site"));
+  check(host, "a code works only once", refused(await redeemSignInCode(host, signedIn.code, verifier)));
+  const malformed = await loginForCode(host, username, "abc");
+  check(host, "a malformed challenge is refused", !malformed.ok && malformed.statusMessage === "code_challenge_invalid", describe(malformed));
+}
+
 (async () => {
   const run = Date.now().toString(36); // unique names, so a rerun against un-reset databases still passes
   await Promise.all(HOSTS.map(async (host, i) => {
@@ -343,6 +364,7 @@ async function badTokens(host) {
     await sessionManagement(host, `${run}_${i}_d`);
     await deviceNames(host, `${run}_${i}_f`);
     await lastActive(host, i, `${run}_${i}_g`);
+    await signInCodes(host, `${run}_${i}_h`);
     await loginThrottling(host, `${run}_${i}_e`);
   }));
   // Separately (they sleep for the refresh token's short lifetime), and in parallel across servers.

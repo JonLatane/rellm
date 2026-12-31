@@ -18,8 +18,8 @@ use rocket_cache_response::CacheResponse;
 
 /// The URL paths the native app opens (`AppRoute` on the app side parses the same ones). `/auth/app/*` is the end of a sign-in the app
 /// started through the server's own web page (`/auth/to/...?app=1`, see the Federated Authentication section of `rellm.proto`): the
-/// page's "Open the app" link carries the encrypted tokens there. (The web app's own `/auth/from/*` is deliberately not claimed: its
-/// key is in the browser, not the app.)
+/// page's "Open the app" link carries a one-time sign-in code there. (The web app's own `/auth/from/*` is deliberately not claimed: its
+/// secret is in the browser, not the app.)
 pub const APP_LINK_PATHS: [&str; 15] = [
     "/post/*", "/event/*", "/messages", "/", "/events", "/posts", "/people", "/about", "/market", "/media", "/video", "/videos", "/audio",
     "/images", "/auth/app/*",

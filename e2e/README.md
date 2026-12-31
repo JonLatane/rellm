@@ -21,7 +21,10 @@ real Elm SPA -- against each other. Nothing is stubbed.
   `User-Agent`, plus " via <host>" when the browser's `Origin` is another frontend than the server's own; a refresh from another frontend moves it) and can be renamed (the current one by default, another by id, never someone else's, at most 100 characters); every session
   has a last active time that advances when an access token is minted for it, and an admin (made with `E2E_DATABASE_URLS`, which `run.sh`
   exports) can list every account's sessions most recently active first -- no one else can.
-- (`auth_session.cjs` also checks that five wrong passwords lock password login for an account -- even against the right one -- and that a name nobody has is answered and limited the same way.)
+- (`auth_session.cjs` also checks that five wrong passwords lock password login for an account -- even against the right one -- and that a name nobody has is answered and limited the same way. So does the one-time code of a federated sign-in: no
+  tokens with it, one session, only for the right verifier, once.)
+- `browser_auth_session.cjs` also signs in from one server's own page (`/auth/to`) to the other's site, with that code and with the encrypted
+  tokens of the flow before it. Playwright answers the browser's `https://<host>` requests from the servers, since that flow demands https.
 - **`browser_auth_session.cjs`** (Playwright): the Elm SPA signed in with stored tokens in various states -- an access token the
   server rejects is refreshed without asking for the password; only a rejected *refresh* token flags the account as needing it;
   an unreachable server leaves the account alone; an idle app renews tokens before they run out; removing an account in the app ends its session on

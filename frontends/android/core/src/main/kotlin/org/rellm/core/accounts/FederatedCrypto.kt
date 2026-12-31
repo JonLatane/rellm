@@ -21,7 +21,8 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * The hybrid encryption of the Elm web app's federated sign-in (`Shared.FederatedAuth`, `public/index.html`'s `federatedAuthEncrypt`/
+ * How a Rellm server from before one-time sign-in codes ([BrowserSignInLink.Payload]) answers a sign-in: the hybrid encryption of the Elm web
+ * app's federated sign-in (`Shared.FederatedAuth`, `public/index.html`'s `federatedAuthEncrypt`/
  * `federatedAuthDecrypt`), so a Rellm server's `/auth/to` page can hand this app a fresh token pair that nothing in between can read:
  * ephemeral ECDH on P-256, HKDF-SHA256 (empty salt, empty info) into an AES-256-GCM key, a 12-byte IV, the 16-byte tag after the ciphertext.
  * Keys travel as base64url: the public key as the raw uncompressed point (65 bytes), the private key as PKCS#8; a payload is

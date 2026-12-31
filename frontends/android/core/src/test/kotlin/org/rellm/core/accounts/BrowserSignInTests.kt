@@ -5,6 +5,8 @@ import org.rellm.core.HttpRequest
 import org.rellm.core.HttpResponse
 import org.rellm.core.HttpTransport
 import org.rellm.core.RellmRpc
+import org.rellm.core.federation.Pkce
+import rellm.Authentication
 import rellm.Users
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,7 +15,86 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** Signing in through the server's own web page (`/auth/to`, the web app's "Sign in from <server>"): the link the app opens and the link the page returns. */
+/** Signing in through the server's own web page (`/auth/to`, the web app's "Sign in from <server>"), of a server that answers with a one-time code. */
+class BrowserSignInCodeTests {
+    private class MemoryStore : SecretStore {
+        var text: String? = null
+        override fun read() = text
+        override fun write(value: String?) { text = value }
+    }
+
+    /** Redeems code `good` for the sign-in whose link had [challenge], as the real server judges it. */
+    private class Server : HttpTransport {
+        var challenge = ""
+        val requests = mutableListOf<Authentication.RedeemSignInCodeRequest>()
+        private fun frame(flag: Int, payload: ByteArray) = byteArrayOf(flag.toByte()) + java.nio.ByteBuffer.allocate(4).putInt(payload.size).array() + payload
+        override suspend fun send(request: HttpRequest): HttpResponse {
+            if (!request.url.endsWith("/rellm.Rellm/RedeemSignInCode")) return HttpResponse(404, emptyMap(), ByteArray(0))
+            val asked = Authentication.RedeemSignInCodeRequest.parseFrom(request.body!!.drop(5).toByteArray())
+            requests += asked
+            val headers = mapOf("content-type" to "application/grpc-web+proto")
+            if (asked.code != "good" || Pkce.challenge(asked.codeVerifier) != challenge) {
+                return HttpResponse(200, headers, frame(0x80, "grpc-status: 3\r\ngrpc-message: sign_in_code_invalid\r\n".toByteArray()))
+            }
+            val response = Authentication.RefreshTokenResponse.newBuilder()
+                .setUser(Users.User.newBuilder().setId("u1").setUsername("jon"))
+                .setRefreshToken(Authentication.ExpirableToken.newBuilder().setToken("refresh-1"))
+                .setAccessToken(Authentication.ExpirableToken.newBuilder().setToken("access-1")).build()
+            return HttpResponse(200, headers, frame(0, response.toByteArray()) + frame(0x80, "grpc-status: 0\r\n".toByteArray()))
+        }
+    }
+
+    private fun service(pending: MemoryStore, net: Server) =
+        AccountService(MemoryStore(), rpc = RellmRpc(net), deviceName = "Test Phone", browserPendingStore = pending)
+
+    private fun payload(code: String, server: String = "bullcity.social") =
+        code + "." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(server.toByteArray())
+
+    /** Starts a sign-in, and has [net] expect it. */
+    private fun begin(service: AccountService, net: Server): String {
+        val url = service.beginBrowserSignIn("bullcity.social", "rellm.org").url
+        net.challenge = url.substringAfter("&code_challenge=")
+        return url
+    }
+
+    private suspend fun assertRefused(service: AccountService, payload: String) =
+        assertEquals(AccountError.SIGN_IN_REFUSED, assertFailsWith<AccountException> { service.finishBrowserSignIn(payload) }.error)
+
+    @Test fun theCodeIsTradedForASessionWithTheSecretTheLinkOnlyHashed() = runBlocking {
+        val pending = MemoryStore()
+        val net = Server()
+        val url = begin(service(pending, net), net)
+        assertEquals(43, net.challenge.length)
+        // A new service: the app was killed while the browser was open.
+        val account = service(pending, net).finishBrowserSignIn(payload("good"))
+        assertEquals("jon", account.username)
+        assertEquals("bullcity.social", account.host)
+        assertEquals("refresh-1", account.refreshToken)
+        assertEquals("Test Phone", net.requests.single().deviceName)
+        assertTrue(net.requests.single().codeVerifier !in url)
+        assertNull(pending.text, "the secret is spent")
+        val again = assertFailsWith<AccountException> { service(pending, net).finishBrowserSignIn(payload("good")) }
+        assertEquals(AccountError.NO_PENDING_SIGN_IN, again.error)
+    }
+
+    @Test fun anotherServersCodeIsRefusedWithoutSendingItTheSecret() = runBlocking {
+        val net = Server()
+        val s = service(MemoryStore(), net)
+        begin(s, net)
+        assertRefused(s, payload("good", server = "evil.example"))
+        assertTrue(net.requests.isEmpty())
+    }
+
+    @Test fun aRefusedCodeLeavesTheSignInWaiting() = runBlocking {
+        val net = Server()
+        val s = service(MemoryStore(), net)
+        begin(s, net)
+        assertRefused(s, payload("forged"))
+        assertEquals("jon", s.finishBrowserSignIn(payload("good")).username)
+    }
+}
+
+/** The same with a server from before one-time codes, which answers with encrypted tokens. */
 class BrowserSignInTests {
     private class MemoryStore : SecretStore {
         var text: String? = null
@@ -48,7 +129,7 @@ class BrowserSignInTests {
         val request = service(MemoryStore()).beginBrowserSignIn(" https://BullCity.Social/about ", "rellm.org")
         assertEquals("bullcity.social", request.server)
         assertTrue(request.url.startsWith("https://bullcity.social/auth/to/"), request.url)
-        assertTrue(request.url.endsWith("@rellm.org?app=1"), request.url)
+        assertTrue("@rellm.org?app=1&code_challenge=" in request.url, request.url)
         assertEquals(87, publicKeyOf(request.url).length, "a raw P-256 point, base64url")
     }
 
@@ -151,6 +232,13 @@ class BrowserSignInTests {
 }
 
 class BrowserSignInLinkTests {
+    @Test fun tellsACodeFromEncryptedTokens() {
+        // What the web app makes (`FederatedAuthTests.elm`).
+        assertEquals(BrowserSignInLink.Payload.Code("a-b_c", "bullcity.social:8443"), BrowserSignInLink.Payload.of("a-b_c.YnVsbGNpdHkuc29jaWFsOjg0NDM"))
+        assertEquals(BrowserSignInLink.Payload.Encrypted("a.b.c"), BrowserSignInLink.Payload.of("a.b.c"))
+        for (malformed in listOf("", "a", ".", "a.", ".YQ", "a.*", "a.b.c.d")) assertNull(BrowserSignInLink.Payload.of(malformed), malformed)
+    }
+
     @Test fun readsThePayloadOfALinkToThisAppsHost() {
         assertEquals("a-b_c.d.e", BrowserSignInLink.payload("https://bullcity.social/auth/app/a-b_c.d.e", "bullcity.social"))
         assertEquals("x.y.z", BrowserSignInLink.payload("https://www.BullCity.social/auth/app/x.y.z?x=1", "bullcity.social"))

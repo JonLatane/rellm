@@ -270,12 +270,13 @@ a pinned post or profile tab) or to the home page selects that tab; any other ad
 
 **Sign in from the server's own page** (`core/.../accounts/FederatedCrypto.kt`, `AccountService.beginBrowserSignIn`/`finishBrowserSignIn`, `AccountsPanel.kt`;
 the web app's "Sign in from <server>" counterpart, documented under *Federated Authentication* in `protos/rellm.proto`): in the add-account form's Rellm tab a
-known server gets **"Sign in from <server>..."**. It makes a one-time P-256 key, keeps the private half in a Keystore-encrypted store (15 minutes), and opens
-`https://<server>/auth/to/<public key>@<this app's host>?app=1` in the **default browser app itself** (not a Custom Tab), so the password is typed there at the
+known server gets **"Sign in from <server>..."**. It makes a one-time secret (PKCE), keeps it in a Keystore-encrypted store (15 minutes), and opens
+`https://<server>/auth/to/<public key>@<this app's host>?app=1&code_challenge=<the secret's hash>` in the **default browser app itself** (not a Custom Tab), so the password is typed there at the
 server's real address, where the password manager matches it by host, and never reaches the app. The page ends with an "Open the app" link to
-`https://<this app's host>/auth/app/<ciphertext>`, which the manifest's verified link filter delivers to `MainActivity`: the app decrypts it (tested against a
-payload made by the web app's own WebCrypto code, `FederatedCryptoTests`), refuses it unless it names the server asked for, reads who signed in with
-`GetCurrentUser` on that server and adds the account. **"Sign in Via Webview"**, a second button shown only while the admin Debug tab's switch of that name is on
+`https://<this app's host>/auth/app/<code>.<server>`, which the manifest's verified link filter delivers to `MainActivity`: the app refuses it unless it
+names the server asked for, trades the one-time code and its secret there for a session (`RedeemSignInCode`) and adds the account. A server from before those
+codes ignores the hash and hands over the session's tokens encrypted to the link's one-time P-256 public key instead, which the app still reads (tested against
+a payload made by the web app's own WebCrypto code, `FederatedCryptoTests`). **"Sign in Via Webview"**, a second button shown only while the admin Debug tab's switch of that name is on
 (off by default, kept on the device), shows the same page in a small `WebView` in a globe tab of the Accounts panel (just right of the first tab, only while a web
 sign-in is under way; only that server's https pages, the return link intercepted, cookies and storage cleared on close) under the warning "Entering important
 passwords in WebViews is always a bad idea, in any app." in the error color. The UI has only been compiled by eye (no Android SDK in the cloud sandbox).

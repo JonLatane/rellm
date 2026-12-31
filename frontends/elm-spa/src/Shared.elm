@@ -324,7 +324,6 @@ type Msg
     | HomeLinkClicked Bool
     | ScrollToTop
     | NavLinksScrolled { scrollLeft : Float, scrollWidth : Float, clientWidth : Float }
-    | NavigateExternal String
     | WindowResized Int Int
       -- `Ports.pushNotificationClicked`: a push notification for another server (cross-origin from
       -- this tab, so `service-worker.js` couldn't navigate to it itself) was clicked -- the payload
@@ -601,8 +600,12 @@ init req flags =
         ( accountsPanelModel, accountsPanelCmd ) =
             AccountsPanel.init req accountsPanelFlags blueskyAccountsFlags mastodonAccountsAndServersFlags
 
-        ( federatedAuthModel, federatedAuthCmd ) =
-            FederatedAuth.init federatedAuthFlags
+        federatedAuthModel : FederatedAuth.Model
+        federatedAuthModel =
+            FederatedAuth.init
+                { available = Decode.decodeValue (Decode.field "federatedAuthAvailable" Decode.bool) flags |> Result.withDefault False
+                , pending = federatedAuthFlags
+                }
 
         model : Model
         model =
@@ -678,7 +681,6 @@ init req flags =
     , Cmd.batch
         [ Cmd.map StarredPanelMsg serverStarsCmd
         , Cmd.map AccountsPanelMsg accountsPanelCmd
-        , Cmd.map FederatedAuthMsg federatedAuthCmd
         , Ports.setTheme (appliedTheme model)
 
         -- `mainFrontendHost`'s branding isn't fetched yet at this point, so
@@ -3766,9 +3768,6 @@ sharedUpdate req msg model =
               }
             , Cmd.none
             )
-
-        NavigateExternal url ->
-            ( model, Nav.load url )
 
         PushNotificationClicked rawUrl ->
             case PushNotificationLink.toInAppPath model.accounts.mainFrontendHost rawUrl of

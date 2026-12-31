@@ -237,6 +237,22 @@ nonisolated struct Rellm_LoginRequest: Sendable {
     set {request = .email(newValue)}
   }
 
+  /// Signs in *on behalf of another client*: a successful login then answers `RefreshTokenResponse.sign_in_code` in
+  /// place of tokens, and makes no session here. This is the `code_challenge` that client put in its link to this server's sign-in page
+  /// (see "Federated Authentication" in the protocol docs): the base64url (unpadded) SHA-256 hash of a secret only it knows, 43
+  /// characters. Only a client that has the secret can turn the code into tokens
+  /// ([`RedeemSignInCode`](#grpc-api-RedeemSignInCode)). The first phase of an SMS/email login ignores it. The session gets its
+  /// name from the client that redeems the code, so `device_name` is not used, while `expires_at` applies to the session's
+  /// refresh token as usual.
+  var codeChallenge: String {
+    get {_codeChallenge ?? String()}
+    set {_codeChallenge = newValue}
+  }
+  /// Returns true if `codeChallenge` has been explicitly set.
+  var hasCodeChallenge: Bool {self._codeChallenge != nil}
+  /// Clears the value of `codeChallenge`. Subsequent reads from it will return its default value.
+  mutating func clearCodeChallenge() {self._codeChallenge = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   nonisolated enum OneOf_Request: Equatable, Sendable {
@@ -247,6 +263,67 @@ nonisolated struct Rellm_LoginRequest: Sendable {
   }
 
   init() {}
+
+  fileprivate var _codeChallenge: String? = nil
+}
+
+/// Request for [`RedeemSignInCode`](#grpc-api-RedeemSignInCode).
+nonisolated struct Rellm_RedeemSignInCodeRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// `SignInCode.code`, as the sign-in page handed it back.
+  var code: String = String()
+
+  /// The secret whose SHA-256 hash was the login's `code_challenge`: 43 to 128 characters from `A-Z a-z 0-9 - . _ ~` (as PKCE's
+  /// `code_verifier`, RFC 7636).
+  var codeVerifier: String = String()
+
+  /// The name of the device the session is for. See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  /// describes the device from the request's `User-Agent`, as for a login.
+  var deviceName: String {
+    get {_deviceName ?? String()}
+    set {_deviceName = newValue}
+  }
+  /// Returns true if `deviceName` has been explicitly set.
+  var hasDeviceName: Bool {self._deviceName != nil}
+  /// Clears the value of `deviceName`. Subsequent reads from it will return its default value.
+  mutating func clearDeviceName() {self._deviceName = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _deviceName: String? = nil
+}
+
+/// A one-time code standing for a completed sign-in, returned by [`Login`](#grpc-api-Login) in place of tokens when the
+/// request has a `code_challenge`. It is safe to carry in a URL: it can be used once, soon, and only along with the secret
+/// behind the challenge.
+nonisolated struct Rellm_SignInCode: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The code, for [`RedeemSignInCode`](#grpc-api-RedeemSignInCode).
+  var code: String = String()
+
+  /// When the code stops working (5 minutes after the login).
+  var expiresAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_expiresAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_expiresAt = newValue}
+  }
+  /// Returns true if `expiresAt` has been explicitly set.
+  var hasExpiresAt: Bool {self._expiresAt != nil}
+  /// Clears the value of `expiresAt`. Subsequent reads from it will return its default value.
+  mutating func clearExpiresAt() {self._expiresAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _expiresAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
 }
 
 /// Request to login with username + password.
@@ -539,6 +616,17 @@ nonisolated struct Rellm_RefreshTokenResponse: Sendable {
   /// Clears the value of `verificationChallenge`. Subsequent reads from it will return its default value.
   mutating func clearVerificationChallenge() {self._verificationChallenge = nil}
 
+  /// Set *instead of* the tokens when this was a successful [`LoginRequest`](#rellm-LoginRequest) with a `code_challenge` (`user`
+  /// still says who signed in). A server that predates it ignores the challenge and answers with tokens.
+  var signInCode: Rellm_SignInCode {
+    get {_signInCode ?? Rellm_SignInCode()}
+    set {_signInCode = newValue}
+  }
+  /// Returns true if `signInCode` has been explicitly set.
+  var hasSignInCode: Bool {self._signInCode != nil}
+  /// Clears the value of `signInCode`. Subsequent reads from it will return its default value.
+  mutating func clearSignInCode() {self._signInCode = nil}
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -547,6 +635,7 @@ nonisolated struct Rellm_RefreshTokenResponse: Sendable {
   fileprivate var _accessToken: Rellm_ExpirableToken? = nil
   fileprivate var _user: Rellm_User? = nil
   fileprivate var _verificationChallenge: Rellm_VerificationChallenge? = nil
+  fileprivate var _signInCode: Rellm_SignInCode? = nil
 }
 
 /// Returned in [`RefreshTokenResponse.verification_challenge`](#rellm-RefreshTokenResponse) after the
@@ -1226,7 +1315,7 @@ nonisolated extension Rellm_AcceptPoliciesRequest: SwiftProtobuf.Message, SwiftP
 
 nonisolated extension Rellm_LoginRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".LoginRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}username_password\0\u{1}sms\0\u{1}email\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}username_password\0\u{1}sms\0\u{1}email\0\u{3}code_challenge\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1273,6 +1362,7 @@ nonisolated extension Rellm_LoginRequest: SwiftProtobuf.Message, SwiftProtobuf._
           self.request = .email(v)
         }
       }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self._codeChallenge) }()
       default: break
       }
     }
@@ -1298,11 +1388,98 @@ nonisolated extension Rellm_LoginRequest: SwiftProtobuf.Message, SwiftProtobuf._
     }()
     case nil: break
     }
+    try { if let v = self._codeChallenge {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 4)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Rellm_LoginRequest, rhs: Rellm_LoginRequest) -> Bool {
     if lhs.request != rhs.request {return false}
+    if lhs._codeChallenge != rhs._codeChallenge {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_RedeemSignInCodeRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RedeemSignInCodeRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}code\0\u{3}code_verifier\0\u{3}device_name\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.code) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.codeVerifier) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self._deviceName) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.code.isEmpty {
+      try visitor.visitSingularStringField(value: self.code, fieldNumber: 1)
+    }
+    if !self.codeVerifier.isEmpty {
+      try visitor.visitSingularStringField(value: self.codeVerifier, fieldNumber: 2)
+    }
+    try { if let v = self._deviceName {
+      try visitor.visitSingularStringField(value: v, fieldNumber: 3)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_RedeemSignInCodeRequest, rhs: Rellm_RedeemSignInCodeRequest) -> Bool {
+    if lhs.code != rhs.code {return false}
+    if lhs.codeVerifier != rhs.codeVerifier {return false}
+    if lhs._deviceName != rhs._deviceName {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_SignInCode: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SignInCode"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}code\0\u{3}expires_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.code) }()
+      case 2: try { try decoder.decodeSingularMessageField(value: &self._expiresAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.code.isEmpty {
+      try visitor.visitSingularStringField(value: self.code, fieldNumber: 1)
+    }
+    try { if let v = self._expiresAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 2)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_SignInCode, rhs: Rellm_SignInCode) -> Bool {
+    if lhs.code != rhs.code {return false}
+    if lhs._expiresAt != rhs._expiresAt {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -1526,7 +1703,7 @@ nonisolated extension Rellm_CreateThirdPartyRefreshTokenRequest: SwiftProtobuf.M
 
 nonisolated extension Rellm_RefreshTokenResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".RefreshTokenResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}refresh_token\0\u{3}access_token\0\u{1}user\0\u{3}verification_challenge\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}refresh_token\0\u{3}access_token\0\u{1}user\0\u{3}verification_challenge\0\u{3}sign_in_code\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -1538,6 +1715,7 @@ nonisolated extension Rellm_RefreshTokenResponse: SwiftProtobuf.Message, SwiftPr
       case 2: try { try decoder.decodeSingularMessageField(value: &self._accessToken) }()
       case 3: try { try decoder.decodeSingularMessageField(value: &self._user) }()
       case 4: try { try decoder.decodeSingularMessageField(value: &self._verificationChallenge) }()
+      case 5: try { try decoder.decodeSingularMessageField(value: &self._signInCode) }()
       default: break
       }
     }
@@ -1560,6 +1738,9 @@ nonisolated extension Rellm_RefreshTokenResponse: SwiftProtobuf.Message, SwiftPr
     try { if let v = self._verificationChallenge {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 4)
     } }()
+    try { if let v = self._signInCode {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 5)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -1568,6 +1749,7 @@ nonisolated extension Rellm_RefreshTokenResponse: SwiftProtobuf.Message, SwiftPr
     if lhs._accessToken != rhs._accessToken {return false}
     if lhs._user != rhs._user {return false}
     if lhs._verificationChallenge != rhs._verificationChallenge {return false}
+    if lhs._signInCode != rhs._signInCode {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

@@ -34,6 +34,7 @@ module Shared.AccountsPanel.RellmAccounts exposing
     , rellmAccountDisplayName
     , rellmAccountId
     , rellmServerHasRellmAccounts
+    , redeemFederatedSignIn
     , resolveFederatedRellmAccountTokens
     , tokenFromExpirable
     , upsertRellmAccount
@@ -559,7 +560,32 @@ applyPermissionsRefreshResult accId result accounts =
             accounts
 
 
-{-| The network step behind `Pages.Auth.From.EncryptedAccountAuthTokens_`'s auto-accept: resolves
+{-| The network step behind `Pages.Auth.From.EncryptedAccountAuthTokens_`: trades the one-time code `server`'s sign-in page handed back for a
+session there (`RedeemSignInCode`), with the secret it was asked for with. The server names the session for this browser and this
+site itself, from the request. `Nothing` as for `resolveFederatedRellmAccountTokens`.
+-}
+redeemFederatedSignIn : Bool -> List RellmServer -> { server : String, code : String, codeVerifier : String } -> Task Grpc.Error (Maybe ( User, RellmAccountAuthTokens ))
+redeemFederatedSignIn pageIsSecure servers { server, code, codeVerifier } =
+    federatedSignInRequest pageIsSecure
+        servers
+        server
+        (\connection ->
+            Grpc.new Rellm.redeemSignInCode { code = code, codeVerifier = codeVerifier, deviceName = Nothing }
+                |> Grpc.setHost (RellmServers.connectionUrl connection)
+                |> Grpc.toTask
+                |> Task.andThen
+                    (\resp ->
+                        case ( resp.user, resp.refreshToken, resp.accessToken ) of
+                            ( Just user, Just refreshToken, Just accessToken ) ->
+                                Task.succeed ( user, { server = server, refreshToken = tokenFromExpirable refreshToken, accessToken = tokenFromExpirable accessToken } )
+
+                            _ ->
+                                Task.fail (Grpc.UnknownGrpcStatus "Server response was missing user/token data.")
+                    )
+        )
+
+
+{-| The same for a server from before one-time codes, whose page handed back the tokens themselves: resolves
 `tokens.server`'s connection (reusing an already-connected one if this browser already knows it,
 otherwise negotiating fresh -- see `RellmServers.negotiateRellmServerConfig`), then calls
 `GetCurrentUser` with `tokens.accessToken` to hydrate everything else. The page uses the resulting
@@ -573,22 +599,6 @@ away: it only happens in the background, after this page has already redirected 
 resolveFederatedRellmAccountTokens : Bool -> List RellmServer -> RellmAccountAuthTokens -> Task Grpc.Error (Maybe ( User, RellmAccountAuthTokens ))
 resolveFederatedRellmAccountTokens pageIsSecure servers tokens =
     let
-        -- `Nothing` if this page is plaintext `http://localhost` (the only plaintext origin
-        -- federated auth tolerates) and `tokens.server` hasn't opted in to that -- see
-        -- `RellmServers.unsecureLocalhostAuthEnabled`. Otherwise the user, with the tokens to keep:
-        -- the ones received, or what `nameSessionVia` got back for them.
-        getCurrentUser : Connection -> ServerConfiguration -> Task Grpc.Error (Maybe ( User, RellmAccountAuthTokens ))
-        getCurrentUser connection config =
-            if pageIsSecure || RellmServers.unsecureLocalhostAuthEnabled config then
-                Grpc.new Rellm.getCurrentUser {}
-                    |> Grpc.setHost (RellmServers.connectionUrl connection)
-                    |> RellmServers.withAccessToken (Just tokens.accessToken.token)
-                    |> Grpc.toTask
-                    |> Task.andThen (\user -> nameSessionVia connection |> Task.map (\kept -> Just ( user, kept )))
-
-            else
-                Task.succeed Nothing
-
         -- The session was made by `/auth/to` on the *other* frontend, so it's named for that one. This request comes from
         -- this page, whose `Origin` the server names the session "via" (unless it is the server's own frontend) -- so
         -- "... via rellm.org" says where the account is actually used. Best-effort: a failure here only leaves the name as it
@@ -608,18 +618,45 @@ resolveFederatedRellmAccountTokens pageIsSecure servers tokens =
                     )
                 |> Task.onError (\_ -> Task.succeed tokens)
     in
-    case servers |> List.filter (\s -> s.frontendHost == tokens.server && s.connected /= Nothing) |> List.head of
+    federatedSignInRequest pageIsSecure
+        servers
+        tokens.server
+        (\connection ->
+            Grpc.new Rellm.getCurrentUser {}
+                |> Grpc.setHost (RellmServers.connectionUrl connection)
+                |> RellmServers.withAccessToken (Just tokens.accessToken.token)
+                |> Grpc.toTask
+                |> Task.andThen (\user -> nameSessionVia connection |> Task.map (Tuple.pair user))
+        )
+
+
+{-| Runs `request` on `host`'s connection: one this browser already has, else a fresh one. `Nothing`, with nothing sent, if this page is plaintext
+`http://localhost` (the only plaintext origin federated auth tolerates) and `host` hasn't opted in to that -- see
+`RellmServers.unsecureLocalhostAuthEnabled`.
+-}
+federatedSignInRequest : Bool -> List RellmServer -> String -> (Connection -> Task Grpc.Error a) -> Task Grpc.Error (Maybe a)
+federatedSignInRequest pageIsSecure servers host request =
+    let
+        ifAllowed : Connection -> ServerConfiguration -> Task Grpc.Error (Maybe a)
+        ifAllowed connection config =
+            if pageIsSecure || RellmServers.unsecureLocalhostAuthEnabled config then
+                Task.map Just (request connection)
+
+            else
+                Task.succeed Nothing
+    in
+    case servers |> List.filter (\s -> s.frontendHost == host && s.connected /= Nothing) |> List.head of
         Just server ->
             case RellmServers.connectionOf server of
                 Just connection ->
-                    getCurrentUser connection (RellmServers.configurationOf server)
+                    ifAllowed connection (RellmServers.configurationOf server)
 
                 Nothing ->
                     Task.fail Grpc.NetworkError
 
         Nothing ->
-            RellmServers.negotiateRellmServerConfig pageIsSecure tokens.server
-                |> Task.andThen (\( connection, config ) -> getCurrentUser connection config)
+            RellmServers.negotiateRellmServerConfig pageIsSecure host
+                |> Task.andThen (\( connection, config ) -> ifAllowed connection config)
 
 
 {-| Ensures `account`'s access token is valid as of now (refreshing it first

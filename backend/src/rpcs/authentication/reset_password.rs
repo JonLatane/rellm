@@ -133,6 +133,7 @@ pub fn reset_password_at(
             ))
             .execute(conn)?;
         if updated > 0 {
+            crate::logic::sign_in_codes::revoke_all(user_id, conn)?;
             let keep = if self_delete { keep_refresh_token_id } else { None };
             // (Two statements rather than `id <> keep` with a nullable `keep`: `<> NULL` matches nothing.)
             let revoked = match keep {

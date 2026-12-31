@@ -19,11 +19,13 @@
     - [GetAccountSessionsRequest](#rellm-GetAccountSessionsRequest)
     - [GetAccountSessionsResponse](#rellm-GetAccountSessionsResponse)
     - [LoginRequest](#rellm-LoginRequest)
+    - [RedeemSignInCodeRequest](#rellm-RedeemSignInCodeRequest)
     - [RefreshTokenMetadata](#rellm-RefreshTokenMetadata)
     - [RefreshTokenResponse](#rellm-RefreshTokenResponse)
     - [ResetPasswordRequest](#rellm-ResetPasswordRequest)
     - [SMSLoginRequest](#rellm-SMSLoginRequest)
     - [SessionPushRegistration](#rellm-SessionPushRegistration)
+    - [SignInCode](#rellm-SignInCode)
     - [UpdateRefreshTokenRequest](#rellm-UpdateRefreshTokenRequest)
     - [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse)
     - [UsernamePasswordLoginRequest](#rellm-UsernamePasswordLoginRequest)
@@ -977,39 +979,38 @@ credentials on `jonline.io`.
 
 Feature of the Elm web app (`frontends/elm-spa`; the native iOS and Android apps use the sending side of it too, see
 [Native apps](#native-apps-sign-in-from-the-servers-own-page) below) letting a user sign in to one Rellm server using
-an account they already have (or are willing to create) on a *different* Rellm server, without either backend ever
-seeing a plaintext token that isn&#39;t its own. In a browser it is pure browser-to-browser: two Elm SPA page routes
+an account they already have on a *different* Rellm server, without the first one ever seeing their credentials. It works
+like OAuth&#39;s authorization code flow with PKCE: two Elm SPA page routes
 ([`/auth/to/...`](#authtopublic_keyrequesting_host-sending-side) and
-[`/auth/from/...`](#authfromencrypted_account_auth_tokens-receiving-side)) exchange
-an encrypted pair of tokens via a full-page redirect; no gRPC/HTTP endpoint on either backend is involved beyond
-the [`Login`](#grpc-api-Login) RPC itself (plus [`GetCurrentUser`](#grpc-api-GetCurrentUser) on the receiving side,
-to hydrate everything else - see step 6).
+[`/auth/from/...`](#authfrompayload-receiving-side)) hand over a one-time code via a full-page redirect, and the
+receiving page trades the code for tokens directly with the server the account is on. No token is ever in a URL.
 
 1. Say a user is on `jonline.io`, adding a new account, and enters `bullcity.social` as the server. Since that
-isn&#39;t the current host, the Accounts panel offers a &#34;Sign in via bullcity.social&#34; button instead of (or alongside)
+isn&#39;t the current host, the Accounts panel offers a &#34;Sign in from bullcity.social&#34; button instead of (or alongside)
 a normal username/password form.
-2. Clicking it does a full-page navigation to `bullcity.social`, carrying `jonline.io`&#39;s ECDH public key (freshly
-generated in-browser and persisted for this purpose) and its own hostname in the URL: `/auth/to/{public_key}@jonline.io`.
-3. `bullcity.social` shows its own sign-in form (or, if already signed in there, a badge to reuse that session),
-plus a &#34;Sign back in here&#34; checkbox, checked by default.
-4. The user authenticates via the [`Login`](#grpc-api-Login) RPC. This always issues a *fresh* `refresh_token`/
-`access_token` pair, reserved purely for transfer back to `jonline.io` - it&#39;s never used to sign the browser into
-`bullcity.social` itself. If &#34;Sign back in here&#34; is checked, a **second**, independent [`Login`](#grpc-api-Login)
-call also runs, so `bullcity.social` gets its own local session too, and the two servers never end up sharing a
-token pair. (Hence &#34;1-2 refresh tokens.&#34;)
-5. Only `bullcity.social`&#39;s hostname and that fresh `refresh_token`/`access_token` pair are JSON-encoded and
-encrypted to `jonline.io`&#39;s public key from step 2 (ephemeral ECDH &#43; HKDF &#43; AES-GCM - see below) - nothing else
-about the account travels in the payload. The browser is then redirected back to `jonline.io` at
-`/auth/from/{ciphertext}`.
-6. `jonline.io` decrypts the payload with the private key it generated in step 2, calls
-[`GetCurrentUser`](#grpc-api-GetCurrentUser) against `bullcity.social` with the decrypted `access_token` to hydrate
-the rest of the account (user ID, username, avatar, permissions, etc. straight from `bullcity.social` itself
-rather than trusting a client-supplied copy of them), then adds it to its Accounts panel and navigates the user
-onward - no confirmation step. Either way, the one-time keypair generated in step 2 is discarded and a fresh one
-generated in its place, so it can&#39;t be reused for a second transfer.
+2. Clicking the button makes a random secret (the *verifier*) for this sign-in only, stores it with the name
+`bullcity.social` in the browser&#39;s storage for `jonline.io`, and does a full-page navigation there, carrying only the secret&#39;s
+SHA-256 hash (the *challenge*) and `jonline.io`&#39;s hostname: `/auth/to/{public_key}@jonline.io?code_challenge={challenge}`.
+(`{public_key}` is for servers that predate the code, [below](#servers-and-apps-from-before-the-one-time-code).)
+3. `bullcity.social` shows its own sign-in form, plus an &#34;Also sign in here&#34; checkbox, checked by default.
+4. The user authenticates via the [`Login`](#grpc-api-Login) RPC, sent with the `code_challenge`. The server answers with a
+one-time `sign_in_code`, not tokens: no session exists yet. If &#34;Also sign in here&#34; is checked, a **second**, independent
+[`Login`](#grpc-api-Login) call also runs, so `bullcity.social` gets its own local session too, and the two sites never end
+up sharing a token pair.
+5. The browser is redirected back to `jonline.io` at `/auth/from/{payload}`, the payload being
+`{code}.{base64url(server)}`: the code, and the host of the server it is from (with its port, if not 443).
+6. `jonline.io` checks that the server named is exactly the one it asked in step 2, port included. It then calls
+[`RedeemSignInCode`](#grpc-api-RedeemSignInCode) there, at the address it stored rather than the one in the link (which anyone can
+write), with the code and its verifier. That makes the
+session (named for the browser and site now using it) and returns its tokens and the user. The account is added to the Accounts
+panel and the user navigated onward - no confirmation step. The verifier is then discarded.
+It must never be used for another sign-in, even if this one failed or was abandoned: `bullcity.social` may have seen it.
 
-See the two [Web UI](#authtopublic_keyrequesting_host-and-authfromencrypted_account_auth_tokens-receiving-side)
-page routes below for the exact URL/crypto shape.
+What this rests on: someone who reads the links (browser history, a proxy&#39;s log, another app) has the challenge and a
+code, which are useless without the verifier -- and the code is dead once redeemed, or after 5 minutes. Hashing is all the
+cryptography there is outside of TLS, so there is nothing in a recorded link to decrypt later, by quantum computer or
+otherwise. Checking the server&#39;s name in step 6 stops a hostile server from passing off another server&#39;s code
+as its own to be sent the pair of them.
 
 ##### Native apps: sign in from the server&#39;s own page
 The iOS and Android apps use the same sending side, [`/auth/to`](#authtopublic_keyrequesting_host-sending-side), so
@@ -1017,25 +1018,35 @@ the person types their password into **their own browser**, at the server&#39;s 
 matches it by host and the page is the server&#39;s own -- and never into the app. The app is the *requesting* side:
 
 1. In the add-account form the person types a Rellm server and taps &#34;Sign in from {server}...&#34;. The app makes a
-one-time ECDH (P-256) keypair, keeps the private half (in the Keychain/Keystore, for 15 minutes at most) and opens
-`https://{server}/auth/to/{public_key}@{app_host}?app=1` in the system&#39;s **default browser** -- never an in-app
-sheet or Custom Tab -- so the page and the person&#39;s saved logins are the browser&#39;s own. `{app_host}` is the host the
-app itself is a native client of (`rellm.org`, `bullcity.social`, ...), the one that names the app in its
+one-time verifier, keeps it with the server&#39;s name (in the Keychain/Keystore, for 15 minutes at most) and opens
+`https://{server}/auth/to/{public_key}@{app_host}?app=1&amp;code_challenge={challenge}` in the system&#39;s **default browser**
+-- never an in-app sheet or Custom Tab -- so the page and the person&#39;s saved logins are the browser&#39;s own. `{app_host}` is
+the host the app itself is a native client of (`rellm.org`, `bullcity.social`, ...), the one that names the app in its
 `apple-app-site-association` / `assetlinks.json` files (below).
 2. [`/auth/to`](#authtopublic_keyrequesting_host-sending-side) behaves as in step 3-5 above, except that `app=1`
 makes the &#34;also sign in here&#34; box start unchecked and the page, instead of redirecting, shows &#34;You&#39;re signed in&#34;
-with an **&#34;Open the {app_host} app&#34;** link to `https://{app_host}/auth/app/{ciphertext}` (the same
-`ephemeral_public_key.iv.ciphertext` payload). iOS opens an app from a link only when the person taps it, which is
-why the page asks for a tap rather than redirecting.
+with an **&#34;Open the {app_host} app&#34;** link to `https://{app_host}/auth/app/{payload}` (the same payload). iOS opens an
+app from a link only when the person taps it, which is why the page asks for a tap rather than redirecting.
 3. `/auth/app/*` is claimed by the app (a universal link / Android App Link; it is deliberately the only part of this
-flow that is, and [`/auth/from`](#authfromencrypted_account_auth_tokens-receiving-side) is not, since the browser
-holds a web app&#39;s key). The app decrypts the payload with its one-time key, refuses it unless the decrypted
-server is the one it asked, calls [`GetCurrentUser`](#grpc-api-GetCurrentUser) against that server with the
-decrypted `access_token`, and adds the account. The key is spent either way, and a payload for another key (a
-stale tab, a forged link) just fails to decrypt. Where the app is not installed, `/auth/app/{ciphertext}` is an
-ordinary Elm page saying the sign-in is meant for an app.
+flow that is, and [`/auth/from`](#authfrompayload-receiving-side) is not, since the browser
+holds a web app&#39;s secret). The app refuses the payload unless it names the server it asked, calls
+[`RedeemSignInCode`](#grpc-api-RedeemSignInCode) there with its verifier, and adds the account; the verifier is then
+forgotten. Where the app is not installed, `/auth/app/{payload}` is an ordinary Elm page saying the sign-in is meant for an
+app.
 
-Nothing about the operation needs a new RPC. For a brand&#39;s app to open its own server&#39;s links (and the return link
+##### Servers and apps from before the one-time code
+Servers and apps update on their own schedules, so a requesting side always puts a second offer in its link: `{public_key}`, a
+one-time ECDH (P-256) public key. A server that knows `code_challenge` ignores the key. One that doesn&#39;t ignores the
+challenge instead, and does what every server used to: its page logs in for a *fresh* `refresh_token`/`access_token`
+pair and hands back `{&#34;server&#34;, &#34;refreshToken&#34;, &#34;accessToken&#34;}` encrypted to the key, as
+`{ephemeral_public_key}.{iv}.{ciphertext}` (each part base64url; ephemeral ECDH, HKDF-SHA256 with empty salt and info, AES-256-GCM).
+A page that is sent no `code_challenge`, by an older site or app, answers that way too. The receiving side tells the two payloads
+apart by their number of parts (two, or three); for this one it decrypts with its private key, checks the server the same
+way (native apps), reads the user with [`GetCurrentUser`](#grpc-api-GetCurrentUser) and keeps the tokens. Such a payload
+does hold tokens, protected by P-256 alone.
+
+##### What each server says about the apps
+For a brand&#39;s app to open its own server&#39;s links (and the return link
 above, which lives on the app&#39;s own host), that server need only name that brand&#39;s app (`APPLE_APP_IDS` and
 `ANDROID_APP_LINKS`; `docs/branding/brands.txt` lists the brands; `rellm deploy native_app_links` sets them).
 The apps&#39; saved-password suggestions need more: each app declares every brand&#39;s host as a place its sign-in
@@ -1059,7 +1070,7 @@ an admin turns on `FederationInfo.unsecure_localhost_federated_auth_enabled` (ch
 Information &gt; Federation tab, saved on toggle). Without it:
 * [`/auth/to`](#authtopublic_keyrequesting_host-sending-side) refuses to log in or redirect when `{requesting_host}`
 is `localhost`, disabling its submit button and showing an error;
-* [`/auth/from`](#authfromencrypted_account_auth_tokens-receiving-side), when loaded over plain `http://`, will not
+* [`/auth/from`](#authfrompayload-receiving-side), when loaded over plain `http://`, will not
 call [`GetCurrentUser`](#grpc-api-GetCurrentUser) with tokens from a server that hasn&#39;t opted in.
 
 With it enabled, `/auth/to` redirects to `http://localhost/...` (rather than `https://`) and shows a warning that the
@@ -1365,57 +1376,47 @@ Information about a (possibly federated) Rellm server.
 #### `/about`, `/about_rellm`: About
 This server&#39;s own About page, and a general &#34;what is Rellm&#34; page.
 
-#### `/auth/to/{public_key}@{requesting_host}` and `/auth/from/{encrypted_account_auth_tokens}`: Federated Sign-In
+#### `/auth/to/{public_key}@{requesting_host}` and `/auth/from/{payload}`: Federated Sign-In
 They&#39;re Elm
 SPA pages (served like any other SPA route) rather than backend/gRPC handlers, driving the
-[Federated Authentication](#federated-authentication) flow entirely in-browser via a pair of full-page redirects
-carrying an encrypted payload.
+[Federated Authentication](#federated-authentication) flow via a pair of full-page redirects.
 
 ##### `/auth/to/{public_key}@{requesting_host}`: sending side
 `Pages.Auth.To.Key_`. Reached only via the cross-origin redirect from step 2 above (built by the *requesting*
 origin&#39;s Accounts panel), never linked to directly.
 * **Path params**: `{public_key}` is the requesting origin&#39;s ECDH (P-256) public key, raw-exported and
-base64url-encoded; `{requesting_host}` is that origin&#39;s own hostname. The two are joined with a literal `@`
-(chosen because `@` never appears in the base64url/dot-joined ciphertext the
-[`/auth/from`](#authfromencrypted_account_auth_tokens-receiving-side) page below expects, so the split is
-unambiguous).
-* **Query params**: `start_path` - the app-relative path the user was on when they clicked &#34;Sign in via ...&#34;, so
+base64url-encoded, used only [without a `code_challenge`](#servers-and-apps-from-before-the-one-time-code);
+`{requesting_host}` is that origin&#39;s own hostname. The two are joined with a literal `@`, which is never in base64url.
+* **Query params**: `code_challenge` - the unpadded base64url SHA-256 hash of the requesting side&#39;s secret; its presence is what
+asks for a one-time code. `start_path` - the app-relative path the user was on when they clicked &#34;Sign in from ...&#34;, so
 they can be dropped back there after the round trip. Percent-encoded; passed through unchanged to the eventual
-[`/auth/from`](#authfromencrypted_account_auth_tokens-receiving-side) redirect. `app=1` marks a request from a native
+[`/auth/from`](#authfrompayload-receiving-side) redirect. `app=1` marks a request from a native
 app (see [Native apps](#native-apps-sign-in-from-the-servers-own-page)): the page then ends with an &#34;Open the
-app&#34; link to `https://{requesting_host}/auth/app/{ciphertext}` instead of redirecting.
-* **Behavior**: shows a sign-in form for *this* server (or a &#34;currently signed in as ...&#34; badge, if already
-authenticated here), plus a &#34;Sign back in here&#34;/&#34;Also sign in here&#34; checkbox (checked by default). Submitting
-calls the [`Login`](#grpc-api-Login) RPC (always a fresh login, never reusing stored tokens) to mint the transfer
-tokens; if the checkbox is checked, a second independent [`Login`](#grpc-api-Login) call also signs the browser
-into this server locally. `{requesting_host}`&#39;s hostname plus that fresh `refresh_token`/`access_token` pair are
-then AES-GCM-encrypted to `{public_key}` (fresh ephemeral ECDH keypair per encryption, shared secret via
-ECDH &#43; HKDF-SHA256, output `ephemeral_public_key.iv.ciphertext`, each part base64url) and the browser is
-redirected to `https://{requesting_host}/auth/from/{ciphertext}?start_path={start_path}`.
+app&#34; link to `https://{requesting_host}/auth/app/{payload}` instead of redirecting.
+* **Behavior**: shows a sign-in form for *this* server, plus an &#34;Also sign in here&#34; checkbox (checked by default). Submitting
+calls the [`Login`](#grpc-api-Login) RPC with the `code_challenge` (always a fresh login, never reusing stored tokens) for a
+one-time code; if the checkbox is checked, a second independent [`Login`](#grpc-api-Login) call also signs the browser
+into this server locally. The browser is then redirected to
+`https://{requesting_host}/auth/from/{payload}?start_path={start_path}`, with the payload `{code}.{base64url(server)}`.
 
-##### `/auth/from/{encrypted_account_auth_tokens}`: receiving side
+##### `/auth/from/{payload}`: receiving side
 `Pages.Auth.From.EncryptedAccountAuthTokens_`, closing the loop from
 [`/auth/to`](#authtopublic_keyrequesting_host-sending-side) above. Reached only via that redirect.
-* **Path params**: `{encrypted_account_auth_tokens}` is the `ephemeral_public_key.iv.ciphertext` blob produced by
-[`/auth/to`](#authtopublic_keyrequesting_host-sending-side).
+* **Path params**: `{payload}` is `{code}.{base64url(server)}`, or the three-part encrypted payload of
+[a server from before the code](#servers-and-apps-from-before-the-one-time-code).
 * **Query params**: `start_path`, passed through unchanged from
 [`/auth/to`](#authtopublic_keyrequesting_host-sending-side); defaults to `/` if missing.
-* **Behavior**: decrypts `{encrypted_account_auth_tokens}` using the private key this origin generated when it
-built the [`/auth/to`](#authtopublic_keyrequesting_host-sending-side) link (same ECDH &#43; HKDF-SHA256 &#43; AES-GCM
-derivation, in reverse), yielding `bullcity.social`&#39;s hostname and its `refresh_token`/`access_token`. Calls
-[`GetCurrentUser`](#grpc-api-GetCurrentUser) against that server with the decrypted `access_token` to hydrate the
-rest of the account, then adds it straight to the local Accounts panel and navigates to `start_path` - no
-confirmation step (decryption succeeding is itself the authenticity check: the ciphertext is AEAD-encrypted to
-this origin&#39;s own one-time private key, so a forged or replayed payload just fails to decrypt rather than
-producing a wrong-but-valid account). If either step fails (bad decrypt, or the `GetCurrentUser` call itself),
-an error is shown instead. Either way, once the flow completes (added, or failed), the one-time private key is
-discarded and a fresh keypair generated, so it&#39;s single-use per completed/failed transfer.
+* **Behavior**: refuses a payload naming a server other than the one this browser was sent to, calls
+[`RedeemSignInCode`](#grpc-api-RedeemSignInCode) there with the secret this origin made, adds the account it answers straight to
+the local Accounts panel and navigates to `start_path` - no confirmation step (the secret is itself the check: a code asked for
+by anyone else was issued for a different challenge). Once the account is added the one-time secret and key are
+discarded. If something fails an error is shown instead.
 
-##### `/auth/app/{encrypted_account_auth_tokens}`: native app return link
+##### `/auth/app/{payload}`: native app return link
 `Pages.Auth.App.EncryptedAccountAuthTokens_`. The link [`/auth/to`](#authtopublic_keyrequesting_host-sending-side)
 ends an `?app=1` request with. Where the native app is installed the system opens the app instead of the page
 (the path is in the app&#39;s `apple-app-site-association` / `assetlinks.json` claims); the page itself only explains
-that the sign-in was meant for an app, since a web browser holds no key for it.
+that the sign-in was meant for an app, since a web browser holds no secret for it.
 
 ### gRPC API
 
@@ -1424,7 +1425,8 @@ that the sign-in was meant for an app, since a web browser holds no key for it.
 | GetServiceVersion | [.google.protobuf.Empty](#google-protobuf-Empty) | [GetServiceVersionResponse](#rellm-GetServiceVersionResponse) | Get the version (from Cargo) of the Rellm service. *Publicly accessible.* |
 | GetServerConfiguration | [.google.protobuf.Empty](#google-protobuf-Empty) | [ServerConfiguration](#rellm-ServerConfiguration) | Gets the Rellm server&#39;s [`ServerConfiguration`](#rellm-ServerConfiguration). *Publicly accessible* -- some fields (e.g. `twilio_config`, `preferred_verification_apis`) are stripped for a non-admin caller, see that message&#39;s own field docs. |
 | CreateAccount | [CreateAccountRequest](#rellm-CreateAccountRequest) | [RefreshTokenResponse](#rellm-RefreshTokenResponse) | Creates a user account and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* |
-| Login | [LoginRequest](#rellm-LoginRequest) | [RefreshTokenResponse](#rellm-RefreshTokenResponse) | Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or contact method -- answers `too_many_attempts` (even to what would have been right) until it passes. A username that doesn&#39;t exist is limited and answered exactly like one that does. |
+| Login | [LoginRequest](#rellm-LoginRequest) | [RefreshTokenResponse](#rellm-RefreshTokenResponse) | Logs in a user and provides a `refresh_token` (along with an `access_token`). *Publicly accessible.* Guessing is limited: after a few wrong passwords (or, for SMS/email logins, wrong codes) within a window an account -- or contact method -- answers `too_many_attempts` (even to what would have been right) until it passes. A username that doesn&#39;t exist is limited and answered exactly like one that does. With a `code_challenge` it signs in for another client, and answers a one-time `sign_in_code` in place of the tokens. |
+| RedeemSignInCode | [RedeemSignInCodeRequest](#rellm-RedeemSignInCodeRequest) | [RefreshTokenResponse](#rellm-RefreshTokenResponse) | Turns a `sign_in_code` from [`Login`](#grpc-api-Login) into a session: a `refresh_token`, an `access_token` and the user. *Publicly accessible* - the code and the secret behind its challenge are the authorization. A code works once, within 5 minutes, and not after a password reset or signing out other devices. Anything wrong with either is `sign_in_code_invalid`. |
 | AccessToken | [AccessTokenRequest](#rellm-AccessTokenRequest) | [AccessTokenResponse](#rellm-AccessTokenResponse) | Gets a new `access_token` (and possibly a new `refresh_token`, which should replace the old one in client storage), given a `refresh_token`. *Publicly accessible.* |
 | GetCurrentUser | [.google.protobuf.Empty](#google-protobuf-Empty) | [User](#rellm-User) | Gets the current user. *Authenticated.* |
 | AcceptPolicies | [AcceptPoliciesRequest](#rellm-AcceptPoliciesRequest) | [User](#rellm-User) | Records that the current user accepts the server&#39;s privacy and/or media policy, naming the version they were shown. A version that is no longer current is refused (`policy_changed`): read the configuration again and show it. Returns the user, whose `pending_policies` says what is still to accept. *Authenticated.* |
@@ -1808,6 +1810,24 @@ Servers advertise which login methods they allow in
 | username_password | [UsernamePasswordLoginRequest](#rellm-UsernamePasswordLoginRequest) |  |  |
 | sms | [SMSLoginRequest](#rellm-SMSLoginRequest) |  |  |
 | email | [EmailLoginRequest](#rellm-EmailLoginRequest) |  |  |
+| code_challenge | [string](#string) | optional | Signs in *on behalf of another client*: a successful login then answers `RefreshTokenResponse.sign_in_code` in place of tokens, and makes no session here. This is the `code_challenge` that client put in its link to this server&#39;s sign-in page (see &#34;Federated Authentication&#34; in the protocol docs): the base64url (unpadded) SHA-256 hash of a secret only it knows, 43 characters. Only a client that has the secret can turn the code into tokens ([`RedeemSignInCode`](#grpc-api-RedeemSignInCode)). The first phase of an SMS/email login ignores it. The session gets its name from the client that redeems the code, so `device_name` is not used, while `expires_at` applies to the session&#39;s refresh token as usual. |
+
+
+
+
+
+
+<a name="rellm-RedeemSignInCodeRequest"></a>
+
+### RedeemSignInCodeRequest
+Request for [`RedeemSignInCode`](#grpc-api-RedeemSignInCode).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| code | [string](#string) |  | `SignInCode.code`, as the sign-in page handed it back. |
+| code_verifier | [string](#string) |  | The secret whose SHA-256 hash was the login&#39;s `code_challenge`: 43 to 128 characters from `A-Z a-z 0-9 - . _ ~` (as PKCE&#39;s `code_verifier`, RFC 7636). |
+| device_name | [string](#string) | optional | The name of the device the session is for. See `RefreshTokenMetadata.device_name` for the rules; if unset, the server describes the device from the request&#39;s `User-Agent`, as for a login. |
 
 
 
@@ -1849,6 +1869,7 @@ Returned when creating an account, logging in, or creating a third-party refresh
 | access_token | [ExpirableToken](#rellm-ExpirableToken) |  | An initial access token provided for convenience. |
 | user | [User](#rellm-User) |  | The user associated with the account that was created/logged into. |
 | verification_challenge | [VerificationChallenge](#rellm-VerificationChallenge) | optional | Set *instead of* the tokens and `user` when this was the first phase of a two-phase [`LoginRequest`](#rellm-LoginRequest) (SMS/email) or [`CreateAccountRequest`](#rellm-CreateAccountRequest): a code was sent (or, for login, would have been -- see `LoginRequest`), and the client should prompt for it and repeat the request with the code filled in. |
+| sign_in_code | [SignInCode](#rellm-SignInCode) | optional | Set *instead of* the tokens when this was a successful [`LoginRequest`](#rellm-LoginRequest) with a `code_challenge` (`user` still says who signed in). A server that predates it ignores the challenge and answers with tokens. |
 
 
 
@@ -1907,6 +1928,24 @@ Describes where it delivers, never the secret endpoint or device token itself.
 | target | [string](#string) |  | What it delivers to: for `WEB` the push service&#39;s host name (e.g. `fcm.googleapis.com`, `web.push.apple.com`); for `APNS` the app&#39;s bundle ID; for `FCM` the app&#39;s package name. |
 | sandbox | [bool](#bool) |  | `APNS` only: the token is for Apple&#39;s sandbox (a development build) rather than production. |
 | created_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) | optional | When the registration was made (registering again moves it to the newest session and resets this). |
+
+
+
+
+
+
+<a name="rellm-SignInCode"></a>
+
+### SignInCode
+A one-time code standing for a completed sign-in, returned by [`Login`](#grpc-api-Login) in place of tokens when the
+request has a `code_challenge`. It is safe to carry in a URL: it can be used once, soon, and only along with the secret
+behind the challenge.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| code | [string](#string) |  | The code, for [`RedeemSignInCode`](#grpc-api-RedeemSignInCode). |
+| expires_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the code stops working (5 minutes after the login). |
 
 
 
