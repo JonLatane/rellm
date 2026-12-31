@@ -201,7 +201,7 @@ restart_backend:
 delete_backend:
 	$(MAKE) -C deploys delete_backend
 get_backend_version:
-	@$(MAKE) -C deploys/releases get_backend_version
+	@sed -n 's/^version = "\(.*\)"/\1/p' backend/Cargo.toml | head -n 1
 
 # Targets for managing an existing deployment on your K8s cluster, so you can quickly setup DNS and setup an admin.
 backend_shell:
@@ -299,7 +299,7 @@ local_object_storage_delete:
 	$(MAKE) -C backend local_object_storage_delete
 
 ############################################################################
-# FULLSTACK DEV/RELEASE-RELATED TARGETS: More in deploys/releases/Makefile
+# FULLSTACK DEV TARGETS
 ############################################################################
 
 # Fails unless `protoc` is the version CI regenerates with (protos/PROTOC_VERSION); see protos/check_protoc_version.sh.
