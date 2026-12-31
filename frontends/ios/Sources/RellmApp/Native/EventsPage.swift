@@ -16,6 +16,8 @@ struct EventsContent: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.tabIsFront) private var tabIsFront
     @Environment(\.scenePhase) private var scenePhase
+    /// (Told which layout it is following: changing it shows what is there already, at once.)
+    @State private var arrivals = Arrivals()
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
@@ -41,7 +43,9 @@ struct EventsContent: View {
             case .list: list
             case .grid: grid
             case .row: row
-            case .calendar: EventsCalendarView(model: model, strip: strip)
+            case .calendar:
+                let _ = arrivals.note([], of: EventLayout.calendar.rawValue)
+                EventsCalendarView(model: model, strip: strip)
             }
         }
         .padding(.horizontal, strip ? 0 : 12)
@@ -69,39 +73,55 @@ struct EventsContent: View {
     @ViewBuilder
     private var list: some View {
         let days = model.agenda
+        let rows = days.flatMap { entry in [Self.key(entry.day)] + entry.events.map { Self.key(entry.day, $0) } }
+        let _ = arrivals.note(rows, of: EventLayout.list.rawValue)
         if model.isLoading && days.isEmpty {
             ProgressView().frame(maxWidth: .infinity).padding()
         } else if days.isEmpty {
             ContentUnavailableView(model.isSearching ? "No matching events" : "No upcoming events", systemImage: model.isSearching ? "magnifyingglass" : "calendar")
         } else {
-            ForEach(days, id: \.day) { entry in
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(entry.day, format: .dateTime.weekday(.wide).month(.wide).day())
-                        .font(.headline)
-                        .padding(.top, 4)
-                    ForEach(entry.events) { EventCard(event: $0, calendar: model.calendar).mediaScope("day:\(entry.day.timeIntervalSince1970)") }
+            LazyVStack(alignment: .leading, spacing: 12) {
+                ForEach(days, id: \.day) { entry in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(entry.day, format: .dateTime.weekday(.wide).month(.wide).day())
+                            .font(.headline)
+                            .padding(.top, 4)
+                            .arriving(arrivals, Self.key(entry.day))
+                        ForEach(entry.events) {
+                            EventCard(event: $0, calendar: model.calendar).mediaScope("day:\(entry.day.timeIntervalSince1970)")
+                                .arriving(arrivals, Self.key(entry.day, $0))
+                        }
+                    }
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
                 }
             }
+            .animatedReorder(rows)
         }
     }
+
+    /// What a day, or an event on it (one of several days is there once for each), is followed by as rows arrive.
+    private static func key(_ day: Date, _ event: FeedEvent? = nil) -> String { "\(day.timeIntervalSince1970)|\(event?.id ?? "")" }
 
     @ViewBuilder
     private var grid: some View {
         let events = model.upcoming
+        let _ = arrivals.note(events.map(\.id), of: EventLayout.grid.rawValue)
         if model.isLoading && events.isEmpty {
             ProgressView().frame(maxWidth: .infinity).padding()
         } else if events.isEmpty {
             ContentUnavailableView(model.isSearching ? "No matching events" : "No upcoming events", systemImage: model.isSearching ? "magnifyingglass" : "calendar")
         } else {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 10, alignment: .top)], spacing: 10) {
-                ForEach(events) { EventTile(event: $0, calendar: model.calendar) }
+                ForEach(events) { EventTile(event: $0, calendar: model.calendar).arriving(arrivals, $0.id) }
             }
+            .animatedReorder(events.map(\.id))
         }
     }
 
     @ViewBuilder
     private var row: some View {
         let events = model.upcoming
+        let _ = arrivals.note(events.map(\.id), of: EventLayout.row.rawValue)
         if model.isLoading && events.isEmpty {
             ProgressView().frame(maxWidth: .infinity).padding()
         } else if events.isEmpty {
@@ -109,9 +129,10 @@ struct EventsContent: View {
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 10) {
-                    ForEach(events) { EventTile(event: $0, calendar: model.calendar).frame(width: 220) }
+                    ForEach(events) { EventTile(event: $0, calendar: model.calendar).frame(width: 220).arriving(arrivals, $0.id, axis: .horizontal) }
                 }
                 .scrollTargetLayout()
+                .animatedReorder(events.map(\.id))
             }
             .scrollTargetBehavior(.viewAligned)
             // The row runs to the screen's edges; its first tile lines up with the content.
@@ -284,7 +305,7 @@ struct EventsBarAccessory: View {
             toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
             showAll: { model.showAll() },
             failures: model.failures,
-            inset: CountabilibarView.inBar)
+            inBar: true)
     }
 }
 

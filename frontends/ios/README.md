@@ -22,7 +22,8 @@ name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-s
   app's own server, Username, Password, Log In / Create Account, and for any other "Sign in from <server>…"). Servers you aren't signed in to aren't labelled.
 * **One feed from several networks.** Posts come from every Rellm server you've added, and from the Mastodon and Bluesky
   accounts you've connected, merged into one list (Recent / Popular / Following) with the **Countabilibar** over it: a
-  chip per source (and person) with its post count and a checkbox to hide it.
+  chip per source (and person) with its post count and a checkbox to hide it. The chips scroll to the window's edges, under
+  the sidebar and the Duo's control strip.
 * **The brand is read from the server at launch.** The app doesn't need rebuilding when a server's name, logo, colors
   or navigation change.
 * **One app, iPhone, iPad and Mac.** The Mac version is the same target built as Mac Catalyst
@@ -87,7 +88,7 @@ What each of the server's tabs shows:
 | About | the server's description (Markdown) |
 | a pinned post | that post |
 | a profile | that user's profile |
-| Media, Video, Audio, Images | the server's media (every enabled server, searchable), with the videos in Mastodon and Bluesky posts and the audio in Mastodon ones (`FederatedMedia`) and a Countabilibar; a video's card is the shape of the video, as far as the page has room (`VideoShape`); audio and video share one queue (reorder, remove, Play Next, Add to Queue) in a mini and a full player, a video plays in its card and grows to full screen, images in a gallery; signed in, a My Media section uploads (with a progress bar by bytes across the batch), renames and deletes |
+| Media, Video, Audio, Images | the server's media (every enabled server, searchable), with the videos and pictures in Mastodon and Bluesky posts and the audio in Mastodon ones (`FederatedMedia`) and a Countabilibar; a video's card is the shape of the video, as far as the page has room (`VideoShape`); audio and video share one queue (reorder, remove, Play Next, Add to Queue) in a mini and a full player, a video plays in its card and grows to full screen, images in a gallery; signed in, a My Media section uploads (with a progress bar by bytes across the batch), renames and deletes |
 | Market | products and the reader's subscriptions; buying goes through the App Store (StoreKit 2; see [Market purchases](#market-purchases)); hosting is set up on the web; admins add, edit and delist products and see how each stands in the App Store |
 | anything else (Elm has no group pages either) | says so and offers "Open in browser" (Safari, never an in-app web view) |
 

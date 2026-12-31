@@ -26,11 +26,11 @@ final class FederatedMediaTests: XCTestCase {
         return book
     }
 
-    func testVideoReadsEveryNetworkAudioOnlyMastodonAndImagesNeither() {
+    func testVideoAndImagesReadEveryNetworkAndAudioOnlyMastodon() {
         func hosts(_ kind: MediaKind?) -> [String] { FeedLoader.mediaSources(book: book(), mainHost: "rellm.org", kind: kind).map(\.id) }
         XCTAssertEqual(hosts(.video), ["mastodon:m.example", "mastodon:n.example", "bluesky:bsky.app"])
         XCTAssertEqual(hosts(.audio), ["mastodon:m.example", "mastodon:n.example"])
-        XCTAssertEqual(hosts(.image), [])
+        XCTAssertEqual(hosts(.image), hosts(.video))
         XCTAssertEqual(hosts(nil), [])
     }
 
@@ -57,6 +57,7 @@ final class FederatedMediaTests: XCTestCase {
         XCTAssertEqual(videos[0].createdAt, Date(timeIntervalSince1970: 100))
         XCTAssertTrue(videos.allSatisfy { $0.isExternal && PlaybackQueue.accepts($0) }, "a GIF is a video like any other here")
         XCTAssertEqual(FederatedMedia.items(in: posts, kind: .audio).map(\.postId), ["3"])
+        XCTAssertEqual(FederatedMedia.items(in: posts, kind: .image).map(\.viewURL?.lastPathComponent), ["a.png"])
     }
 
     func testALongTextIsCutAndNoTextLeavesItUntitled() {

@@ -10,8 +10,10 @@ struct PostsFeedContent: View {
     /// Whether the feed has a search box of its own (Home has one over everything it shows).
     var showsSearch = true
     @Environment(\.appTheme) private var theme
+    @State private var arrivals = Arrivals()
 
     var body: some View {
+        let _ = arrivals.note(model.visible.map(\.id))
         LazyVStack(alignment: .leading, spacing: 12) {
             if showControls {
                 if showsSearch {
@@ -35,12 +37,12 @@ struct PostsFeedContent: View {
             ForEach(model.visible) { post in
                 PostCard(post: post)
                     .onAppear { model.onAppear(of: post) }
-                    .transition(.opacity)
+                    .arriving(arrivals, post.id)
             }
             footer
         }
         // As the web app's feed: when sources land and the merged order changes (a faster server's posts slotting in among a
-        // slower one's), or the sort is switched, posts slide to their new places and new ones fade in.
+        // slower one's), or the sort is switched, posts slide to their new places and new ones open between them.
         .animatedReorder(model.visible.map(\.id))
         .padding(.horizontal, 12)
         .task { model.startIfNeeded() }
@@ -70,7 +72,7 @@ struct PostsBarAccessory: View {
         CountabilibarView(
             chips: model.chips, hasHidden: model.bar.hasHidden,
             toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
-            showAll: { model.showAll() }, failures: model.failures, inset: CountabilibarView.inBar)
+            showAll: { model.showAll() }, failures: model.failures, inBar: true)
     }
 }
 

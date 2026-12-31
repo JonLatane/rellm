@@ -109,6 +109,9 @@ private struct MainTabs: View {
     @State private var visited: Set<String> = ["home"]
     /// Tabs with a page pushed over their first one (a post, a profile): swiping sideways there is the back gesture's, not the tabs'.
     @State private var pushedTabs: Set<String> = []
+    /// What each tab's first page has in its top bar, for the chips drawn over the pages (`barChips`).
+    @State private var barAccessories: [String: BarChips] = [:]
+    @Environment(\.appTheme) private var theme
     /// The Messages / Starred popover is built and kept (glass and all) while closed, so it opens at once; `panelKind` is the
     /// one it shows (the last opened), and `panelContent` the one whose page is built inside it -- only from just after it
     /// opens until just after it closes, so the pages don't sit in memory (nor load) while closed.
@@ -153,7 +156,11 @@ private struct MainTabs: View {
                     ? NavBarMetrics.splitStripRoom(safeBottom: safeBottom)
                     : NavBarMetrics.sideStripRoom(screen: screen, side: $0, safeBottom: safeBottom, statusExtent: statusArea.extent)
             }
-            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, keyboardHeight: keyboardHeight, stripSide: stripSide, syntheticStrip: nav.syntheticWidth, forcesSidebar: nav.forcesSidebar, topStrip: nav.stripOnTop)
+            // (A split screen's own strip is inside the container, at the pages' edge.)
+            let bleed = BarBleed(
+                leading: container.safeAreaInsets.leading + (onLeading ? nav.syntheticWidth : 0),
+                trailing: container.safeAreaInsets.trailing + (onLeading ? 0 : nav.syntheticWidth))
+            content(safeTop: container.safeAreaInsets.top, safeBottom: safeBottom, keyboardHeight: keyboardHeight, stripSide: stripSide, syntheticStrip: nav.syntheticWidth, forcesSidebar: nav.forcesSidebar, topStrip: nav.stripOnTop, bleed: bleed)
                 .environment(\.statusInset, container.safeAreaInsets.top)
                 .ignoresSafeArea(edges: [.top, .bottom])
                 // (This overlay is the container's frame -- the safe area -- not the full-bleed one the content above is laid out
@@ -258,8 +265,11 @@ private struct MainTabs: View {
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
             if !ids.contains(selection) && selection != AppTabItem.browserID && AppTabItem.screen(id: selection) == nil { selection = "home" }
-            // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
-            pushedTabs.formIntersection(ids + AppScreen.allCases.map(AppTabItem.screenID))
+            // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root. And its chips, which hold
+            // on to the page's model.
+            let kept = Set(ids + AppScreen.allCases.map(AppTabItem.screenID))
+            pushedTabs.formIntersection(kept)
+            barAccessories = barAccessories.filter { kept.contains($0.key) }
         }
         // The App Store screenshot job opens the app on the tab it wants (`ScreenshotMode`); nothing else sets this.
         .onChange(of: model.tabItems.map(\.id), initial: true) { _, _ in
@@ -386,6 +396,7 @@ private struct MainTabs: View {
             }
             openScreens.remove(screen)
             visited.remove(id)
+            barAccessories[id] = nil
             pushedTabs.remove(id)
             session.eventPreviews.reset(tab: id)
         }
@@ -413,7 +424,7 @@ private struct MainTabs: View {
 
     /// Narrow windows (a phone upright) get the floating bar at the bottom; wide ones (a Mac window, an iPad, a phone
     /// on its side) a collapsible sidebar on the left with the tabs at the top and the Accounts button at the bottom.
-    private func content(safeTop: CGFloat, safeBottom: CGFloat, keyboardHeight: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat, forcesSidebar: Bool, topStrip: Bool) -> some View {
+    private func content(safeTop: CGFloat, safeBottom: CGFloat, keyboardHeight: CGFloat, stripSide: NavBarMetrics.StripSide?, syntheticStrip: CGFloat, forcesSidebar: Bool, topStrip: Bool, bleed: BarBleed) -> some View {
         GeometryReader { proxy in
             let sideBar = stripSide != nil
             // (The Duo's side strip stands in for the sidebar at any width, so it is never "wide".)
@@ -442,7 +453,8 @@ private struct MainTabs: View {
             let cardMargin: CGFloat = wide ? 8 : NavBarMetrics.horizontalPadding
             ZStack(alignment: .topLeading) {
                 ZStack(alignment: wide ? .bottomLeading : .bottom) {
-                    pages(size: pageSize, barInset: inset, column: column)
+                    pages(size: pageSize, barInset: inset, column: column, barBottom: barBottom, bleed: bleed, syntheticLeading: stripSide == .leading ? syntheticStrip : 0)
+                        .environment(\.barBleed, bleed)
                         .environment(\.sideColumn, column)
                         .environment(\.sidebarDrag, sidebar.drag)
                     // (Always built, and shown by fading and scaling, so opening it is just that animation.)
@@ -658,7 +670,7 @@ private struct MainTabs: View {
         withAnimation(Motion.smooth(duration: 0.2)) { session.eventPreviews.close(id) }
     }
 
-    private func pages(size: CGSize, barInset: CGFloat, column: CGFloat) -> some View {
+    private func pages(size: CGSize, barInset: CGFloat, column: CGFloat, barBottom: CGFloat, bleed: BarBleed, syntheticLeading: CGFloat) -> some View {
         let items = pageItems
         let selected = items.firstIndex { $0.id == selection } ?? 0
         // Something laid over the whole app: the page under it is still mounted (and selected), but nobody is reading it.
@@ -718,6 +730,8 @@ private struct MainTabs: View {
                     } else if item.id != AppTabItem.browserID && (visited.contains(item.id) || item.id == selection) {
                         TabPage(item: item, barInset: barInset, playerShown: playback.showsMiniPlayer, onPushedChange: { pushed in
                             if pushed { pushedTabs.insert(item.id) } else { pushedTabs.remove(item.id) }
+                        }, onAccessoryChange: { accessory, expansion in
+                            barAccessories[item.id] = accessory.map { BarChips(accessory: $0, expansion: expansion) }
                         })
                         .environment(\.tabIsSelected, item.id == selection)
                         .environment(\.stripTabItem, item)
@@ -737,6 +751,9 @@ private struct MainTabs: View {
         .modifier(TabDragOffset(drag: drag))
         .frame(width: size.width, height: size.height)
         .clipped()
+        .overlay(alignment: .topLeading) {
+            if !bleed.isZero { barChips(items, selected: selected, covered: covered, pageWidth: size.width, top: barBottom, bleed: bleed, synthetic: syntheticLeading) }
+        }
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: selection)
         // A sideways swipe drags the pages with the finger and, on release, settles on the nearest tab (a flick goes one tab
         // on). (A UIKit recognizer on the window: horizontal scrollers keep a drag that starts on them until they run out of
@@ -779,12 +796,53 @@ private struct MainTabs: View {
                 }))
     }
 
+    /// The chips of the tabs' Countabilibars where they reach past the pages' edges (`BarBleed`), each over the room its page's
+    /// top bar keeps for it: from one edge of the window to the other, and so under the control strip's tabs, which are drawn over
+    /// all of this. They slide with the pages, a window's width apart, so a neighbor's never show in the strip. The layer ignores the
+    /// side safe areas (a scroll view merely placed over one would inset its chips by it, on top of the margins they already have);
+    /// `synthetic` is the room at the leading edge that isn't one, a split screen's own strip.
+    private func barChips(_ items: [AppTabItem], selected: Int, covered: Bool, pageWidth: CGFloat, top: CGFloat, bleed: BarBleed, synthetic: CGFloat) -> some View {
+        let width = pageWidth + bleed.leading + bleed.trailing
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if let chips = barAccessories[item.id] {
+                    // (A page pushed over the tab's first one covers its bar.)
+                    let pushed = pushedTabs.contains(item.id)
+                    let live = index == selected && !covered && !pushed
+                    chips.accessory.view
+                        .environment(\.barChipsPlace, .over(bleed))
+                        .environment(\.countabilibarExpansion, chips.expansion)
+                        .foregroundStyle(theme.onBar)
+                        .tint(theme.onBar)
+                        .frame(width: width, alignment: .leading)
+                        .padding(.leading, -synthetic)
+                        .offset(x: CGFloat(index - selected) * width)
+                        .opacity(pushed ? 0 : 1)
+                        .animation(Motion.smooth(duration: 0.2), value: pushed)
+                        .allowsHitTesting(live)
+                        .accessibilityHidden(!live)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .modifier(TabDragOffset(drag: drag))
+        .padding(.top, top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ignoresSafeArea(.container, edges: .horizontal)
+    }
+
     /// Drag distance beyond the end of the tabs: it follows the finger, ever more reluctantly.
     private func rubberBand(_ x: CGFloat, limit: CGFloat) -> CGFloat {
         let distance = abs(x)
         let eased = limit * 0.25 * (1 - 1 / (distance / (limit * 0.5) + 1))
         return x < 0 ? -eased : eased
     }
+}
+
+/// A tab's Countabilibar, and which of its sources is open.
+private struct BarChips {
+    let accessory: TopBarAccessory
+    let expansion: CountabilibarExpansion
 }
 
 /// The room the Messages / Starred popover leaves free below and to the left of it, so there is somewhere to touch to close it.
@@ -823,6 +881,9 @@ private struct TabPage: View {
     var playerShown = false
     /// Whether a page is pushed over the tab's first one (told whenever that changes).
     var onPushedChange: (Bool) -> Void = { _ in }
+    /// Told what the tab's first page has in its top bar, whenever that changes, and which source is open in it.
+    var onAccessoryChange: (TopBarAccessory?, CountabilibarExpansion) -> Void = { _, _ in }
+    @StateObject private var expansion = CountabilibarExpansion()
 
     /// What a popover's "maximize" (or a tap inside one, or a link that opened the app) asked for: the selected tab shows it.
     private func consumePendingRoute() {
@@ -879,6 +940,7 @@ private struct TabPage: View {
                 .safeAreaInset(edge: .top, spacing: 0) {
                     NativeTopBar(title: item.id == "home" ? model.shortName : item.title, item: item, scrolled: scrolled, accessory: accessory, covered: !router.path.isEmpty,
                         actions: screen != nil ? actions : nil, showsMessages: screen != .messages, showsStarred: screen != .starred)
+                        .environment(\.countabilibarExpansion, expansion)
                 }
         }
         .toolbarBackground(theme.bar, for: .navigationBar)
@@ -888,6 +950,7 @@ private struct TabPage: View {
         .environment(\.openRoute, { push($0) })
         .environment(\.leaveRoute, { router.path.leave($0) })
         .onChange(of: router.path.isEmpty) { _, empty in onPushedChange(!empty) }
+        .onChange(of: accessory, initial: true) { _, new in onAccessoryChange(new, expansion) }
         .onChange(of: router.path) { _, _ in session.noteNavigation() }
         // A link to this tab's page (`/events`) shows the page itself, not what was pushed over it earlier (a tab switch keeps those).
         .onChange(of: model.tabResets[item.id]) { _, _ in

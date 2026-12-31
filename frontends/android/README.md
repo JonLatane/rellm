@@ -289,7 +289,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   subscriptions and AI models; Rellm / Mastodon / Bluesky add forms in sliding tabs; Settings and (admin) Debug tabs.
 * **Messages panel**: unread counts and dots, messages marked read after 3 s on screen (long-press for *Mark as unread*), tags
   to approve, Subscriptions and Fulfillment threads with notes, a new-message composer, and the nav button's four corner badges.
-* **Shell** (the iOS app's look, with Android parts): the Countabilibar is pinned under the app bar (`TopBarAccessory`), which eases its color and
+* **Shell** (the iOS app's look, with Android parts): the Countabilibar is pinned under the app bar (`TopBarAccessory`; its chips take the iOS app's colors: a checkbox in the server's navigation color, the chip filled with that color while its people are listed), which eases its color and
   lifts once the page under it is scrolled; Accounts / Messages / Starred / Create drop from under the bar as a springy card over a dimmed page
   (back, a tap outside -- not for the composer, which has its own close button -- or a drag on the handle closes it); a sideways swipe on a
   tab's page moves to the next/previous tab (the page follows the finger, rubber-bands past the ends, and whatever scrolls sideways itself --
@@ -304,7 +304,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   to just the icons, as a sideways swipe on it does, following the finger (remembered; it is always there, so the top bar carries none of its buttons); with a keyboard, Ctrl+1...Ctrl+9 open the first nine tabs and
   Ctrl+Shift+S opens or folds the sidebar (the iOS app's Cmd+1...9 and Ctrl+Cmd+S).
 * **Media**: the Video, Audio and Images tabs read every server that is on (`MediaFeedState`: per-server paging, a failed server named, a search
-  merged by rank), Video also the videos in Mastodon and Bluesky posts and Audio the tracks in Mastodon ones (`FederatedMedia`), under a
+  merged by rank), Video and Images also the videos and pictures in Mastodon and Bluesky posts and Audio the tracks in Mastodon ones (`FederatedMedia`), under a
   Countabilibar; a video's card is the shape of the video, as far as the page has room (`VideoShape`); the Media tab has Video / Audio / Images / My Media sections; image tiles are captioned (title, author, server); the photo
   gallery has a details panel and loads more as the end nears; a file is fetched by the app and handed to the share sheet -- the account's
   token never goes into a link given to the browser; My Media has upload, kind filter and per-item *Play Next* / *Add to Queue* / *Edit Details* / *Copy Link* / *Delete*.

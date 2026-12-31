@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A list of media from every enabled Rellm server (or, for My Media, one account's own on its server) and, for videos and
-/// audio, from the posts of the reader's Mastodon instances and Bluesky (`FederatedMedia`): a kind of media (video, audio, images,
+/// A list of media from every enabled Rellm server (or, for My Media, one account's own on its server) and, for a page
+/// of one kind, from the posts of the reader's Mastodon instances and Bluesky (`FederatedMedia`): a kind of media (video, audio, images,
 /// or all), a search, and pages loaded as the reader scrolls. All the paging and merging rules are `MediaFeedState`'s (core,
 /// tested); this loads the pages.
 @MainActor
