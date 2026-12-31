@@ -54,5 +54,17 @@ class Arrivals {
         const val FRESH_MILLIS = 600L
         const val DURATION_MILLIS = 250
         const val MOST_GROWING = 8
+
+        /** [current] with the rows it no longer has, each still after the one it followed in [before]: what to draw while they go. */
+        fun <T> withLeaving(current: List<T>, before: List<T>, key: (T) -> String): List<T> {
+            val present = current.mapTo(HashSet(), key)
+            val rows = current.toMutableList()
+            before.forEachIndexed { index, row ->
+                if (key(row) in present) return@forEachIndexed
+                val previous = before.getOrNull(index - 1)?.let(key)
+                rows.add(rows.indexOfFirst { key(it) == previous } + 1, row)
+            }
+            return rows
+        }
     }
 }

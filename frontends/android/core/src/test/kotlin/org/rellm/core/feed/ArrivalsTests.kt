@@ -54,4 +54,13 @@ class ArrivalsTests {
         arrivals.note(page + "later", 5000)
         assertEquals(Entrance.GROW, arrivals.entrance("later", 5000))
     }
+
+    @Test fun `rows on their way out stay where they were`() {
+        fun drawn(current: String, before: String) = Arrivals.withLeaving(current.map { "$it" }, before.map { "$it" }) { it }.joinToString("")
+        assertEquals("abcd", drawn("ad", "abcd"))
+        assertEquals("abxc", drawn("bxc", "abc"))
+        assertEquals("ab", drawn("", "ab"))
+        assertEquals("cba", drawn("cba", "abc"))
+        assertEquals("ab", drawn("ab", ""))
+    }
 }
