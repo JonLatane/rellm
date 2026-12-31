@@ -694,9 +694,10 @@ import "contact_integrations.proto";
 // [`Login`](#grpc-api-Login) call also runs, so `bullcity.social` gets its own local session too, and the two sites never end
 // up sharing a token pair.
 // 5. The browser is redirected back to `jonline.io` at `/auth/from/{payload}`, the payload being
-// `{code}.{base64url(server)}`: the code, and the host of the server it is from.
-// 6. `jonline.io` checks that the server named is the one it asked in step 2, and calls
-// [`RedeemSignInCode`](#grpc-api-RedeemSignInCode) on `bullcity.social` with the code and its verifier. That makes the
+// `{code}.{base64url(server)}`: the code, and the host of the server it is from (with its port, if not 443).
+// 6. `jonline.io` checks that the server named is exactly the one it asked in step 2, port included. It then calls
+// [`RedeemSignInCode`](#grpc-api-RedeemSignInCode) there, at the address it stored rather than the one in the link (which anyone can
+// write), with the code and its verifier. That makes the
 // session (named for the browser and site now using it) and returns its tokens and the user. The account is added to the Accounts
 // panel and the user navigated onward - no confirmation step. The verifier is then discarded.
 // It must never be used for another sign-in, even if this one failed or was abandoned: `bullcity.social` may have seen it.

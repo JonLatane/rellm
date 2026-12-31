@@ -84,15 +84,16 @@ init shared req =
         ( Just (FederatedAuth.CodePayload { code, server }), pending ) ->
             case ( Maybe.andThen .server pending, Maybe.andThen .codeVerifier pending ) of
                 ( Just asked, Just codeVerifier ) ->
-                    if FederatedAuth.sameServer asked server then
-                        ( { status = SigningIn, startPath = startPath }
-                        , RellmAccounts.redeemFederatedSignIn (RellmServers.isSecure req) shared.accounts.servers { server = server, code = code, codeVerifier = codeVerifier }
-                            |> Task.attempt GotSignInResult
-                            |> Effect.fromCmd
-                        )
+                    case FederatedAuth.redeemAt { asked = asked, answered = server } of
+                        Just host ->
+                            ( { status = SigningIn, startPath = startPath }
+                            , RellmAccounts.redeemFederatedSignIn (RellmServers.isSecure req) shared.accounts.servers { server = host, code = code, codeVerifier = codeVerifier }
+                                |> Task.attempt GotSignInResult
+                                |> Effect.fromCmd
+                            )
 
-                    else
-                        ( { status = Failed ("This sign-in is from " ++ server ++ ", but the one started here was for " ++ asked ++ "."), startPath = startPath }, Effect.none )
+                        Nothing ->
+                            ( { status = Failed ("This sign-in is from " ++ server ++ ", but the one started here was for " ++ asked ++ "."), startPath = startPath }, Effect.none )
 
                 _ ->
                     ( { status = Failed noPendingSignIn, startPath = startPath }, Effect.none )

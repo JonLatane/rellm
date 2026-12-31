@@ -18,7 +18,7 @@ module Shared.FederatedAuth exposing
     , init
     , offerFromLink
     , parsePayload
-    , sameServer
+    , redeemAt
     , secretsDecoder
     , signInUrl
     , subscriptions
@@ -291,17 +291,32 @@ parsePayload payload =
             Nothing
 
 
-{-| Whether two names are the same server's, ignoring case and any port: a page names itself without one (see
-`Pages.Auth.To.Key_`'s `payloadServer`).
+{-| Where to redeem a code: the server this browser was sent to (`asked`), if the link back says it is from that one (`answered`). The whole
+address has to match, port included, and what is returned is made from `asked` alone: the link's own text, which anyone can write, must
+never decide where the verifier goes (`asked:443@evil.example` is `evil.example` to a browser).
 -}
-sameServer : String -> String -> Bool
-sameServer a b =
+redeemAt : { asked : String, answered : String } -> Maybe String
+redeemAt { asked, answered } =
     let
-        name : String -> String
-        name host =
-            host |> String.trim |> String.toLower |> String.split ":" |> List.head |> Maybe.withDefault ""
+        -- As a page names itself: lower case, without the default port.
+        authority : String -> String
+        authority server =
+            let
+                name : String
+                name =
+                    server |> String.trim |> String.toLower
+            in
+            if String.endsWith ":443" name then
+                String.dropRight 4 name
+
+            else
+                name
     in
-    name a == name b && name a /= ""
+    if authority asked == authority answered && authority asked /= "" then
+        Just (authority asked)
+
+    else
+        Nothing
 
 
 

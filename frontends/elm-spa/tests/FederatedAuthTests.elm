@@ -110,9 +110,23 @@ suite =
             , test "of anything else is nothing" <|
                 \_ -> [ "", "a", ".", "a.", ".YQ", "a.b.c.d" ] |> List.map FederatedAuth.parsePayload |> Expect.equal (List.repeat 6 Nothing)
             ]
-        , test "sameServer ignores case and ports, and nothing else" <|
-            \_ ->
-                [ ( "BullCity.social ", "bullcity.social" ), ( "localhost:1234", "localhost" ), ( "bullcity.social", "evil.example" ), ( "", "" ) ]
-                    |> List.map (\( a, b ) -> FederatedAuth.sameServer a b)
-                    |> Expect.equal [ True, True, False, False ]
+        , describe "redeemAt"
+            [ test "is the server asked, ignoring case and the default port" <|
+                \_ ->
+                    [ ( "BullCity.social ", "bullcity.social" ), ( "bullcity.social:443", "bullcity.social" ), ( "example.org:8443", "example.org:8443" ) ]
+                        |> List.map (\( asked, answered ) -> FederatedAuth.redeemAt { asked = asked, answered = answered })
+                        |> Expect.equal [ Just "bullcity.social", Just "bullcity.social", Just "example.org:8443" ]
+            , test "is nowhere for an answer naming any other address, however it starts" <|
+                \_ ->
+                    [ ( "bullcity.social", "evil.example" )
+                    , ( "bullcity.social", "bullcity.social:443@evil.example" )
+                    , ( "bullcity.social", "bullcity.social:@evil.example" )
+                    , ( "bullcity.social", "bullcity.social:8443" )
+                    , ( "example.org:8443", "example.org" )
+                    , ( "bullcity.social", "bullcity.social/x" )
+                    , ( "", "" )
+                    ]
+                        |> List.filterMap (\( asked, answered ) -> FederatedAuth.redeemAt { asked = asked, answered = answered })
+                        |> Expect.equal []
+            ]
         ]

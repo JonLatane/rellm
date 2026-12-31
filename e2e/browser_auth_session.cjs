@@ -512,6 +512,15 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       check(`${label}: each try offers a challenge and a key of its own`, abandoned.searchParams.get("code_challenge") !== asked.searchParams.get("code_challenge") && abandoned.pathname !== asked.pathname);
       const kept = async () => JSON.parse(await page.evaluate(() => localStorage.getItem("rellmFederatedAuthKeyPair")) || "{}");
       check(`${label}: the link offers a challenge and a key`, (asked.searchParams.get("code_challenge") || "").length === 43 && asked.pathname.split("@")[0].length > 80, page.url());
+      if (!legacy) { // a link anyone can write: it passes for HOST's at a glance, but a browser would go to the host after the "@"
+        const strayed = [];
+        await context.route((url) => url.hostname === "evil.example", (route) => { strayed.push(route.request().url()); return route.abort(); });
+        await page.goto(`https://${HOST_B}/auth/from/x.${Buffer.from(`${HOST}:443@evil.example`).toString("base64url")}`);
+        const refused = await page.locator(".auth-from-page", { hasText: "This sign-in is from" }).waitFor({ timeout: 30000 }).then(() => true, () => false);
+        await sleep(1000);
+        check(`${label}: a forged link back can't send the secret elsewhere`, refused && !strayed.length && !redeemedAt.length, strayed.concat(redeemedAt).join());
+        await page.goto(asked.href);
+      }
       if (legacy) { asked.searchParams.delete("code_challenge"); await page.goto(asked.href); } // what a site from before the codes sends
       await page.locator(".auth-to-page input[type=text]").first().fill(username);
       await page.locator(".auth-to-page input[type=password]").first().fill(PASSWORD);

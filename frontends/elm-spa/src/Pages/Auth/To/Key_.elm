@@ -275,7 +275,7 @@ update shared msg model =
                     else
                         ( { model | status = Submitting }
                         , loginTask server (codeChallengeOf offer) (effectiveUsername shared model) model.password
-                            |> Task.map (transferFromLogin (payloadServer shared model) offer)
+                            |> Task.map (transferFromLogin (payloadServer shared model offer) offer)
                             |> Task.attempt GotLoginResult
                             |> Effect.fromCmd
                         )
@@ -393,7 +393,7 @@ update shared msg model =
                         ( { model | status = Errored (AccountsPanel.authErrorToString err) }, Effect.none )
 
                     Ok resp ->
-                        case ( model.offer |> Maybe.andThen (\offer -> transferFromLogin (payloadServer shared model) offer resp), resp.user, resp.verificationChallenge ) of
+                        case ( model.offer |> Maybe.andThen (\offer -> transferFromLogin (payloadServer shared model offer) offer resp), resp.user, resp.verificationChallenge ) of
                             ( Just transfer, Just user, _ ) ->
                                 sendTransfer transfer { model | codeSignInUsername = Just user.username }
 
@@ -974,12 +974,12 @@ ifConnected server =
         Just server
 
 
-{-| The `server` a transfer payload names. A native app asked for a server by its full authority (`example.org:8443`) and refuses a payload
-naming any other, so for `?app=1` that is the page's own `host[:port]`; the web's `/auth/from` has always been sent the bare host.
+{-| The `server` a transfer payload names: with a code, this page's own `host[:port]`, since whoever asked gives its secret only to the very address it
+asked. So with tokens for a native app; a site from before the codes has always been sent the bare host.
 -}
-payloadServer : Shared.Model -> Model -> String
-payloadServer shared model =
-    if model.viaApp then
+payloadServer : Shared.Model -> Model -> FederatedAuth.Offer -> String
+payloadServer shared model offer =
+    if model.viaApp || codeChallengeOf offer /= Nothing then
         RellmServers.returnHost shared.accounts.browsingHost shared.accounts.browsingPort
 
     else

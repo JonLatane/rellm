@@ -1777,11 +1777,12 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       </li>
       <li>
         The browser is redirected back to <code>jonline.io</code> at <code>/auth/from/{payload}</code>, the payload being
-        <code>{code}.{base64url(server)}</code>: the code, and the host of the server it is from.
+        <code>{code}.{base64url(server)}</code>: the code, and the host of the server it is from (with its port, if not 443).
       </li>
       <li>
-        <code>jonline.io</code> checks that the server named is the one it asked in step 2, and calls
-        <a href="#grpc-api-RedeemSignInCode"><code>RedeemSignInCode</code></a> on <code>bullcity.social</code> with the code and its verifier. That makes the
+        <code>jonline.io</code> checks that the server named is exactly the one it asked in step 2, port included. It then calls
+        <a href="#grpc-api-RedeemSignInCode"><code>RedeemSignInCode</code></a> there, at the address it stored rather than the one in the link (which anyone can
+        write), with the code and its verifier. That makes the
         session (named for the browser and site now using it) and returns its tokens and the user. The account is added to the Accounts
         panel and the user navigated onward - no confirmation step. The verifier is then discarded.
         It must never be used for another sign-in, even if this one failed or was abandoned: <code>bullcity.social</code> may have seen it.
