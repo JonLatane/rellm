@@ -1605,6 +1605,8 @@ final class VideoStageController: UIViewController {
     private var fallback: Task<Void, Never>?
     private var showsSystem = false
     private var hasOpened = false
+    /// The room the viewer's own bar takes at the top, which the system's controls stay under. (The picture has the whole screen.)
+    private let barHeight: CGFloat
     /// Where the picture is on the screen, full size.
     private var restingFrame = CGRect.zero
     /// The picture has begun to come up; it is in place.
@@ -1613,8 +1615,9 @@ final class VideoStageController: UIViewController {
     /// Whether the picture is where it belongs, not under a finger.
     var isResting: () -> Bool = { true }
 
-    init(center: VideoCenter) {
+    init(center: VideoCenter, barHeight: CGFloat) {
         self.center = center
+        self.barHeight = barHeight
         system = center.controller
         super.init(nibName: nil, bundle: nil)
     }
@@ -1627,6 +1630,7 @@ final class VideoStageController: UIViewController {
         view.backgroundColor = .clear
         system.view.backgroundColor = .clear
         system.view.alpha = 0
+        system.additionalSafeAreaInsets.top = barHeight
         if system.parent != nil { Self.detach(system) }
         addChild(system)
         view.addSubview(system.view)
@@ -1769,6 +1773,9 @@ private struct VideoStage: UIViewControllerRepresentable {
     let handle: VideoStageHandle
     let pull: VideoPullState
     let showsSystem: Bool
+    let barHeight: CGFloat
+    /// The screen was tapped, whatever was there.
+    let tapped: () -> Void
     /// The finger lifted at this distance down, moving at this speed (nil: the system took the touch away).
     let released: ((dragged: CGFloat, velocity: CGFloat)?) -> Void
     let opening: () -> Void
@@ -1781,11 +1788,14 @@ private struct VideoStage: UIViewControllerRepresentable {
         let center: VideoCenter
         let pull: VideoPullState
         var released: ((dragged: CGFloat, velocity: CGFloat)?) -> Void = { _ in }
+        var tapped: () -> Void = {}
 
         init(center: VideoCenter, pull: VideoPullState) {
             self.center = center
             self.pull = pull
         }
+
+        @objc func touched(_ tap: UITapGestureRecognizer) { tapped() }
 
         @objc func panned(_ pan: UIPanGestureRecognizer) {
             // (In the window's coordinates: the view itself moves with the finger.)
@@ -1803,7 +1813,8 @@ private struct VideoStage: UIViewControllerRepresentable {
         }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view, pull.follows else { return false }
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            guard let view = pan.view, pull.follows else { return false }
             let velocity = pan.velocity(in: view.window)
             guard VideoPull.begins(x: velocity.x, y: velocity.y), view.bounds.width > 0, view.bounds.height > 0 else { return false }
             // It shrinks about the finger, so what is under the finger stays there.
@@ -1817,18 +1828,24 @@ private struct VideoStage: UIViewControllerRepresentable {
     }
 
     func makeUIViewController(context: Context) -> VideoStageController {
-        let stage = VideoStageController(center: center)
+        let stage = VideoStageController(center: center, barHeight: barHeight)
         stage.isResting = { [pull] in pull.offset == .zero }
         let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.panned(_:)))
         pan.maximumNumberOfTouches = 1
         pan.delegate = context.coordinator
         stage.view.addGestureRecognizer(pan)
+        // (Beside the system player's own tap, which brings its controls up.)
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.touched(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
+        stage.view.addGestureRecognizer(tap)
         handle.controller = stage
         return stage
     }
 
     func updateUIViewController(_ stage: VideoStageController, context: Context) {
         context.coordinator.released = released
+        context.coordinator.tapped = tapped
         stage.opening = opening
         stage.arrived = arrived
         // (Once the viewer is going, the picture is somebody else's.)
@@ -1872,9 +1889,10 @@ private struct VideoPullFade: ViewModifier {
 }
 
 /// A video, full screen, grown from wherever it was playing. Pull it down and it follows the finger, shrinking over the page behind it: let
-/// go and it goes on in Picture in Picture (a paused one closes), or push it back up. The system controls sit under a bar of our own (title,
-/// the queue, close), so the close button can never land on the system's AirPlay button; PiP (our button, or leaving the app mid-play)
-/// keeps the video going in a window.
+/// go and it goes on in Picture in Picture (a paused one closes), or push it back up. The picture has the whole screen, the iPhone Duo's
+/// control strip included; only the controls stay inside the safe area. The system's sit under a bar of our own (title, the queue, close), so
+/// the close button can never land on the system's AirPlay button. Where that bar is over the picture it goes after a moment, as theirs do,
+/// and a tap brings it back. PiP (our button, or leaving the app mid-play) keeps the video going in a window.
 struct VideoViewer: View {
     @ObservedObject var center: VideoCenter
     @EnvironmentObject private var playback: PlaybackCenter
@@ -1884,52 +1902,99 @@ struct VideoViewer: View {
     @State private var stage = VideoStageHandle()
     @State private var hasArrived = false
     @State private var isClosing = false
+    @State private var showsBar = true
+    /// Bumped by every tap: the bar shows, and stays its few seconds from then.
+    @State private var barAsks = 0
+
+    private static let barHeight: CGFloat = 48
+
+    /// What brings the bar back: a tap, another video, or the screen turned.
+    private struct BarMoment: Equatable {
+        let asks: Int
+        let video: String?
+        let screen: CGSize
+    }
 
     /// Whether the picture stays put, so the system's player can be on top of it.
     private var isSettled: Bool {
         hasArrived && !isClosing && !center.isPulled && !center.isFloatingOut && !center.isPictureInPicture && !center.isReturningToViewer
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Button { close() } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("Close")
-                Text(center.item?.title ?? "")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
-                Spacer(minLength: 0)
-                if playback.hasPrevious { barButton("backward.end.fill", "Previous") { playback.previous() } }
-                if playback.hasNext { barButton("forward.end.fill", "Next") { playback.next() } }
-                if center.canPictureInPicture { barButton("pip.enter", "Picture in Picture") { floatOut() } }
-                if let route = center.item?.postRoute {
-                    barButton("text.bubble", "View Post") {
-                        close {
-                            playback.showsFullPlayer = false
-                            session.showOverPages(route)
-                        }
+    private var bar: some View {
+        HStack(spacing: 12) {
+            Button { close() } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title2).symbolRenderingMode(.hierarchical).foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Close")
+            Text(center.item?.title ?? "")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+            Spacer(minLength: 0)
+            if playback.hasPrevious { barButton("backward.end.fill", "Previous") { playback.previous() } }
+            if playback.hasNext { barButton("forward.end.fill", "Next") { playback.next() } }
+            if center.canPictureInPicture { barButton("pip.enter", "Picture in Picture") { floatOut() } }
+            if let route = center.item?.postRoute {
+                barButton("text.bubble", "View Post") {
+                    close {
+                        playback.showsFullPlayer = false
+                        session.showOverPages(route)
                     }
                 }
-                barButton("list.bullet", "Queue") { showsQueue = true }
             }
-            .padding(.horizontal, 8)
-            .frame(minHeight: 48)
-            .modifier(VideoPullFade(pull: pull, sooner: 2.5))
+            barButton("list.bullet", "Queue") { showsQueue = true }
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: Self.barHeight)
+        .background {
+            // (Read over a bright picture, too.)
+            LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: [.top, .horizontal]).allowsHitTesting(false)
+        }
+        .opacity(showsBar ? 1 : 0)
+        .modifier(VideoPullFade(pull: pull, sooner: 2.5))
+        .allowsHitTesting(showsBar && !center.isFloatingOut && !isClosing)
+    }
+
+    private var picture: some View {
+        VideoStage(
+            center: center, handle: stage, pull: pull, showsSystem: isSettled, barHeight: Self.barHeight, tapped: { barAsks += 1 }, released: released,
+            opening: { withAnimation(.easeOut(duration: 0.3)) { pull.shown = 1 } },
+            arrived: {
+                hasArrived = true
+                pull.follows = true
+            })
+            // (Gone once the window has the picture, or its empty place would be seen.)
+            .opacity(center.isFloatingOut && center.isPictureInPicture ? 0 : 1)
+            .modifier(VideoPullStyle(pull: pull))
             .allowsHitTesting(!center.isFloatingOut && !isClosing)
-            VideoStage(
-                center: center, handle: stage, pull: pull, showsSystem: isSettled, released: released,
-                opening: { withAnimation(.easeOut(duration: 0.3)) { pull.shown = 1 } },
-                arrived: {
-                    hasArrived = true
-                    pull.follows = true
-                })
-                // (Gone once the window has the picture, or its empty place would be seen.)
-                .opacity(center.isFloatingOut && center.isPictureInPicture ? 0 : 1)
-                .modifier(VideoPullStyle(pull: pull))
-                .allowsHitTesting(!center.isFloatingOut && !isClosing)
+            .ignoresSafeArea()
+    }
+
+    /// Shows the bar, and hides it after a few seconds if the video is playing under it.
+    private func passBar(over screen: CGSize, safeTop: CGFloat) async {
+        withAnimation(.easeOut(duration: 0.2)) { showsBar = true }
+        repeat {
+            try? await Task.sleep(for: .seconds(3.5))
+            guard !Task.isCancelled else { return }
+        } while !isSettled || showsQueue || !center.progress.isPlaying || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        guard VideoScreen.isCovered(top: safeTop + Self.barHeight, width: screen.width, height: screen.height, aspect: center.pictureAspect) else { return }
+        withAnimation(.easeIn(duration: 0.3)) { showsBar = false }
+    }
+
+    var body: some View {
+        GeometryReader { safe in
+            let insets = safe.safeAreaInsets
+            let screen = CGSize(width: safe.size.width + insets.leading + insets.trailing, height: safe.size.height + insets.top + insets.bottom)
+            ZStack(alignment: .top) {
+                picture
+                bar
+            }
+            .task(id: BarMoment(asks: barAsks, video: center.item?.id, screen: screen)) { await passBar(over: screen, safeTop: insets.top) }
+        }
+        // (A mouse has no need to click for it.)
+        .onContinuousHover { phase in
+            if case .active = phase, !showsBar { barAsks += 1 }
         }
         .background(Color.black.ignoresSafeArea().modifier(VideoPullFade(pull: pull)))
         // (The black is faded by the pull, so the cover itself has none: the page behind shows through.)
@@ -2007,16 +2072,19 @@ extension EnvironmentValues {
     }
 }
 
-/// An inline player's bounds: as wide as it is offered and the shape of its video. `room`: with one, no taller than that.
+/// An inline player's bounds: as wide as it is offered and the shape of its video (nil: all it is offered). `room`: with one, no taller
+/// than that.
 private struct VideoCardShape: ViewModifier {
-    let ratio: Double
+    let ratio: Double?
     let room: CGFloat?
 
     func body(content: Content) -> some View {
-        if let room {
+        if let ratio, let room {
             Bounds(ratio: ratio, room: room) { content }
-        } else {
+        } else if let ratio {
             content.aspectRatio(ratio, contentMode: .fit).frame(maxWidth: .infinity)
+        } else {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -2085,12 +2153,14 @@ struct InlineVideoSurface: UIViewRepresentable {
     @ObservedObject var video: VideoCenter
     /// Whose player this is.
     let host: String
+    /// Whether what the picture leaves of its frame is black.
+    var hasBars = true
 
     func makeUIView(context: Context) -> LayerHostView { LayerHostView() }
 
     func updateUIView(_ view: LayerHostView, context: Context) {
         // (Clear until there is a picture, for the poster under it.)
-        view.backgroundColor = video.hasPicture ? .black : .clear
+        view.backgroundColor = hasBars && video.hasPicture ? .black : .clear
         video.surfaceAppeared(view, host: host)
         // While the viewer is up the picture is its, and this is where it comes back to.
         if video.presented == nil { view.claim(video.inlineLayer) }
@@ -2118,9 +2188,11 @@ struct InlineVideoPlayer: View {
     /// What "full screen" does: the post's gallery (the post's photos and videos, swiped through), which the post gives it. Without
     /// one it opens the video's own viewer.
     var onExpand: (() -> Void)?
-    /// Shown as a page of that gallery: already full screen (no expand button), and not tied to a scroll view -- the gallery pauses
-    /// the video when the reader swipes to another page.
+    /// Shown as a page of that gallery: already full screen (no expand button; it fills the page, over the gallery's own black), and not
+    /// tied to a scroll view -- the gallery pauses the video when the reader swipes to another page.
     var inGallery = false
+    /// What the controls stay clear of at the edges, where the picture reaches those of the screen.
+    var controlInsets = EdgeInsets()
     /// Whose media it is, when it isn't being watched as the server's active account.
     var accountId: String?
     /// The poster's menu, if there is more to do with it than queue it.
@@ -2146,21 +2218,21 @@ struct InlineVideoPlayer: View {
             if isCurrent {
                 // (One surface whatever becomes of the video, so the picture always has here to come back to.)
                 if !video.hasPicture { posterImage }
-                InlineVideoSurface(video: video, host: hostKey)
+                InlineVideoSurface(video: video, host: hostKey, hasBars: !inGallery)
                 if video.presented != nil || video.isFloatingOut {
                     // The viewer has the picture, or it is on its way to its window.
                     EmptyView()
                 } else if video.isPictureInPicture {
                     pictureInPicturePlaceholder
                 } else {
-                    InlineControls(item: item, canExpand: !inGallery, showsQueue: inGallery ? nil : { playback.showsFullPlayer = true }, expand: onExpand ?? { video.expand() }, progress: video.progress)
+                    InlineControls(item: item, canExpand: !inGallery, showsQueue: inGallery ? nil : { playback.showsFullPlayer = true }, expand: onExpand ?? { video.expand() }, insets: controlInsets, progress: video.progress)
                 }
             } else {
                 poster
             }
         }
-        .modifier(VideoCardShape(ratio: ratio, room: ownShape ? room : nil))
-        .background(Color.black)
+        .modifier(VideoCardShape(ratio: inGallery ? nil : ratio, room: ownShape ? room : nil))
+        .background(inGallery ? Color.clear : Color.black)
         .clipped()
         // A playing video whose post has left the window carries on in Picture in Picture (or in the small window).
         .modifier(ScrolledAway { if !inGallery { inViewport = $0 } })
@@ -2205,17 +2277,21 @@ struct InlineVideoPlayer: View {
                     if ownShape {
                         image.resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background { if VideoShape.ratio(aspectRatio) == nil { shapeReader(image) } }
+                    } else if inGallery {
+                        image.resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         image.filling()
                     }
                 } else {
-                    Color.secondary.opacity(0.2)
+                    blank
                 }
             }
         } else {
-            Color.secondary.opacity(0.2)
+            blank
         }
     }
+
+    private var blank: Color { inGallery ? .clear : .secondary.opacity(0.2) }
 
     /// Reads the preview's own size, for its shape. (Out of sight, and nobody's size but its own.)
     private func shapeReader(_ image: Image) -> some View {
@@ -2255,6 +2331,8 @@ struct InlineControls: View {
     /// Opens the player with the queue (nil where there is another way to it).
     var showsQueue: (() -> Void)?
     var expand: () -> Void = {}
+    /// Kept clear at the edges, where the picture is under the system's own things.
+    var insets = EdgeInsets()
     @EnvironmentObject private var video: VideoCenter
     @ObservedObject var progress: VideoProgress
     @State private var scrubbing: Double?
@@ -2266,7 +2344,8 @@ struct InlineControls: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let narrow = geometry.size.width < Self.narrowWidth
+            let room = geometry.size.width - insets.leading - insets.trailing
+            let narrow = room < Self.narrowWidth
             ZStack {
                 Color.clear.contentShape(Rectangle())
                     .onTapGesture {
@@ -2286,7 +2365,7 @@ struct InlineControls: View {
                                 playButton
                                 Text(pairClock).font(.caption2.monospacedDigit()).lineLimit(1).fixedSize()
                                 Spacer(minLength: 0)
-                                trailingButtons(room: geometry.size.width)
+                                trailingButtons(room: room)
                             }
                         } else {
                             HStack(spacing: 8) {
@@ -2298,7 +2377,7 @@ struct InlineControls: View {
                                 } else {
                                     Spacer(minLength: 0)
                                 }
-                                trailingButtons(room: geometry.size.width)
+                                trailingButtons(room: room)
                             }
                         }
                     }
@@ -2306,6 +2385,7 @@ struct InlineControls: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
+                    .padding(EdgeInsets(top: 0, leading: insets.leading, bottom: insets.bottom, trailing: insets.trailing))
                     .background(LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom))
                     .blocksTabSwipe()
                 }

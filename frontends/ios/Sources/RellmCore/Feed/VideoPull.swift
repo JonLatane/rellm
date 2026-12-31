@@ -48,6 +48,16 @@ public enum VideoPull {
     }
 }
 
+/// A video on the whole screen, with things over its edges.
+public enum VideoScreen {
+    /// Whether the top `top` points of a screen are over the picture of a video of shape `aspect` (width over height), which is shown whole
+    /// in the middle, rather than over the black it leaves.
+    public static func isCovered(top: CGFloat, width: CGFloat, height: CGFloat, aspect: CGFloat) -> Bool {
+        guard width > 0, height > 0, aspect > 0, aspect.isFinite else { return false }
+        return (height - min(height, width / aspect)) / 2 < top
+    }
+}
+
 /// Growing a video from the player it is in (a post's tile, the small window) to the whole screen, and back into it. The picture is laid out
 /// full size from the start and drawn smaller and moved, so its shape never changes on the way. The Android app has a twin.
 public enum VideoExpansion {
