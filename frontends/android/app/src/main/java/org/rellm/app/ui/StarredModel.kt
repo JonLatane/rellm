@@ -644,7 +644,7 @@ class StarredModel(private val app: AppModel) {
         overrides[key]?.let { return it }
         if (lists.any { list -> list.mark == mark && list.accountId == accountId && list.items.any { item -> item.post?.let { isSame(it, post) } == true } }) return true
         lastWrites[key]?.let { return it }
-        return mark == Mark.STAR && post.viewerStar?.takeIf { it.accountId == accountId }?.starred == true
+        return post.viewerStar?.takeIf { it.accountId == accountId }?.let { if (mark == Mark.STAR) it.starred else it.saved } == true
     }
 
     /** The network's own count: what the instance last said, else the post's own count moved by what was done here. */

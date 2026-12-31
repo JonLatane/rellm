@@ -206,7 +206,8 @@ struct BlueskyAPI: Sendable {
     func setBookmark(_ save: Bool, uri: String, pds: String, accessJwt: String) async throws {
         var body = ["uri": uri]
         if save { body["cid"] = try await likeTarget(uri: uri, pds: pds, accessJwt: accessJwt).cid }
-        _ = try await post(
+        // (Neither answers with a body.)
+        _ = try await send(
             host: pds, method: "app.bsky.bookmark.\(save ? "createBookmark" : "deleteBookmark")", body: try JSONSerialization.data(withJSONObject: body),
             bearer: accessJwt)
     }
@@ -336,10 +337,15 @@ struct BlueskyAPI: Sendable {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
-        return try await run(request)
+        return try Self.json(await run(request))
     }
 
     private func post(host: String, method: String, body: Data?, bearer: String?) async throws -> JSON {
+        try Self.json(await send(host: host, method: method, body: body, bearer: bearer))
+    }
+
+    /// `post` for a method that may answer with nothing.
+    private func send(host: String, method: String, body: Data?, bearer: String?) async throws -> Data {
         guard let url = URL(string: "https://\(host)/xrpc/\(method)") else { throw BlueskyError.malformed }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
@@ -352,7 +358,11 @@ struct BlueskyAPI: Sendable {
         return try await run(request)
     }
 
-    private func run(_ request: URLRequest) async throws -> JSON {
+    private static func json(_ data: Data) throws -> JSON {
+        do { return try JSON.parse(data) } catch { throw BlueskyError.malformed }
+    }
+
+    private func run(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await transport.send(request)
         guard (200..<300).contains(response.statusCode) else {
             let error = (try? JSON.parse(data))?["error"]?.text
@@ -366,6 +376,6 @@ struct BlueskyAPI: Sendable {
             default: throw BlueskyError.http(response.statusCode)
             }
         }
-        do { return try JSON.parse(data) } catch { throw BlueskyError.malformed }
+        return data
     }
 }

@@ -668,10 +668,10 @@ final class StarredModel: ObservableObject {
     private func isOnNetwork(_ mark: Mark, _ post: FeedPost, accountId: String) -> Bool {
         let key = self.key(mark, post, accountId: accountId)
         if let chosen = overrides[key] { return chosen }
-        if mark == .star, let viewer = post.viewerStar, viewer.accountId == accountId {
-            // The reading account's own say, liked or not, unless the reader has written since that read.
+        if let viewer = post.viewerStar, viewer.accountId == accountId, let marked = mark == .star ? viewer.liked : viewer.saved {
+            // The reading account's own say, marked or not, unless the reader has written since that read.
             if let write = lastWrites[key], write.at >= viewer.readAt { return write.on }
-            return viewer.liked
+            return marked
         }
         let list = lists.first { $0.id == AccountList.id(mark, accountId) }
         let listed = list?.items.contains { $0.post.map { Self.isSame($0, post) } ?? false } ?? false

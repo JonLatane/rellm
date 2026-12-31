@@ -57,6 +57,7 @@ import Proto.Google.Protobuf exposing (Timestamp, defaultTimestamp)
 import Proto.Rellm exposing (Author, Event, FederatedPostRequest, FederatedPostStars, GetEventsResponse, GetFederatedStarsRequest, GetFederatedStarsResponse, GetPostsResponse, MarkedMedia, MarkedPost, MediaReference, MediaStarRequest, MediaStars, Occasion, Post, defaultGetMediaRequest, defaultGetPostsResponse, defaultPost)
 import Proto.Rellm.PostContext exposing (PostContext(..))
 import Proto.Rellm.Rellm as Rellm
+import Proto.Rellm.Visibility as Visibility
 import Set exposing (Set)
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.BlueskyAccounts as BlueskyAccounts
@@ -707,36 +708,44 @@ sendUpdate accountsPanelModel msg model =
             sendUpdate accountsPanelModel answer { model | marking = finishRefresh key model.marking }
 
         GotMarkReply change (Ok ( maybeAccountsPanelMsg, reply )) ->
-            ( applyMarkReply change reply model, persistIfChanged model (applyMarkReply change reply model), maybeAccountsPanelMsg )
+            if isStillIts accountsPanelModel change.place then
+                ( applyMarkReply change reply model, persistIfChanged model (applyMarkReply change reply model), maybeAccountsPanelMsg )
+
+            else
+                ( model, Cmd.none, maybeAccountsPanelMsg )
 
         GotMarkReply change (Err failure) ->
-            let
-                reverted : Model
-                reverted =
-                    revertMark change model
-            in
-            if failure.unsupported && change.on then
-                -- That server is from before accounts could star or save: ask the next best place instead (the device, for a star).
-                let
-                    lacking : Model
-                    lacking =
-                        { reverted | unsupportedServers = Set.insert (placeHost change.place) reverted.unsupportedServers }
-
-                    ( retried, cmd, maybeAccountsPanelMsg ) =
-                        if markTarget accountsPanelModel change.mark change.host change.post.id lacking == Nothing then
-                            showError "Couldn't do that: your server is too old to keep stars and saves." lacking
-
-                        else
-                            toggleMark accountsPanelModel change.mark change.host change.post lacking
-                in
-                ( retried, Cmd.batch [ persistIfChanged model retried, cmd ], maybeAccountsPanelMsg )
+            if not (isStillIts accountsPanelModel change.place) then
+                ( model, Cmd.none, failure.accountsPanelMsg )
 
             else
                 let
-                    ( shown, cmd, _ ) =
-                        showError ("Couldn't " ++ markVerb change ++ ": " ++ failure.text) reverted
+                    reverted : Model
+                    reverted =
+                        revertMark change model
                 in
-                ( shown, Cmd.batch [ persistIfChanged model shown, cmd ], failure.accountsPanelMsg )
+                if failure.unsupported && change.on then
+                    -- That server is from before accounts could star or save: ask the next best place instead (the device, for a star).
+                    let
+                        lacking : Model
+                        lacking =
+                            { reverted | unsupportedServers = Set.insert (placeHost change.place) reverted.unsupportedServers }
+
+                        ( retried, cmd, maybeAccountsPanelMsg ) =
+                            if markTarget accountsPanelModel change.mark change.host change.post.id lacking == Nothing then
+                                showError "Couldn't do that: your server is too old to keep stars and saves." lacking
+
+                            else
+                                toggleMark accountsPanelModel change.mark change.host change.post lacking
+                    in
+                    ( retried, Cmd.batch [ persistIfChanged model retried, cmd ], maybeAccountsPanelMsg )
+
+                else
+                    let
+                        ( shown, cmd, _ ) =
+                            showError ("Couldn't " ++ markVerb change ++ ": " ++ failure.text) reverted
+                    in
+                    ( shown, Cmd.batch [ persistIfChanged model shown, cmd ], failure.accountsPanelMsg )
 
         PostsShown posts ->
             ( { model | shownPosts = List.foldl (\( host, post ) -> Dict.insert (PostId.forPost host post) ()) model.shownPosts posts }, Cmd.none, Nothing )
@@ -857,22 +866,27 @@ sendUpdate accountsPanelModel msg model =
                     isIn list listed =
                         List.any (samePost listed) list
 
+                    -- Everything the server listed, also what only My Media shows for now.
+                    everything : List Listed
+                    everything =
+                        posts ++ olderMedia
+
                     -- Likes the service's list doesn't show yet stay (at the top) until it does...
                     notYetListed : List Listed
                     notYetListed =
-                        List.filter (not << isIn posts) pending.posts
+                        List.filter (not << isIn everything) pending.posts
 
                     -- ...and unlikes it still shows stay out until it stops.
                     stillListed : List Listed
                     stillListed =
-                        List.filter (isIn posts) pending.removed
+                        List.filter (isIn everything) pending.removed
 
                     shown : List Listed
                     shown =
                         List.filter (not << isIn stillListed) posts
                 in
                 { model
-                    | serverStars = Dict.insert host { account = account, status = ServerStarsLoaded (notYetListed ++ shown), more = more, olderMedia = List.filter (not << isIn (stillListed ++ notYetListed)) olderMedia } model.serverStars
+                    | serverStars = Dict.insert host { account = account, status = ServerStarsLoaded (notYetListed ++ shown), more = more, olderMedia = List.filter (not << isIn stillListed) olderMedia } model.serverStars
                     , pendingServerStars = Dict.insert host { account = account, posts = notYetListed, removed = stillListed } model.pendingServerStars
                     , serverRefreshing = finishRefresh host model.serverRefreshing
                 }
@@ -2357,6 +2371,19 @@ revertMark change model =
             redone
 
 
+{-| Whether the account a change was made as is still the one its server is used as. If not, the answer says nothing about the marks of
+whoever is there now (whose copy of the post has been read again since).
+-}
+isStillIts : AccountsPanel.Model -> Place -> Bool
+isStillIts accountsPanelModel place =
+    case place of
+        OnItsServer account ->
+            List.any (\current -> current.enabled && current.server == account.server && current.userId == account.userId) accountsPanelModel.accounts
+
+        _ ->
+            True
+
+
 {-| What the server answered is the truth, over what `applyMark` guessed.
 -}
 applyMarkReply : MarkChange -> MarkReply -> Model -> Model
@@ -2378,7 +2405,12 @@ applyMarkReply change reply model =
                 before =
                     freshestPost change.host change.post model
             in
-            cache { post | currentUserStarredAt = before.currentUserStarredAt, currentUserSavedAt = before.currentUserSavedAt } model
+            if before.visibility /= Visibility.GLOBALPUBLIC then
+                -- Nobody may see this post, so the answer has no counts at all: what the reader's account was told stands, less this star.
+                cache { before | unauthenticatedStarCount = int64FromInt (max 0 (int64ToInt before.unauthenticatedStarCount + stepOf change.on)) } model
+
+            else
+                cache { post | currentUserStarredAt = before.currentUserStarredAt, currentUserSavedAt = before.currentUserSavedAt } model
 
         ( PostReply post, OnItsServer account ) ->
             if change.on && change.mark == Star && post.currentUserStarredAt == Nothing then
@@ -2787,7 +2819,7 @@ noteOwnPostsShown ( model, cmd, accountsPanelMsg ) =
 
         inLists : List ( String, Post )
         inLists =
-            Dict.values model.serverStars |> List.concatMap listedPosts |> List.map (\listed -> ( listed.host, listed.post ))
+            Dict.values model.serverStars |> List.concatMap everyListed |> List.map (\listed -> ( listed.host, listed.post ))
     in
     case postsShownMsg (fetched ++ inLists) model of
         Just (PostsShown posts) ->

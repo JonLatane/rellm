@@ -215,7 +215,7 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
         val adapter = MastodonAdapter(account.instanceHost, account.id)
         val result = accounts.performMastodon(account.id) { a -> accounts.mastodonApi.favourites(a.instanceHost, a.accessToken, cursor) }
         // (Everything in the account's favourites is favourited by it.)
-        return Page(result.statuses.mapNotNull { adapter.post(it)?.let { p -> p.copy(viewerStar = ViewerStar(account.id, true)) } }, result.next)
+        return Page(result.statuses.mapNotNull { adapter.post(it)?.let { p -> p.copy(viewerStar = p.viewerStar?.copy(starred = true) ?: ViewerStar(account.id, true)) } }, result.next)
     }
 
     suspend fun likes(account: BlueskyAccount, cursor: String?): Page {

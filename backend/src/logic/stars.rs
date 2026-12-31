@@ -118,7 +118,7 @@ pub fn mark_post(
     models::set_post_mark(mark, on, user.id, id, conn).map_err(internal)?;
     // The counts are the server's to say, not the request's, whether or not reading them works.
     clear_stars(&mut post);
-    attach_stars(vec![&mut post], &Some(user), conn);
+    attach_own_stars(&mut post, &Some(user), conn);
     if !visible {
         clear_star_counts(&mut post);
     }
@@ -141,9 +141,24 @@ pub fn star_anonymously(starring: bool, mut post: Post, conn: &mut PgPooledConne
     }
     clear_stars(&mut post);
     if !crate::rpcs::visible_post_ids(&None, &[id], conn)?.is_empty() {
-        attach_stars(vec![&mut post], &None, conn);
+        attach_own_stars(&mut post, &None, conn);
     }
     Ok(post)
+}
+
+/// `attach_stars` for a post that came with a request: not for the replies in it, which nobody has checked the viewer may see (they
+/// go back without any stars).
+fn attach_own_stars(post: &mut Post, viewer: &Option<&models::User>, conn: &mut PgPooledConnection) {
+    let mut replies = std::mem::take(&mut post.replies);
+    attach_stars(vec![post], viewer, conn);
+    fn clear(replies: &mut [Post]) {
+        for reply in replies {
+            clear_stars(reply);
+            clear(&mut reply.replies);
+        }
+    }
+    clear(&mut replies);
+    post.replies = replies;
 }
 
 fn clear_star_counts(post: &mut Post) {

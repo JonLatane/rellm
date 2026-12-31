@@ -41,7 +41,7 @@ class BlueskyAdapter(private val viewerAccountId: String? = null) {
             permalink = "https://bsky.app/profile/$handle/post/$rkey",
             editedAt = view["editedAt"].date,
             // (Only a read made as an account has a `viewer`; the like's record address is what an unlike deletes.)
-            viewerStar = viewerAccountId?.let { who -> view["viewer"]?.let { v -> v["like"].text.let { ViewerStar(who, it != null, it) } } },
+            viewerStar = viewerAccountId?.let { who -> view["viewer"]?.let { v -> v["like"].text.let { ViewerStar(who, it != null, it, v["bookmarked"].bool) } } },
         )
         post = post.copy(sensitive = view["labels"].array.any { it["val"].text in setOf("porn", "sexual", "nudity", "graphic-media", "gore") })
         quotedRecord(embed)?.let { q -> post(q)?.let { post = post.copy(quoted = listOf(it)) } }

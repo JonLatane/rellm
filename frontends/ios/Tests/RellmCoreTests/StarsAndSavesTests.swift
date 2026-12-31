@@ -11,8 +11,8 @@ import FoundationNetworking
 private let rellm = FeedSource(kind: .rellm, host: "rellm.org")
 private let main = "rellm.org"
 
-private func markable(_ id: String, on source: FeedSource = rellm, count: Int = 0, starred: Bool = false) -> Markable {
-    Markable(id: FederatedPostId.of(source: source, sourceId: id, permalink: nil), source: source, sourceId: id, count: count, starred: starred)
+private func markable(_ id: String, on source: FeedSource = rellm, count: Int = 0, starred: Bool = false, readAt: Date? = nil) -> Markable {
+    Markable(id: FederatedPostId.of(source: source, sourceId: id, permalink: nil), source: source, sourceId: id, count: count, starred: starred, readAt: readAt)
 }
 
 private func mediaMarkable(_ id: String, on host: String) -> Markable {
@@ -210,7 +210,8 @@ final class StarsStateTests: XCTestCase {
         state.apply(.star, true, before, at: .ownServer(accountId: own.id))
         state.answer(MarkSay(count: 4, starred: true), before, at: .ownServer(accountId: own.id))
         XCTAssertEqual(state.count(before), 4)
-        XCTAssertEqual(state.count(markable("p", count: 6, starred: true)), 6)
+        XCTAssertEqual(state.count(markable("p", count: 6, starred: true, readAt: .distantFuture)), 6)
+        XCTAssertEqual(state.count(markable("p", count: 3, readAt: .distantFuture)), 4, "asked for before the star, answered after")
     }
 
     func testACopyReadSinceAnUnauthenticatedStarCountsForItself() {
@@ -220,8 +221,35 @@ final class StarsStateTests: XCTestCase {
         state.apply(.star, true, before, at: .device)
         state.answer(MarkSay(count: 4), before, at: .device)
         XCTAssertEqual(state.count(before), 4)
-        XCTAssertEqual(state.count(markable("p", count: 4)), 4)
-        XCTAssertEqual(state.count(markable("p", count: 6)), 6, "others have starred it since")
+        XCTAssertEqual(state.count(markable("p", count: 2, readAt: .distantPast)), 4, "another copy from before the star")
+        XCTAssertEqual(state.count(markable("p", count: 6, readAt: .distantFuture)), 6, "others have starred it since")
+        XCTAssertEqual(state.count(markable("p", count: 3, readAt: .distantFuture)), 3, "someone has taken theirs back")
+    }
+
+    func testAnAnswerForAnAccountThatIsNoLongerThereMarksNothing() {
+        let (ann, bob) = (account("rellm.org"), account("rellm.org", "bob"))
+        var state = StarsState()
+        state.sync(book: book([ann]), main: main)
+        let post = markable("p", count: 3)
+        state.apply(.save, true, post, at: .ownServer(accountId: ann.id))
+        state.sync(book: book([bob]), main: main)
+        state.answer(MarkSay(count: 3, saved: true), post, at: .ownServer(accountId: ann.id))
+        XCTAssertFalse(state.has(.save, post))
+        state.apply(.save, false, post, at: .ownServer(accountId: ann.id))
+        XCTAssertEqual(state.count(post), 3)
+    }
+
+    func testTakingBackADevicesStarKeepsTheCountsOnlyAnAccountMaySee() {
+        var state = StarsState()
+        state.sync(book: book([account("rellm.org")]), main: main)
+        let post = markable("p", count: 5)
+        state.apply(.star, false, post, at: .device)
+        state.answer(MarkSay(), post, at: .device)
+        XCTAssertEqual(state.count(post), 4)
+        state.sync(book: book([]), main: main)
+        state.apply(.star, true, post, at: .device)
+        state.answer(MarkSay(), post, at: .device)
+        XCTAssertEqual(state.count(post), 0, "a guest's answer is a guest's truth: this server doesn't count such stars")
     }
 }
 
@@ -352,7 +380,7 @@ final class StarRPCTests: XCTestCase {
         post.authenticatedStarCount = 2
         post.currentUserSavedAt = stamp(1)
         let read = RellmAdapter(endpoint: ServerEndpoint("rellm.org")!).post(post).markable
-        XCTAssertEqual(read, Markable(id: "p@rellm.org", source: rellm, sourceId: "p", count: 3, starred: false, saved: true))
+        XCTAssertEqual(read, Markable(id: "p@rellm.org", source: rellm, sourceId: "p", count: 3, starred: false, saved: true, readAt: read.readAt))
     }
 }
 
@@ -375,7 +403,7 @@ final class NetworkSaveTests: XCTestCase {
 
     func testABlueskyPostIsSavedByItsVersionAndTakenOffByItsAddress() async throws {
         let transport = FakeTransport { request in
-            request.url!.path.hasSuffix("getPosts") ? (Data(#"{"posts":[{"uri":"at://d/app.bsky.feed.post/1","cid":"c1"}]}"#.utf8), 200, [:]) : (Data("{}".utf8), 200, [:])
+            request.url!.path.hasSuffix("getPosts") ? (Data(#"{"posts":[{"uri":"at://d/app.bsky.feed.post/1","cid":"c1"}]}"#.utf8), 200, [:]) : (Data(), 200, [:])
         }
         let api = BlueskyAPI(transport: transport)
         try await api.setBookmark(true, uri: "at://d/app.bsky.feed.post/1", pds: "pds.example", accessJwt: "j")

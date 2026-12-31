@@ -60,10 +60,10 @@ data class FeedTag(val user: FeedAuthor, val status: Status) {
 }
 
 /**
- * What the account a post was read *as* says about its own star on it: Mastodon's `favourited`, Bluesky's `viewer.like` (with the like
- * record's address, which an unlike needs). Absent for a read made anonymously, which says nothing.
+ * What the account a post was read *as* says about its own star and save on it: Mastodon's `favourited` and `bookmarked`, Bluesky's `viewer`
+ * (with the like record's address, which an unlike needs). [saved] is null if the network didn't say. Absent for a read made anonymously, which says nothing.
  */
-data class ViewerStar(val accountId: String, val starred: Boolean, val recordUri: String? = null)
+data class ViewerStar(val accountId: String, val starred: Boolean, val recordUri: String? = null, val saved: Boolean? = null)
 
 data class FeedPost(
     /** Unique across sources: `<source id>/<post id>`. */
@@ -85,6 +85,8 @@ data class FeedPost(
     /** Rellm: whether the account the post was read as, on its own server, has starred and saved it. */
     val starredHere: Boolean = false,
     val savedHere: Boolean = false,
+    /** When this copy arrived, which tells whether its stars are from before or after one given here ([StarsState]). */
+    val readAt: Instant = Instant.now(),
     /** Rellm: the post belongs to one date of an event (it has no title of its own unless that date does). */
     val isOccasion: Boolean = false,
     val shareCount: Int = 0,

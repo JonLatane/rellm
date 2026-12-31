@@ -103,6 +103,8 @@ struct Markable: Equatable, Hashable, Sendable {
     /// Whether the account it was read as (on its own Rellm server) has marked it.
     var starred = false
     var saved = false
+    /// When it was read (`FeedPost.readAt`); nil for one that is only named.
+    var readAt: Date?
 
     var isMedia: Bool { FederatedMediaId.isMedia(id) }
 
@@ -111,7 +113,7 @@ struct Markable: Equatable, Hashable, Sendable {
 
 extension FeedPost {
     var markable: Markable {
-        Markable(id: FederatedPostId.of(self), source: source, sourceId: sourceId, count: likeCount, starred: starredHere, saved: savedHere)
+        Markable(id: FederatedPostId.of(self), source: source, sourceId: sourceId, count: likeCount, starred: starredHere, saved: savedHere, readAt: readAt)
     }
 }
 
@@ -232,9 +234,10 @@ struct StarsState: Equatable, Sendable {
 
     private struct Own: Equatable, Sendable {
         var say: MarkSay
-        /// The star was given (or taken back) as nobody, which no copy of the post tells about itself: the stars that the copy it was put on
-        /// was read with. A copy with another number was read at another time, and counts for itself.
-        var anonymousOver: Int?
+        /// The star was given (or taken back) as nobody, which no copy of the post tells about itself.
+        var anonymously = false
+        /// A copy of the post read after this has the change in its count already, and maybe other people's.
+        var at = Date()
     }
     /// Servers from before accounts could star or save.
     private(set) var unsupported: Set<String> = []
@@ -300,8 +303,8 @@ struct StarsState: Equatable, Sendable {
     /// What `item`'s own server says about it now.
     private func ownSay(_ item: Markable) -> MarkSay {
         guard let known = own[item.id] else { return MarkSay(count: item.count, starred: item.starred, saved: item.saved) }
-        // A copy read since then has the star (or its absence) in its count already, and maybe other people's.
-        if known.anonymousOver.map({ $0 != item.count }) ?? (known.say.starred == item.starred) { return MarkSay(count: item.count, starred: known.say.starred, saved: known.say.saved) }
+        // (One that arrived since, but still has the reader's star the old way, was asked for before.)
+        if let readAt = item.readAt, readAt > known.at, known.anonymously || known.say.starred == item.starred { return MarkSay(count: item.count, starred: known.say.starred, saved: known.say.saved) }
         return known.say
     }
 
@@ -332,12 +335,13 @@ struct StarsState: Equatable, Sendable {
     mutating func apply(_ mark: Mark, _ on: Bool, _ item: Markable, at place: MarkPlace) {
         switch place {
         case .ownServer:
+            guard isRead(item, as: place.accountId) else { return }
             own[item.id] = Own(say: ownSay(item).with(mark, on))
         case .device where item.source.kind == .rellm && mark == .star:
             // An unauthenticated star is only a number to the server.
             var say = ownSay(item)
             say.count = max(0, say.count + (on ? 1 : -1))
-            own[item.id] = Own(say: say, anonymousOver: item.count)
+            own[item.id] = Own(say: say, anonymously: true)
         case .otherServer(let account, let host):
             guard servers[host]?.account == account else { return }
             let say = (servers[host]?.says[item.id] ?? MarkSay()).with(mark, on)
@@ -351,17 +355,24 @@ struct StarsState: Equatable, Sendable {
     mutating func answer(_ say: MarkSay, _ item: Markable, at place: MarkPlace) {
         switch place {
         case .ownServer:
+            // (Only while that account is still the one there: it says nothing about another's marks.)
+            guard isRead(item, as: place.accountId) else { return }
             own[item.id] = Own(say: say)
         case .device:
             // Asked as nobody, so it says nothing about the reader's own marks.
             let before = ownSay(item)
-            own[item.id] = Own(say: MarkSay(count: say.count, starred: before.starred, saved: before.saved), anonymousOver: item.count)
+            // Nor, if nobody may see the post, about its stars: none at all, where the reader's account was told of some, isn't an answer.
+            if say.count == 0, before.count > 0, server(of: item)?.account != nil { return }
+            own[item.id] = Own(say: MarkSay(count: say.count, starred: before.starred, saved: before.saved), anonymously: true)
         case .otherServer(let account, let host):
             record([item.id: say], from: host, as: account)
         case .network:
             break
         }
     }
+
+    private func server(of item: Markable) -> Server? { servers.first { $0.key.lowercased() == item.source.host.lowercased() }?.value }
+    private func isRead(_ item: Markable, as account: String?) -> Bool { server(of: item)?.account == account }
 
     private static func host(of id: String) -> String? { id.split(separator: "@").last.map(String.init) }
 }

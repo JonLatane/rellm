@@ -64,12 +64,14 @@ struct FeedTag: Equatable, Hashable, Sendable {
     var status: Status
 }
 
-/// What the signed-in account that read a post says about its own like: only present when the read was made *as* that account and the
-/// network reported it (Mastodon's `favourited`, Bluesky's `viewer.like`). Without it the star can only know about likes this device made.
+/// What the signed-in account that read a post says about its own like and save: only present when the read was made *as* that account and the
+/// network reported it (Mastodon's `favourited` and `bookmarked`, Bluesky's `viewer`). Without it the buttons can only know about marks this device made.
 struct ViewerStar: Equatable, Sendable {
     /// The account that made the read (whose like this is).
     var accountId: String
     var liked: Bool
+    /// Nil if the network didn't say.
+    var saved: Bool?
     /// Bluesky: the like record's `at://` URI when liked (what an unlike deletes).
     var likeURI: String?
     /// When the request that carried this *began* (not when it was converted), so a write the reader made while it was in flight, or
@@ -108,6 +110,8 @@ struct FeedPost: Identifiable, Equatable, Sendable {
     /// Rellm: whether the account the post was read as, on its own server, has starred and saved it.
     var starredHere = false
     var savedHere = false
+    /// When this copy arrived, which tells whether its stars are from before or after one given here (`StarsState`).
+    var readAt = Date()
     /// Rellm: the post belongs to one date of an event (it has no title of its own unless that date does).
     var isOccasion = false
     /// Reposts / boosts.

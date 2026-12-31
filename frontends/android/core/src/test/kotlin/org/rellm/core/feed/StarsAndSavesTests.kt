@@ -30,7 +30,8 @@ private const val MAIN = "rellm.org"
 private val rellm = FeedSource(SourceKind.RELLM, MAIN)
 private fun mastodon(host: String) = FeedSource(SourceKind.MASTODON, host)
 
-private fun markable(id: String, on: FeedSource = rellm, count: Int = 0, starred: Boolean = false) = Markable(FederatedPostId.of(on, id, null), on, id, count, starred)
+private fun markable(id: String, on: FeedSource = rellm, count: Int = 0, starred: Boolean = false, readAt: Instant? = null) =
+    Markable(FederatedPostId.of(on, id, null), on, id, count, starred, readAt = readAt)
 private fun mediaMarkable(id: String, on: String) = Markable(FederatedMediaId.of(on, id), FeedSource(SourceKind.RELLM, on), id)
 private fun account(host: String, user: String = "ann") = RellmAccount(host = host, userId = "u-$user", username = user, refreshToken = "r-$host", accessToken = "a-$host")
 private fun book(vararg accounts: RellmAccount) = AccountBook(rellm = accounts.toList(), extraServers = accounts.map { it.host }.filter { it != MAIN })
@@ -203,7 +204,8 @@ class StarsStateTests {
         state.apply(Mark.STAR, true, before, MarkPlace.OwnServer(own.id))
         state.answer(MarkSay(4, starred = true), before, MarkPlace.OwnServer(own.id))
         assertEquals(4, state.count(before))
-        assertEquals(6, state.count(markable("p", count = 6, starred = true)))
+        assertEquals(6, state.count(markable("p", count = 6, starred = true, readAt = Instant.MAX)))
+        assertEquals(4, state.count(markable("p", count = 3, readAt = Instant.MAX)), "asked for before the star, answered after")
     }
 
     @Test fun aCopyReadSinceAnUnauthenticatedStarCountsForItself() {
@@ -213,8 +215,43 @@ class StarsStateTests {
         state.apply(Mark.STAR, true, before, MarkPlace.Device)
         state.answer(MarkSay(4), before, MarkPlace.Device)
         assertEquals(4, state.count(before))
-        assertEquals(4, state.count(markable("p", count = 4)))
-        assertEquals(6, state.count(markable("p", count = 6)), "others have starred it since")
+        assertEquals(4, state.count(markable("p", count = 2, readAt = Instant.MIN)), "another copy from before the star")
+        assertEquals(6, state.count(markable("p", count = 6, readAt = Instant.MAX)), "others have starred it since")
+        assertEquals(3, state.count(markable("p", count = 3, readAt = Instant.MAX)), "someone has taken theirs back")
+    }
+
+    @Test fun anAnswerForAnAccountThatIsNoLongerThereMarksNothing() {
+        val state = StarsState()
+        state.sync(book(own), MAIN)
+        val post = markable("p", count = 3)
+        state.apply(Mark.SAVE, true, post, MarkPlace.OwnServer(own.id))
+        state.sync(book(account("rellm.org", "bob")), MAIN)
+        state.answer(MarkSay(3, saved = true), post, MarkPlace.OwnServer(own.id))
+        assertFalse(state.has(Mark.SAVE, post))
+        state.apply(Mark.SAVE, false, post, MarkPlace.OwnServer(own.id))
+        assertEquals(3, state.count(post))
+    }
+
+    @Test fun takingBackADevicesStarKeepsTheCountsOnlyAnAccountMaySee() {
+        val state = StarsState()
+        state.sync(book(own), MAIN)
+        val post = markable("p", count = 5)
+        state.apply(Mark.STAR, false, post, MarkPlace.Device)
+        state.answer(MarkSay(), post, MarkPlace.Device)
+        assertEquals(4, state.count(post))
+        state.sync(book(), MAIN)
+        state.apply(Mark.STAR, true, post, MarkPlace.Device)
+        state.answer(MarkSay(), post, MarkPlace.Device)
+        assertEquals(0, state.count(post), "a guest's answer is a guest's truth: this server doesn't count such stars")
+    }
+
+    @Test fun aNetworkSaysWhetherTheAccountHasSavedThePost() {
+        val mastodon = org.rellm.core.federation.MastodonAdapter("a.example", "me")
+        fun status(saved: String) = mastodon.post(kotlinx.serialization.json.Json.parseToJsonElement("""{"id":"1","account":{"id":"2","username":"bob","acct":"bob"},"content":"","favourited":false$saved}"""))
+        assertEquals(true, status(""","bookmarked":true""")?.viewerStar?.saved)
+        assertNull(status("")?.viewerStar?.saved)
+        val post = """{"uri":"at://d/app.bsky.feed.post/1","author":{"did":"d","handle":"h"},"record":{"text":""},"viewer":{"bookmarked":true}}"""
+        assertEquals(true, org.rellm.core.federation.BlueskyAdapter("me").post(kotlinx.serialization.json.Json.parseToJsonElement(post))?.viewerStar?.saved)
     }
 }
 
@@ -303,7 +340,8 @@ class StarRpcTests {
 
     @Test fun aPostCarriesItsStarsAndTheReadersMarks() {
         val post = Posts.Post.newBuilder().setId("p").setUnauthenticatedStarCount(1).setAuthenticatedStarCount(2).setCurrentUserSavedAt(stamp(1)).build()
-        assertEquals(Markable("p@rellm.org", rellm, "p", 3, starred = false, saved = true), RellmAdapter(ServerEndpoint("rellm.org")!!).post(post).markable)
+        val read = RellmAdapter(ServerEndpoint("rellm.org")!!).post(post).markable
+        assertEquals(Markable("p@rellm.org", rellm, "p", 3, starred = false, saved = true, readAt = read.readAt), read)
     }
 }
 
@@ -333,7 +371,7 @@ class NetworkSaveTests {
     }
 
     @Test fun aBlueskyPostIsSavedByItsVersionAndTakenOffByItsAddress() = runBlocking {
-        val net = Net { if ("getPosts" in it.url) """{"posts":[{"uri":"at://d/app.bsky.feed.post/1","cid":"c1"}]}""" else "{}" }
+        val net = Net { if ("getPosts" in it.url) """{"posts":[{"uri":"at://d/app.bsky.feed.post/1","cid":"c1"}]}""" else "" }
         val api = BlueskyApi(net)
         api.setBookmark(true, "at://d/app.bsky.feed.post/1", "pds.example", "j")
         api.setBookmark(false, "at://d/app.bsky.feed.post/1", "pds.example", "j")

@@ -48,7 +48,7 @@ struct MastodonAdapter: Sendable {
             permalink: link.flatMap { LinkSafety.safeURL($0) }.flatMap { URL(string: $0) })
         post.editedAt = status["edited_at"]?.date
         if let viewer = viewerAccountId, let favourited = status["favourited"]?.bool {
-            post.viewerStar = ViewerStar(accountId: viewer, liked: favourited, likeURI: nil, readAt: viewerReadAt)
+            post.viewerStar = ViewerStar(accountId: viewer, liked: favourited, saved: status["bookmarked"]?.bool, likeURI: nil, readAt: viewerReadAt)
         }
         return post
     }

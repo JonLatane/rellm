@@ -410,3 +410,26 @@ fn an_event_and_its_dates_have_stars_of_their_own() {
         Ok(())
     });
 }
+
+#[test]
+fn replies_sent_with_a_mark_get_no_stars() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        let author = create_user(conn, "star_author_replies");
+        let fan = create_user(conn, "star_fan_replies");
+        let post = public_post(conn, &author);
+        let private = create_post(conn, Some(&author), PostOpts { visibility: Visibility::Private, ..Default::default() });
+        star_post(request(&private), &Some(&author), conn)?;
+        star_post(request(&private), &None, conn)?;
+        // Nested, too, and with the request's own idea of a count.
+        let hidden = Post { authenticated_star_count: 9, replies: vec![request(&private)], ..request(&private) };
+        for viewer in [Some(&fan), None] {
+            let answer = star_post(Post { replies: vec![hidden.clone()], ..request(&post) }, &viewer, conn)?;
+            assert!(answer.authenticated_star_count + answer.unauthenticated_star_count > 0);
+            let reply = &answer.replies[0];
+            assert_eq!((reply.authenticated_star_count, reply.unauthenticated_star_count), (0, 0));
+            assert_eq!((reply.replies[0].authenticated_star_count, reply.replies[0].unauthenticated_star_count), (0, 0));
+        }
+        Ok(())
+    });
+}

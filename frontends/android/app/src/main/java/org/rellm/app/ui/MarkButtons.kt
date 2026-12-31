@@ -54,16 +54,16 @@ fun MarkButtons(post: FeedPost, modifier: Modifier = Modifier) = MarkButtons(pos
 
 /** [media]'s buttons, on something dark (a photo's tile) with [onDark]; nothing for what can't be marked. */
 @Composable
-fun MarkButtons(media: RellmMedia, modifier: Modifier = Modifier, onDark: Boolean = false) {
-    media.marked?.let { (item, post) -> MarkButtons(item, modifier, post, onDark) }
+fun MarkButtons(media: RellmMedia, modifier: Modifier = Modifier, onDark: Boolean = false, reportsErrors: Boolean = true) {
+    media.marked?.let { (item, post) -> MarkButtons(item, modifier, post, onDark, reportsErrors) }
 }
 
 /**
  * The star, with the count from every server that is switched on, and the bookmark beside it. [post]: the post itself, when it is one of Mastodon or
- * Bluesky (which are asked about it by more than its ID).
+ * Bluesky (which are asked about it by more than its ID). Not [reportsErrors]: something that stays when these buttons go shows [MarkErrors].
  */
 @Composable
-fun MarkButtons(item: Markable, modifier: Modifier = Modifier, post: FeedPost? = null, onDark: Boolean = false) {
+fun MarkButtons(item: Markable, modifier: Modifier = Modifier, post: FeedPost? = null, onDark: Boolean = false, reportsErrors: Boolean = true) {
     val model = LocalModel.current.starredModel
     val starred = model.isMarked(Mark.STAR, item, post)
     val saved = model.isMarked(Mark.SAVE, item, post)
@@ -80,6 +80,13 @@ fun MarkButtons(item: Markable, modifier: Modifier = Modifier, post: FeedPost? =
             Icon(if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, null, Modifier.size(20.dp), tint = tint)
         }
     }
+    if (reportsErrors) MarkErrors(item)
+}
+
+/** Why the last mark on [item] couldn't be made, in the page's error card. */
+@Composable
+fun MarkErrors(item: Markable) {
+    val model = LocalModel.current.starredModel
     val failure = model.failure?.takeIf { it.itemId == item.id }
     ReportError(failure?.message, failure?.retry) { model.failure = null }
 }

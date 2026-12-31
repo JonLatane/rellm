@@ -122,6 +122,7 @@ import org.rellm.core.feed.VideoShape
 import org.rellm.core.feed.VideoExpansion
 import org.rellm.core.feed.VideoPull
 import org.rellm.core.feed.MediaKind
+import org.rellm.core.feed.marked
 import org.rellm.core.feed.MediaItem as RellmMedia
 
 internal fun Context.findActivity(): Activity? = when (this) {
@@ -507,9 +508,11 @@ fun VideoViewer() {
                     IconButton({ showsQueue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = Color.White) }
                     if (center.canPictureInPicture && activity != null) IconButton({ center.enterSystemPip(activity) }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
                 }
-                MarkButtons(item, Modifier.align(Alignment.End).padding(horizontal = 8.dp), onDark = true)
+                MarkButtons(item, Modifier.align(Alignment.End).padding(horizontal = 8.dp), onDark = true, reportsErrors = false)
                 }
             }
+            // (Here, since the answer can come once the controls are gone.)
+            item.marked?.let { (marked, _) -> MarkErrors(marked) }
             AnimatedVisibility(controls && !pulled, Modifier.align(Alignment.BottomStart), enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
                 Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {

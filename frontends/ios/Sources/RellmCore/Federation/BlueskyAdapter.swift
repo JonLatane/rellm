@@ -34,7 +34,7 @@ struct BlueskyAdapter: Sendable {
         post.editedAt = view["editedAt"]?.date
         if let viewer = viewerAccountId, let state = view["viewer"], state != .null {
             let like = state["like"]?.text
-            post.viewerStar = ViewerStar(accountId: viewer, liked: like != nil, likeURI: like, readAt: viewerReadAt)
+            post.viewerStar = ViewerStar(accountId: viewer, liked: like != nil, saved: state["bookmarked"]?.bool, likeURI: like, readAt: viewerReadAt)
         }
         if let quoted = Self.quotedRecord(embed), let quote = self.post(quoted) { post.quoted = [quote] }
         if item["reason"]?["$type"]?.text == "app.bsky.feed.defs#reasonRepost", let by = item["reason"]?["by"] {

@@ -121,11 +121,13 @@ data class Markable(
     /** Whether the account it was read as (on its own Rellm server) has marked it. */
     val starred: Boolean = false,
     val saved: Boolean = false,
+    /** When it was read ([FeedPost.readAt]); null for one that is only named. */
+    val readAt: Instant? = null,
 ) {
     val isMedia: Boolean get() = FederatedMediaId.isMedia(id)
 }
 
-val FeedPost.markable: Markable get() = Markable(FederatedPostId.of(this), source, sourceId, likeCount, starredHere, savedHere)
+val FeedPost.markable: Markable get() = Markable(FederatedPostId.of(this), source, sourceId, likeCount, starredHere, savedHere, readAt)
 
 /** A library's item. Null for a file of another network, or an address nobody's library has: [MediaItem.carrier] is what those are marked by. */
 val MediaItem.markable: Markable?
@@ -208,10 +210,10 @@ class StarsState {
     private class Server(val account: String?, val asked: MutableSet<String> = mutableSetOf(), val says: MutableMap<String, MarkSay> = mutableMapOf())
 
     /**
-     * [anonymousOver]: the star was given (or taken back) as nobody, which no copy of the post tells about itself: the stars that the copy it was
-     * put on was read with. A copy with another number was read at another time, and counts for itself.
+     * [anonymously]: the star was given (or taken back) as nobody, which no copy of the post tells about itself. A copy of the post read after [at]
+     * has the change in its count already, and maybe other people's.
      */
-    private data class Own(val say: MarkSay, val anonymousOver: Int? = null)
+    private data class Own(val say: MarkSay, val anonymously: Boolean = false, val at: Instant = Instant.now())
 
     data class Request(val host: String, val account: String?, val ids: List<String>)
 
@@ -277,8 +279,8 @@ class StarsState {
     /** What [item]'s own server says about it now. */
     private fun ownSay(item: Markable): MarkSay {
         val known = own[item.id] ?: return MarkSay(item.count, item.starred, item.saved)
-        // A copy read since then has the star (or its absence) in its count already, and maybe other people's.
-        if (known.anonymousOver?.let { it != item.count } ?: (known.say.starred == item.starred)) return known.say.copy(count = item.count)
+        // (One that arrived since, but still has the reader's star the old way, was asked for before.)
+        if (item.readAt?.isAfter(known.at) == true && (known.anonymously || known.say.starred == item.starred)) return known.say.copy(count = item.count)
         return known.say
     }
 
@@ -302,11 +304,11 @@ class StarsState {
     /** Shows a mark that was just asked for (and, called with `!on`, puts it back). */
     fun apply(mark: Mark, on: Boolean, item: Markable, at: MarkPlace) {
         when (at) {
-            is MarkPlace.OwnServer -> own[item.id] = Own(ownSay(item).with(mark, on))
+            is MarkPlace.OwnServer -> if (isRead(item, at.accountId)) own[item.id] = Own(ownSay(item).with(mark, on))
             // An unauthenticated star is only a number to the server.
             MarkPlace.Device -> if (item.source.kind == SourceKind.RELLM && mark == Mark.STAR) {
                 val say = ownSay(item)
-                own[item.id] = Own(say.copy(count = maxOf(0, say.count + if (on) 1 else -1)), anonymousOver = item.count)
+                own[item.id] = Own(say.copy(count = maxOf(0, say.count + if (on) 1 else -1)), anonymously = true)
             }
             is MarkPlace.OtherServer -> servers[at.host]?.takeIf { it.account == at.accountId }?.let {
                 it.says[item.id] = (it.says[item.id] ?: MarkSay()).with(mark, on)
@@ -318,13 +320,21 @@ class StarsState {
     /** What the server answered is the truth, over what [apply] guessed. */
     fun answer(say: MarkSay, item: Markable, at: MarkPlace) {
         when (at) {
-            is MarkPlace.OwnServer -> own[item.id] = Own(say)
+            // (Only while that account is still the one there: it says nothing about another's marks.)
+            is MarkPlace.OwnServer -> if (isRead(item, at.accountId)) own[item.id] = Own(say)
             // Asked as nobody, so it says nothing about the reader's own marks.
-            MarkPlace.Device -> own[item.id] = Own(ownSay(item).copy(count = say.count), anonymousOver = item.count)
+            // Nor, if nobody may see the post, about its stars: none at all, where the reader's account was told of some, isn't an answer.
+            MarkPlace.Device -> {
+                val before = ownSay(item)
+                if (say.count > 0 || before.count == 0 || serverOf(item)?.account == null) own[item.id] = Own(before.copy(count = say.count), anonymously = true)
+            }
             is MarkPlace.OtherServer -> record(mapOf(item.id to say), at.host, at.accountId)
             is MarkPlace.Network -> {}
         }
     }
+
+    private fun serverOf(item: Markable): Server? = servers.entries.firstOrNull { it.key.equals(item.source.host, ignoreCase = true) }?.value
+    private fun isRead(item: Markable, account: String): Boolean = serverOf(item)?.account == account
 
     private fun hostOf(id: String): String = id.substringAfterLast('@')
 
