@@ -19,6 +19,9 @@ enum NavBarMetrics {
     /// The control strip's back button: the size other apps' have there (measured from a screenshot of the Claude app's), narrower
     /// than the column of tabs below it.
     static let stripBackDiameter: CGFloat = 48
+    /// The system centers its clock this much nearer the pages than the column of tabs is centered (measured from screenshots, on
+    /// the closed Duo and the open one alike).
+    static let stripClockShift: CGFloat = 6
     /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
     static let sidebarWidth: CGFloat = 248
@@ -170,6 +173,13 @@ enum NavBarMetrics {
         case .leading: return StripRoom(top: max(sideStripLandscapeTopMargin, sideStripCameraClearance), bottom: padding)
         }
     }
+    /// How far sideways the strip's back button sits from the middle of the tabs, to be right under the clock: towards the pages, and
+    /// not at all on the closed screen on its side, which shows no clock.
+    static func stripBackShift(screen: CGSize, side: StripSide) -> CGFloat {
+        let showsClock = screen.height > screen.width || min(screen.width, screen.height) >= sideStripMaxPortraitScreenWidth
+        guard showsClock else { return 0 }
+        return side == .trailing ? -stripClockShift : stripClockShift
+    }
     /// The reserve for a measured status area: what it reaches (the reading already leaves room past what is drawn), never less than `floor` (the status with no Live Activity,
     /// as measured from screenshots -- a reading below it can't be the whole status area) and never more than `maxTopReserve` (a reading
     /// that large is not a status area). Unmeasured, the worst case.
@@ -274,6 +284,8 @@ struct NativeSideNavigationBar: View {
     /// Pages pushed over the selected tab (`StripBack`): while there are any, a round back button sits above the tabs, which
     /// shift down to make room for it.
     @ObservedObject var back: StripBack
+    /// How far the back button is from the middle of the column (`NavBarMetrics.stripBackShift`).
+    var backShift: CGFloat = 0
     /// Dragging along the column scrubs between tabs (`TabScrub`).
     @ObservedObject var scrub: TabScrub
     /// The selected tab's highlight slides to the tab under the finger, and between tabs on a tap.
@@ -311,6 +323,7 @@ struct NativeSideNavigationBar: View {
         ZStack(alignment: .top) {
             backButton
                 .scaleEffect(showsBack ? 1 : 0.6)
+                .offset(x: backShift)
                 .opacity(showsBack ? 1 : 0)
                 .allowsHitTesting(showsBack)
             VStack(spacing: NavBarMetrics.gap) {

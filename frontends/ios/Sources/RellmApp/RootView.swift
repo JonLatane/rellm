@@ -181,6 +181,8 @@ private struct MainTabs: View {
                             tabsEnabled: !session.accountsOpen,
                             extras: barExtras,
                             back: stripBack,
+                            // (A split screen's own column has no clock above it.)
+                            backShift: nav.syntheticWidth > 0 ? 0 : NavBarMetrics.stripBackShift(screen: screen, side: onLeading ? .leading : .trailing),
                             scrub: scrub
                         )
                         .padding(onLeading ? .leading : .trailing, 4)
