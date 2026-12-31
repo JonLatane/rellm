@@ -305,7 +305,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   Ctrl+Shift+S opens or folds the sidebar (the iOS app's Cmd+1...9 and Ctrl+Cmd+S).
 * **Media**: the Video, Audio and Images tabs read every server that is on (`MediaFeedState`: per-server paging, a failed server named, a search
   merged by rank), Video also the videos in Mastodon and Bluesky posts and Audio the tracks in Mastodon ones (`FederatedMedia`), under a
-  Countabilibar; the Media tab has Video / Audio / Images / My Media sections; image tiles are captioned (title, author, server); the photo
+  Countabilibar; a video's card is the shape of the video, as far as the page has room (`VideoShape`); the Media tab has Video / Audio / Images / My Media sections; image tiles are captioned (title, author, server); the photo
   gallery has a details panel and loads more as the end nears; a file is fetched by the app and handed to the share sheet -- the account's
   token never goes into a link given to the browser; My Media has upload, kind filter and per-item *Play Next* / *Add to Queue* / *Edit Details* / *Copy Link* / *Delete*.
 * **Calendar preview**: tapping an event in the calendar opens its card between its neighbors' (`EventCalendar.previewWindow`), with

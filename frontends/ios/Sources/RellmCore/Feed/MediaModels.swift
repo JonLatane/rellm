@@ -61,6 +61,8 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
     var isExternal: Bool
     /// A silent clip that loops by itself (a Mastodon `gifv`), played by `GifvPlayer` rather than the video player.
     var isLoopingClip = false
+    /// A picture's or video's width over its height, if its server says.
+    var aspectRatio: Double?
     /// Whose it is, with what a link to them needs (`authorName` is the same person as plain text).
     var author: FeedAuthor?
     /// The Mastodon or Bluesky post it came in, by its ID on `source` (nil for a file of a library).
@@ -113,6 +115,7 @@ extension MediaItem {
             thumbnailURL: media.previewURL, viewURL: kind == .image ? media.url : nil, fileURL: media.url, generated: false,
             visibility: .globalPublic, isExternal: source.kind != .rellm)
         isLoopingClip = media.isLooping && kind == .video
+        aspectRatio = media.aspectRatio
     }
 }
 
@@ -139,6 +142,7 @@ struct MediaAdapter: Sendable {
             credits: Self.credits(media.metadata, has: media.hasMetadata),
             thumbnailURL: thumbnail(media, kind: kind), viewURL: viewURL(media, kind: kind), fileURL: fileURL(media),
             generated: media.generated, visibility: media.visibility, isExternal: external)
+        if let original, original.hasAspectRatio, kind != .audio { item.aspectRatio = Double(original.aspectRatio) }
         if media.hasAuthor { item.author = RellmAdapter(endpoint: endpoint).author(media.author) }
         return item
     }

@@ -438,8 +438,20 @@ mediaAttachmentDecoder =
         -- (unlike `display_name`/`avatar` above) -- `Decode.nullable` reads that as `Nothing` directly.
         (Decode.field "description" (Decode.nullable Decode.string) |> Decode.map (Maybe.andThen nonEmpty))
         (Decode.field "type" Decode.string)
-        (Decode.maybe (Decode.at [ "meta", "original", "width" ] Decode.int))
-        (Decode.maybe (Decode.at [ "meta", "original", "height" ] Decode.int))
+        (mediaDimensionDecoder "width")
+        (mediaDimensionDecoder "height")
+
+
+{-| An attachment's own width or height, or its preview's (the same shape) where the instance only knows that one.
+-}
+mediaDimensionDecoder : String -> Decoder (Maybe Int)
+mediaDimensionDecoder dimension =
+    Decode.maybe
+        (Decode.oneOf
+            [ Decode.at [ "meta", "original", dimension ] Decode.int
+            , Decode.at [ "meta", "small", dimension ] Decode.int
+            ]
+        )
 
 
 {-| A `Status`'s translation into a Rellm `Post` -- `id` is just Mastodon's own bare `status.id`

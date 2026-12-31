@@ -61,6 +61,16 @@ final class MediaAdapterTests: XCTestCase {
         XCTAssertEqual(withPoster.kind, .video)
     }
 
+    func testAVideosShapeIsItsOriginals() {
+        let adapter = MediaAdapter(endpoint: endpoint)
+        var portrait = media("v", [size(.videoPreviewThumbnailMedium, "image/jpeg"), size(.original, "video/mp4")])
+        XCTAssertNil(adapter.item(portrait).aspectRatio)
+        portrait.sizes[1].aspectRatio = 0.5625
+        XCTAssertEqual(adapter.item(portrait).aspectRatio, 0.5625)
+        let attached = FeedMedia(kind: .video, url: URL(string: "https://files.example/v.mp4")!, previewURL: nil, alt: "", aspectRatio: 1.25)
+        XCTAssertEqual(MediaItem(attachment: attached, source: FeedSource(kind: .mastodon, host: "files.example")).aspectRatio, 1.25)
+    }
+
     func testAnAudioTrackPrefersItsCoverArtMedia() {
         let adapter = MediaAdapter(endpoint: endpoint)
         var track = media("t", [size(.original, "audio/mpeg"), size(.audioPreviewThumbnailMedium, "image/jpeg")])

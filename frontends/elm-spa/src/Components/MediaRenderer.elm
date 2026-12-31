@@ -1,4 +1,4 @@
-module Components.MediaRenderer exposing (MediaSize(..), Model, Msg(..), ResolutionTier(..), SizeConstraint(..), contentTypeOf, init, naturalVideo, streamUrl, posterFrame, videoDownloadSizes, videoPosterUrl, update, view, viewAutoplay, viewInPost, viewWithResolution, authorizedUrl, coverArtUrl, thumbnailUrl, url)
+module Components.MediaRenderer exposing (MediaSize(..), Model, Msg(..), ResolutionTier(..), SizeConstraint(..), contentTypeOf, init, naturalVideo, streamUrl, posterFrame, videoCardShape, videoDownloadSizes, videoPosterUrl, update, view, viewAutoplay, viewInPost, viewWithResolution, authorizedUrl, coverArtUrl, thumbnailUrl, url)
 
 {-| Renders a single `Proto.Rellm.MediaReference` -- an image, a video, or
 (for anything else, e.g. a PDF) a browser-native `<object>` embed with a
@@ -629,6 +629,25 @@ aspectRatioStyle : MediaReference -> Maybe (Html.Attribute msg)
 aspectRatioStyle media =
     aspectRatioOf media
         |> Maybe.map (\ratio -> style "aspect-ratio" (String.fromFloat ratio))
+
+
+{-| The shape of a video's card on the Video page (`Components.MediaFeed`): the video's own, so its preview is the whole picture and
+opening it changes nothing but its size (one too tall for the page is cut down to it, see media\_pages.css). Never so long or tall that
+the card's buttons have no room. A video whose shape its server doesn't say gets that of its preview, once `<card-columns>`
+(`public/index.html`) has seen it. The native apps' `VideoShape`.
+-}
+videoCardShape : MediaReference -> Html.Attribute msg
+videoCardShape media =
+    case aspectRatioOf media of
+        Just ratio ->
+            if ratio > 0 then
+                style "aspect-ratio" (String.fromFloat (clamp 0.3 4 ratio))
+
+            else
+                attribute "data-learn-shape" ""
+
+        Nothing ->
+            attribute "data-learn-shape" ""
 
 
 {-| A Media Fragments URI (`#t=<seconds>`) selecting the timestamp a `<video>` should show as its
