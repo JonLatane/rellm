@@ -14,37 +14,164 @@ struct CountabilibarView: View {
     /// Whether a chip opens its authors (with their own counts and checkboxes). Off for People, where each row *is* an author, so
     /// a per-person count would only repeat the list.
     var showsAuthors = true
-    /// Room around the bar, applied only while it has something to show (so an empty one takes no room at all).
-    var inset = EdgeInsets()
+    /// Whether it is part of the top bar (`topBarAccessory`), where it runs the window's full width, rather than in a page.
+    var inBar = false
 
-    @Environment(\.appTheme) private var theme
-    @State private var expanded: String?
+    @Environment(\.barChipsPlace) private var place
+    @Environment(\.countabilibarExpansion) private var shared
+    @StateObject private var own = CountabilibarExpansion()
 
     var body: some View {
         if !chips.isEmpty || !failures.isEmpty {
+            CountabilibarContent(bar: self, place: inBar ? place : .inline, expansion: shared ?? own)
+        }
+    }
+}
+
+/// Which source's people are listed. A tab whose chips are drawn over its page (`BarBleed`) shares one between the chips and the
+/// list, which stays in the page's bar.
+@MainActor
+final class CountabilibarExpansion: ObservableObject {
+    @Published var source: String?
+}
+
+/// How far the chips of the top bar's Countabilibar run past the pages' own edges, to the window's: the side safe areas (a
+/// phone's camera side, the Duo's control strip), or the control strip a split screen has the app draw itself.
+///
+/// The pages can't draw out there -- each is a UIKit navigation stack, which clips, and laid out wider it would take the strip for
+/// unsafe area -- so wherever there is any, the row of chips is drawn over the page instead (`MainTabs.barChips`), under the
+/// strip's tabs, and the page's bar only keeps its room.
+struct BarBleed: Equatable {
+    var leading: CGFloat = 0
+    var trailing: CGFloat = 0
+    var isZero: Bool { leading <= 0 && trailing <= 0 }
+}
+
+/// Which part of a top bar's Countabilibar a view draws (see `BarBleed`).
+enum BarChipsPlace: Equatable {
+    /// All of it.
+    case inline
+    /// What is under the chips, and their room.
+    case room
+    /// The chips alone, this far past the pages' edges.
+    case over(BarBleed)
+}
+
+private struct BarChipsPlaceKey: EnvironmentKey { static let defaultValue = BarChipsPlace.inline }
+private struct CountabilibarExpansionKey: EnvironmentKey { static let defaultValue: CountabilibarExpansion? = nil }
+
+extension EnvironmentValues {
+    var barChipsPlace: BarChipsPlace {
+        get { self[BarChipsPlaceKey.self] }
+        set { self[BarChipsPlaceKey.self] = newValue }
+    }
+    var countabilibarExpansion: CountabilibarExpansion? {
+        get { self[CountabilibarExpansionKey.self] }
+        set { self[CountabilibarExpansionKey.self] = newValue }
+    }
+}
+
+private struct CountabilibarContent: View {
+    let bar: CountabilibarView
+    let place: BarChipsPlace
+    @ObservedObject var expansion: CountabilibarExpansion
+
+    @Environment(\.appTheme) private var theme
+    /// Whether chips are scrolled past the pages' leading and trailing edges, under what is there.
+    @State private var isUnder = ChipsUnder()
+
+    private var chips: [Countabilibar.SourceCount] { bar.chips }
+    private var showsAuthors: Bool { bar.showsAuthors }
+    private var noun: String { bar.noun }
+    /// The bar's own margin at either end.
+    private static let margin: CGFloat = 12
+
+    var body: some View {
+        switch place {
+        case .over(let bleed):
+            if !chips.isEmpty { scroller(bleed) }
+        case .inline, .room:
             VStack(alignment: .leading, spacing: 6) {
                 if !chips.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(chips) { chip in sourceChip(chip) }
-                            if hasHidden {
-                                Button("Show all", action: showAll).font(.caption.weight(.semibold)).buttonStyle(.bordered)
-                            }
-                        }
-                        .padding(.horizontal, 2)
+                    if place == .room {
+                        // (As tall as the chips drawn over it, which grow with the text size. Not a scroll view: the tab swipe
+                        // would find it, and it never scrolls.)
+                        row.fixedSize(horizontal: true, vertical: false).frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).clipped().hidden()
+                    } else if bar.inBar {
+                        scroller(BarBleed())
+                    } else {
+                        // (Drawn on past its own bounds, through the page's margins, up to the page's edges.)
+                        ScrollView(.horizontal, showsIndicators: false) { row }.scrollClipDisabled()
                     }
                 }
-                if showsAuthors, let open = chips.first(where: { $0.id == expanded }) {
-                    authors(open)
-                }
-                ForEach(Array(failures.enumerated()), id: \.offset) { _, failure in
-                    Label("\(failure.source.kind == .bluesky ? "Bluesky" : failure.source.host): \(failure.message)", systemImage: "exclamationmark.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if bar.inBar {
+                    below.padding(.horizontal, Self.margin).clearingSideColumn()
+                } else {
+                    below
                 }
             }
-            .padding(inset)
+            .padding(.bottom, bar.inBar ? 8 : 0)
             .animation(Motion.smooth(duration: 0.3), value: chips.map(\.id))
+        }
+    }
+
+    /// The chips from edge to edge of the bar, `bleed` past the pages. What covers either end (the sidebar, the control strip) is
+    /// made up for by margins *inside* the scroll view, so the first chip starts clear of it, the last can be scrolled clear of it,
+    /// and the ones between pass under.
+    private func scroller(_ bleed: BarBleed) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            row
+                .padding(.leading, Self.margin + bleed.leading)
+                .padding(.trailing, Self.margin + bleed.trailing)
+                .clearingSideColumn()
+        }
+        .modifier(ReportsChipsUnder(under: $isUnder))
+        .overlay(alignment: .leading) { frost(width: bleed.leading, edge: .leading, shown: isUnder.leading) }
+        .overlay(alignment: .trailing) { frost(width: bleed.trailing, edge: .trailing, shown: isUnder.trailing) }
+        .animation(Motion.smooth(duration: 0.3), value: chips.map(\.id))
+    }
+
+    /// Blurs the chips under the control strip, where the system's clock and battery are drawn over them (the strip's own tabs start
+    /// further down, on glass of their own). Only while there are any, so the strip is otherwise its plain color. A phone's
+    /// camera side has nothing to read over them, and the sidebar is glass itself.
+    @ViewBuilder
+    private func frost(width: CGFloat, edge: HorizontalEdge, shown: Bool) -> some View {
+        if width >= NavBarMetrics.sideStripMinInset {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(theme.bar.opacity(0.45))
+            }
+            .mask(
+                LinearGradient(
+                    stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.2)],
+                    startPoint: edge == .leading ? .trailing : .leading, endPoint: edge == .leading ? .leading : .trailing))
+            .frame(width: width)
+            .opacity(shown ? 1 : 0)
+            .animation(Motion.smooth(duration: 0.2), value: shown)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 8) {
+            ForEach(chips) { chip in sourceChip(chip) }
+            if bar.hasHidden {
+                Button("Show all", action: bar.showAll).font(.caption.weight(.semibold)).buttonStyle(.bordered)
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    @ViewBuilder
+    private var below: some View {
+        if showsAuthors, let open = chips.first(where: { $0.id == expansion.source }) {
+            SourceStyled(source: open.source) { style in authors(open, style) }
+        }
+        ForEach(Array(bar.failures.enumerated()), id: \.offset) { _, failure in
+            Label("\(failure.source.kind == .bluesky ? "Bluesky" : failure.source.host): \(failure.message)", systemImage: "exclamationmark.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -54,36 +181,42 @@ struct CountabilibarView: View {
         SourceStyled(source: chip.source) { style in sourceChip(chip, style) }
     }
 
+    /// Its checkbox is in the server's navigation color. While its people are listed the chip itself is filled with that color (its
+    /// text in the color that contrasts), and the checkbox is in the primary color: `expansion.source` only changes inside
+    /// `withAnimation`, and each color is one modifier whose value changes, so all three fade from the one to the other.
     private func sourceChip(_ chip: Countabilibar.SourceCount, _ style: SourceStyle) -> some View {
-        HStack(spacing: 0) {
+        let isOpen = showsAuthors && expansion.source == chip.id
+        return HStack(spacing: 0) {
             let label = HStack(spacing: 4) {
                 SourceLabel(style: style, logoSize: 22)
                 // ("3 events, 5 posts" where the count mixes kinds -- Home counts its events and its posts together.)
                 Text(chip.label).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 if showsAuthors && chip.hiddenAuthorCount > 0 {
-                    Text("−\(chip.hiddenAuthorCount)").font(.caption2).foregroundStyle(.orange)
+                    Text("−\(chip.hiddenAuthorCount)").font(.caption2).foregroundStyle(isOpen ? style.onNav : Color.orange)
                 }
             }
+            // (Named outright, not inherited, so it is a color changing into another.)
+            .foregroundStyle(isOpen ? style.onNav : (bar.inBar ? theme.onBar : Color.primary))
             .opacity(chip.isHidden ? 0.6 : 1)
             // A finger-sized target: the box is small, what takes the tap is not. (Never disabled, and never dimmed: only
             // what it hides is.)
             let box = Image(systemName: chip.isHidden ? "square" : "checkmark.square.fill")
                 .font(.title3)
-                .foregroundStyle(style.anchor)
+                .foregroundStyle(isOpen ? style.anchor : style.navAnchor)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
             if showsAuthors {
-                Button { toggleSource(chip.source) } label: { box }
+                Button { bar.toggleSource(chip.source) } label: { box }
                     .buttonStyle(.plain)
                     .accessibilityLabel(chip.isHidden ? "Show \(chip.title)" : "Hide \(chip.title)")
                 Button {
-                    withAnimation(Motion.smooth) { expanded = expanded == chip.id ? nil : chip.id }
+                    withAnimation(Motion.smooth) { expansion.source = isOpen ? nil : chip.id }
                 } label: { label.frame(minHeight: 44).padding(.trailing, 12).contentShape(Rectangle()) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(chip.title), \(chip.spoken(noun: noun))")
             } else {
                 // (Nothing to open, so the whole chip is the checkbox.)
-                Button { toggleSource(chip.source) } label: {
+                Button { bar.toggleSource(chip.source) } label: {
                     HStack(spacing: 0) { box; label.padding(.trailing, 12) }.contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -91,14 +224,14 @@ struct CountabilibarView: View {
             }
         }
         .font(.subheadline)
-        .background(Color(hex: style.theme.theme.primaryColor).opacity(chip.isHidden ? 0.06 : 0.16), in: Capsule())
+        .background(isOpen ? style.nav : style.primary.opacity(chip.isHidden ? 0.06 : 0.16), in: Capsule())
         .overlay(Capsule().strokeBorder(style.border, lineWidth: 1.5))
     }
 
-    private func authors(_ chip: Countabilibar.SourceCount) -> some View {
+    private func authors(_ chip: Countabilibar.SourceCount, _ style: SourceStyle) -> some View {
         // (Scrolls past a few rows: in the top bar a long list of people may not push the page off the screen.)
         ScrollView {
-            authorRows(chip)
+            authorRows(chip, style)
         }
         .frame(height: min(CGFloat(chip.authors.count) * 44 + 20, 240))
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
@@ -107,14 +240,15 @@ struct CountabilibarView: View {
         .foregroundStyle(Color.primary)
     }
 
-    private func authorRows(_ chip: Countabilibar.SourceCount) -> some View {
+    private func authorRows(_ chip: Countabilibar.SourceCount, _ style: SourceStyle) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(chip.authors) { entry in
-                Button { toggleAuthor(entry.author) } label: {
+                Button { bar.toggleAuthor(entry.author) } label: {
                     HStack(spacing: 8) {
+                        // (The color of the server the people are on, not of the one being viewed.)
                         Image(systemName: entry.isHidden ? "square" : "checkmark.square.fill")
                             .font(.title3)
-                            .foregroundStyle(theme.anchor)
+                            .foregroundStyle(style.anchor)
                         AvatarView(url: entry.author.avatarURL, name: entry.author.name, size: 22)
                         Text(entry.author.name).lineLimit(1).foregroundStyle(Color.primary)
                         Spacer()
@@ -132,9 +266,30 @@ struct CountabilibarView: View {
     }
 }
 
-extension CountabilibarView {
-    /// The room a Countabilibar leaves around itself in the top bar, under the title row.
-    static var inBar: EdgeInsets { EdgeInsets(top: 0, leading: 12, bottom: 8, trailing: 12) }
+/// Whether a row of chips is scrolled so that some are under what covers its ends.
+private struct ChipsUnder: Equatable {
+    // (Where the system can't say, before iOS 18, the ends are always frosted.)
+    var leading = true
+    var trailing = true
+}
+
+private struct ReportsChipsUnder: ViewModifier {
+    @Binding var under: ChipsUnder
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: ChipsUnder.self) { geometry in
+                ChipsUnder(
+                    leading: geometry.contentOffset.x > 1,
+                    trailing: geometry.contentSize.width - geometry.containerSize.width - geometry.contentOffset.x > 1)
+            } action: { _, new in
+                under = new
+            }
+        } else {
+            content
+        }
+    }
 }
 
 /// The three feeds, as a picker. Following is left out when nobody is signed in anywhere (a segmented control can't grey out one segment).

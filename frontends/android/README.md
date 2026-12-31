@@ -289,7 +289,7 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   subscriptions and AI models; Rellm / Mastodon / Bluesky add forms in sliding tabs; Settings and (admin) Debug tabs.
 * **Messages panel**: unread counts and dots, messages marked read after 3 s on screen (long-press for *Mark as unread*), tags
   to approve, Subscriptions and Fulfillment threads with notes, a new-message composer, and the nav button's four corner badges.
-* **Shell** (the iOS app's look, with Android parts): the Countabilibar is pinned under the app bar (`TopBarAccessory`), which eases its color and
+* **Shell** (the iOS app's look, with Android parts): the Countabilibar is pinned under the app bar (`TopBarAccessory`; its chips take the iOS app's colors: a checkbox in the server's navigation color, the chip filled with that color while its people are listed), which eases its color and
   lifts once the page under it is scrolled; Accounts / Messages / Starred / Create drop from under the bar as a springy card over a dimmed page
   (back, a tap outside -- not for the composer, which has its own close button -- or a drag on the handle closes it); a sideways swipe on a
   tab's page moves to the next/previous tab (the page follows the finger, rubber-bands past the ends, and whatever scrolls sideways itself --
