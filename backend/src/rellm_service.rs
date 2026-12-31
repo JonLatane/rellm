@@ -383,11 +383,11 @@ impl Rellm for RellmService {
         session_rpc!(self, rpcs::get_current_user_refresh_tokens, request)
     }
 
-    async fn delete_refresh_token(
+    async fn delete_refresh_tokens(
         &self,
-        request: Request<DeleteRefreshTokenRequest>,
+        request: Request<DeleteRefreshTokensRequest>,
     ) -> Result<Response<()>, Status> {
-        session_rpc!(self, rpcs::delete_refresh_token, request)
+        session_rpc!(self, rpcs::delete_refresh_tokens, request)
     }
 
     async fn get_account_sessions(

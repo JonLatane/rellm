@@ -431,7 +431,7 @@ actor AccountService {
         cleanupBudget = seconds
         if let tokenBudget { self.tokenBudget = tokenBudget }
     }
-    /// How long a sign-out waits for a fresh access token for `DeleteRefreshToken` before using the one it has.
+    /// How long a sign-out waits for a fresh access token for `DeleteRefreshTokens` before using the one it has.
     static let signOutTokenBudget: TimeInterval = 5
 
     /// Runs `work` and returns its result, or `nil` once `seconds` have passed -- at which point `work` is cancelled and *left behind*:
@@ -529,7 +529,7 @@ actor AccountService {
                     }
                     do {
                         let _: Google_Protobuf_Empty = try await rpc.call(
-                            "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: token, approving: approving)
+                            "DeleteRefreshTokens", Rellm_DeleteRefreshTokensRequest(), on: endpoint, accessToken: token, approving: approving)
                     } catch let error as RPCError where error.isInvalidAuthToken && stillThisSession() {
                         // (Not waited for past the token budget: a refresh stalled elsewhere can't hold the sign-out up either.)
                         // (What went wrong is kept: a route that failed is another pass's to try, with the one-call approval; only a session
@@ -540,7 +540,7 @@ actor AccountService {
                         guard let outcome = replaced, stillThisSession() else { throw AccountError.sessionEnded }
                         let fresh = try outcome.get()
                         let _: Google_Protobuf_Empty = try await rpc.call(
-                            "DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: endpoint, accessToken: fresh, approving: approving)
+                            "DeleteRefreshTokens", Rellm_DeleteRefreshTokensRequest(), on: endpoint, accessToken: fresh, approving: approving)
                     }
                     break
                 } catch is RPCError {

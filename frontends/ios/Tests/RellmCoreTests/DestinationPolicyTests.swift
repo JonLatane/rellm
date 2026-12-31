@@ -385,7 +385,7 @@ final class DestinationPolicyTests: XCTestCase {
     func testSigningOutReachesThePausedServerForThatCallOnly() async {
         let said = FakeTransport { _ in (Data(), 200, ["grpc-status": "0"]) }
         let rpc = RellmRPC(transport: said, trust: DestinationTrust())
-        let _: Rellm_RefreshTokenResponse? = try? await rpc.call("DeleteRefreshToken", Rellm_DeleteRefreshTokenRequest(), on: ServerEndpoint("192.168.1.5:8000")!, approving: true)
+        let _: Rellm_RefreshTokenResponse? = try? await rpc.call("DeleteRefreshTokens", Rellm_DeleteRefreshTokensRequest(), on: ServerEndpoint("192.168.1.5:8000")!, approving: true)
         XCTAssertTrue(said.requests.contains { $0.url?.port == 8000 }, "the reader's own sign-out is sent")
         let plain = FakeTransport { _ in (Data(), 200, [:]) }
         let _: Rellm_RefreshTokenResponse? = try? await RellmRPC(transport: plain, trust: DestinationTrust()).call("X", Rellm_LoginRequest(), on: ServerEndpoint("192.168.1.5:8000")!)
@@ -415,7 +415,7 @@ final class DestinationPolicyTests: XCTestCase {
         let trailers = Array("grpc-status: 0\r\n".utf8)
         let reply = Data([0, 0, 0, 0, 0, 0x80, 0, 0, 0, UInt8(trailers.count)] + trailers)
         let ok = FakeTransport { request in
-            request.url?.path.hasSuffix("DeleteRefreshToken") == true ? (reply, 200, [:]) : (Data(), 404, [:])
+            request.url?.path.hasSuffix("DeleteRefreshTokens") == true ? (reply, 200, [:]) : (Data(), 404, [:])
         }
         let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: ok, trust: DestinationTrust()))
         var book = AccountBook()
@@ -428,13 +428,13 @@ final class DestinationPolicyTests: XCTestCase {
         await service.signOut(accountId: account.id)
         let after = await service.book
         XCTAssertTrue(after.rellm.isEmpty)
-        XCTAssertEqual(ok.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshToken") == true }.count, 1, "sent once, on the normal route")
+        XCTAssertEqual(ok.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshTokens") == true }.count, 1, "sent once, on the normal route")
     }
 
     func testSigningOutOfAPausedPrivateServerStillReachesItOnce() async {
         let trailers = Array("grpc-status: 0\r\n".utf8)
         let reply = Data([0, 0, 0, 0, 0, 0x80, 0, 0, 0, UInt8(trailers.count)] + trailers)
-        let transport = FakeTransport { request in request.url?.path.hasSuffix("DeleteRefreshToken") == true ? (reply, 200, [:]) : (Data(), 404, [:]) }
+        let transport = FakeTransport { request in request.url?.path.hasSuffix("DeleteRefreshTokens") == true ? (reply, 200, [:]) : (Data(), 404, [:]) }
         let service = AccountService(store: InMemorySecretStore(), rpc: RellmRPC(transport: transport, trust: DestinationTrust()))
         var account = RellmAccount(host: "192.168.1.5:8000", userId: "u", username: "me", refreshToken: "r")
         account.accessToken = "t"
@@ -444,7 +444,7 @@ final class DestinationPolicyTests: XCTestCase {
         let seeded = book
         await service.update { $0 = seeded }
         await service.signOut(accountId: account.id)
-        let sent = transport.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshToken") == true }
+        let sent = transport.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshTokens") == true }
         XCTAssertEqual(sent.count, 1, "the ordinary route sent nothing; the one-call approval sent the revocation")
         XCTAssertEqual(sent.first?.url?.port, 8000)
         let after = await service.book
@@ -454,7 +454,7 @@ final class DestinationPolicyTests: XCTestCase {
     func testSigningOutWhileAnOrdinaryRefreshFailsStillRevokesTheSession() async throws {
         // An ordinary refresh is in flight (held up, then both of its attempts fail) when the reader signs out. Whether the
         // sign-out joined it or came after it, the session must be revoked: the approving refresh succeeds (the 3rd
-        // `AccessToken` request) and `DeleteRefreshToken` is sent once.
+        // `AccessToken` request) and `DeleteRefreshTokens` is sent once.
         let gate = DispatchSemaphore(value: 0)
         let accessRequests = Counter()
         var token = Rellm_AccessTokenResponse()
@@ -498,7 +498,7 @@ final class DestinationPolicyTests: XCTestCase {
         await signingOut.value
         let after = await service.book
         XCTAssertTrue(after.rellm.isEmpty, "the sign-out finished and forgot the account")
-        XCTAssertEqual(transport.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshToken") == true }.count, 1, "the session was revoked on the server")
+        XCTAssertEqual(transport.requests.filter { $0.url?.path.hasSuffix("DeleteRefreshTokens") == true }.count, 1, "the session was revoked on the server")
         XCTAssertEqual(accessRequests.value, 3, "the ordinary refresh's two attempts failed, then one approving refresh succeeded")
     }
 

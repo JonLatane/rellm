@@ -347,7 +347,7 @@ class DestinationPolicyTests {
         }
         val rpc = RellmRpc(transport, trust = DestinationTrust(listOf("192.168.1.5")))
         try {
-            rpc.call("DeleteRefreshToken", Empty.getDefaultInstance(), ServerEndpoint("192.168.1.5")!!) { it }
+            rpc.call("DeleteRefreshTokens", Empty.getDefaultInstance(), ServerEndpoint("192.168.1.5")!!) { it }
             fail("expected a failure")
         } catch (e: DestinationRefusedException) {
             fail("a request may have been sent")

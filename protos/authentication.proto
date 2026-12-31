@@ -325,13 +325,15 @@ message SessionPushRegistration {
   optional google.protobuf.Timestamp created_at = 4;
 }
 
-// Request to sign out of one session, or of every other one.
-message DeleteRefreshTokenRequest {
-  // The refresh token (`RefreshTokenMetadata.id`) to delete, signing that device out. If neither this nor `others` is set,
-  // the *current* session's refresh token is deleted: the caller signs themself out.
-  optional uint64 id = 1;
+// Request to sign out of some of the current user's sessions, or of every other one.
+message DeleteRefreshTokensRequest {
+  // The refresh tokens (`RefreshTokenMetadata.id`) to delete, signing those devices out. Ones that are already gone (or aren't
+  // the caller's) are skipped; if none is left, the call fails with `refresh_token_not_found`. If neither this nor `others` is
+  // set, the *current* session's refresh token is deleted: the caller signs themself out. So never send an empty list meaning
+  // "nothing to sign out".
+  repeated uint64 ids = 1;
   // Delete every refresh token of the current user except the one making the request ("sign out of all other devices").
-  // Mutually exclusive with `id`.
+  // Mutually exclusive with `ids`.
   bool others = 2;
 }
 

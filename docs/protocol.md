@@ -13,7 +13,7 @@
     - [AccountSessions](#rellm-AccountSessions)
     - [CreateAccountRequest](#rellm-CreateAccountRequest)
     - [CreateThirdPartyRefreshTokenRequest](#rellm-CreateThirdPartyRefreshTokenRequest)
-    - [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest)
+    - [DeleteRefreshTokensRequest](#rellm-DeleteRefreshTokensRequest)
     - [EmailLoginRequest](#rellm-EmailLoginRequest)
     - [ExpirableToken](#rellm-ExpirableToken)
     - [GetAccountSessionsRequest](#rellm-GetAccountSessionsRequest)
@@ -1342,7 +1342,7 @@ The current user&#39;s pending [`Follow`](#rellm-Follow) requests.
 #### `/sessions`: Sessions
 The signed-in user&#39;s sessions -- one per device they&#39;re signed in on, as listed by
 [`GetCurrentUserRefreshTokens`](#grpc-api-GetCurrentUserRefreshTokens) -- with the current one marked. Each can be renamed
-([`UpdateRefreshToken`](#grpc-api-UpdateRefreshToken)) or signed out ([`DeleteRefreshToken`](#grpc-api-DeleteRefreshToken)), as
+([`UpdateRefreshToken`](#grpc-api-UpdateRefreshToken)) or signed out ([`DeleteRefreshTokens`](#grpc-api-DeleteRefreshTokens)), as
 can every other at once; each shows when it was last active. An admin also gets an Admin tab listing every account&#39;s sessions
 ([`GetAccountSessions`](#grpc-api-GetAccountSessions)), most recently active first. `sessions` is reserved, so it can&#39;t be a
 username or custom tab path.
@@ -1448,9 +1448,9 @@ that the sign-in was meant for an app, since a web browser holds no key for it.
 | AccessToken | [AccessTokenRequest](#rellm-AccessTokenRequest) | [AccessTokenResponse](#rellm-AccessTokenResponse) | Gets a new `access_token` (and possibly a new `refresh_token`, which should replace the old one in client storage), given a `refresh_token`. *Publicly accessible.* |
 | GetCurrentUser | [.google.protobuf.Empty](#google-protobuf-Empty) | [User](#rellm-User) | Gets the current user. *Authenticated.* |
 | AcceptPolicies | [AcceptPoliciesRequest](#rellm-AcceptPoliciesRequest) | [User](#rellm-User) | Records that the current user accepts the server&#39;s privacy and/or media policy, naming the version they were shown. A version that is no longer current is refused (`policy_changed`): read the configuration again and show it. Returns the user, whose `pending_policies` says what is still to accept. *Authenticated.* |
-| ResetPassword | [ResetPasswordRequest](#rellm-ResetPasswordRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Resets the current user&#39;s - or, for admins, a given user&#39;s - password. *Authenticated.* Setting one&#39;s own password requires the current one (`current_password`) when the account has one, and then signs the user out of every *other* session (see `DeleteRefreshToken`) -- so changing a password after a leak ends the leaker&#39;s access. Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead (`verification_code`). An Admin resetting someone else&#39;s signs that user out everywhere. |
+| ResetPassword | [ResetPasswordRequest](#rellm-ResetPasswordRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Resets the current user&#39;s - or, for admins, a given user&#39;s - password. *Authenticated.* Setting one&#39;s own password requires the current one (`current_password`) when the account has one, and then signs the user out of every *other* session (see `DeleteRefreshTokens`) -- so changing a password after a leak ends the leaker&#39;s access. Setting a *first* password (no current one to present) needs a code sent to a verified sign-in contact method instead (`verification_code`). An Admin resetting someone else&#39;s signs that user out everywhere. |
 | GetCurrentUserRefreshTokens | [.google.protobuf.Empty](#google-protobuf-Empty) | [UserRefreshTokensResponse](#rellm-UserRefreshTokensResponse) | Lists the current user&#39;s sessions -- their refresh tokens, one per signed-in device, without the tokens themselves. *Authenticated.* |
-| DeleteRefreshToken | [DeleteRefreshTokenRequest](#rellm-DeleteRefreshTokenRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Signs out of a session: deletes one of the current user&#39;s refresh tokens (and the access tokens minted from it), the current session&#39;s own by default -- what a client&#39;s &#34;Sign Out&#34; should call before it forgets its tokens, so a copy of them stops working -- or every other session. *Authenticated.* |
+| DeleteRefreshTokens | [DeleteRefreshTokensRequest](#rellm-DeleteRefreshTokensRequest) | [.google.protobuf.Empty](#google-protobuf-Empty) | Signs out of sessions: deletes some of the current user&#39;s refresh tokens by ID (and the access tokens minted from them), the current session&#39;s own by default -- what a client&#39;s &#34;Sign Out&#34; should call before it forgets its tokens, so a copy of them stops working -- or every other session&#39;s. *Authenticated.* |
 | UpdateRefreshToken | [UpdateRefreshTokenRequest](#rellm-UpdateRefreshTokenRequest) | [RefreshTokenMetadata](#rellm-RefreshTokenMetadata) | Renames a session&#39;s device (`RefreshTokenMetadata.device_name`): the current session&#39;s by default, or another of the caller&#39;s own by `id`. Returns the updated session. *Authenticated.* |
 | GetAccountSessions | [GetAccountSessionsRequest](#rellm-GetAccountSessionsRequest) | [GetAccountSessionsResponse](#rellm-GetAccountSessionsResponse) | Lists every account on the server that has sessions, with those sessions, most recently active account first (see `RefreshTokenMetadata.last_active_at`) -- what an admin sees on the `/sessions` page&#39;s Admin tab. Read-only: it signs no one out and renames nothing. *Authenticated; requires `ADMIN`.* |
 | GetMedia | [GetMediaRequest](#rellm-GetMediaRequest) | [GetMediaResponse](#rellm-GetMediaResponse) | Gets Media (Images, Videos, etc) uploaded/owned by the current user. *Authenticated.* To upload/download actual Media blob/binary data, use the [HTTP Media APIs](#media). |
@@ -1732,16 +1732,16 @@ Note that refresh tokens
 
 
 
-<a name="rellm-DeleteRefreshTokenRequest"></a>
+<a name="rellm-DeleteRefreshTokensRequest"></a>
 
-### DeleteRefreshTokenRequest
-Request to sign out of one session, or of every other one.
+### DeleteRefreshTokensRequest
+Request to sign out of some of the current user&#39;s sessions, or of every other one.
 
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| id | [uint64](#uint64) | optional | The refresh token (`RefreshTokenMetadata.id`) to delete, signing that device out. If neither this nor `others` is set, the *current* session&#39;s refresh token is deleted: the caller signs themself out. |
-| others | [bool](#bool) |  | Delete every refresh token of the current user except the one making the request (&#34;sign out of all other devices&#34;). Mutually exclusive with `id`. |
+| ids | [uint64](#uint64) | repeated | The refresh tokens (`RefreshTokenMetadata.id`) to delete, signing those devices out. Ones that are already gone (or aren&#39;t the caller&#39;s) are skipped; if none is left, the call fails with `refresh_token_not_found`. If neither this nor `others` is set, the *current* session&#39;s refresh token is deleted: the caller signs themself out. So never send an empty list meaning &#34;nothing to sign out&#34;. |
+| others | [bool](#bool) |  | Delete every refresh token of the current user except the one making the request (&#34;sign out of all other devices&#34;). Mutually exclusive with `ids`. |
 
 
 

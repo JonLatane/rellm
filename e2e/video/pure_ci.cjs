@@ -160,8 +160,8 @@ async function prepareServers() {
     });
     // The two gRPC sign-ins above were only for sending messages: end their sessions again, so the Sessions page below
     // shows just the browser's and the devices that step adds.
-    await grpc.deleteRefreshToken(HOSTS[0], adminTokens.access.token);
-    await grpc.deleteRefreshToken(HOSTS[0], regularTokens.access.token);
+    await grpc.deleteRefreshTokens(HOSTS[0], adminTokens.access.token);
+    await grpc.deleteRefreshTokens(HOSTS[0], regularTokens.access.token);
 
     // ---- Sessions: where each account is signed in, and (for an admin) where everyone is ----
     await step("Opening Manage Sessions... from the Accounts panel", async () => {

@@ -12,12 +12,12 @@
 //   5. removing an account in the app ends its session on the server (the copy of its tokens stops working);
 //   6. the profile page lists the owner's devices and signs them out, and changing a password asks for the current one;
 //   7. the /sessions page lists each signed-in account's devices by name, marks this one, renames a device (really: on the server)
-//      and signs the others out.
+//      and signs the others out -- those not active for a month by a button of their own.
 //
 // Needs Playwright, like browser_multi_server.cjs.
 // Usage: ELM_URL=http://localhost:1234 HOSTS=127.0.0.2,127.0.0.3 node e2e/browser_auth_session.cjs
 
-const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, setRealName, grantAdmin, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
+const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, setRealName, grantAdmin, ageSession, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
 
 const HOST = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[0];
 const ELM_URL = process.env.ELM_URL || "http://localhost:1234";
@@ -134,8 +134,8 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     await page.locator(".remove-btn:not([disabled])").first().click(); // (a server with accounts on it has a disabled one)
     await page.locator(".confirm-delete-button").click();
     // (The request goes out the moment the dialog is confirmed, so watch the list of calls rather than wait for a request.)
-    for (let i = 0; i < 30 && !calls.includes("DeleteRefreshToken"); i++) await sleep(500);
-    check("removing an account in the app calls DeleteRefreshToken", calls.includes("DeleteRefreshToken"), calls.slice(callsBefore).join(","));
+    for (let i = 0; i < 30 && !calls.includes("DeleteRefreshTokens"); i++) await sleep(500);
+    check("removing an account in the app calls DeleteRefreshTokens", calls.includes("DeleteRefreshTokens"), calls.slice(callsBefore).join(","));
     await sleep(2000);
     const refused = await accessTokenRpc(HOST, tokens.refresh);
     check("...so the removed account's refresh token no longer works on the server", !refused.ok && refused.statusMessage === "not_authorized", `${refused.status} ${refused.statusMessage}`);
@@ -161,6 +161,7 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     check("the profile lists each signed-in device", (await rows.count()) === 3, `${await rows.count()} rows`);
     check("...marking this one", (await page.locator(".profile-session-this-device").count()) === 1);
     await page.locator(".profile-session-sign-out").first().click();
+    await page.locator(".confirm-delete-button").click(); // (every sign-out asks first)
     await page.waitForFunction(() => document.querySelectorAll(".profile-session-row").length === 2, null, { timeout: 15000 }).catch(() => {});
     check("signing a device out drops it from the list", (await rows.count()) === 2, `${await rows.count()} rows`);
     const aAlive = (await accessTokenRpc(HOST, otherA.refresh.token)).ok;
@@ -242,17 +243,44 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     check("cancelling a rename changes nothing", (await other.locator(".sessions-device-name").textContent()) === "Rellm Flutter App on Android" && (await other.locator(".sessions-rename-input").count()) === 0);
 
     // Sign one other device out.
+    // (Every sign-out asks first; cancelling does nothing.)
+    const dialog = page.locator(".confirm-delete-button");
     await other.getByText("Sign Out", { exact: true }).click();
+    await dialog.waitFor({ timeout: 15000 });
+    await page.locator(".confirm-delete-modal").getByText("Cancel", { exact: true }).click();
+    await sleep(1000);
+    check("cancelling a sign-out leaves the device signed in", (await rows.count()) === 3 && (await accessTokenRpc(HOST, phone.refresh.token)).ok);
+    await other.getByText("Sign Out", { exact: true }).click();
+    await dialog.click();
     await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 2, null, { timeout: 15000 }).catch(() => {});
     check("signing a device out drops it from the page", (await rows.count()) === 2, `${await rows.count()} rows`);
     check("...and ends that session on the server, not the other", !(await accessTokenRpc(HOST, phone.refresh.token)).ok && (await accessTokenRpc(HOST, laptop.refresh.token)).ok);
 
+    // One not active for a month gets a button above it that signs out just such sessions. (The page polls, so it turns up by itself.)
+    const databaseUrl = (process.env.E2E_DATABASE_URLS || "").split(",")[0];
+    if (databaseUrl) {
+      const inactive = page.getByText("Sign Out Sessions Inactive For A Month", { exact: true });
+      check("with every session in use there is no button for inactive ones", (await inactive.count()) === 0);
+      const tablet = await loginTokens(HOST, name, PASSWORD, undefined, { deviceName: "Old tablet" });
+      ageSession(databaseUrl, name, "Old tablet", 40);
+      await inactive.waitFor({ timeout: 25000 }).catch(() => {});
+      const listed = await page.locator(".sessions-device-name, .sessions-sign-out-others, .sessions-sign-out-inactive").allTextContents();
+      check("a session not active for a month has the button right above it", listed.indexOf("Old tablet") === listed.indexOf("Sign Out Sessions Inactive For A Month") + 1 && listed.length === 5, listed.join(" | "));
+      check("...and 'Sign Out Everywhere Else' is right below this device", listed.indexOf("Sign Out Everywhere Else") === 1, listed.join(" | "));
+      await inactive.click();
+      await dialog.click();
+      await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 2 && !document.querySelector(".sessions-sign-out-inactive"), null, { timeout: 15000 }).catch(() => {});
+      check("...which signs it out and goes away", (await rows.count()) === 2 && (await inactive.count()) === 0, `${await rows.count()} rows`);
+      check("...on the server too, leaving the sessions in use", !(await accessTokenRpc(HOST, tablet.refresh.token)).ok && (await accessTokenRpc(HOST, laptop.refresh.token)).ok);
+    }
+
     // ...and all the others.
-    await page.getByText("Sign Out All Other Devices", { exact: true }).click();
+    await page.getByText("Sign Out Everywhere Else", { exact: true }).click();
+    await dialog.click();
     await page.waitForFunction(() => document.querySelectorAll(".sessions-row").length === 1, null, { timeout: 15000 }).catch(() => {});
-    check("'Sign Out All Other Devices' leaves only this one", (await rows.count()) === 1, `${await rows.count()} rows`);
+    check("'Sign Out Everywhere Else' leaves only this one", (await rows.count()) === 1, `${await rows.count()} rows`);
     check("...and the server agrees: the last other session is dead, this one alive", !(await accessTokenRpc(HOST, laptop.refresh.token)).ok && (await accessTokenRpc(HOST, tokens.refresh)).ok);
-    check("(and the button is gone with nobody left to sign out)", (await page.getByText("Sign Out All Other Devices", { exact: true }).count()) === 0);
+    check("(and the button is gone with nobody left to sign out)", (await page.getByText("Sign Out Everywhere Else", { exact: true }).count()) === 0);
     await context.close();
   }
 

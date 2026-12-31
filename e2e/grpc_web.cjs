@@ -116,9 +116,9 @@ const accessTokenRpc = async (host, refreshToken, { deviceName, userAgent, origi
 /** `ResetPassword` (password = 3, current_password = 4; no user_id = the caller's own) with an access token. */
 const resetPassword = (host, accessToken, password, currentPassword) =>
   call(host, "ResetPassword", Buffer.concat([str(3, password), ...(currentPassword === undefined ? [] : [str(4, currentPassword)])]), accessToken);
-/** `DeleteRefreshToken` (id = 1, others = 2): neither = sign out of the session making the call. */
-const deleteRefreshToken = (host, accessToken, { id, others } = {}) =>
-  call(host, "DeleteRefreshToken", Buffer.concat([...(id === undefined ? [] : [varintField(1, id)]), ...(others ? [varintField(2, 1)] : [])]), accessToken);
+/** `DeleteRefreshTokens` (ids = 1, others = 2): neither = sign out of the session making the call. */
+const deleteRefreshTokens = (host, accessToken, { ids = [], others } = {}) =>
+  call(host, "DeleteRefreshTokens", Buffer.concat([...ids.map((id) => varintField(1, id)), ...(others ? [varintField(2, 1)] : [])]), accessToken);
 /** `UpdateRefreshToken` (id = 1, device_name = 2; no id = the session making the call): renames a session's device. */
 const updateRefreshToken = (host, accessToken, { id, deviceName }) =>
   call(host, "UpdateRefreshToken", Buffer.concat([...(id === undefined ? [] : [varintField(1, id)]), str(2, deviceName)]), accessToken);
@@ -179,6 +179,13 @@ function grantAdmin(databaseUrl, username) {
     `UPDATE users SET permissions = permissions || '["ADMIN"]'::jsonb WHERE username = '${username.replace(/'/g, "''")}' AND NOT permissions ? 'ADMIN'`], { stdio: "inherit" });
 }
 
+/** Makes `username`'s session called `deviceName` look last active `days` days ago, straight in the server's database. */
+function ageSession(databaseUrl, username, deviceName, days) {
+  const quoted = (s) => `'${s.replace(/'/g, "''")}'`;
+  require("child_process").execFileSync("psql", [databaseUrl, "-v", "ON_ERROR_STOP=1", "-q", "-c",
+    `UPDATE user_refresh_tokens SET last_active_at = last_active_at - INTERVAL '${Number(days)} days' WHERE device_name = ${quoted(deviceName)} AND user_id = (SELECT id FROM users WHERE username = ${quoted(username)})`], { stdio: "inherit" });
+}
+
 /** `SendMessage` (to_user_id = 1, subject = 2, body_text = 3) with an access token; the new message's id is `text(result.fields, 1)`. */
 const sendMessage = (host, accessToken, toUserId, subject, body) =>
   call(host, "SendMessage", Buffer.concat([str(1, toUserId), str(2, subject), str(3, body)]), accessToken);
@@ -189,4 +196,4 @@ function grantPermission(databaseUrl, username, permission) {
     `UPDATE users SET permissions = permissions || '["${permission}"]'::jsonb WHERE username = '${username.replace(/'/g, "''")}' AND NOT permissions ? '${permission}'`], { stdio: "inherit" });
 }
 
-module.exports = { str, sendMessage, grantPermission, PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, setRealName, grantAdmin };
+module.exports = { str, sendMessage, grantPermission, PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshTokens, updateRefreshToken, listSessions, getAccountSessions, setRealName, grantAdmin, ageSession };

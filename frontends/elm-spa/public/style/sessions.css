@@ -203,6 +203,11 @@
   font-size: 0.85rem;
 }
 
-.sessions-sign-out-others {
-  margin-top: 0.8rem;
+/* A row that is only a button ("Sign Out Everywhere Else", "Sign Out Sessions Inactive For A Month"). No padding above: the row before it
+   ends in `.flip-animated-item`'s own 0.6rem, so 0.6rem below centers the button between the two lines. */
+.sessions-sign-out-row {
+  display: flex;
+  align-items: center;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--border);
 }

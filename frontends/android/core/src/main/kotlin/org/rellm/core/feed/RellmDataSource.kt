@@ -965,7 +965,22 @@ class RellmDataSource(
         val id: Long, val deviceName: String, val isThisDevice: Boolean, val lastActive: Instant?, val createdAt: Instant?,
         /** The push notifications this session registered (they end with it). */
         val push: List<SessionPush> = emptyList(),
-    )
+    ) {
+        /**
+         * Whether it has not been active for a month (30 days). Never this device, nor one whose server doesn't say when it was last active: when it
+         * signed in says nothing about whether it is still in use.
+         */
+        fun isInactive(now: Instant = Instant.now()): Boolean =
+            !isThisDevice && lastActive != null && java.time.Duration.between(lastActive, now) > java.time.Duration.ofDays(30)
+
+        /** Its name on screen. */
+        val shownName: String get() = deviceName.ifBlank { "Unnamed device" }
+
+        companion object {
+            /** This device first, then the most recently active. */
+            val ORDER: Comparator<SessionItem> = compareByDescending<SessionItem> { it.isThisDevice }.thenByDescending { it.lastActive ?: it.createdAt ?: Instant.EPOCH }
+        }
+    }
 
     private fun sessionItem(it: Authentication.RefreshTokenMetadata) = SessionItem(
         it.id, if (it.hasDeviceName()) it.deviceName else "", it.isThisDevice,
@@ -987,7 +1002,7 @@ class RellmDataSource(
         val response = call("GetCurrentUserRefreshTokens", Empty.getDefaultInstance()) { Authentication.UserRefreshTokensResponse.parseFrom(it) }
         return response.refreshTokensList.map {
             sessionItem(it)
-        }.sortedWith(compareByDescending<SessionItem> { it.isThisDevice }.thenByDescending { it.lastActive ?: Instant.EPOCH })
+        }.sortedWith(SessionItem.ORDER)
     }
 
     /** One account and its sessions, as an admin sees them ([accountSessions]). */
@@ -1003,19 +1018,32 @@ class RellmDataSource(
             response.accountsList.map { entry ->
                 AccountSessionsItem(
                     adapter.author(entry.user), if (entry.hasLastActiveAt()) entry.lastActiveAt.toInstant() else null,
-                    entry.sessionsList.map { sessionItem(it) }.sortedByDescending { it.lastActive ?: Instant.EPOCH },
+                    entry.sessionsList.map { sessionItem(it) }.sortedWith(SessionItem.ORDER),
                 )
             },
             response.hasMore,
         )
     }
 
-    suspend fun signOutSession(id: Long) {
-        call("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.newBuilder().setId(id).build()) { }
+    suspend fun signOutSession(id: Long) = signOutSessions(listOf(id))
+
+    private suspend fun signOutSessions(ids: List<Long>) {
+        call("DeleteRefreshTokens", Authentication.DeleteRefreshTokensRequest.newBuilder().addAllIds(ids).build()) { }
     }
 
     suspend fun signOutOtherSessions() {
-        call("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.newBuilder().setOthers(true).build()) { }
+        call("DeleteRefreshTokens", Authentication.DeleteRefreshTokensRequest.newBuilder().setOthers(true).build()) { }
+    }
+
+    /**
+     * Signs out the devices not active for a month. The list is read again first, so it goes by what the server says now, not by one that may have
+     * been on screen for a while; a device that is already gone counts as signed out.
+     */
+    suspend fun signOutInactiveSessions(now: Instant = Instant.now()) {
+        val ids = sessions().filter { it.isInactive(now) }.map { it.id }
+        if (ids.isEmpty()) return // (No IDs at all would mean *this* session.)
+        // (Not found: every one of them is gone already.)
+        try { signOutSessions(ids) } catch (e: RpcException) { if (e.code != RpcException.NOT_FOUND) throw e }
     }
 
     suspend fun renameSession(id: Long?, name: String) {
