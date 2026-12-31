@@ -567,7 +567,17 @@ updateTab shared msg model =
 
 subscriptions : Model -> Sub Msg
 subscriptions model =
-    Sub.map MyMediaMsg (MyMediaPanel.subscriptions model.myMedia)
+    Sub.batch
+        [ Sub.map MyMediaMsg (MyMediaPanel.subscriptions model.myMedia)
+        , feedSubscriptions VideoMsg model.video
+        , feedSubscriptions AudioMsg model.audio
+        , feedSubscriptions ImagesMsg model.images
+        ]
+
+
+feedSubscriptions : (MediaFeed.Msg -> Msg) -> Maybe MediaFeed.Model -> Sub Msg
+feedSubscriptions toMsg feed =
+    feed |> Maybe.map (MediaFeed.subscriptions >> Sub.map toMsg) |> Maybe.withDefault Sub.none
 
 
 fromShared : Shared.Msg -> Msg

@@ -31,4 +31,16 @@ suite =
                 ]
                     |> List.map VideoPoster.posterUrl
                     |> Expect.equal [ Nothing, Nothing, Nothing ]
+        , test "an image's small copy is beside it, or it is its own" <|
+            \_ ->
+                [ "https://files.example/cache/media_attachments/files/117/554/original/1eb5.jpg?X=1"
+                , "https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:abc/bafk@jpeg"
+                , "https://example.com/uploads/original/photo.jpg"
+                ]
+                    |> List.map VideoPoster.imageThumbnailUrl
+                    |> Expect.equal
+                        [ "https://files.example/cache/media_attachments/files/117/554/small/1eb5.jpg?X=1"
+                        , "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:abc/bafk@jpeg"
+                        , "https://example.com/uploads/original/photo.jpg"
+                        ]
         ]

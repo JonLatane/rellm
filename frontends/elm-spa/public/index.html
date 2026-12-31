@@ -479,7 +479,7 @@
 
     // `<card-columns>` (the Video page's grid, see `Components.MediaFeed` and media_pages.css): stacks cards of different heights
     // column by column. Each card spans as many 8px rows as it is tall; CSS does the placing, so the cards stay in order in the page and
-    // one that is already placed doesn't move when more are added. It also gives a video whose server doesn't say its shape
+    // one that is already placed doesn't move when more are added after it, and slides to its new place when one is added before it. It also gives a video whose server doesn't say its shape
     // (`data-learn-shape`) that of its preview, once that has loaded.
     if (window.customElements && window.ResizeObserver && !customElements.get("card-columns")) {
       customElements.define("card-columns", class extends HTMLElement {
@@ -503,16 +503,39 @@
           this.rellmCards.disconnect();
           this.removeEventListener("load", this.rellmLearn, true);
         }
+        // The card itself in an item of the list: its height is the one the item grows to, whatever it has reached.
+        rellmCard(item) { return item.querySelector(".video-card") || item; }
         rellmObserve() {
           this.rellmSizes.disconnect();
-          for (var i = 0; i < this.children.length; i++) { this.rellmSizes.observe(this.children[i]); }
+          for (var i = 0; i < this.children.length; i++) { this.rellmSizes.observe(this.rellmCard(this.children[i])); }
         }
         rellmPack() {
+          var self = this;
           var packed = getComputedStyle(this).gridTemplateColumns.split(" ").length > 1;
-          var cards = Array.prototype.slice.call(this.children);
-          var heights = cards.map(function (card) { return card.offsetHeight; });
+          var items = Array.prototype.slice.call(this.children);
+          var heights = items.map(function (item) { return self.rellmCard(item).offsetHeight; });
+          // (Wider or narrower, everything is somewhere else: nothing slides then. In one column the items' own growing moves the rest.)
+          var slides = packed && this.rellmWidth === this.offsetWidth && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+          this.rellmWidth = this.offsetWidth;
           this.classList.toggle("is-packed", packed);
-          cards.forEach(function (card, i) { card.style.gridRowEnd = packed ? "span " + Math.ceil((heights[i] + 24) / 8) : ""; });
+          items.forEach(function (item, i) { item.style.gridRowEnd = packed ? "span " + Math.ceil((heights[i] + 24) / 8) : ""; });
+          var places = new Map();
+          items.forEach(function (item) { places.set(item, { x: item.offsetLeft, y: item.offsetTop }); });
+          if (slides && this.rellmPlaces) {
+            var moves = [];
+            places.forEach(function (to, item) {
+              var from = self.rellmPlaces.get(item);
+              if (!from || !item.animate || (from.x === to.x && from.y === to.y)) return;
+              // (From where it is drawn now, if it was still sliding.)
+              var drawn = (getComputedStyle(item).translate || "").split(" ").map(parseFloat);
+              moves.push([item, from.x - to.x + (drawn[0] || 0), from.y - to.y + (drawn[1] || 0)]);
+            });
+            moves.forEach(function (move) {
+              if (move[0].rellmSlide) move[0].rellmSlide.cancel();
+              move[0].rellmSlide = move[0].animate({ translate: [move[1] + "px " + move[2] + "px", "0px 0px"] }, { duration: 250, easing: "ease" });
+            });
+          }
+          this.rellmPlaces = places;
         }
       });
     }

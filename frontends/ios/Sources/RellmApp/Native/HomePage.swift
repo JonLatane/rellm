@@ -295,8 +295,10 @@ struct PinnedPostsSection: View {
     let ids: [String]
     @ObservedObject var model: PinnedPostsModel
     @Binding var collapsed: Bool
+    @State private var arrivals = Arrivals()
 
     var body: some View {
+        let _ = arrivals.note(model.posts.map(\.id))
         if model.posts.isEmpty && !model.isLoading {
             EmptyView()
         } else {
@@ -312,9 +314,10 @@ struct PinnedPostsSection: View {
                     if model.isLoading && model.posts.isEmpty {
                         ProgressView().frame(maxWidth: .infinity).padding(.vertical, 8)
                     }
-                    ForEach(model.posts) { PostCard(post: $0).padding(.horizontal, 12).mediaScope("pinned") }
+                    ForEach(model.posts) { PostCard(post: $0).padding(.horizontal, 12).mediaScope("pinned").arriving(arrivals, $0.id) }
                 }
             }
+            .animatedReorder(model.posts.map(\.id))
         }
     }
 }

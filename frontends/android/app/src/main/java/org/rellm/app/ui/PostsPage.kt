@@ -68,9 +68,10 @@ fun PostsList(
     val state = posts.state
     val listState = rememberLazyListState()
     val nav = LocalNav.current
+    val arrivals = rememberArrivals(state.posts.map { it.id })
     if (pinBar) TopBarAccessory { if (bar != null) bar() else CountabilibarView(state.chips, posts::toggle, posts::toggle) }
     LaunchedEffect(listState, state.posts.size) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.distinctUntilChanged().collect { last ->
+        snapshotFlow { if (arrivals.growing) 0 else listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.distinctUntilChanged().collect { last ->
             if (last >= listState.layoutInfo.totalItemsCount - 4) posts.revealMore()
         }
     }
@@ -91,7 +92,9 @@ fun PostsList(
             item("extra") { extraHeader() }
             if (!pinBar) item("bar") { if (bar != null) bar() else CountabilibarView(state.chips, posts::toggle, posts::toggle) }
             for ((source, message) in state.failures) item("failure:${source.id}") { ErrorLine("${if (source.kind == SourceKind.BLUESKY) "Bluesky" else source.host}: $message", onRetry = posts::reload) }
-            items(state.posts, key = { it.id }) { post -> PostCard(post) }
+            items(state.posts, key = { it.id }) { post ->
+                Box(Modifier.animateItem(null, arrivals.slide(), ArrivalState.fadeOut).arriving(arrivals, post.id)) { PostCard(post) }
+            }
             item("footer") {
                 when {
                     state.loading || state.hasMoreToReveal -> Loading()

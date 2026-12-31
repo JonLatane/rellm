@@ -626,8 +626,8 @@ fetchPosts instanceHost before cursor =
         |> Task.map (pageOf instanceHost)
 
 
-{-| A page of statuses that have media attachments, for the Video and Audio pages (they keep the video and
-audio ones -- see `Shared.Federation.Media`): `GET /api/v1/timelines/tag/:tag?only_media=true` when `query`
+{-| A page of statuses that have media attachments, for the Video, Audio and Images pages (each keeps
+its own kind -- see `Shared.Federation.Media`): `GET /api/v1/timelines/tag/:tag?only_media=true` when `query`
 has a word to use as a hashtag (a public timeline can't be text-searched without logging in, but a hashtag
 timeline can), otherwise the instance's local public timeline with `only_media=true`. Unauthenticated.
 `cursor` pages as in `fetchPosts`.

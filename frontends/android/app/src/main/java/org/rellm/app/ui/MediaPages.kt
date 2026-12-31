@@ -108,7 +108,7 @@ import org.rellm.core.feed.mediaSources
 import org.rellm.core.feed.MediaItem as RellmMedia
 
 /**
- * A list of media from every enabled Rellm server (or, for My Media, one account's own on its server) and, for videos and audio, from the posts
+ * A list of media from every enabled Rellm server (or, for My Media, one account's own on its server) and, for a page of one kind, from the posts
  * of the reader's Mastodon instances and Bluesky ([org.rellm.core.feed.FederatedMedia]): a kind of media (video, audio, images, or all), a
  * search, and pages loaded as the reader scrolls. The paging and merging rules are [MediaFeedState]'s (core, tested); this loads the pages.
  * [host] null means "every server that is on".
@@ -460,11 +460,14 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
     LaunchedEffect(media.search) { delay(311); media.commitSearch() }
     val fixedKind = media.kind
     // (Staggered: each video is as tall as its own shape makes it, and a tall one in a row would leave holes beside it.)
-    val columns = when (fixedKind) { MediaKind.VIDEO -> StaggeredGridCells.Adaptive(220.dp); MediaKind.IMAGE -> StaggeredGridCells.Adaptive(150.dp); else -> StaggeredGridCells.Fixed(1) }
+    val narrowest = when (fixedKind) { MediaKind.VIDEO -> 220.dp; MediaKind.IMAGE -> 150.dp; else -> null }
+    val columns = narrowest?.let { StaggeredGridCells.Adaptive(it) } ?: StaggeredGridCells.Fixed(1)
+    val gap = if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp
+    val arrivals = rememberArrivals(media.items.map { it.id })
     val state = rememberLazyStaggeredGridState()
     val showsServers = remember(media.items) { media.items.map { it.source.host }.distinct().size > 1 }
     LaunchedEffect(state, media) {
-        androidx.compose.runtime.snapshotFlow { Triple(state.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: 0, media.items.size, media.loading) }
+        androidx.compose.runtime.snapshotFlow { Triple(if (arrivals.growing) 0 else state.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: 0, media.items.size, media.loading) }
             .collect { (last, count, _) -> if (last >= count - 6) media.endInSight() }
     }
     if (!manage) TopBarAccessory { CountabilibarView(media.chips, media::toggle, media::toggle) }
@@ -473,28 +476,34 @@ private fun MediaListPage(media: MediaModel, manage: Boolean, title: String?) {
         Management(mediaEditTarget(book, admins, item)?.let { target -> { editing = target } }, if (manage) ({ deleting = item }) else null)
     PullToRefreshBox(media.loading && !media.loaded, media::reload, Modifier.fillMaxSize()) { BoxWithConstraints {
         val room = maxHeight
-        LazyVerticalStaggeredGrid(columns, Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp), verticalItemSpacing = if (fixedKind == MediaKind.IMAGE) 6.dp else 12.dp) {
-            title?.let { item(span = StaggeredGridItemSpan.FullLine) { Text(it, style = androidx.compose.material3.MaterialTheme.typography.titleMedium) } }
+        // (Side by side, a card opens where it is: the grid gives each to the column that is shortest as it is made, and cards with no height
+        // yet would all go to the first.)
+        val inPlace = narrowest != null && maxWidth - 24.dp >= narrowest * 2 + gap
+        LazyVerticalStaggeredGrid(columns, Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(12.dp), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            // (The gap under each item is its own, so that it grows with it.)
+            title?.let { item(span = StaggeredGridItemSpan.FullLine) { Text(it, Modifier.padding(bottom = gap), style = androidx.compose.material3.MaterialTheme.typography.titleMedium) } }
             item(span = StaggeredGridItemSpan.FullLine) {
-                PageSearchField(media.search, media::updateSearch, "Search ${when (fixedKind) { MediaKind.IMAGE -> "images"; null -> "media"; else -> fixedKind.label }}")
+                PageSearchField(media.search, media::updateSearch, "Search ${when (fixedKind) { MediaKind.IMAGE -> "images"; null -> "media"; else -> fixedKind.label }}", Modifier.padding(bottom = gap))
             }
             if (media.failedHosts.isNotEmpty() && media.items.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
-                Text("Couldn't load from ${media.failedHosts.joinToString(", ")}", fontSize = 12.sp, color = Color(0xFFE08A1E))
+                Text("Couldn't load from ${media.failedHosts.joinToString(", ")}", fontSize = 12.sp, color = Color(0xFFE08A1E), modifier = Modifier.padding(bottom = gap))
             }
-            media.error?.let { error -> item(span = StaggeredGridItemSpan.FullLine) { ErrorLine(error, onRetry = media::reload) } }
+            media.error?.let { error -> item(span = StaggeredGridItemSpan.FullLine) { Box(Modifier.padding(bottom = gap)) { ErrorLine(error, onRetry = media::reload) } } }
             items(media.items, key = { it.id }, contentType = { it.kind }) { item ->
-                when (item.kind) {
-                    MediaKind.VIDEO if fixedKind == MediaKind.VIDEO -> VideoCard(item, showsServers, management(item), room)
-                    MediaKind.IMAGE if fixedKind == MediaKind.IMAGE -> ImageCell(item, showsServers, management(item)) { viewing = item }
-                    else -> MediaRow(item, showsServers, management(item)) { from ->
-                        when (item.kind) {
-                            MediaKind.IMAGE -> viewing = item
-                            MediaKind.VIDEO -> model.video.open(item, from = from)
-                            MediaKind.AUDIO -> if (model.playback.isCurrent(item.id)) model.playback.toggle() else {
-                                val audio = media.items.filter { it.kind == MediaKind.AUDIO }
-                                model.playback.play(audio, audio.indexOfFirst { it.id == item.id }.coerceAtLeast(0))
+                Box(Modifier.animateItem(null, arrivals.slide(inPlace), ArrivalState.fadeOut).arriving(arrivals, item.id, inPlace = inPlace).padding(bottom = gap)) {
+                    when (item.kind) {
+                        MediaKind.VIDEO if fixedKind == MediaKind.VIDEO -> VideoCard(item, showsServers, management(item), room)
+                        MediaKind.IMAGE if fixedKind == MediaKind.IMAGE -> ImageCell(item, showsServers, management(item)) { viewing = item }
+                        else -> MediaRow(item, showsServers, management(item)) { from ->
+                            when (item.kind) {
+                                MediaKind.IMAGE -> viewing = item
+                                MediaKind.VIDEO -> model.video.open(item, from = from)
+                                MediaKind.AUDIO -> if (model.playback.isCurrent(item.id)) model.playback.toggle() else {
+                                    val audio = media.items.filter { it.kind == MediaKind.AUDIO }
+                                    model.playback.play(audio, audio.indexOfFirst { it.id == item.id }.coerceAtLeast(0))
+                                }
+                                MediaKind.OTHER -> Unit
                             }
-                            MediaKind.OTHER -> Unit
                         }
                     }
                 }
@@ -850,7 +859,8 @@ private fun MediaDetails(item: RellmMedia) {
         fun row(label: String, value: String) = Row { Text(label, color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp, modifier = Modifier.width(72.dp)); Text(value, color = Color.White, fontSize = 12.sp) }
         item.authorName?.let { row("By", it) }
         item.createdAt?.let { row("Added", it.atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()) }
-        row("Size", ByteFormat.string(item.originalBytes))
+        // (No network says how big its files are.)
+        if (item.originalBytes > 0) row("Size", ByteFormat.string(item.originalBytes))
         for (credit in item.credits) row(credit.label, credit.value)
         row("Server", item.source.host)
         Spacer(Modifier.size(2.dp))

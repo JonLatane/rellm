@@ -7,7 +7,7 @@ import org.rellm.core.federation.MastodonAdapter
 import org.rellm.core.federation.MastodonApi
 
 /**
- * The videos and tracks of Mastodon and Bluesky *posts*, for the Video and Audio pages (the web app's `Shared.Federation.Media`; the iOS
+ * The videos, tracks and pictures of Mastodon and Bluesky *posts*, for the Video, Audio and Images pages (the web app's `Shared.Federation.Media`; the iOS
  * `FederatedMedia`). Neither network has a media library to list, nor a way to ask for just the posts with a video in them, so these read
  * posts and keep the ones that have what the page lists, a few pages at a time until enough turned up ([collect]).
  */
@@ -47,7 +47,7 @@ object FederatedMedia {
         val item = MediaItem.ofAttachment(media, post.source)
         return item.copy(
             name = item.name?.takeIf { it.isNotBlank() } ?: title(post), isLoopingClip = false, author = post.author, authorName = plainName(post.author),
-            createdAt = post.createdAt, postId = post.sourceId, carrier = CarrierPost(post),
+            createdAt = post.createdAt, postId = post.sourceId, carrier = CarrierPost(post), thumbnailUrl = item.thumbnailUrl ?: item.viewUrl,
         )
     }
 
@@ -89,11 +89,11 @@ object FederatedMedia {
 
 /**
  * The networks beside Rellm that the page for [kind] reads: every Mastodon instance and Bluesky the reader has on. Bluesky's posts carry no
- * audio, and neither network's pictures are listed (every other post has one).
+ * audio.
  */
 fun FeedLoader.Companion.mediaSources(book: AccountBook, mainHost: String, kind: MediaKind?): List<FeedSource> {
-    if (kind != MediaKind.VIDEO && kind != MediaKind.AUDIO) return emptyList()
-    return sources(book, mainHost, FeedMode.RECENT).filter { it.kind == SourceKind.MASTODON || (it.kind == SourceKind.BLUESKY && kind == MediaKind.VIDEO) }
+    if (kind == null || kind == MediaKind.OTHER) return emptyList()
+    return sources(book, mainHost, FeedMode.RECENT).filter { it.kind == SourceKind.MASTODON || (it.kind == SourceKind.BLUESKY && kind != MediaKind.AUDIO) }
 }
 
 /**
