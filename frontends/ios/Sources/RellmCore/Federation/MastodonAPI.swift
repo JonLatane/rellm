@@ -18,7 +18,7 @@ enum MastodonError: Error, Equatable {
 /// so tests answer it from fixtures.
 struct MastodonAPI: Sendable {
     /// What the app asks the account for (the same set the web app asks).
-    static let scopes = "read write:favourites write:statuses write:follows write:accounts write:media"
+    static let scopes = "read write:favourites write:bookmarks write:statuses write:follows write:accounts write:media"
 
     let transport: any HTTPTransport
     var timeout: TimeInterval = 20

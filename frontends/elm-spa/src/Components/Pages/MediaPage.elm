@@ -27,12 +27,13 @@ server at a time.
 import Browser.Navigation
 import Components.FederatedMyMedia as FedMyMedia
 import Components.MediaFeed as MediaFeed
+import Components.ShownStars as ShownStars
 import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Html exposing (Html, button, div, span, text)
 import Html.Attributes exposing (class, classList, title)
 import Html.Events exposing (onClick)
-import Proto.Rellm exposing (Media)
+import Proto.Rellm exposing (Media, Post)
 import Shared
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
@@ -360,6 +361,9 @@ updateMyMedia shared msg model =
             Just (MyMediaPanel.PlayerRequest playerMsg) ->
                 Effect.fromShared (Shared.AudioPlayerPanelMsg playerMsg)
 
+            Just (MyMediaPanel.StarredRequest starredMsg) ->
+                Effect.fromShared (Shared.StarredPanelMsg starredMsg)
+
             Nothing ->
                 Effect.none
         ]
@@ -371,8 +375,27 @@ update shared msg model =
     let
         ( newModel, effect ) =
             updateTab shared msg model
+
+        shown : List ( String, Post )
+        shown =
+            case newModel.tab of
+                VideoTab ->
+                    ofFeed newModel.video
+
+                AudioTab ->
+                    ofFeed newModel.audio
+
+                ImagesTab ->
+                    ofFeed newModel.images
+
+                MyMediaTab ->
+                    []
+
+        ofFeed : Maybe MediaFeed.Model -> List ( String, Post )
+        ofFeed =
+            Maybe.map MediaFeed.shownPosts >> Maybe.withDefault []
     in
-    ( newModel, Effect.batch [ effect, countabilibarEffect shared newModel ] )
+    ( newModel, Effect.batch [ effect, countabilibarEffect shared newModel, ShownStars.effect shared shown ] )
 
 
 {-| Keeps `Shared.Countabilibar` in step with what's on screen after every update (see
@@ -608,7 +631,7 @@ view shared model =
 
                                 Nothing ->
                                     [ pendingDeleteView model.pendingDelete
-                                    , Html.map MyMediaMsg (MyMediaPanel.viewEmbedded shared.windowSize.width shared.accounts model.myMedia)
+                                    , Html.map MyMediaMsg (MyMediaPanel.viewEmbedded shared.windowSize.width shared.accounts shared.panels.starredPanel model.myMedia)
                                     ]
                            )
                     )

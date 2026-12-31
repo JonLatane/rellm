@@ -665,6 +665,9 @@ type
       -- Opens the viewer on just this item (on this host) with its edit form up -- `Shared.AudioPlayerPanel`'s Edit button, or
       -- "Edit Details" in `Shared.MyMediaPanel`'s menu: no autoplay and no Cancel (there is no view mode to go back to: `editOnly`).
     | OpenForEditing MediaReference String
+      -- The star and save buttons: `Shared.StarredPanel`'s to do, for the item `Shared.viewerItem` says.
+    | StarClicked
+    | SaveClicked
       -- The audio player's Edit button: the same for the track it is playing (`playerHasTrack`).
     | OpenForEditingInPlayer MediaReference String
       -- Opens `Shared.MyMediaPanel` as a single-image chooser (`Shared.update` does that part) and steps
@@ -748,6 +751,12 @@ update accountsPanelModel msg model =
             RellmAccounts.enabledRellmAccountForServer accountsPanelModel.accounts model.targetHost
     in
     case msg of
+        StarClicked ->
+            ( model, Cmd.none, Nothing )
+
+        SaveClicked ->
+            ( model, Cmd.none, Nothing )
+
         OpenForEditing media host ->
             let
                 ( opened, openCmd ) =
@@ -1471,8 +1480,8 @@ videoSource accountsPanelModel host media =
                 )
 
 
-view : Bool -> AccountsPanel.Model -> Model -> Html Msg
-view audioPlayerActive accountsPanelModel model =
+view : Maybe (Posts.StarsView Msg) -> Bool -> AccountsPanel.Model -> Model -> Html Msg
+view maybeStars audioPlayerActive accountsPanelModel model =
     let
         currentMedia : Maybe MediaReference
         currentMedia =
@@ -2018,6 +2027,12 @@ view audioPlayerActive accountsPanelModel model =
                     Html.a [ class "media-viewer-panel-post-link", Html.Attributes.href postLink, onClick CloseClicked ] [ text "View post" ]
 
                 Nothing ->
+                    text ""
+            , case ( maybeStars, model.edit ) of
+                ( Just stars, Nothing ) ->
+                    div [ class "media-viewer-panel-marks" ] [ Posts.starButton model.targetHost stars ]
+
+                _ ->
                     text ""
             , button [ class "media-viewer-panel-close", stopClick CloseClicked ] [ text "✕" ]
             ]

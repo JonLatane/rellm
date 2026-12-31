@@ -161,7 +161,7 @@ class MastodonApi(private val transport: HttpTransport = OkHttpTransport(), priv
     }
 
     companion object {
-        const val SCOPES = "read write:favourites write:statuses write:follows write:accounts write:media"
+        const val SCOPES = "read write:favourites write:bookmarks write:statuses write:follows write:accounts write:media"
 
         fun authorizeUrl(instance: String, clientId: String, redirectUri: String, challenge: String, state: String): String? {
             val host = ServerEndpoint(instance)?.host ?: return null

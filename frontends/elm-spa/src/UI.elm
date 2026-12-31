@@ -17,7 +17,7 @@ import Html.Attributes exposing (alt, attribute, checked, class, classList, disa
 import Html.Events exposing (on, onClick, onInput, onSubmit, preventDefaultOn, stopPropagationOn)
 import Html.Keyed
 import Json.Decode as Decode
-import Proto.Rellm exposing (BlueskyServer, ContactConsentChange, ContactMethod, FederatedServer, MastodonServer, ServerConfiguration)
+import Proto.Rellm exposing (BlueskyServer, ContactConsentChange, ContactMethod, FederatedServer, MastodonServer, Post, ServerConfiguration)
 import Proto.Rellm.ContactConsentState exposing (ContactConsentState(..))
 import Proto.Rellm.DefaultPostsSort exposing (DefaultPostsSort(..))
 import Proto.Rellm.NavigationTabStyle exposing (NavigationTabStyle)
@@ -5369,7 +5369,7 @@ and `.modal`, though.
 -}
 myMediaPanel : Shared.Model -> Html Shared.Msg
 myMediaPanel shared =
-    Html.map Shared.MyMediaPanelMsg (MyMediaPanel.view shared.windowSize.width shared.accounts shared.panels.myMediaPanel)
+    Html.map Shared.MyMediaPanelMsg (MyMediaPanel.view shared.windowSize.width shared.accounts shared.panels.starredPanel shared.panels.myMediaPanel)
 
 
 {-| The breadcrumb trail (see `Shared.Breadcrumbs`) at the bottom of `.navbar`
@@ -5443,7 +5443,31 @@ nav's own dropdowns are then opened over it.
 mediaViewerPanel : Shared.Model -> Html Shared.Msg
 mediaViewerPanel shared =
     Html.map Shared.MediaViewerPanelMsg
-        (MediaViewerPanel.view (AudioPlayerPanel.currentMedia shared.panels.audioPlayerPanel /= Nothing) shared.accounts shared.panels.mediaViewerPanel)
+        (MediaViewerPanel.view
+            (Shared.viewerItem shared |> Maybe.map (itemMarks shared MediaViewerPanel.StarClicked MediaViewerPanel.SaveClicked >> Tuple.second))
+            (AudioPlayerPanel.currentMedia shared.panels.audioPlayerPanel /= Nothing)
+            shared.accounts
+            shared.panels.mediaViewerPanel
+        )
+
+
+{-| The star and save buttons of what the media viewer or the player shows, with the messages of that panel's own.
+-}
+itemMarks : Shared.Model -> msg -> msg -> ( String, Post ) -> ( String, Posts.StarsView msg )
+itemMarks shared starMsg saveMsg ( host, post ) =
+    let
+        stars : Posts.StarsView StarredPanel.Msg
+        stars =
+            StarredPanel.starsView shared.accounts shared.panels.starredPanel host post
+    in
+    ( host
+    , { count = stars.count
+      , starred = stars.starred
+      , onStar = Maybe.map (always starMsg) stars.onStar
+      , saved = stars.saved
+      , onSave = Maybe.map (always saveMsg) stars.onSave
+      }
+    )
 
 
 {-| Whether the fullscreen media viewer is open -- the audio player sits above it, forced collapsed (see
@@ -5550,7 +5574,13 @@ audioNotice shared =
 
 audioPlayerPanel : Shared.Model -> Html Shared.Msg
 audioPlayerPanel shared =
-    Html.map Shared.AudioPlayerPanelMsg (AudioPlayerPanel.view (mediaViewerOpen shared) shared.accounts shared.panels.audioPlayerPanel)
+    Html.map Shared.AudioPlayerPanelMsg 
+        (AudioPlayerPanel.view
+            (Shared.playerItem shared |> Maybe.map (itemMarks shared AudioPlayerPanel.StarClicked AudioPlayerPanel.SaveClicked))
+            (mediaViewerOpen shared)
+            shared.accounts
+            shared.panels.audioPlayerPanel
+        )
 
 
 {-| The navbar's tap-anywhere "scroll to top" -- except for taps inside the Countabilibar (its bar or its

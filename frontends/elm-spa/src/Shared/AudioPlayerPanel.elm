@@ -284,6 +284,9 @@ type Msg
     | ShareClosed
       -- The link text to copy (built in `view`, which knows the main server).
     | CopyLinkClicked String
+      -- The star and save buttons: `Shared.StarredPanel`'s to do, for the item `Shared.playerItem` says.
+    | StarClicked
+    | SaveClicked
     | CopyLinkTimeout Int
       -- Copies the link to a media item on a server (`mediaFragment`, with this app's own address): a media menu's "Copy Link",
       -- which says so itself (the popover's "Copied!" is not this one's).
@@ -1412,6 +1415,12 @@ updateHelp msg model =
         ShareClosed ->
             ( { model | sharePopoverOpen = False }, Cmd.none )
 
+        StarClicked ->
+            ( model, Cmd.none )
+
+        SaveClicked ->
+            ( model, Cmd.none )
+
         CopyLinkClicked link ->
             ( { model | linkCopied = True, copyGeneration = model.copyGeneration + 1 }
             , Cmd.batch
@@ -1591,8 +1600,8 @@ command action maybeMs =
         )
 
 
-view : Bool -> AccountsPanel.Model -> Model -> Html Msg
-view viewerOpen accountsPanelModel model =
+view : Maybe ( String, Posts.StarsView Msg ) -> Bool -> AccountsPanel.Model -> Model -> Html Msg
+view maybeStars viewerOpen accountsPanelModel model =
     let
         expanded : Bool
         expanded =
@@ -2041,6 +2050,7 @@ view viewerOpen accountsPanelModel model =
                             []
                         , div [ class "audio-player-title" ] [ text (title media) ]
                         , openedFromPost "audio-player-opened-from" video.postUrl
+                        , marks
                         ]
 
                 Nothing ->
@@ -2048,6 +2058,7 @@ view viewerOpen accountsPanelModel model =
                         [ coverArt media
                         , div [ class "audio-player-title" ] [ text (title media) ]
                         , openedFromPost "audio-player-opened-from" (currentItem model |> Maybe.andThen .postUrl)
+                        , marks
                         , if artist media == "" then
                             text ""
 
@@ -2060,6 +2071,15 @@ view viewerOpen accountsPanelModel model =
                             , span [] [ text (formatTime model.durationMs) ]
                             ]
                         ]
+
+        marks : Html Msg
+        marks =
+            case maybeStars of
+                Just ( host, stars ) ->
+                    div [ class "audio-player-marks" ] [ Posts.starButton host stars ]
+
+                Nothing ->
+                    text ""
 
         cornerButtons : MediaReference -> Html Msg
         cornerButtons media =

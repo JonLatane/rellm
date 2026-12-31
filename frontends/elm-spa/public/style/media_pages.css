@@ -641,3 +641,43 @@
     transition: none;
   }
 }
+
+/* Star and save buttons (`Components.Posts.starButton`) on media cards. */
+.audio-row .post-marks {
+  flex: 0 0 auto;
+}
+
+.image-tile-caption .post-marks {
+  pointer-events: auto;
+  margin-left: auto;
+}
+
+.image-tile-caption .post-star:not(.starred),
+.media-viewer-panel-marks .post-star:not(.starred) {
+  color: white;
+}
+
+.media-viewer-panel-marks {
+  flex: 0 0 auto;
+  padding: 0 0.3rem;
+  color: white;
+}
+
+.audio-player-marks {
+  font-size: 1.05rem;
+}
+
+/* My Media's Uploads / Starred / Saved. */
+.my-media-tabs {
+  margin: 0 0 0.5rem;
+}
+
+.my-media-tabs .media-page-tab {
+  padding: 0.35rem 0.7rem;
+  font-size: 0.9rem;
+}
+
+.my-media-panel-item > .post-marks {
+  font-size: 0.85rem;
+  align-self: flex-start;
+}

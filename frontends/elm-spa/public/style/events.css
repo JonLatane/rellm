@@ -103,6 +103,7 @@
    `.post-meta-left` counterpart here. */
 .event-detail-meta {
   display: flex;
+  flex-wrap: wrap;
 }
 
 .event-post-content {
