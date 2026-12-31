@@ -156,6 +156,7 @@ const check = (ok, what) => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}`); i
   // with both kinds of star) and the Server tab's count can be read at every step.
   const FILLER = "at://did:plc:zzzzzzzzzzzzzzzzzzzzzzzz/app.bsky.feed.post/3zzzzzzzzzzzz@bluesky:";
 
+  // A star goes to one place (the account when there is one, else the browser) and comes off everywhere it is.
   /** Counts as they change over `ms`, right after `action` -- so both the instant and the post-refetch values show. */
   async function timeline(page, label, action, expect, ms = 8000) {
     const first = await counts(page);
@@ -194,19 +195,19 @@ const check = (ok, what) => { console.log(`${ok ? "PASS" : "FAIL"}  ${what}`); i
     console.log("\nC  liked on Bluesky, not starred here (server-only)");
     let page = await open([OTHER, TARGET], [FILLER]);
     await timeline(page, "click the (filled) star -> unstar", () => clickStar(page), { server: -1, browser: 0 });
-    await timeline(page, "click again -> star", () => clickStar(page), { server: +1, browser: +1 });
+    await timeline(page, "click again -> star", () => clickStar(page), { server: +1, browser: 0 });
     await page.close();
 
     console.log("\nD  starred here AND liked on Bluesky (overlap)");
     page = await open([OTHER, TARGET], [FILLER, KEY]);
     await timeline(page, "click -> unstar", () => clickStar(page), { server: -1, browser: -1 });
-    await timeline(page, "click again -> star", () => clickStar(page), { server: +1, browser: +1 });
+    await timeline(page, "click again -> star", () => clickStar(page), { server: +1, browser: 0 });
     await page.close();
 
     console.log("\nE  not starred, not liked");
     page = await open([OTHER], [FILLER]);
-    await timeline(page, "click -> star", () => clickStar(page), { server: +1, browser: +1 });
-    await timeline(page, "click again -> unstar", () => clickStar(page), { server: -1, browser: -1 });
+    await timeline(page, "click -> star", () => clickStar(page), { server: +1, browser: 0 });
+    await timeline(page, "click again -> unstar", () => clickStar(page), { server: -1, browser: 0 });
     await page.close();
   }
 

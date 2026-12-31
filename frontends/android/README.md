@@ -339,9 +339,11 @@ What the Android UI shares with iOS (each part follows the iOS app's rules, whic
   for a password.
 * **Signed-in devices**: the Sessions page lists every account's sessions; an admin also gets an **Admin** tab (`GetAccountSessions`, polling every
   10 s, folded accounts, "more" note).
-* **Server stars**: starring a Mastodon or Bluesky post also favourites / likes it on the network through a connected account (optimistic with a
-  rollback and a message; a Bluesky unlike uses the kept like record, conditionally; a Mastodon post of another instance is looked up first).
-* **Starred**: device stars plus a *Server* tab (Mastodon favourites, Bluesky likes) with badges for how many there are.
+* **Stars and saves**: the star and bookmark on every post, event date and media item go to one place -- the account on its own server or
+  network (a favourite/bookmark on Mastodon, a like/saved post on Bluesky), else the first Rellm account, else (a post's star only) this
+  device -- shown at once, taken back with a message if refused. Counts add up every server that is switched on, and a post's page lists who
+  starred it. The rules are `StarsAndSaves.kt` in `:core`; My Media has *Starred* and *Saved* lists.
+* **Starred**: this device's stars, a *Server* tab (every account's stars) and *Saved* (every account's saves), posts, events and media mixed.
 * **Messages stream**: one `StreamInbox` gRPC-Web stream per signed-in account (a snapshot, then an event per change), reduced into the panel's
   data -- nothing polls while it is live, and opening the panel reads nothing. It reconnects the way the web app's does: a stream that
   delivered is reopened at once, resuming from its cursor; one that didn't backs off 1 s ... 30 s; `too_many_streams` waits a minute; an

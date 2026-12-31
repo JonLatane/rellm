@@ -43,6 +43,22 @@ export ANDROID_HOME=/opt/android; cd frontends/android && ./gradlew :core:test :
 
 Maven Central answers `429 Too Many Requests` at first: run it again after a minute, it keeps what it already has.
 
+## Elm lint and the end-to-end tests
+
+- `npx elm-review --fix-all` can loop without end here (memory, then nothing): fix what it reports by hand.
+- `make test_e2e` wants a password-less socket Postgres; with the setup above run it as
+  `PGUSER=root PGPASSWORD=root PGHOST=localhost make -C backend local_e2e_create` and then, with `backend/.env` exported,
+  `PGUSER=root PGPASSWORD=root PGHOST=localhost E2E_DATABASE_URL_BASE=postgres://root:root@localhost ./e2e/run.sh`.
+  The browser halves use the Elm app as last built (`make -C frontends/elm-spa build`, or the `elm-sandbox` skill).
+- Test images must really decode: the server makes previews of what is uploaded (`pngOf` in `e2e/stars_lib.cjs`).
+
+## Checking SwiftUI-side code without Xcode
+
+`swiftc -parse frontends/ios/Sources/RellmApp/Native/*.swift` finds syntax errors only. A *model* that `RellmApp` keeps beside its views (an
+`ObservableObject` such as `StarredModel.swift`) can be type-checked and run here: copy it into the test target for the moment, with small stand-ins
+for `ObservableObject`, `@Published` and the few members of `NativeSession` it calls, and take the copies out again before committing.
+Views are first compiled by CI's macOS jobs.
+
 ## A feature on every platform: what it touches
 
 - `protos/` with documentation on every RPC, message and field; then the Elm and Swift bindings and `docs/protocol.*` (all committed).

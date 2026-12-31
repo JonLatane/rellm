@@ -14,7 +14,7 @@ function check(name, cond, detail = "") {
 }
 
 (async () => {
-  const { A, B, ann, bob, postId, mediaId } = await setUp("stars");
+  const { A, B, run, ann, bob, postId, mediaId } = await setUp("stars");
   const kinds = [
     { kind: "post", id: postId, own: { star: "StarPost", unstar: "UnstarPost", save: "SavePost" }, there: { star: "StarFederatedPost", unstar: "UnstarFederatedPost", save: "SaveFederatedPost", unsave: "UnsaveFederatedPost" }, get: "GetFederatedStars", starred: "GetStarredPosts", saved: "GetSavedPosts" },
     { kind: "media", id: mediaId, own: { star: "StarMedia", unstar: "UnstarMedia", save: "SaveMedia" }, there: { star: "StarMedia", unstar: "UnstarMedia", save: "SaveMedia", unsave: "UnsaveMedia" }, get: "GetMediaStars", starred: "GetStarredMedia", saved: "GetSavedMedia" },
@@ -58,10 +58,11 @@ function check(name, cond, detail = "") {
     check(`${kind}: an ID of no network is refused`, (await send(A, there.star, "nonsense@", ann.token)).statusMessage?.startsWith("invalid_federated"));
   }
 
-  for (const id of ["at://did:plc:abc123/app.bsky.feed.post/3kxyz", "112233@mastodon:mastodon.social"]) {
+  // (An ID of this run's own: the databases keep earlier runs' stars.)
+  for (const id of [`at://did:plc:abc123/app.bsky.feed.post/3k${run}`, `${Date.now()}@mastodon:mastodon.social`]) {
     check(`ann stars ${id.split("/")[0]}... on A`, (await g.call(A, "StarFederatedPost", g.str(1, id), ann.token)).ok);
   }
-  check("and A counts them", (await stars(A, "GetFederatedStars", "did:plc:abc123~3kxyz@bluesky", undefined, "post")).count === 1);
+  check("and A counts them", (await stars(A, "GetFederatedStars", `did:plc:abc123~3k${run}@bluesky`, undefined, "post")).count === 1);
 
   console.log(failures ? `\n${failures} star check(s) failed` : "\nall star checks passed");
   process.exit(failures ? 1 : 0);
