@@ -2,7 +2,7 @@
 # Opens a built Mac Catalyst app on each of the brand's screens, in a window of a fixed size, and saves a screenshot of
 # the window.
 #
-#   capture-mac.sh <brand> <path to Rellm.app built for Mac Catalyst> <output dir>
+#   capture-mac.sh <brand> <path to the brand's .app built for Mac Catalyst> <output dir>
 #
 # Writes <output dir>/mac/NN-<id>.png: the window alone (no desktop, no shadow), at the display's own resolution (a
 # 1440x900 pt window is 1440x900 px on a 1x display, 2880x1800 on a Retina one). `compose.mjs` renders either into the one

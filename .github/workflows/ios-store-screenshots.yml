@@ -102,7 +102,8 @@ jobs:
       - name: Screenshots (iPhone, iPad and iPhone Duo simulators)
         working-directory: frontends/ios
         run: |
-          Store/capture-ios.sh "$BRAND" "$RUNNER_TEMP/derived-ios/Build/Products/Release-iphonesimulator/Rellm.app" "$RUNNER_TEMP/raw"
+          # The bundle is named after the brand ("Bull City Social.app"); it is the only app built.
+          Store/capture-ios.sh "$BRAND" "$RUNNER_TEMP"/derived-ios/Build/Products/Release-iphonesimulator/*.app "$RUNNER_TEMP/raw"
       # An unsigned Mac build won't start on Apple silicon, and an ad-hoc one is killed if it claims entitlements that need
       # a provisioning profile (associated domains, push): so this copy is ad-hoc signed with none. (It isn't sandboxed,
       # which only matters to the App Store, not to a screenshot.)
@@ -133,7 +134,7 @@ jobs:
         continue-on-error: true
         working-directory: frontends/ios
         run: |
-          Store/capture-mac.sh "$BRAND" "$RUNNER_TEMP/derived-mac/Build/Products/Release-maccatalyst/Rellm.app" "$RUNNER_TEMP/raw"
+          Store/capture-mac.sh "$BRAND" "$RUNNER_TEMP"/derived-mac/Build/Products/Release-maccatalyst/*.app "$RUNNER_TEMP/raw"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
