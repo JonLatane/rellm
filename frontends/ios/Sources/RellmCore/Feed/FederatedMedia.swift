@@ -4,7 +4,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// The videos and tracks of Mastodon and Bluesky *posts*, for the Video and Audio pages (the web app's `Shared.Federation.Media`).
+/// The videos, tracks and pictures of Mastodon and Bluesky *posts*, for the Video, Audio and Images pages (the web app's `Shared.Federation.Media`).
 /// Neither network has a media library to list, nor a way to ask for just the posts with a video in them, so these read posts and
 /// keep the ones that have what the page lists, a few pages at a time until enough turned up (`collect`).
 enum FederatedMedia {
@@ -83,6 +83,7 @@ extension MediaItem {
     init(attachment media: FeedMedia, of post: FeedPost) {
         self.init(attachment: media, source: post.source)
         if title == MediaItem.untitled(kind) { name = FederatedMedia.title(of: post) }
+        if kind == .image && thumbnailURL == nil { thumbnailURL = viewURL }
         isLoopingClip = false
         author = post.author
         authorName = FederatedMedia.plainName(post.author)
@@ -93,10 +94,10 @@ extension MediaItem {
 
 extension FeedLoader {
     /// The networks beside Rellm that the page for `kind` reads: every Mastodon instance and Bluesky the reader has on. Bluesky's posts
-    /// carry no audio, and neither network's pictures are listed (every other post has one).
+    /// carry no audio.
     static func mediaSources(book: AccountBook, mainHost: String, kind: MediaKind?) -> [FeedSource] {
-        guard kind == .video || kind == .audio else { return [] }
-        return sources(book: book, mainHost: mainHost, mode: .recent).filter { $0.kind == .mastodon || ($0.kind == .bluesky && kind == .video) }
+        guard let kind, kind != .other else { return [] }
+        return sources(book: book, mainHost: mainHost, mode: .recent).filter { $0.kind == .mastodon || ($0.kind == .bluesky && kind != .audio) }
     }
 
     /// The next `kind` items of a Mastodon instance or Bluesky. A search is a hashtag on Mastodon, a search of posts on Bluesky; without

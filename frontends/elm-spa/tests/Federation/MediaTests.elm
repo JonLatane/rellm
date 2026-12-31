@@ -38,6 +38,12 @@ suite =
                         |> Media.itemsOf AudioKind "mastodon:example.social"
                         |> List.map .id
                         |> Expect.equal [ "p1/m3" ]
+            , test "and so are images" <|
+                \_ ->
+                    [ post "p1" [ reference "m1" "video/*" Nothing, reference "m2" "image/*" Nothing, reference "m3" "image/*" Nothing ] ]
+                        |> Media.itemsOf ImageKind "bluesky:bsky.app"
+                        |> List.map .id
+                        |> Expect.equal [ "p1/m2", "p1/m3" ]
             , test "posts without video or audio contribute nothing" <|
                 \_ ->
                     [ post "p1" [], post "p2" [ reference "m1" "image/*" Nothing ] ]

@@ -57,6 +57,13 @@ suite =
                         |> List.map .id
                         |> Expect.equal [ "a" ]
             ]
+        , test "MediaFeed.distinctReferences keeps the first of each ID, in order" <|
+            \_ ->
+                [ "a", "b", "a", "c" ]
+                    |> List.map (\id -> { defaultMediaReference | id = id })
+                    |> MediaFeed.distinctReferences
+                    |> List.map .id
+                    |> Expect.equal [ "a", "b", "c" ]
         , describe "MediaFeed.singleReference"
             [ test "keeps exactly the one reference, even when two entries share its id (two posts with the same video)" <|
                 \_ ->

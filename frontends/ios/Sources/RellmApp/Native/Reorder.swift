@@ -27,6 +27,8 @@ enum Motion {
     }
     static var smooth: Animation? { reduced ? nil : .smooth }
     static func smooth(duration: Double) -> Animation? { reduced ? nil : .smooth(duration: duration) }
+    /// How long rows take to arrive, and the others to make room for them.
+    static let rows = 0.35
     /// What opens and closes the Accounts, Messages and Starred panels: quicker than `smooth`, with a little spring so the card
     /// settles like the system's menus do.
     static var panel: Animation? { reduced ? nil : .snappy(duration: 0.28, extraBounce: 0.12) }
@@ -43,7 +45,7 @@ private struct AnimatedReorder<Key: Hashable>: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        content.animation(reduceMotion ? nil : Animation.smooth(duration: 0.35), value: order)
+        content.animation(reduceMotion ? nil : Animation.smooth(duration: Motion.rows), value: order)
     }
 }
 
@@ -51,6 +53,66 @@ extension View {
     /// Whenever `order` (the keys of the rows, in the order shown) changes, the rows slide to their new places. Put it on the
     /// stack that holds the `ForEach`; only a change of `order` animates, so it can't make anything else on the page crawl.
     func animatedReorder<Key: Hashable>(_ order: [Key]) -> some View { modifier(AnimatedReorder(order: order)) }
+}
+
+// MARK: - Arriving rows
+
+/// A row that was just loaded opens along `axis` and fades in where it will stay, while `.animatedReorder` on its stack slides the rows it
+/// displaces out of the way at the same pace: together, it looks as if it grew between them, as on the web (`UI.Flip`). Its room is its own
+/// from the start: rows with no height yet would all fit on the screen, and a lazy stack would make every one of them at once.
+///
+/// (Not a transition: those don't run for the rows of a container that appears together with them, as an events row does when it takes
+/// the spinner's place.)
+private struct Arriving: ViewModifier {
+    let axis: Axis
+    /// (Only its first value counts, the one of the moment the row is made.)
+    @State private var progress: CGFloat
+
+    init(arrives: Bool, axis: Axis) {
+        self.axis = axis
+        _progress = State(initialValue: arrives ? 0 : 1)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .clipShape(Opening(progress: progress, axis: axis))
+            .opacity(progress)
+            .onAppear {
+                if progress < 1 { withAnimation(Motion.smooth(duration: Motion.rows)) { progress = 1 } }
+            }
+    }
+
+    /// The part of the row that is open so far. Open, it leaves room around the row for what is drawn past its edges.
+    private struct Opening: Shape {
+        var progress: CGFloat
+        let axis: Axis
+        private static let margin: CGFloat = 40
+
+        var animatableData: CGFloat {
+            get { progress }
+            set { progress = newValue }
+        }
+
+        func path(in rect: CGRect) -> Path {
+            var open = rect.insetBy(dx: -Self.margin, dy: -Self.margin)
+            if axis == .vertical { open.size.height *= max(progress, 0) } else { open.size.width *= max(progress, 0) }
+            return Path(open)
+        }
+    }
+}
+
+extension Arrivals {
+    /// Follows the rows shown, by the keys they are asked about with. Called as the list's body is made, before its rows are.
+    func note(_ keys: [String]) { note(keys, at: ProcessInfo.processInfo.systemUptime) }
+}
+
+extension View {
+    /// Animates a row in if it was just loaded (`Arrivals`, which its list keeps), rather than scrolled to.
+    func arriving(_ arrivals: Arrivals, _ key: String, axis: Axis = .vertical) -> some View {
+        modifier(Arriving(arrives: !Motion.reduced && arrivals.isArriving(key, at: ProcessInfo.processInfo.systemUptime), axis: axis))
+            // (Coming in is the modifier's work, so a transition only takes it out.)
+            .transition(.asymmetric(insertion: .identity, removal: .opacity))
+    }
 }
 
 // MARK: - Sliding pages

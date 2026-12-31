@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -238,6 +239,7 @@ class PinnedPostsModel(private val app: org.rellm.app.AppModel) {
 @Composable
 private fun PinnedPostsSection(pinned: PinnedPostsModel, modifier: Modifier = Modifier) {
     val model = LocalModel.current
+    val arrivals = rememberArrivals(pinned.posts.map { it.id })
     if (pinned.posts.isEmpty() && !pinned.loading) return
     var collapsed by remember { mutableStateOf(model.prefs.homePinnedCollapsed) }
     Column(modifier) {
@@ -253,7 +255,9 @@ private fun PinnedPostsSection(pinned: PinnedPostsModel, modifier: Modifier = Mo
         androidx.compose.animation.AnimatedVisibility(!collapsed) {
             Column {
                 if (pinned.loading && pinned.posts.isEmpty()) Loading()
-                CompositionLocalProvider(LocalMediaScope provides "pinned") { for (post in pinned.posts) PostCard(post) }
+                CompositionLocalProvider(LocalMediaScope provides "pinned") {
+                    for (post in pinned.posts) key(post.id) { Box(Modifier.arriving(arrivals, post.id)) { PostCard(post) } }
+                }
             }
         }
     }
