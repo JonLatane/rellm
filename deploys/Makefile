@@ -1,5 +1,6 @@
 .NOTPARALLEL:
-.DEFAULT_GOAL := release_be_local
+# No such target: a bare `make` here fails instead of running whichever target happens to come first.
+.DEFAULT_GOAL := name_a_target
 
 # Configure these variables to deploy/test the official Rellm images on your own cluster.
 # NAMESPACE is intentionally NOT given a default (mirroring the NAMESPACE/DOMAIN-not-defaulted
