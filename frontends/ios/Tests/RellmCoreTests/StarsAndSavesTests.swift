@@ -44,6 +44,7 @@ final class FederatedIdTests: XCTestCase {
         XCTAssertEqual(id(mastodon("other.example"), "999", "https://mastodon.social/@ann/123"), "123@mastodon:mastodon.social",
                        "a status read through another instance goes by the ID it was posted under")
         XCTAssertEqual(id(mastodon("other.example"), "999", "https://mastodon.social/users/ann/statuses/123"), "123@mastodon:mastodon.social")
+        XCTAssertEqual(id(mastodon("other.example"), "999", "https://Mastodon.social/ap/users/456/statuses/123"), "123@mastodon:mastodon.social")
         XCTAssertEqual(id(mastodon("other.example"), "999", "https://other.example/@ann@mastodon.social/999"), "999@mastodon:other.example",
                        "an instance's page for someone else's status isn't its origin")
         XCTAssertEqual(id(mastodon("other.example"), "999", "https://peertube.example/w/abc"), "999@mastodon:other.example")
@@ -219,10 +220,22 @@ final class MarkedListTests: XCTestCase {
     func testPostsAndMediaAreMixedByWhenTheyWereMarked() {
         let posts = [item("a@x.org", 50), item("b@x.org", 10)]
         let media = [item("media:m@x.org", 30), item("media:n@x.org", 5)]
-        XCTAssertEqual(MarkedItem.merge(posts: posts, morePosts: false, media: media, moreMedia: false).map(\.id),
+        XCTAssertEqual(MarkedItem.merge(posts: posts, morePosts: false, media: media, moreMedia: false).items.map(\.id),
                        ["a@x.org", "media:m@x.org", "b@x.org", "media:n@x.org"])
-        XCTAssertEqual(MarkedItem.merge(posts: posts, morePosts: true, media: media, moreMedia: false).map(\.id),
+        XCTAssertEqual(MarkedItem.merge(posts: posts, morePosts: true, media: media, moreMedia: false).items.map(\.id),
                        ["a@x.org", "media:m@x.org", "b@x.org"], "there may be posts from before then, not read yet")
+        XCTAssertEqual(MarkedItem.merge(posts: posts, morePosts: true, media: media, moreMedia: false).olderMedia.map(\.id), ["media:n@x.org"],
+                       "a list of media alone has it")
+        XCTAssertEqual(MarkedItem.merge(posts: posts, morePosts: false, media: media, moreMedia: false).olderMedia, [])
+    }
+
+    func testAFileInAPostIsMarkedByThatPostOnlyOnOtherNetworks() {
+        let file = FeedMedia(kind: .image, url: URL(string: "https://files.example/a.jpg")!, alt: "")
+        for (source, isCarried) in [(FeedSource(kind: .mastodon, host: "a.example"), true), (.bluesky, true), (rellm, false)] {
+            let post = FeedPost(id: "\(source.id)/1", sourceId: "1", source: source, author: FeedAuthor(id: "u", source: source, name: "U", handle: "@u"), createdAt: Date(), content: [])
+            XCTAssertEqual(MediaItem(attachment: file, source: source, in: post).carrier, isCarried ? CarrierPost(post: post) : nil)
+            XCTAssertNil(MediaItem(attachment: file, source: source, in: nil).carrier)
+        }
     }
 
     func testAnIdThatIsNoneIsLeftOut() {
@@ -314,7 +327,7 @@ final class StarRPCTests: XCTestCase {
             response.media = [media]
             return response
         }
-        let (items, hasMore) = try await data.marked(.star, limit: 300)
+        let (items, _, hasMore) = try await data.marked(.star, limit: 300)
         XCTAssertEqual(items.map(\.id), ["p1@rellm.org", "media:m@x.org", "d~r@bluesky"])
         XCTAssertNotNil(items[0].post)
         XCTAssertEqual(items[2].sourceId, "at://d/app.bsky.feed.post/r")

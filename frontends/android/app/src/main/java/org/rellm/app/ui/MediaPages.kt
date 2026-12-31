@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -404,13 +405,17 @@ fun MyMediaPage(title: String? = "My Media") {
 private fun MarkedMediaList(account: RellmAccount, mark: Mark, kind: MediaKind?) {
     val starred = LocalModel.current.starredModel
     val list = starred.accountLists(mark).firstOrNull { it.accountId == account.id }
-    val items = list?.items.orEmpty().filter { item ->
+    val media = list?.items.orEmpty().filter { it.isMedia } + list?.olderMedia.orEmpty()
+    val arrivals = key(mark, account.id) { rememberArrivals(media.map { it.id }) }
+    val items = media.filter { item ->
         // (What an item only named here is, is known once it has been read.)
-        item.isMedia && (kind == null || (starred.detail(item) as? StarredModel.Detail.Media)?.media?.kind?.let { it == kind } ?: true)
+        (kind == null || (starred.detail(item) as? StarredModel.Detail.Media)?.media?.kind?.let { it == kind } ?: true)
     }
     PullToRefreshBox(starred.refreshing, starred::refresh, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(items, key = { it.id }) { MarkedItemRow(mark, it) }
+            items(items, key = { it.id }) {
+                Box(Modifier.animateItem(null, arrivals.slide(), ArrivalState.fadeOut).arriving(arrivals, it.id)) { MarkedItemRow(mark, it) }
+            }
             item("end") {
                 when {
                     list?.failed == true -> ErrorLine("Couldn't load these.", onRetry = { starred.retry(list.id) })

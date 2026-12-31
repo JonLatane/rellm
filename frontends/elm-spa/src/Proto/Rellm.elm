@@ -4118,11 +4118,9 @@ encodeFederatedPostRequest =
 
  The **federated post ID**: a post's ID and where it lives, exactly as it appears in the web app's `/post/{id}` addresses.
 
- | Network  | Form                         | Example                                                    |
- |----------|------------------------------|------------------------------------------------------------|
- | Rellm    | `{post id}@{frontend host}`  | `4rAfoSKAuJo@bullcity.social`                              |
- | Mastodon | `{status id}@mastodon:{host}`| `113700000000000000@mastodon:mastodon.social`              |
- | Bluesky  | `{did}~{rkey}@bluesky`       | `did:plc:z72i7hdynmk6r22z27h6tvur~3lbqexample2x@bluesky`   |
+ Rellm: `{post id}@{frontend host}`, such as `4rAfoSKAuJo@bullcity.social`.
+ Mastodon: `{status id}@mastodon:{host}`, such as `113700000000000000@mastodon:mastodon.social`.
+ Bluesky: `{did}~{rkey}@bluesky`, such as `did:plc:z72i7hdynmk6r22z27h6tvur~3lbqexample2x@bluesky`.
 
  An ID is validated (`INVALID_ARGUMENT`, `invalid_federated_post_id`) and stored in one canonical spelling: hosts are
  lower-cased, and Bluesky's `@bluesky:`, `@bluesky:{handle}` and `at://{did}/app.bsky.feed.post/{rkey}` forms are accepted and become the one

@@ -35,6 +35,16 @@ suite =
             \_ -> Expect.equal 0 (Posts.postStarCount (StarredPanel.withStarCountChange False (withCount 0)))
         , test "a delta of zero leaves the count alone (a bookmark with no account, or a floor already hit)" <|
             \_ -> Expect.equal 3 (Posts.postStarCount (StarredPanel.withStarCountDelta 0 (withCount 3)))
+        , test "stars by accounts are counted once, whatever is added or taken off" <|
+            \_ ->
+                let
+                    post : Post
+                    post =
+                        { defaultPost | authenticatedStarCount = int64FromInt 3, unauthenticatedStarCount = int64FromInt 1 }
+                in
+                [ 0, 1, -1, -2, -9 ]
+                    |> List.map (\delta -> Posts.postStarCount (StarredPanel.withStarCountDelta delta post))
+                    |> Expect.equal [ 4, 5, 3, 2, 0 ]
         , test "taking back what an unstar applied at zero (nothing) leaves zero, rather than inventing a star" <|
             \_ ->
                 let

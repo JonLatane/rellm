@@ -207,11 +207,13 @@ private fun galleryMedia(media: List<org.rellm.core.feed.FeedMedia>): List<org.r
 
 /** A post's attachments: photos in a grid, videos that play in the post, GIFs that loop, audio that plays in the mini player -- photos and videos open one swipeable gallery. */
 @Composable
-fun MediaGrid(post: FeedPost) = MediaGrid(post.id, post.media, post.source, post.author.name, post.sensitive)
+fun MediaGrid(post: FeedPost) = MediaGrid(post.id, post.media, post.source, post.author.name, post.sensitive, post = post)
 
-/** The same for whatever has attachments (an event's card): [id] names it, and a video or lone photo is at least [minAspect] wide for its height. */
+/** The same for whatever has attachments (an event's card): [id] names it, a video or lone photo is at least [minAspect] wide for its height, and [post] is
+ * the post it is in, if it is one. */
 @Composable
-fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, source: org.rellm.core.feed.FeedSource, authorName: String, sensitive: Boolean = false, minAspect: Float = 0.5f) {
+fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, source: org.rellm.core.feed.FeedSource, authorName: String, sensitive: Boolean = false, minAspect: Float = 0.5f, post: FeedPost? = null) {
+    fun itemOf(media: org.rellm.core.feed.FeedMedia) = MediaItem.ofAttachment(media, source, post)
     val model = LocalModel.current
     val center = model.video
     val scope = LocalMediaScope.current
@@ -224,7 +226,7 @@ fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, sour
     /** Opens the gallery on a page, handing a video that is playing in its tile over to the page (it carries on from the same moment). */
     fun openGallery(media: org.rellm.core.feed.FeedMedia) {
         val index = pages.indexOfFirst { it.url == media.url }.takeIf { it >= 0 } ?: return
-        if (media.kind == FeedMediaKind.VIDEO && center.inlineHost == tileKey(media) && center.item?.id == MediaItem.ofAttachment(media, source).id) center.moveInline(galleryKey(media))
+        if (media.kind == FeedMediaKind.VIDEO && center.inlineHost == tileKey(media) && center.item?.id == itemOf(media).id) center.moveInline(galleryKey(media))
         gallery = index
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -238,7 +240,7 @@ fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, sour
         }
         for (media in attachments) when (media.kind) {
             FeedMediaKind.VIDEO -> {
-                val item = MediaItem.ofAttachment(media, source)
+                val item = itemOf(media)
                 if (revealed) {
                     val aspect = (media.aspectRatio ?: 16.0 / 9.0).toFloat().coerceIn(minAspect, 2.4f)
                     if (item.isLoopingClip) GifvPlayer(item, aspect = aspect, concealed = !revealed)
@@ -246,9 +248,9 @@ fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, sour
                 }
             }
             FeedMediaKind.AUDIO -> {
-                val item = MediaItem.ofAttachment(media, source).copy(authorName = authorName)
+                val item = itemOf(media).copy(authorName = authorName)
                 val audio = attachments.filter { it.kind == FeedMediaKind.AUDIO }
-                AudioTile(media, item, audio.map { MediaItem.ofAttachment(it, source).copy(authorName = authorName) }, single = attachments.size == 1)
+                AudioTile(media, item, audio.map { itemOf(it).copy(authorName = authorName) }, single = attachments.size == 1)
             }
             FeedMediaKind.OTHER -> {
                 val nav = LocalNav.current
@@ -263,13 +265,17 @@ fun MediaGrid(id: String, attachments: List<org.rellm.core.feed.FeedMedia>, sour
         suspend fun close() {
             val open = center.item?.id
             val inGallery = center.inlineHost?.startsWith(GALLERY_HOST_PREFIX) == true
-            if (inGallery && open != null) videoItems().firstOrNull { MediaItem.ofAttachment(it, source).id == open }?.let { center.moveInline(tileKey(it)); center.awaitPicture() }
+            if (inGallery && open != null) videoItems().firstOrNull { itemOf(it).id == open }?.let { center.moveInline(tileKey(it)); center.awaitPicture() }
             gallery = null
         }
         ImageGallery(
             pages.map { it.url }, pages.map { if (it.kind == FeedMediaKind.IMAGE) it.alt else "" }, i,
-            videoAt = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { MediaItem.ofAttachment(it, source) to galleryKey(it) } },
-            actions = { page -> pages.getOrNull(page)?.let { GalleryEditButton(MediaItem.ofAttachment(it, source)) } },
+            videoAt = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { itemOf(it) to galleryKey(it) } },
+            actions = { page -> pages.getOrNull(page)?.let {
+                val item = itemOf(it)
+                MarkButtons(item, Modifier.background(Color.Black.copy(alpha = 0.5f), CircleShape), onDark = true)
+                GalleryEditButton(item)
+            } },
             // (Out of its tile and back into it.)
             tileOf = { page -> pages.getOrNull(page)?.takeIf { it.kind == FeedMediaKind.VIDEO }?.let { center.hostBounds[tileKey(it)] } },
             onClose = ::close,

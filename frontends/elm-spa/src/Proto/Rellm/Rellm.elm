@@ -2541,7 +2541,9 @@ unstarPost =
 {-| A template for a gRPC call to the method 'StarPost' sending a `Post` to get back a `Post`.
 
  Stars a Post of this server (or an event, through its own post). *Publicly accessible **or** Authenticated.* Only the request's
- `id` is read; the response is the request with the post's fresh star counts and `current_user_*` fields.
+ `id` is read; the response is the request with the post's fresh star counts and `current_user_*` fields. (Both counts are 0 in the
+ response to someone who can't see the post, here and in [`UnstarPost`](#grpc-api-UnstarPost), [`UnsavePost`](#grpc-api-UnsavePost) and
+ their federated and media counterparts.)
 
  *Authenticated*, the star is the user's: it is kept once per user with its time, counted in
  `Post.authenticated_star_count`, listed by [`GetStarredPosts`](#grpc-api-GetStarredPosts), and starring twice changes nothing. The user must be able to

@@ -26,6 +26,7 @@ import org.rellm.core.feed.FederatedPostLoader
 import org.rellm.core.feed.FeedEvent
 import org.rellm.core.feed.FeedFailure
 import org.rellm.core.feed.FeedPost
+import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.Mark
 import org.rellm.core.feed.MarkPlace
 import org.rellm.core.feed.Markable
@@ -105,7 +106,7 @@ class StarredModel(private val app: AppModel) {
         places += stars.places(mark, item, accounts)
         for (account in accounts) {
             if (places.any { it.accountId == account.id }) continue
-            if (lists.none { it.mark == mark && it.accountId == account.id && it.items.any { listed -> listed.id == item.id } }) continue
+            if (lists.none { it.mark == mark && it.accountId == account.id && it.names(item.id) }) continue
             val isOwn = !item.isMedia && item.source.kind == SourceKind.RELLM && item.source.host.equals(account.host, ignoreCase = true)
             places += if (isOwn) MarkPlace.OwnServer(account.id) else MarkPlace.OtherServer(account.id, account.host)
         }
@@ -248,13 +249,18 @@ class StarredModel(private val app: AppModel) {
         if (app.demo) return
         if (starsState.sync(app.accounts.book, main)) starsVersion++
         ask()
+        rereadStarredBy()
+        forgetStaleDetails()
         loadLists()
     }
 
     // Who starred it
 
     data class StarredByServer(
-        val host: String, val people: List<StarredBy> = emptyList(), val page: Int = 0, val hasMore: Boolean = false, val loading: Boolean = true, val failed: Boolean = false,
+        val host: String,
+        /** As whom the server was asked (`AccountBook.context`): it names only people that reader may see. */
+        val context: List<String>,
+        val people: List<StarredBy> = emptyList(), val page: Int = 0, val hasMore: Boolean = false, val loading: Boolean = true, val failed: Boolean = false,
     )
 
     /** The people who starred an item, by server, for the items whose list was opened. */
@@ -263,35 +269,53 @@ class StarredModel(private val app: AppModel) {
 
     fun toggleStarredBy(item: Markable) {
         if (item.id in starredBy) { starredBy = starredBy - item.id; return }
-        val hosts = app.accounts.book.shownRellmServers(main) - stars.unsupported
-        starredBy = starredBy + (item.id to hosts.map(::StarredByServer))
-        for (host in hosts) loadStarredBy(item, host, 0)
+        val servers = unreadStarredBy()
+        starredBy = starredBy + (item.id to servers)
+        for (server in servers) loadStarredBy(item.id, server)
+    }
+
+    private fun unreadStarredBy(): List<StarredByServer> =
+        (app.accounts.book.shownRellmServers(main) - stars.unsupported).map { StarredByServer(it, app.accounts.book.context(FeedSource(SourceKind.RELLM, it))) }
+
+    /** The open lists follow the accounts: a server that is now asked as someone else is read again, one that was switched off goes. */
+    private fun rereadStarredBy() {
+        if (starredBy.isEmpty()) return
+        val current = unreadStarredBy()
+        for ((id, known) in starredBy) {
+            fun kept(server: StarredByServer) = known.firstOrNull { it.host == server.host && it.context == server.context }
+            val servers = current.map { kept(it) ?: it }
+            if (servers == known) continue
+            starredBy = starredBy + (id to servers)
+            for (server in current) if (kept(server) == null) loadStarredBy(id, server)
+        }
     }
 
     fun moreStarredBy(item: Markable, host: String) {
         val known = starredBy[item.id]?.firstOrNull { it.host == host } ?: return
         if (known.loading) return
-        updateStarredBy(item, host) { it.copy(loading = true, failed = false) }
-        loadStarredBy(item, host, known.page)
+        updateStarredBy(item.id, known) { it.copy(loading = true, failed = false) }
+        loadStarredBy(item.id, known)
     }
 
-    private fun updateStarredBy(item: Markable, host: String, change: (StarredByServer) -> StarredByServer) {
-        val servers = starredBy[item.id] ?: return
-        starredBy = starredBy + (item.id to servers.map { if (it.host == host) change(it) else it })
+    /** Changes a server's list, if it is still as far along as [known], and read by the same reader. */
+    private fun updateStarredBy(id: String, known: StarredByServer, change: (StarredByServer) -> StarredByServer) {
+        val servers = starredBy[id] ?: return
+        starredBy = starredBy + (id to servers.map { if (it.host == known.host && it.context == known.context && it.page == known.page) change(it) else it })
     }
 
-    private fun loadStarredBy(item: Markable, host: String, page: Int) {
+    /** Reads the page after what [known] has. */
+    private fun loadStarredBy(id: String, known: StarredByServer) {
         scope.launch {
             try {
-                val found = app.dataSource(host).starredBy(item.id, page)
-                updateStarredBy(item, host) { list ->
+                val found = app.dataSource(known.host).starredBy(id, known.page)
+                updateStarredBy(id, known) { list ->
                     // (Someone who starred it meanwhile moves the pages along: nobody is listed twice.)
-                    list.copy(people = (list.people + found.people).distinctBy { it.id }, page = page + 1, hasMore = found.hasMore, loading = false)
+                    list.copy(people = (list.people + found.people).distinctBy { it.id }, page = list.page + 1, hasMore = found.hasMore, loading = false)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                updateStarredBy(item, host) { it.copy(loading = false, failed = true) }
+                updateStarredBy(id, known) { it.copy(loading = false, failed = true) }
             }
         }
     }
@@ -309,7 +333,9 @@ class StarredModel(private val app: AppModel) {
 
     private var details by mutableStateOf<Map<String, Detail>>(emptyMap())
     private val detailsRead = HashMap<String, Int>()
-    /** Moves on with every pull to refresh, when what is shown is read again. */
+    /** As whom each was read (`AccountBook.context`): an account that is gone leaves nothing behind that only it could see. */
+    private val detailContexts = HashMap<String, Pair<FeedSource, List<String>>>()
+    /** Moves on with every pull to refresh, and when an account that something was read as changes: what is shown is read again. */
     var revision by mutableIntStateOf(0)
         private set
     private val federatedPosts by lazy { FederatedPostLoader(app.accounts) }
@@ -323,19 +349,32 @@ class StarredModel(private val app: AppModel) {
     fun read(item: MarkedItem, again: Boolean = false) {
         if (sent(item) != null || app.demo || (!again && detailsRead[item.id] == revision)) return
         detailsRead[item.id] = revision
+        val readAs = item.source to app.accounts.book.context(item.source)
+        detailContexts[item.id] = readAs
         if (again) details = details - item.id
         scope.launch {
             try {
-                details = details + (item.id to fetch(item))
+                val detail = fetch(item)
+                if (detailContexts[item.id] == readAs) details = details + (item.id to detail)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (detailContexts[item.id] != readAs) return@launch
                 // Gone, or not theirs to see: that is an answer. Anything else (a server that didn't) is left to try again.
                 val isGone = e is MastodonException && (e.status == 404 || e.status == 410) ||
                     e is RpcException && (e.code == RpcException.NOT_FOUND || e.code == RpcException.PERMISSION_DENIED)
                 if (isGone) details = details + (item.id to Detail.Gone) else if (item.id !in details) details = details + (item.id to Detail.Failed)
             }
         }
+    }
+
+    private fun forgetStaleDetails() {
+        val stale = detailContexts.filterValues { (source, context) -> app.accounts.book.context(source) != context }.keys.toSet()
+        if (stale.isEmpty()) return
+        details = details - stale
+        detailsRead -= stale
+        detailContexts -= stale
+        revision++
     }
 
     private suspend fun fetch(item: MarkedItem): Detail {
@@ -362,6 +401,11 @@ class StarredModel(private val app: AppModel) {
         val avatarUrl: String?,
         val items: List<MarkedItem> = emptyList(),
         /**
+         * The media that isn't in [items] as there are unread posts to come before it ([MarkedItem.merge]). Only My Media, which lists media alone,
+         * shows these.
+         */
+        val olderMedia: List<MarkedItem> = emptyList(),
+        /**
          * Where the next (older) page continues; null when the list has been read to its end (and always for a Rellm account, whose list is read up to
          * [MAX_LISTED] at once).
          */
@@ -377,6 +421,8 @@ class StarredModel(private val app: AppModel) {
         val epoch: String = UUID.randomUUID().toString(),
     ) {
         val id: String get() = "$mark|$accountId"
+
+        fun names(itemId: String) = items.any { it.id == itemId } || olderMedia.any { it.id == itemId }
     }
 
     var lists by mutableStateOf<List<AccountList>>(emptyList())
@@ -447,7 +493,7 @@ class StarredModel(private val app: AppModel) {
         scope.launch { loadPage(id, fromStart = !list.loaded || list.failedFromStart) }
     }
 
-    private class Page(val items: List<MarkedItem>, val next: String?, val hasMore: Boolean)
+    private class Page(val items: List<MarkedItem>, val next: String?, val hasMore: Boolean, val olderMedia: List<MarkedItem> = emptyList())
 
     private suspend fun page(list: AccountList, cursor: String?): Page {
         val book = app.accounts.book
@@ -455,7 +501,7 @@ class StarredModel(private val app: AppModel) {
             SourceKind.RELLM -> {
                 val account = book.rellm.firstOrNull { it.id == list.accountId } ?: throw CancellationException()
                 return try {
-                    app.dataSource(account.host, account.id).marked(list.mark, MAX_LISTED).let { Page(it.items, null, it.hasMore) }
+                    app.dataSource(account.host, account.id).marked(list.mark, MAX_LISTED).let { Page(it.items, null, it.hasMore, it.olderMedia) }
                 } catch (e: RpcException) {
                     if (e.code != RpcException.UNIMPLEMENTED) throw e
                     // A server from before accounts could star or save has no list to fail to read.
@@ -510,7 +556,8 @@ class StarredModel(private val app: AppModel) {
                         added = new.size
                         old.items.map { listed -> incoming.firstOrNull { isSame(it, listed) } ?: listed } + new
                     }
-                    old.copy(items = items, next = page.next, hasMore = page.hasMore, loaded = true, failed = false, failedFromStart = false)
+                    val olderMedia = if (replacing) page.olderMedia.filter { overrides[key(old, it)] == null } else old.olderMedia
+                    old.copy(items = items, olderMedia = olderMedia, next = page.next, hasMore = page.hasMore, loaded = true, failed = false, failedFromStart = false)
                 }
                 if (current() == null) return
                 replacing = false
@@ -552,7 +599,9 @@ class StarredModel(private val app: AppModel) {
     private fun noteInList(mark: Mark, on: Boolean, item: MarkedItem, accountId: String) {
         val list = lists.firstOrNull { it.mark == mark && it.accountId == accountId } ?: return
         overrides = overrides + (key(list, item) to on)
-        update(list.id, list.epoch) { old -> old.copy(items = (if (on) listOf(item) else emptyList()) + old.items.filterNot { isSame(it, item) }) }
+        update(list.id, list.epoch) { old ->
+            old.copy(items = (if (on) listOf(item) else emptyList()) + old.items.filterNot { isSame(it, item) }, olderMedia = old.olderMedia.filterNot { isSame(it, item) })
+        }
     }
 
     // Marks on Mastodon and Bluesky

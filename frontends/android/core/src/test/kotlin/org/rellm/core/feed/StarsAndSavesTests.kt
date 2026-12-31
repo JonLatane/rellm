@@ -50,6 +50,7 @@ class FederatedIdTests {
         assertEquals("123@mastodon:mastodon.social", id(mastodon("mastodon.social"), "123", "https://mastodon.social/@ann/123"))
         assertEquals("123@mastodon:mastodon.social", id(mastodon("other.example"), "999", "https://mastodon.social/@ann/123"), "a status read through another instance goes by the ID it was posted under")
         assertEquals("123@mastodon:mastodon.social", id(mastodon("other.example"), "999", "https://mastodon.social/users/ann/statuses/123"))
+        assertEquals("123@mastodon:mastodon.social", id(mastodon("other.example"), "999", "https://Mastodon.social/ap/users/456/statuses/123"))
         assertEquals("999@mastodon:other.example", id(mastodon("other.example"), "999", "https://other.example/@ann@mastodon.social/999"), "an instance's page for someone else's status isn't its origin")
         assertEquals("999@mastodon:other.example", id(mastodon("other.example"), "999", "https://peertube.example/w/abc"))
     }
@@ -212,8 +213,19 @@ class MarkedListTests {
     @Test fun postsAndMediaAreMixedByWhenTheyWereMarked() {
         val posts = listOf(item("a@x.org", 50), item("b@x.org", 10))
         val media = listOf(item("media:m@x.org", 30), item("media:n@x.org", 5))
-        assertEquals(listOf("a@x.org", "media:m@x.org", "b@x.org", "media:n@x.org"), MarkedItem.merge(posts, false, media, false).map { it.id })
-        assertEquals(listOf("a@x.org", "media:m@x.org", "b@x.org"), MarkedItem.merge(posts, true, media, false).map { it.id }, "there may be posts from before then, not read yet")
+        assertEquals(listOf("a@x.org", "media:m@x.org", "b@x.org", "media:n@x.org"), MarkedItem.merge(posts, false, media, false).items.map { it.id })
+        assertEquals(listOf("a@x.org", "media:m@x.org", "b@x.org"), MarkedItem.merge(posts, true, media, false).items.map { it.id }, "there may be posts from before then, not read yet")
+        assertEquals(listOf("media:n@x.org"), MarkedItem.merge(posts, true, media, false).olderMedia.map { it.id }, "a list of media alone has it")
+        assertEquals(emptyList(), MarkedItem.merge(posts, false, media, false).olderMedia)
+    }
+
+    @Test fun aFileInAPostIsMarkedByThatPostOnlyOnOtherNetworks() {
+        val file = FeedMedia(FeedMediaKind.IMAGE, "https://files.example/a.jpg")
+        for ((source, isCarried) in listOf(FeedSource(SourceKind.MASTODON, "a.example") to true, FeedSource.BLUESKY to true, rellm to false)) {
+            val post = FeedPost("${source.id}/1", "1", source, FeedAuthor("u", source, "U", "@u"), Instant.EPOCH)
+            assertEquals(if (isCarried) CarrierPost(post) else null, MediaItem.ofAttachment(file, source, post).carrier)
+            assertNull(MediaItem.ofAttachment(file, source).carrier)
+        }
     }
 
     @Test fun anIdThatIsNoneIsLeftOut() {

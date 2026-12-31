@@ -78,6 +78,12 @@ enum FederatedMedia {
 }
 
 extension MediaItem {
+    /// A file shown in the thing it is attached to. One of `post` on Mastodon or Bluesky is starred and saved by that post.
+    init(attachment media: FeedMedia, source: FeedSource, in post: FeedPost?) {
+        self.init(attachment: media, source: source)
+        if source.kind != .rellm { carrier = post.map(CarrierPost.init) }
+    }
+
     /// A file attached to `post`, on a page that lists the file rather than the post: it is called after the post, says whose it is
     /// and when, and leads back to it. (A Mastodon `gifv` is a video like any other here, as on the web.)
     init(attachment media: FeedMedia, of post: FeedPost) {

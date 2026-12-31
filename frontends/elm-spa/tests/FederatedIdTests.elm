@@ -26,6 +26,11 @@ suite =
                 \_ -> PostId.forPost "mastodon:mastodon.social" (status "123" (Just "https://mastodon.social/@ann/123")) |> Expect.equal "123@mastodon:mastodon.social"
             , test "a status read through another instance goes by the ID it was posted under" <|
                 \_ -> PostId.forPost "mastodon:other.example" (status "999" (Just "https://mastodon.social/@ann/123")) |> Expect.equal "123@mastodon:mastodon.social"
+            , test "a status known only by its ActivityPub address, of either form" <|
+                \_ ->
+                    [ "https://mastodon.social/users/ann/statuses/123", "https://Mastodon.social/ap/users/456/statuses/123" ]
+                        |> List.map (\uri -> PostId.forPost "mastodon:other.example" (status "999" (Just uri)))
+                        |> Expect.equal [ "123@mastodon:mastodon.social", "123@mastodon:mastodon.social" ]
             , test "an instance's page for someone else's status isn't its origin" <|
                 \_ -> PostId.forPost "mastodon:other.example" (status "999" (Just "https://other.example/@ann@mastodon.social/999")) |> Expect.equal "999@mastodon:other.example"
             , test "an address Mastodon wouldn't make leaves the reading instance's ID" <|

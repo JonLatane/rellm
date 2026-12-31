@@ -77,7 +77,10 @@ fn media_the_user_cannot_see_cannot_be_marked_or_counted_but_can_be_unmarked() {
         // Still in the list, without the item, so that it can be taken off.
         let saved = get_saved_media(GetSavedMediaRequest::default(), &fan, conn)?.media;
         assert_eq!((saved.len(), saved[0].media_id.as_str(), saved[0].media.is_none()), (1, id.as_str(), true));
-        unsave_media(named(&id), &fan, &[], conn)?;
+        let unsaved = unsave_media(named(&id), &fan, &[], conn)?;
+        assert_eq!((unsaved.star_count, unsaved.current_user_saved_at), (0, None), "its star is not the fan's to know of");
+        assert_eq!(unstar_media(named(&id), &fan, &[], conn)?.star_count, 0);
+        assert_eq!(save_media(named(&id), &admin, &[], conn)?.star_count, 1);
         assert!(get_saved_media(GetSavedMediaRequest::default(), &fan, conn)?.media.is_empty());
         Ok(())
     });

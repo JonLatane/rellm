@@ -380,17 +380,19 @@ private struct MarkedMediaList: View {
     let account: RellmAccount
     let mark: Mark
     let kind: MediaKind?
+    @State private var arrivals = Arrivals()
 
     var body: some View {
         let list = model.accountLists(mark).first { $0.accountId == account.id }
-        let items = (list?.items ?? []).filter { item in
-            guard item.isMedia else { return false }
+        let media = (list?.items ?? []).filter(\.isMedia) + (list?.olderMedia ?? [])
+        let _ = arrivals.note(media.map(\.id), of: StarredModel.AccountList.id(mark, account.id))
+        let items = media.filter { item in
             // (What an item only named here is, is known once it has been read.)
             guard let kind, case .media(let media) = model.detail(item) else { return true }
             return media.kind == kind
         }
         LazyVStack(spacing: 12) {
-            ForEach(items) { MarkedItemRow(model: model, mark: mark, item: $0) }
+            ForEach(items) { MarkedItemRow(model: model, mark: mark, item: $0).arriving(arrivals, $0.id) }
             if let list, list.failed {
                 HStack {
                     Label("Couldn't load these.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
@@ -405,6 +407,7 @@ private struct MarkedMediaList: View {
                     description: Text("\(mark == .star ? "Star" : "Save") a video, track or image anywhere to find it here."))
             }
         }
+        .animatedReorder(items.map(\.id))
         .padding(.horizontal, 12)
     }
 }

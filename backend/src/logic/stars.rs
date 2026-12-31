@@ -102,7 +102,7 @@ fn load_stars(
 /// Answers with the request's post and its fresh counts and marks.
 ///
 /// Only a post the user can see can be marked. Taking a mark off needs no such check: a post that has since been hidden from the user
-/// must still be removable from their lists.
+/// must still be removable from their lists. The answer then doesn't say how many stars it has.
 pub fn mark_post(
     mark: PostMark,
     on: bool,
@@ -111,17 +111,22 @@ pub fn mark_post(
     conn: &mut PgPooledConnection,
 ) -> Result<Post, Status> {
     let id = post.id.to_db_id_or_err("invalid_post_id")?;
-    if on && crate::rpcs::visible_post_ids(&Some(user), &[id], conn)?.is_empty() {
+    let visible = !crate::rpcs::visible_post_ids(&Some(user), &[id], conn)?.is_empty();
+    if on && !visible {
         return Err(Status::new(Code::NotFound, "post_not_found"));
     }
     models::set_post_mark(mark, on, user.id, id, conn).map_err(internal)?;
     // The counts are the server's to say, not the request's, whether or not reading them works.
     clear_stars(&mut post);
     attach_stars(vec![&mut post], &Some(user), conn);
+    if !visible {
+        clear_star_counts(&mut post);
+    }
     Ok(post)
 }
 
-/// `StarPost`/`UnstarPost` for someone who isn't signed in: only the number changes, and only while the server counts such stars.
+/// `StarPost`/`UnstarPost` for someone who isn't signed in: only the number changes, and only while the server counts such stars. How many
+/// stars a post has is only said of one that everyone can see.
 pub fn star_anonymously(starring: bool, mut post: Post, conn: &mut PgPooledConnection) -> Result<Post, Status> {
     let id = post.id.to_db_id_or_err("invalid_post_id")?;
     if unauthenticated_star_counts_enabled(conn) {
@@ -135,13 +140,19 @@ pub fn star_anonymously(starring: bool, mut post: Post, conn: &mut PgPooledConne
         changed.map_err(internal)?;
     }
     clear_stars(&mut post);
-    attach_stars(vec![&mut post], &None, conn);
+    if !crate::rpcs::visible_post_ids(&None, &[id], conn)?.is_empty() {
+        attach_stars(vec![&mut post], &None, conn);
+    }
     Ok(post)
 }
 
-fn clear_stars(post: &mut Post) {
+fn clear_star_counts(post: &mut Post) {
     post.authenticated_star_count = 0;
     post.unauthenticated_star_count = 0;
+}
+
+fn clear_stars(post: &mut Post) {
+    clear_star_counts(post);
     post.current_user_starred_at = None;
     post.current_user_saved_at = None;
 }

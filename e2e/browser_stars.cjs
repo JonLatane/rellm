@@ -65,6 +65,16 @@ async function until(probe, ms = 15000) {
   check("and saving it shows", await until(async () => (await saveOf(card).getAttribute("aria-pressed")) === "true"));
   check("ann's own server keeps both", await until(async () => { const s = await stars(A, "GetFederatedStars", `${postId}@${B}`, ann.token, "post"); return s.count === 1 && s.starred && s.saved; }));
   check("each was sent once, to it", marks.join() === `StarFederatedPost@${A},SaveFederatedPost@${A}`, marks.join());
+  marks.length = 0;
+  await starOf(card).evaluate((star) => { star.click(); star.click(); });
+  check("a second tap before the answer does nothing", (await shows(starOf(card), 0, false)) && marks.join() === `UnstarFederatedPost@${A}`, marks.join());
+  await until(async () => (await stars(A, "GetFederatedStars", `${postId}@${B}`, ann.token, "post")).count === 0);
+  await page.waitForTimeout(500);
+  await starOf(card).focus();
+  await page.keyboard.press("Enter");
+  check("the star can be put back from the keyboard", await shows(starOf(card), 1, true));
+  check("without opening the post", new URL(page.url()).pathname === "/posts", page.url());
+  await until(async () => (await stars(A, "GetFederatedStars", `${postId}@${B}`, ann.token, "post")).count === 1);
   await shot(page, "posts");
 
   // Media.

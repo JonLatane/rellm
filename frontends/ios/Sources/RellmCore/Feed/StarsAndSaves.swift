@@ -49,13 +49,15 @@ enum FederatedPostId {
         uri.hasPrefix("at://") ? uri.dropFirst("at://".count).replacingOccurrences(of: "/app.bsky.feed.post/", with: "~") : uri
     }
 
-    /// `https://{instance}/@{name}/{id}` or `https://{instance}/users/{name}/statuses/{id}` as `{id}@mastodon:{instance}`.
+    /// `https://{instance}/@{name}/{id}`, `https://{instance}/users/{name}/statuses/{id}` or
+    /// `https://{instance}/ap/users/{number}/statuses/{id}` as `{id}@mastodon:{instance}`.
     private static func mastodonOrigin(_ url: URL) -> String? {
         let parts = url.absoluteString.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 5, parts[0] == "https:", parts[1].isEmpty, !parts[2].isEmpty else { return nil }
         // `/@name@elsewhere/{id}` is an instance's own page for someone else's status, so not its origin.
         let isPage = parts.count == 5 && parts[3].hasPrefix("@") && !parts[3].dropFirst().contains("@")
-        let isObject = parts.count == 7 && parts[3] == "users" && parts[5] == "statuses"
+        let isObject = (parts.count == 7 && parts[3] == "users" && parts[5] == "statuses")
+            || (parts.count == 8 && parts[3] == "ap" && parts[4] == "users" && parts[6] == "statuses")
         guard isPage || isObject, let id = parts.last, !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
         return "\(id)@mastodon:\(parts[2].lowercased())"
     }
@@ -445,17 +447,18 @@ struct MarkedItem: Identifiable, Equatable, Sendable {
     }
 
     /// Posts and media in one list, most recently marked first. If one kind has more than was read, what the other has from before the last
-    /// item read is left out: it would stand where the unread ones belong.
-    static func merge(posts: [MarkedItem], morePosts: Bool, media: [MarkedItem], moreMedia: Bool) -> [MarkedItem] {
+    /// item read is left out: it would stand where the unread ones belong. Media that is comes back apart, for the list of media alone.
+    static func merge(posts: [MarkedItem], morePosts: Bool, media: [MarkedItem], moreMedia: Bool) -> (items: [MarkedItem], olderMedia: [MarkedItem]) {
         func readTo(_ items: [MarkedItem], _ more: Bool) -> Date { more ? items.compactMap(\.markedAt).min() ?? .distantPast : .distantPast }
         let from = max(readTo(posts, morePosts), readTo(media, moreMedia))
-        return (posts + media).enumerated()
-            .filter { ($0.element.markedAt ?? .distantPast) >= from }
+        func isRecent(_ item: MarkedItem) -> Bool { (item.markedAt ?? .distantPast) >= from }
+        let items = (posts + media).filter(isRecent).enumerated()
             .sorted { a, b in
                 let (x, y) = (a.element.markedAt ?? .distantPast, b.element.markedAt ?? .distantPast)
                 return x == y ? a.offset < b.offset : x > y
             }
             .map(\.element)
+        return (items, media.filter { !isRecent($0) })
     }
 }
 
@@ -552,13 +555,14 @@ extension RellmDataSource {
         return (people(response.starredBy.map { ($0.user, $0.starredAt) }), response.hasNextPage_p)
     }
 
-    /// The account's stars or saves, posts and media in one list, latest first: up to `limit` of each. `hasMore`: there are others.
-    func marked(_ mark: Mark, limit: Int) async throws -> (items: [MarkedItem], hasMore: Bool) {
+    /// The account's stars or saves, posts and media in one list, latest first: up to `limit` of each. `hasMore`: there are others;
+    /// `olderMedia`: what was read, but isn't in the list as there are posts to come before it (`MarkedItem.merge`).
+    func marked(_ mark: Mark, limit: Int) async throws -> (items: [MarkedItem], olderMedia: [MarkedItem], hasMore: Bool) {
         async let posts = collect(limit: limit) { try await markedPosts(mark, page: $0) }
         async let media = collect(limit: limit) { try await markedMedia(mark, page: $0) }
         let (ofPosts, ofMedia) = try await (posts, media)
-        let items = MarkedItem.merge(posts: ofPosts.items, morePosts: ofPosts.hasMore, media: ofMedia.items, moreMedia: ofMedia.hasMore)
-        return (items, ofPosts.hasMore || ofMedia.hasMore)
+        let (items, olderMedia) = MarkedItem.merge(posts: ofPosts.items, morePosts: ofPosts.hasMore, media: ofMedia.items, moreMedia: ofMedia.hasMore)
+        return (items, olderMedia, ofPosts.hasMore || ofMedia.hasMore)
     }
 
     private func collect(limit: Int, _ page: @Sendable (Int) async throws -> (items: [MarkedItem], hasMore: Bool)) async throws -> (items: [MarkedItem], hasMore: Bool) {

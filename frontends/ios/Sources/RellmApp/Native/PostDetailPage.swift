@@ -308,7 +308,7 @@ private struct ReplyNode: View {
             VStack(alignment: .leading, spacing: 8) {
                 AuthorRow(author: thread.post.author, date: thread.post.createdAt)
                 if !thread.post.content.isEmpty { RichBlocksView(blocks: thread.post.content) }
-                if !thread.post.media.isEmpty { MediaGrid(media: thread.post.media, sensitive: false, source: thread.post.source, scope: "postPage/\(thread.post.id)") }
+                if !thread.post.media.isEmpty { MediaGrid(media: thread.post.media, sensitive: false, source: thread.post.source, post: thread.post, scope: "postPage/\(thread.post.id)") }
                 HStack(spacing: 16) {
                     MarkButtons(post: thread.post)
                     Button { session.composer = .post(host: model.host, replyTo: thread.editable.id) } label: {

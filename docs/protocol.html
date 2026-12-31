@@ -2691,88 +2691,454 @@ directory</a> is (<code>{name}</code> denotes a
           <td>StarPost</td>
           <td><a href="#rellm-Post">Post</a></td>
           <td><a href="#rellm-Post">Post</a></td>
-          <td>Stars a Post of this server (or an event, through its own post). <em>Publicly accessible <strong>or</strong> Authenticated.</em> Only the request's <code>id</code> is read; the response is the request with the post's fresh star counts and <code>current_user_*</code> fields.</td>
+          <td>Stars a Post of this server (or an event, through its own post). <em>Publicly accessible <strong>or</strong> Authenticated.</em> Only the request's <code>id</code> is read; the response is the request with the post's fresh star counts and <code>current_user_*</code> fields. (Both counts are 0 in the response to someone who can't see the post, here and in <a href="#grpc-api-UnstarPost"><code>UnstarPost</code></a>, <a href="#grpc-api-UnsavePost"><code>UnsavePost</code></a> and their federated and media counterparts.)<br><br><em>Authenticated</em>, the star is the user's: it is kept once per user with its time, counted in <code>Post.authenticated_star_count</code>, listed by <a href="#grpc-api-GetStarredPosts"><code>GetStarredPosts</code></a>, and starring twice changes nothing. The user must be able to see the post. <em>Unauthenticated</em>, it only adds one to <code>Post.unauthenticated_star_count</code> (unless the server's <code>PostSettings.unauthenticated_star_counts_enabled</code> is off), and it is up to the client to remember it did. An access token that is no longer valid fails <code>UNAUTHENTICATED</code> rather than being counted anonymously.<br><br>A client starring on behalf of someone with several accounts should record <em>one</em> star, or that person is counted several times: with their account on the post's own server or network if they have one there, else with <a href="#grpc-api-StarFederatedPost"><code>StarFederatedPost</code></a> on one Rellm server they are signed in to, else unauthenticated.</td>
+        </tr>
+        <tr>
+          <td>UnstarPost</td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td>Takes back a star of <a href="#grpc-api-StarPost"><code>StarPost</code></a>. <em>Publicly accessible <strong>or</strong> Authenticated.</em> <em>Authenticated</em>, it removes the user's own star (nothing happens if there is none; an anonymous star made earlier is taken back by calling this <em>without</em> credentials). <em>Unauthenticated</em>, it takes one off <code>Post.unauthenticated_star_count</code>, never below 0.</td>
+        </tr>
+        <tr>
+          <td>SavePost</td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td>Saves a Post of this server for later. <em>Authenticated.</em> Only the request's <code>id</code> is read. Saves are private: nobody but the user sees them, nobody is told and there is no count.</td>
+        </tr>
+        <tr>
+          <td>UnsavePost</td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td>Takes a Post out of the user's saved posts (nothing happens if it isn't there). <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>StarFederatedPost</td>
+          <td><a href="#rellm-FederatedPostRequest">FederatedPostRequest</a></td>
+          <td><a href="#rellm-FederatedPostStars">FederatedPostStars</a></td>
+          <td>Stars a post of another Rellm server, a Mastodon status or a Bluesky post as the current user <em>of this server</em>. <em>Authenticated.</em> The star is kept and counted only here, once per user, with its time; the post's own server or network isn't told.</td>
+        </tr>
+        <tr>
+          <td>UnstarFederatedPost</td>
+          <td><a href="#rellm-FederatedPostRequest">FederatedPostRequest</a></td>
+          <td><a href="#rellm-FederatedPostStars">FederatedPostStars</a></td>
+          <td>Takes back a star of <a href="#grpc-api-StarFederatedPost"><code>StarFederatedPost</code></a> (nothing happens if there is none). <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>SaveFederatedPost</td>
+          <td><a href="#rellm-FederatedPostRequest">FederatedPostRequest</a></td>
+          <td><a href="#rellm-FederatedPostStars">FederatedPostStars</a></td>
+          <td>Saves a post of another Rellm server, a Mastodon status or a Bluesky post for later. <em>Authenticated.</em> Private, like <a href="#grpc-api-SavePost"><code>SavePost</code></a>.</td>
+        </tr>
+        <tr>
+          <td>UnsaveFederatedPost</td>
+          <td><a href="#rellm-FederatedPostRequest">FederatedPostRequest</a></td>
+          <td><a href="#rellm-FederatedPostStars">FederatedPostStars</a></td>
+          <td>Takes a federated post out of the user's saved posts (nothing happens if it isn't there). <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>GetFederatedStars</td>
+          <td><a href="#rellm-GetFederatedStarsRequest">GetFederatedStarsRequest</a></td>
+          <td><a href="#rellm-GetFederatedStarsResponse">GetFederatedStarsResponse</a></td>
+          <td>Gets how many of this server's accounts starred each of a list of posts from any network and, when asked about a single post, who they are. <em>Publicly accessible <strong>or</strong> Authenticated.</em> A client showing posts while several Rellm servers are switched on adds each server's counts to what the post's own server or network says.</td>
+        </tr>
+        <tr>
+          <td>GetStarredPosts</td>
+          <td><a href="#rellm-GetStarredPostsRequest">GetStarredPostsRequest</a></td>
+          <td><a href="#rellm-GetStarredPostsResponse">GetStarredPostsResponse</a></td>
+          <td>Gets the posts the current user starred, on this server and elsewhere, most recently starred first. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>GetSavedPosts</td>
+          <td><a href="#rellm-GetSavedPostsRequest">GetSavedPostsRequest</a></td>
+          <td><a href="#rellm-GetSavedPostsResponse">GetSavedPostsResponse</a></td>
+          <td>Gets the posts the current user saved, on this server and elsewhere, most recently saved first. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>SyncPost</td>
+          <td><a href="#rellm-SyncPostRequest">SyncPostRequest</a></td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td>Syncs (cross-posts) a Post to a SyncDestination. <em>Authenticated</em> (destination owner, or Admin), requires <code>SYNC_POSTS_TO_FACEBOOK</code> (or Admin).</td>
+        </tr>
+        <tr>
+          <td>DeletePostSyncDestination</td>
+          <td><a href="#rellm-DeletePostSyncDestinationRequest">DeletePostSyncDestinationRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Removes a Post's sync (cross-post) to a SyncDestination, the reverse of <a href="#grpc-api-SyncPost"><code>SyncPost</code></a>. <em>Authenticated</em> (destination owner, or Admin), requires <code>SYNC_POSTS_TO_FACEBOOK</code> (or Admin).</td>
+        </tr>
+        <tr>
+          <td>SetPostTags</td>
+          <td><a href="#rellm-SetPostTagsRequest">SetPostTagsRequest</a></td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td>Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post. <em>Authenticated</em> (the post's author, or Admin). See <a href="#rellm-Tag"><code>Tag</code></a> for how tags are moderated.</td>
+        </tr>
+        <tr>
+          <td>GetTags</td>
+          <td><a href="#rellm-GetTagsRequest">GetTagsRequest</a></td>
+          <td><a href="#rellm-GetTagsResponse">GetTagsResponse</a></td>
+          <td>Gets the Tags of the current user (posts and events they're tagged in), newest first, to approve or reject them. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>UpdateTag</td>
+          <td><a href="#rellm-Tag">Tag</a></td>
+          <td><a href="#rellm-Tag">Tag</a></td>
+          <td>Approves (<code>APPROVED</code>) or rejects (<code>REJECTED</code>) a Tag of the current user -- identified by <code>post_id</code>, with <code>tagged_user.user_id</code> the current user -- and returns it. <em>Authenticated</em> (the tagged user).</td>
+        </tr>
+        <tr>
+          <td>GetGroupPosts</td>
+          <td><a href="#rellm-GetGroupPostsRequest">GetGroupPostsRequest</a></td>
+          <td><a href="#rellm-GetGroupPostsResponse">GetGroupPostsResponse</a></td>
+          <td>Get GroupPosts for a Post (and optional group). <em>Publicly accessible <strong>or</strong> Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>CreateGroupPost</td>
+          <td><a href="#rellm-GroupPost">GroupPost</a></td>
+          <td><a href="#rellm-GroupPost">GroupPost</a></td>
+          <td>Cross-post a Post to a Group. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>UpdateGroupPost</td>
+          <td><a href="#rellm-GroupPost">GroupPost</a></td>
+          <td><a href="#rellm-GroupPost">GroupPost</a></td>
+          <td>Group Moderators: Approve/Reject a GroupPost. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>DeleteGroupPost</td>
+          <td><a href="#rellm-GroupPost">GroupPost</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Delete a GroupPost. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>GetEvents</td>
+          <td><a href="#rellm-GetEventsRequest">GetEventsRequest</a></td>
+          <td><a href="#rellm-GetEventsResponse">GetEventsResponse</a></td>
+          <td>Gets Events. <em>Publicly accessible <strong>or</strong> Authenticated.</em> Unauthenticated calls only return Events of <code>GLOBAL_PUBLIC</code> visibility.</td>
+        </tr>
+        <tr>
+          <td>CreateEvent</td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td>Creates an Event. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>UpdateEvent</td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td>Updates an Event. Automatically creates/updates/deletes child Occasions of the Event. <em>Authenticated.</em> Since Events are more complex structures, <a href="#grpc-api-UpdateEventDetails"><code>UpdateEventDetails</code></a>, <a href="#grpc-api-CreateNewOccasions"><code>CreateNewOccasions</code></a>, <a href="#grpc-api-UpdateOccasions"><code>UpdateOccasions</code></a>, <a href="#grpc-api-DeleteRemovedOccasions"><code>DeleteRemovedOccasions</code></a> and <a href="#grpc-api-DeleteOccasion"><code>DeleteOccasion</code></a> are provided as separate RPCs to break down what happens during this request.</td>
+        </tr>
+        <tr>
+          <td>DeleteEvent</td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td>(Soft) deletes a Event. Returns the deleted version of the Event. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>UpdateEventDetails</td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td>Updates only the <a href="#rellm-Event"><code>Event</code></a>'s top-level details and those of its <a href="#rellm-Post"><code>Post</code></a> (not any <a href="#rellm-Occasion"><code>Occasion</code></a>s or their <a href="#rellm-Post"><code>Post</code></a>s). <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>CreateNewOccasions</td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td>Creates Occasions in an existing Event for every Occasion in the request that isn't already on the event. <em>Authenticated.</em> Any other Occasions in the request are ignored.</td>
+        </tr>
+        <tr>
+          <td>UpdateOccasions</td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td>Updates Occasions in an existing Event for every Occasion in the request that's already on the event. Any other Occasions in the request are ignored. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>DeleteRemovedOccasions</td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td>Deletes Occasions in an existing Event that aren't present in the input Event. <em>Authenticated.</em> Careful: <em>every</em> occasion missing from the list goes, including ones the caller can't see (a private date owned by someone else) or that <code>GetEvents</code> didn't return. To delete a particular occasion, use <a href="#grpc-api-DeleteOccasion"><code>DeleteOccasion</code></a>.</td>
+        </tr>
+        <tr>
+          <td>DeleteOccasion</td>
+          <td><a href="#rellm-Occasion">Occasion</a></td>
+          <td><a href="#rellm-Event">Event</a></td>
+          <td>Deletes the one <a href="#rellm-Occasion"><code>Occasion</code></a> named by <code>post.id</code> (its own <a href="#rellm-Post"><code>Post</code></a> is left behind) and no other, whether or not the caller can see the event's other occasions. <code>event_id</code> is optional; if set it must be the occasion's own event. Same permission as the other occasion edits (the event's owner, or <code>Admin</code>/<code>ModeratePosts</code>/<code>ModerateEvents</code>). Returns the <a href="#rellm-Event"><code>Event</code></a> with the occasions that remain. <em>Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>GetSyncSources</td>
+          <td><a href="#rellm-User">User</a></td>
+          <td><a href="#rellm-GetSyncSourcesResponse">GetSyncSourcesResponse</a></td>
+          <td>Gets a user's SyncSources. <em>Authenticated</em> (self, or Admin for any user).</td>
+        </tr>
+        <tr>
+          <td>CreateSyncSource</td>
+          <td><a href="#rellm-SyncSource">SyncSource</a></td>
+          <td><a href="#rellm-SyncSource">SyncSource</a></td>
+          <td>Creates a SyncSource for the current user. <em>Authenticated</em>, requires <code>SYNC_EVENTS_FROM_ICS</code>/ <code>SYNC_POSTS_FROM_RSS</code>/<code>SYNC_POSTS_FROM_ATOM</code> (whichever matches <code>configuration</code>, or Admin).</td>
+        </tr>
+        <tr>
+          <td>UpdateSyncSource</td>
+          <td><a href="#rellm-SyncSource">SyncSource</a></td>
+          <td><a href="#rellm-SyncSource">SyncSource</a></td>
+          <td>Updates a SyncSource. <em>Authenticated</em> (owner, or Admin for any user's), requires <code>SYNC_EVENTS_FROM_ICS</code>/<code>SYNC_POSTS_FROM_RSS</code>/<code>SYNC_POSTS_FROM_ATOM</code> (whichever matches the effective <code>configuration</code> - the request's own if set, else the existing source's - or Admin).</td>
+        </tr>
+        <tr>
+          <td>DeleteSyncSource</td>
+          <td><a href="#rellm-DeleteSyncSourceRequest">DeleteSyncSourceRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Deletes a SyncSource. <em>Authenticated</em> (owner, or Admin).</td>
+        </tr>
+        <tr>
+          <td>GetSyncDestinations</td>
+          <td><a href="#rellm-User">User</a></td>
+          <td><a href="#rellm-GetSyncDestinationsResponse">GetSyncDestinationsResponse</a></td>
+          <td>Gets a user's SyncDestinations. <em>Authenticated</em> (self, or Admin for any user).</td>
+        </tr>
+        <tr>
+          <td>CreateSyncDestination</td>
+          <td><a href="#rellm-SyncDestination">SyncDestination</a></td>
+          <td><a href="#rellm-SyncDestination">SyncDestination</a></td>
+          <td>Creates a SyncDestination for the current user. <em>Authenticated</em>, requires <code>SYNC_EVENTS_TO_FACEBOOK</code> or <code>SYNC_POSTS_TO_FACEBOOK</code> (or Admin).</td>
+        </tr>
+        <tr>
+          <td>UpdateSyncDestination</td>
+          <td><a href="#rellm-SyncDestination">SyncDestination</a></td>
+          <td><a href="#rellm-SyncDestination">SyncDestination</a></td>
+          <td>Updates a SyncDestination. <em>Authenticated</em> (owner, or Admin for any user's), requires <code>SYNC_EVENTS_TO_FACEBOOK</code> or <code>SYNC_POSTS_TO_FACEBOOK</code> (or Admin).</td>
+        </tr>
+        <tr>
+          <td>DeleteSyncDestination</td>
+          <td><a href="#rellm-DeleteSyncDestinationRequest">DeleteSyncDestinationRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Deletes a SyncDestination. <em>Authenticated</em> (owner, or Admin).</td>
+        </tr>
+        <tr>
+          <td>SyncOccasion</td>
+          <td><a href="#rellm-SyncOccasionRequest">SyncOccasionRequest</a></td>
+          <td><a href="#rellm-Occasion">Occasion</a></td>
+          <td>Syncs (cross-posts) an Occasion to a SyncDestination. <em>Authenticated</em> (destination owner, or Admin), requires <code>SYNC_EVENTS_TO_FACEBOOK</code> (or Admin).</td>
+        </tr>
+        <tr>
+          <td>DeleteOccasionSyncDestination</td>
+          <td><a href="#rellm-DeleteOccasionSyncDestinationRequest">DeleteOccasionSyncDestinationRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Removes an Occasion's sync (cross-post) to a SyncDestination, the reverse of <a href="#grpc-api-SyncOccasion"><code>SyncOccasion</code></a>. <em>Authenticated</em> (destination owner, or Admin), requires <code>SYNC_EVENTS_TO_FACEBOOK</code> (or Admin).</td>
+        </tr>
+        <tr>
+          <td>GetAIProviders</td>
+          <td><a href="#rellm-User">User</a></td>
+          <td><a href="#rellm-GetAIProvidersResponse">GetAIProvidersResponse</a></td>
+          <td>Gets a user's AIProviders. <em>Authenticated</em> (self, or Admin for any user).</td>
+        </tr>
+        <tr>
+          <td>CreateAIProvider</td>
+          <td><a href="#rellm-AIProvider">AIProvider</a></td>
+          <td><a href="#rellm-AIProvider">AIProvider</a></td>
+          <td>Creates an AIProvider for the current user. <em>Authenticated</em>, requires <code>CREATE_AI_PROVIDERS</code> (or Admin).</td>
+        </tr>
+        <tr>
+          <td>UpdateAIProvider</td>
+          <td><a href="#rellm-AIProvider">AIProvider</a></td>
+          <td><a href="#rellm-AIProvider">AIProvider</a></td>
+          <td>Updates an AIProvider's name, provider, or credentials. <em>Authenticated</em> (owner, or Admin for any user's).</td>
+        </tr>
+        <tr>
+          <td>DeleteAIProvider</td>
+          <td><a href="#rellm-DeleteAIProviderRequest">DeleteAIProviderRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Deletes an AIProvider (and its AIProviderGrants). <em>Authenticated</em> (owner, or Admin).</td>
+        </tr>
+        <tr>
+          <td>GrantAIProvider</td>
+          <td><a href="#rellm-GrantAIProviderRequest">GrantAIProviderRequest</a></td>
+          <td><a href="#rellm-AIProviderGrant">AIProviderGrant</a></td>
+          <td>Grants (or resets) another user's metered access to one of the current user's AIProviders. <em>Authenticated</em>, owner-only (no Admin override).</td>
+        </tr>
+        <tr>
+          <td>RevokeAIProvider</td>
+          <td><a href="#rellm-RevokeAIProviderRequest">RevokeAIProviderRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Revokes another user's access to one of the current user's AIProviders. <em>Authenticated</em>, owner-only (no Admin override).</td>
+        </tr>
+        <tr>
+          <td>GetMarketProducts</td>
+          <td><a href="#rellm-GetMarketProductsRequest">GetMarketProductsRequest</a></td>
+          <td><a href="#rellm-GetMarketProductsResponse">GetMarketProductsResponse</a></td>
+          <td>Gets MarketProducts available for purchase on this server (<code>market.proto</code>). <em>Unauthenticated</em> -- admins additionally see delisted MarketProducts.</td>
+        </tr>
+        <tr>
+          <td>CreateMarketProduct</td>
+          <td><a href="#rellm-MarketProduct">MarketProduct</a></td>
+          <td><a href="#rellm-MarketProduct">MarketProduct</a></td>
+          <td>Creates a MarketProduct. <em>Authenticated</em>, requires Admin.</td>
+        </tr>
+        <tr>
+          <td>UpdateMarketProduct</td>
+          <td><a href="#rellm-MarketProduct">MarketProduct</a></td>
+          <td><a href="#rellm-MarketProduct">MarketProduct</a></td>
+          <td>Updates a MarketProduct's amount/currency/details/delisted_at. <em>Authenticated</em>, requires Admin. <code>type</code>/<code>period</code> are immutable after creation and are ignored if changed.</td>
+        </tr>
+        <tr>
+          <td>GetMarketSubscriptions</td>
+          <td><a href="#rellm-GetMarketSubscriptionsRequest">GetMarketSubscriptionsRequest</a></td>
+          <td><a href="#rellm-GetMarketSubscriptionsResponse">GetMarketSubscriptionsResponse</a></td>
+          <td>Gets MarketSubscriptions -- self-scoped ("MY subscriptions", <code>GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_PURCHASE</code>, the default) for any authenticated caller, or every <code>PURCHASE_TYPE_RELLM_HOSTING</code> subscription across every buyer (<code>GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_FULFILLMENT_ADMIN</code>, backing <code>/market/fulfillment</code> -- see <code>RellmHostingSubscriptionDetails.fulfillment_status</code>'s own doc) for an Admin. <em>Authenticated</em>.</td>
+        </tr>
+        <tr>
+          <td>MakeMarketPurchase</td>
+          <td><a href="#rellm-MakeMarketPurchaseRequest">MakeMarketPurchaseRequest</a></td>
+          <td><a href="#rellm-MakeMarketPurchaseResponse">MakeMarketPurchaseResponse</a></td>
+          <td>Starts (or resumes) buying a MarketProduct for the current user, returning a Stripe Checkout URL to redirect to. <em>Authenticated</em>. See <code>MakeMarketPurchaseRequest</code>'s own doc -- no MarketPurchase/ MarketSubscription is created by this call itself, only once Stripe confirms payment via webhook. If the buyer already has a <code>SUBSCRIPTION_ACTIVE_BUT_CANCELED</code> subscription to the product, it is resumed on the spot instead (no checkout, no charge) -- see <code>MakeMarketPurchaseResponse.resumed_subscription</code>.</td>
+        </tr>
+        <tr>
+          <td>RedeemAppleTransaction</td>
+          <td><a href="#rellm-RedeemAppleTransactionRequest">RedeemAppleTransactionRequest</a></td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td>Records a purchase (or a renewal) the App Store completed. <em>Authenticated</em>. The native app sends the signed transaction StoreKit returned after <code>MakeMarketPurchase</code> with <code>PAYMENT_PROVIDER_APPLE</code>; the server verifies Apple's signature and certificate chain, that it is for this server's app and the product named by the purchase attempt (its <code>appAccountToken</code>), and that the token was issued to the caller -- then creates the subscription, applies the entitlement and returns it. Idempotent: redeeming a transaction already recorded returns its subscription. A transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The App Store Server Notifications webhook (<code>POST /webhooks/apple</code>) reports the same events without the app running.</td>
+        </tr>
+        <tr>
+          <td>SyncApplePrice</td>
+          <td><a href="#rellm-SyncApplePriceRequest">SyncApplePriceRequest</a></td>
+          <td><a href="#rellm-SyncApplePriceResponse">SyncApplePriceResponse</a></td>
+          <td>Sets a product's App Store price from this server, through the App Store Connect API credentials in <code>ServerConfiguration.app_store_connect_config</code>. <em>Admin only</em>. The price is the lowest App Store price point at or above <code>MarketProduct.apple_amount</code> in the US base territory (the product must be priced in US dollars, and its <code>apple_product_id</code> must already exist in App Store Connect -- this sets its price, it doesn't create the product). A subscription's current subscribers keep the price they pay. Errors: <code>app_store_connect_not_configured</code>, <code>product_not_sold_in_app_store</code>, <code>apple_price_needs_usd</code>, <code>app_store_product_not_found</code>, <code>app_store_price_unavailable</code>, <code>app_store_connect_rejected</code> (Apple refused the credentials or the change).</td>
+        </tr>
+        <tr>
+          <td>SetUpAppStore</td>
+          <td><a href="#rellm-SetUpAppStoreRequest">SetUpAppStoreRequest</a></td>
+          <td><a href="#rellm-SetUpAppStoreResponse">SetUpAppStoreResponse</a></td>
+          <td>Connects this server's Market to an app in App Store Connect, through the same API credentials. <em>Admin only</em>. With no <code>bundle_id</code>, only lists the apps the credentials can see. With one, points that app's App Store Server Notifications (version 2, production and sandbox) at this server's <code>/webhooks/apple</code> and turns <code>AppleConfig</code> on for it. Errors: <code>app_store_connect_not_configured</code>, <code>app_store_app_not_found</code>, <code>app_store_notification_url_in_use</code>, <code>app_store_needs_public_host</code> (this server has no public address Apple could reach), and <code>SyncApplePrice</code>'s.</td>
+        </tr>
+        <tr>
+          <td>CreateAppleProduct</td>
+          <td><a href="#rellm-CreateAppleProductRequest">CreateAppleProductRequest</a></td>
+          <td><a href="#rellm-CreateAppleProductResponse">CreateAppleProductResponse</a></td>
+          <td>Creates a product's in-app purchase in App Store Connect and saves its ID as <code>MarketProduct.apple_product_id</code>. <em>Admin only</em>. A monthly or annual product becomes an auto-renewable subscription in a subscription group of its own, a one-time product a non-consumable; each gets a name and description, and is offered in every territory at the prices Apple equates with <code>apple_amount</code>. A product that has an <code>apple_product_id</code> is created under it. Safe to repeat: what already exists is kept and only what is missing is added, so a call that failed halfway is finished by another. App Review's screenshot and the submission itself are left to App Store Connect. Errors: <code>apple_not_configured</code>, <code>app_store_product_mismatch</code> (a product with that ID and another period or type exists), <code>app_store_connect_busy</code> (Apple's request limit; try again later), and <code>SyncApplePrice</code>'s.</td>
+        </tr>
+        <tr>
+          <td>GetAppleProductStatuses</td>
+          <td><a href="#rellm-GetAppleProductStatusesRequest">GetAppleProductStatusesRequest</a></td>
+          <td><a href="#rellm-GetAppleProductStatusesResponse">GetAppleProductStatusesResponse</a></td>
+          <td>How this server's products stand in App Store Connect right now: each one's App Review state and US price. <em>Admin only</em>. Asks Apple every time (several requests, out of the API key's hourly limit), so call it when an admin looks, not on a timer. Changes nothing. Errors: <code>apple_not_configured</code>, <code>app_store_app_not_found</code>, <code>app_store_connect_busy</code>, and <code>SyncApplePrice</code>'s.</td>
+        </tr>
+        <tr>
+          <td>CancelMarketSubscription</td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td>Cancels a MarketSubscription by setting <code>canceled_at</code> to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of <code>renews_at</code>/<code>canceled_at</code>; the <code>renew_market_subscriptions</code> background job is what actually revokes it and sets <code>service_terminated_at</code>, once both have passed. <em>Authenticated</em> -- the subscription's own buyer, or an Admin. Refused (<code>manage_in_app_store</code>) for a subscription the App Store bills (<code>MarketSubscription.billed_by</code>): Apple keeps charging until the buyer cancels it in their App Store settings.</td>
+        </tr>
+        <tr>
+          <td>UpdateMarketSubscription</td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td>Appends to a MarketSubscription's own <code>fulfillment_notes</code> (any <code>PurchaseType</code> -- see <code>MediaStorageSubscriptionDetails.fulfillment_notes</code>; the request's <code>details</code> must be the variant matching the subscription's type; nothing else -- every other field, including <code>additional_information</code>, is immutable after purchase and silently ignored if changed) -- backs <code>/market/fulfillment</code>. A new entry must be appended (not inserted/reordered/removed) after whatever's already stored, and its <code>user_id</code> must match the caller's own -- the server stamps <code>created_at</code> itself, ignoring whatever the client sent. Its <code>note</code> text is required unless the entry also changes <code>fulfillment_status</code> from the previous entry's own value (see <code>FulfillmentNote.note</code>'s own doc). <code>fulfillment_status</code> on the returned <code>RellmHostingSubscriptionDetails</code> is always the last appended entry's own value -- there's no way to set it independently of a note. <em>Authenticated</em>, requires Admin (for now -- see that field's own doc on why this may loosen to "buyer, or Admin" later).</td>
+        </tr>
+        <tr>
+          <td>MarkFulfillmentNotesRead</td>
+          <td><a href="#rellm-MarkFulfillmentNotesReadRequest">MarkFulfillmentNotesReadRequest</a></td>
+          <td><a href="#rellm-MarketSubscription">MarketSubscription</a></td>
+          <td>Marks all of a MarketSubscription's current <code>fulfillment_notes</code> read (any <code>PurchaseType</code>) by stamping its details' <code>notes_last_read</code> with now. <em>Authenticated</em>, and only the subscription's own buyer (<code>PermissionDenied</code> otherwise -- even an Admin, since the marker is the buyer's) -- or, with <code>as_host_admin</code>, any Admin, moving their own <code>admin_notes_last_read</code> instead. Idempotent. Returns the updated subscription.</td>
+        </tr>
+        <tr>
+          <td>GenerateMedia</td>
+          <td><a href="#rellm-GenerateMediaRequest">GenerateMediaRequest</a></td>
+          <td><a href="#rellm-Media">Media</a></td>
+          <td>Generates (or edits, given reference <code>media_ids</code>) an image via one of the current user's AIModels, storing it as a new Media and, if <code>target</code> is set, attaching it to that Post/Event. <em>Authenticated</em> - caller must own or have been granted access to the chosen AIProvider, and (if <code>target</code> is set) have edit access to that Post/Event. A grantee (never the provider's own owner) spends real AIProviderGrant.tokens_remaining on every call - the provider's own reported token usage once generation succeeds, or (rejected before any request is even sent to the provider) a rough pre-flight estimate of the request's input cost alone, whichever catches an insufficient balance first.</td>
+        </tr>
+        <tr>
+          <td>GetRsvps</td>
+          <td><a href="#rellm-GetRsvpsRequest">GetRsvpsRequest</a></td>
+          <td><a href="#rellm-Rsvps">Rsvps</a></td>
+          <td>Gets Rsvps for an Occasion. <em>Publicly accessible <strong>or</strong> Authenticated.</em></td>
+        </tr>
+        <tr>
+          <td>UpsertRsvp</td>
+          <td><a href="#rellm-Rsvp">Rsvp</a></td>
+          <td><a href="#rellm-Rsvp">Rsvp</a></td>
+          <td>Upsert an Rsvp. <em>Publicly accessible <strong>or</strong> Authenticated, with anonymous RSVP support.</em> See <a href="#rellm-Rsvp">Rsvp</a> and <a href="#rellm-AnonymousAttendee">AnonymousAttendee</a> for details. tl;dr: Anonymous RSVPs may updated/deleted with the <code>AnonymousAttendee.auth_token</code> returned by this RPC (the client should save this for the user, and ideally, offer a link with the token).</td>
+        </tr>
+        <tr>
+          <td>DeleteRsvp</td>
+          <td><a href="#rellm-Rsvp">Rsvp</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Delete an Rsvp. <em>Publicly accessible <strong>or</strong> Authenticated, with anonymous RSVP support.</em></td>
+        </tr>
+        <tr>
+          <td>FederateProfile</td>
+          <td><a href="#rellm-FederatedAccount">FederatedAccount</a></td>
+          <td><a href="#rellm-FederatedAccount">FederatedAccount</a></td>
+          <td>Federate the current user's profile with another user profile. <em>Authenticated</em>.</td>
+        </tr>
+        <tr>
+          <td>DefederateProfile</td>
+          <td><a href="#rellm-FederatedAccount">FederatedAccount</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Authenticated*.</td>
+        </tr>
+        <tr>
+          <td>ExchangeMastodonCode</td>
+          <td><a href="#rellm-ExchangeMastodonCodeRequest">ExchangeMastodonCodeRequest</a></td>
+          <td><a href="#rellm-ExchangeMastodonCodeResponse">ExchangeMastodonCodeResponse</a></td>
+          <td>Finishes a sign-in to a Mastodon instance through the app this server's admin registered there (<a href="#rellm-MastodonServer"><code>MastodonServer</code></a>): exchanges the authorization code for an access token, adding the app's secret, which clients never see and Mastodon requires. <em>Publicly accessible</em> - connecting a Mastodon account needs no Rellm account - but only for the instances in <code>mastodon_servers</code>. Nothing is stored. Fails with <code>mastodon_server_not_configured</code> (no app registered for the instance), <code>mastodon_app_secret_missing</code>, <code>mastodon_app_rejected</code> (the instance refused the app ID/secret), <code>mastodon_code_rejected</code> (the code is expired or used, or doesn't match the verifier or redirect URI), <code>mastodon_request_failed</code>, or <code>too_many_mastodon_sign_ins</code> (too many at once; try again).</td>
+        </tr>
+        <tr>
+          <td>ConfigureServer</td>
+          <td><a href="#rellm-ServerConfiguration">ServerConfiguration</a></td>
+          <td><a href="#rellm-ServerConfiguration">ServerConfiguration</a></td>
+          <td>Configure the server (i.e. the response to <a href="#grpc-api-GetServerConfiguration"><code>GetServerConfiguration</code></a>). <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. Editing <code>cluster_resources</code> additionally requires <code>EDIT_CLUSTER_SETTINGS</code> - see that field's own doc. Editing <a href="#rellm-ServerConfiguration"><code>supported_contact_protocols</code></a> is validated, not just stored -- see <a href="#rellm-ContactProtocol"><code>ContactProtocol</code></a>'s own doc.</td>
+        </tr>
+        <tr>
+          <td>GetContactIntegrationsStatus</td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td><a href="#rellm-ContactIntegrationsStatus">ContactIntegrationsStatus</a></td>
+          <td>Checks the health of every configured SMS and email provider <em>right now</em> by calling their APIs (and, for email, looking up SPF/DKIM/DMARC DNS records) -- see <a href="#rellm-ContactIntegrationsStatus"><code>ContactIntegrationsStatus</code></a>. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. Slow (several outbound calls, made in parallel), so call it on demand, not on every page load. Never returns secrets.</td>
+        </tr>
+        <tr>
+          <td>GetCustomCSS</td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td><a href="#rellm-CustomCSSConfiguration">CustomCSSConfiguration</a></td>
+          <td>Gets the server's <a href="#rellm-CustomCSSConfiguration"><code>CustomCSSConfiguration</code></a>, including the (potentially large) <code>custom_css</code> text -- the only RPC that returns it: <a href="#grpc-api-GetServerConfiguration"><code>GetServerConfiguration</code></a> carries the rest of the message (media, forced theme) but never loads the stylesheet. An unset configuration returns an empty one. <em>Publicly accessible.</em></td>
+        </tr>
+        <tr>
+          <td>ConfigureCustomCSS</td>
+          <td><a href="#rellm-CustomCSSConfiguration">CustomCSSConfiguration</a></td>
+          <td><a href="#rellm-CustomCSSConfiguration">CustomCSSConfiguration</a></td>
+          <td>Sets the server's <a href="#rellm-CustomCSSConfiguration"><code>CustomCSSConfiguration</code></a>, creating a new server configuration version (everything else is copied from the current one). Validated: at most 32 <code>media_ids</code>, each an existing <code>GLOBAL_PUBLIC</code> Media, at most 64 KiB of <code>custom_css</code>, and not both <code>force_light_theme</code> and <code>force_dark_theme</code>. An unset <code>custom_css</code> keeps the stored stylesheet. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions.</td>
+        </tr>
+        <tr>
+          <td>DeleteLinkPreviewImages</td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Unlinks all generated link preview images (see <a href="#rellm-MediaSettings"><code>MediaSettings.disable_link_preview_images</code></a>) from their posts and makes every post with a link eligible for preview generation again -- including posts that had given up after repeated failures. The old preview media is orphaned, not deleted: it's removed from storage by the next <a href="#grpc-api-DeleteUnownedMedia"><code>DeleteUnownedMedia</code></a> run (the periodic <code>delete_unowned_media</code> job, or call it directly). <em>Authenticated.</em> Requires <code>ADMIN</code> permissions.</td>
+        </tr>
+        <tr>
+          <td>DeleteUnownedMedia</td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Deletes all Media with no owner (e.g. orphaned by <a href="#grpc-api-DeleteLinkPreviewImages"><code>DeleteLinkPreviewImages</code></a> or by deleted users) from object storage and the database, and removes it from any posts still referencing it. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions.</td>
+        </tr>
+        <tr>
+          <td>LockClusterResources</td>
+          <td><a href="#rellm-LockClusterResourcesRequest">LockClusterResourcesRequest</a></td>
+          <td><a href="#rellm-LockClusterResourcesResponse">LockClusterResourcesResponse</a></td>
+          <td>Attempts to acquire one or more <code>ClusterResource</code> locks on behalf of <code>namespace_id</code>. <em>Not part of the authenticated-user auth system</em> - this is server-to-server, cluster-internal coordination, authorized <em>entirely</em> by the <code>cluster-shared-secret</code> gRPC metadata header matching this server's own stored <a href="#rellm-ClusterResources"><code>ClusterResources.cluster_shared_secret</code></a> - knowing the secret is what makes a caller entitled to treat this server as the conductor, regardless of what this server's own <code>ClusterResources.namespace_id</code>/<code>conductor_host</code> happen to say. Fails with <code>FAILED_PRECONDITION</code> if this server has no <code>cluster_resources</code> configured at all (nothing to check the secret against), and with <code>UNAUTHENTICATED</code> if the header is missing or doesn't match. See <a href="#rellm-LockClusterResourcesResponse"><code>LockClusterResourcesResponse</code></a> for the polling contract this expects of callers.</td>
+        </tr>
+        <tr>
+          <td>FreeClusterResources</td>
+          <td><a href="#rellm-FreeClusterResourcesRequest">FreeClusterResourcesRequest</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Releases resources previously acquired via <a href="#grpc-api-LockClusterResources"><code>LockClusterResources</code></a>. <em>Publicly accessible <strong>or</strong> Authenticated</em> - unlike <code>LockClusterResources</code>, this accepts <em>either</em> the <code>cluster-shared-secret</code> header (same as <code>LockClusterResources</code>) <em>or</em> normal per-user auth, in which case the caller needs <code>EDIT_CLUSTER_SETTINGS</code> (see that permission's own doc) and the header is ignored entirely - this is what lets an admin free a stuck lock straight from the Cluster tab UI rather than needing shell access to the cluster's shared secret. See <a href="#rellm-FreeClusterResourcesRequest"><code>FreeClusterResourcesRequest</code></a>'s own doc for its no-op-if-not-held behavior.</td>
+        </tr>
+        <tr>
+          <td>ResetData</td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
+          <td>Delete ALL Media, Posts, Groups and Users except the user who performed the RPC. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. Note: Server Configuration is not deleted.</td>
+        </tr>
+        <tr>
+          <td>StreamReplies</td>
+          <td><a href="#rellm-Post">Post</a></td>
+          <td><a href="#rellm-Post">Post</a> stream</td>
+          <td>(TODO) Reply streaming interface. Currently just streams fake example data.</td>
         </tr>
       </tbody>
     </table>
-    <p><em>Authenticated</em>, the star is the user's: it is kept once per user with its time, counted in <code>Post.authenticated_star_count</code>, listed by <a href="#grpc-api-GetStarredPosts"><code>GetStarredPosts</code></a>, and starring twice changes nothing. The user must be able to see the post. <em>Unauthenticated</em>, it only adds one to <code>Post.unauthenticated_star_count</code> (unless the server's <code>PostSettings.unauthenticated_star_counts_enabled</code> is off), and it is up to the client to remember it did. An access token that is no longer valid fails <code>UNAUTHENTICATED</code> rather than being counted anonymously.</p>
-    <p>
-      A client starring on behalf of someone with several accounts should record <em>one</em> star, or that person is counted several times: with their account on the post's own server or network if they have one there, else with <a href="#grpc-api-StarFederatedPost"><code>StarFederatedPost</code></a> on one Rellm server they are signed in to, else unauthenticated. |
-      | UnstarPost | <a href="#rellm-Post">Post</a> | <a href="#rellm-Post">Post</a> | Takes back a star of <a href="#grpc-api-StarPost"><code>StarPost</code></a>. <em>Publicly accessible <strong>or</strong> Authenticated.</em> <em>Authenticated</em>, it removes the user's own star (nothing happens if there is none; an anonymous star made earlier is taken back by calling this <em>without</em> credentials). <em>Unauthenticated</em>, it takes one off <code>Post.unauthenticated_star_count</code>, never below 0. |
-      | SavePost | <a href="#rellm-Post">Post</a> | <a href="#rellm-Post">Post</a> | Saves a Post of this server for later. <em>Authenticated.</em> Only the request's <code>id</code> is read. Saves are private: nobody but the user sees them, nobody is told and there is no count. |
-      | UnsavePost | <a href="#rellm-Post">Post</a> | <a href="#rellm-Post">Post</a> | Takes a Post out of the user's saved posts (nothing happens if it isn't there). <em>Authenticated.</em> |
-      | StarFederatedPost | <a href="#rellm-FederatedPostRequest">FederatedPostRequest</a> | <a href="#rellm-FederatedPostStars">FederatedPostStars</a> | Stars a post of another Rellm server, a Mastodon status or a Bluesky post as the current user <em>of this server</em>. <em>Authenticated.</em> The star is kept and counted only here, once per user, with its time; the post's own server or network isn't told. |
-      | UnstarFederatedPost | <a href="#rellm-FederatedPostRequest">FederatedPostRequest</a> | <a href="#rellm-FederatedPostStars">FederatedPostStars</a> | Takes back a star of <a href="#grpc-api-StarFederatedPost"><code>StarFederatedPost</code></a> (nothing happens if there is none). <em>Authenticated.</em> |
-      | SaveFederatedPost | <a href="#rellm-FederatedPostRequest">FederatedPostRequest</a> | <a href="#rellm-FederatedPostStars">FederatedPostStars</a> | Saves a post of another Rellm server, a Mastodon status or a Bluesky post for later. <em>Authenticated.</em> Private, like <a href="#grpc-api-SavePost"><code>SavePost</code></a>. |
-      | UnsaveFederatedPost | <a href="#rellm-FederatedPostRequest">FederatedPostRequest</a> | <a href="#rellm-FederatedPostStars">FederatedPostStars</a> | Takes a federated post out of the user's saved posts (nothing happens if it isn't there). <em>Authenticated.</em> |
-      | GetFederatedStars | <a href="#rellm-GetFederatedStarsRequest">GetFederatedStarsRequest</a> | <a href="#rellm-GetFederatedStarsResponse">GetFederatedStarsResponse</a> | Gets how many of this server's accounts starred each of a list of posts from any network and, when asked about a single post, who they are. <em>Publicly accessible <strong>or</strong> Authenticated.</em> A client showing posts while several Rellm servers are switched on adds each server's counts to what the post's own server or network says. |
-      | GetStarredPosts | <a href="#rellm-GetStarredPostsRequest">GetStarredPostsRequest</a> | <a href="#rellm-GetStarredPostsResponse">GetStarredPostsResponse</a> | Gets the posts the current user starred, on this server and elsewhere, most recently starred first. <em>Authenticated.</em> |
-      | GetSavedPosts | <a href="#rellm-GetSavedPostsRequest">GetSavedPostsRequest</a> | <a href="#rellm-GetSavedPostsResponse">GetSavedPostsResponse</a> | Gets the posts the current user saved, on this server and elsewhere, most recently saved first. <em>Authenticated.</em> |
-      | SyncPost | <a href="#rellm-SyncPostRequest">SyncPostRequest</a> | <a href="#rellm-Post">Post</a> | Syncs (cross-posts) a Post to a SyncDestination. <em>Authenticated</em> (destination owner, or Admin), requires <code>SYNC_POSTS_TO_FACEBOOK</code> (or Admin). |
-      | DeletePostSyncDestination | <a href="#rellm-DeletePostSyncDestinationRequest">DeletePostSyncDestinationRequest</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Removes a Post's sync (cross-post) to a SyncDestination, the reverse of <a href="#grpc-api-SyncPost"><code>SyncPost</code></a>. <em>Authenticated</em> (destination owner, or Admin), requires <code>SYNC_POSTS_TO_FACEBOOK</code> (or Admin). |
-      | SetPostTags | <a href="#rellm-SetPostTagsRequest">SetPostTagsRequest</a> | <a href="#rellm-Post">Post</a> | Replaces the users tagged in a Post or Event (an event is tagged through its own post), returning the updated Post. <em>Authenticated</em> (the post's author, or Admin). See <a href="#rellm-Tag"><code>Tag</code></a> for how tags are moderated. |
-      | GetTags | <a href="#rellm-GetTagsRequest">GetTagsRequest</a> | <a href="#rellm-GetTagsResponse">GetTagsResponse</a> | Gets the Tags of the current user (posts and events they're tagged in), newest first, to approve or reject them. <em>Authenticated.</em> |
-      | UpdateTag | <a href="#rellm-Tag">Tag</a> | <a href="#rellm-Tag">Tag</a> | Approves (<code>APPROVED</code>) or rejects (<code>REJECTED</code>) a Tag of the current user -- identified by <code>post_id</code>, with <code>tagged_user.user_id</code> the current user -- and returns it. <em>Authenticated</em> (the tagged user). |
-      | GetGroupPosts | <a href="#rellm-GetGroupPostsRequest">GetGroupPostsRequest</a> | <a href="#rellm-GetGroupPostsResponse">GetGroupPostsResponse</a> | Get GroupPosts for a Post (and optional group). <em>Publicly accessible <strong>or</strong> Authenticated.</em> |
-      | CreateGroupPost | <a href="#rellm-GroupPost">GroupPost</a> | <a href="#rellm-GroupPost">GroupPost</a> | Cross-post a Post to a Group. <em>Authenticated.</em> |
-      | UpdateGroupPost | <a href="#rellm-GroupPost">GroupPost</a> | <a href="#rellm-GroupPost">GroupPost</a> | Group Moderators: Approve/Reject a GroupPost. <em>Authenticated.</em> |
-      | DeleteGroupPost | <a href="#rellm-GroupPost">GroupPost</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Delete a GroupPost. <em>Authenticated.</em> |
-      | GetEvents | <a href="#rellm-GetEventsRequest">GetEventsRequest</a> | <a href="#rellm-GetEventsResponse">GetEventsResponse</a> | Gets Events. <em>Publicly accessible <strong>or</strong> Authenticated.</em> Unauthenticated calls only return Events of <code>GLOBAL_PUBLIC</code> visibility. |
-      | CreateEvent | <a href="#rellm-Event">Event</a> | <a href="#rellm-Event">Event</a> | Creates an Event. <em>Authenticated.</em> |
-      | UpdateEvent | <a href="#rellm-Event">Event</a> | <a href="#rellm-Event">Event</a> | Updates an Event. Automatically creates/updates/deletes child Occasions of the Event. <em>Authenticated.</em> Since Events are more complex structures, <a href="#grpc-api-UpdateEventDetails"><code>UpdateEventDetails</code></a>, <a href="#grpc-api-CreateNewOccasions"><code>CreateNewOccasions</code></a>, <a href="#grpc-api-UpdateOccasions"><code>UpdateOccasions</code></a>, <a href="#grpc-api-DeleteRemovedOccasions"><code>DeleteRemovedOccasions</code></a> and <a href="#grpc-api-DeleteOccasion"><code>DeleteOccasion</code></a> are provided as separate RPCs to break down what happens during this request. |
-      | DeleteEvent | <a href="#rellm-Event">Event</a> | <a href="#rellm-Event">Event</a> | (Soft) deletes a Event. Returns the deleted version of the Event. <em>Authenticated.</em> |
-      | UpdateEventDetails | <a href="#rellm-Event">Event</a> | <a href="#rellm-Event">Event</a> | Updates only the <a href="#rellm-Event"><code>Event</code></a>'s top-level details and those of its <a href="#rellm-Post"><code>Post</code></a> (not any <a href="#rellm-Occasion"><code>Occasion</code></a>s or their <a href="#rellm-Post"><code>Post</code></a>s). <em>Authenticated.</em> |
-      | CreateNewOccasions | <a href="#rellm-Event">Event</a> | <a href="#rellm-Event">Event</a> | Creates Occasions in an existing Event for every Occasion in the request that isn't already on the event. <em>Authenticated.</em> Any other Occasions in the request are ignored. |
-      | UpdateOccasions | <a href="#rellm-Event">Event</a> | <a href="#rellm-Event">Event</a> | Updates Occasions in an existing Event for every Occasion in the request that's already on the event. Any other Occasions in the request are ignored. <em>Authenticated.</em> |
-      | DeleteRemovedOccasions | <a href="#rellm-Event">Event</a> | <a href="#rellm-Event">Event</a> | Deletes Occasions in an existing Event that aren't present in the input Event. <em>Authenticated.</em> Careful: <em>every</em> occasion missing from the list goes, including ones the caller can't see (a private date owned by someone else) or that <code>GetEvents</code> didn't return. To delete a particular occasion, use <a href="#grpc-api-DeleteOccasion"><code>DeleteOccasion</code></a>. |
-      | DeleteOccasion | <a href="#rellm-Occasion">Occasion</a> | <a href="#rellm-Event">Event</a> | Deletes the one <a href="#rellm-Occasion"><code>Occasion</code></a> named by <code>post.id</code> (its own <a href="#rellm-Post"><code>Post</code></a> is left behind) and no other, whether or not the caller can see the event's other occasions. <code>event_id</code> is optional; if set it must be the occasion's own event. Same permission as the other occasion edits (the event's owner, or <code>Admin</code>/<code>ModeratePosts</code>/<code>ModerateEvents</code>). Returns the <a href="#rellm-Event"><code>Event</code></a> with the occasions that remain. <em>Authenticated.</em> |
-      | GetSyncSources | <a href="#rellm-User">User</a> | <a href="#rellm-GetSyncSourcesResponse">GetSyncSourcesResponse</a> | Gets a user's SyncSources. <em>Authenticated</em> (self, or Admin for any user). |
-      | CreateSyncSource | <a href="#rellm-SyncSource">SyncSource</a> | <a href="#rellm-SyncSource">SyncSource</a> | Creates a SyncSource for the current user. <em>Authenticated</em>, requires <code>SYNC_EVENTS_FROM_ICS</code>/ <code>SYNC_POSTS_FROM_RSS</code>/<code>SYNC_POSTS_FROM_ATOM</code> (whichever matches <code>configuration</code>, or Admin). |
-      | UpdateSyncSource | <a href="#rellm-SyncSource">SyncSource</a> | <a href="#rellm-SyncSource">SyncSource</a> | Updates a SyncSource. <em>Authenticated</em> (owner, or Admin for any user's), requires <code>SYNC_EVENTS_FROM_ICS</code>/<code>SYNC_POSTS_FROM_RSS</code>/<code>SYNC_POSTS_FROM_ATOM</code> (whichever matches the effective <code>configuration</code> - the request's own if set, else the existing source's - or Admin). |
-      | DeleteSyncSource | <a href="#rellm-DeleteSyncSourceRequest">DeleteSyncSourceRequest</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Deletes a SyncSource. <em>Authenticated</em> (owner, or Admin). |
-      | GetSyncDestinations | <a href="#rellm-User">User</a> | <a href="#rellm-GetSyncDestinationsResponse">GetSyncDestinationsResponse</a> | Gets a user's SyncDestinations. <em>Authenticated</em> (self, or Admin for any user). |
-      | CreateSyncDestination | <a href="#rellm-SyncDestination">SyncDestination</a> | <a href="#rellm-SyncDestination">SyncDestination</a> | Creates a SyncDestination for the current user. <em>Authenticated</em>, requires <code>SYNC_EVENTS_TO_FACEBOOK</code> or <code>SYNC_POSTS_TO_FACEBOOK</code> (or Admin). |
-      | UpdateSyncDestination | <a href="#rellm-SyncDestination">SyncDestination</a> | <a href="#rellm-SyncDestination">SyncDestination</a> | Updates a SyncDestination. <em>Authenticated</em> (owner, or Admin for any user's), requires <code>SYNC_EVENTS_TO_FACEBOOK</code> or <code>SYNC_POSTS_TO_FACEBOOK</code> (or Admin). |
-      | DeleteSyncDestination | <a href="#rellm-DeleteSyncDestinationRequest">DeleteSyncDestinationRequest</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Deletes a SyncDestination. <em>Authenticated</em> (owner, or Admin). |
-      | SyncOccasion | <a href="#rellm-SyncOccasionRequest">SyncOccasionRequest</a> | <a href="#rellm-Occasion">Occasion</a> | Syncs (cross-posts) an Occasion to a SyncDestination. <em>Authenticated</em> (destination owner, or Admin), requires <code>SYNC_EVENTS_TO_FACEBOOK</code> (or Admin). |
-      | DeleteOccasionSyncDestination | <a href="#rellm-DeleteOccasionSyncDestinationRequest">DeleteOccasionSyncDestinationRequest</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Removes an Occasion's sync (cross-post) to a SyncDestination, the reverse of <a href="#grpc-api-SyncOccasion"><code>SyncOccasion</code></a>. <em>Authenticated</em> (destination owner, or Admin), requires <code>SYNC_EVENTS_TO_FACEBOOK</code> (or Admin). |
-      | GetAIProviders | <a href="#rellm-User">User</a> | <a href="#rellm-GetAIProvidersResponse">GetAIProvidersResponse</a> | Gets a user's AIProviders. <em>Authenticated</em> (self, or Admin for any user). |
-      | CreateAIProvider | <a href="#rellm-AIProvider">AIProvider</a> | <a href="#rellm-AIProvider">AIProvider</a> | Creates an AIProvider for the current user. <em>Authenticated</em>, requires <code>CREATE_AI_PROVIDERS</code> (or Admin). |
-      | UpdateAIProvider | <a href="#rellm-AIProvider">AIProvider</a> | <a href="#rellm-AIProvider">AIProvider</a> | Updates an AIProvider's name, provider, or credentials. <em>Authenticated</em> (owner, or Admin for any user's). |
-      | DeleteAIProvider | <a href="#rellm-DeleteAIProviderRequest">DeleteAIProviderRequest</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Deletes an AIProvider (and its AIProviderGrants). <em>Authenticated</em> (owner, or Admin). |
-      | GrantAIProvider | <a href="#rellm-GrantAIProviderRequest">GrantAIProviderRequest</a> | <a href="#rellm-AIProviderGrant">AIProviderGrant</a> | Grants (or resets) another user's metered access to one of the current user's AIProviders. <em>Authenticated</em>, owner-only (no Admin override). |
-      | RevokeAIProvider | <a href="#rellm-RevokeAIProviderRequest">RevokeAIProviderRequest</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Revokes another user's access to one of the current user's AIProviders. <em>Authenticated</em>, owner-only (no Admin override). |
-      | GetMarketProducts | <a href="#rellm-GetMarketProductsRequest">GetMarketProductsRequest</a> | <a href="#rellm-GetMarketProductsResponse">GetMarketProductsResponse</a> | Gets MarketProducts available for purchase on this server (<code>market.proto</code>). <em>Unauthenticated</em> -- admins additionally see delisted MarketProducts. |
-      | CreateMarketProduct | <a href="#rellm-MarketProduct">MarketProduct</a> | <a href="#rellm-MarketProduct">MarketProduct</a> | Creates a MarketProduct. <em>Authenticated</em>, requires Admin. |
-      | UpdateMarketProduct | <a href="#rellm-MarketProduct">MarketProduct</a> | <a href="#rellm-MarketProduct">MarketProduct</a> | Updates a MarketProduct's amount/currency/details/delisted_at. <em>Authenticated</em>, requires Admin. <code>type</code>/<code>period</code> are immutable after creation and are ignored if changed. |
-      | GetMarketSubscriptions | <a href="#rellm-GetMarketSubscriptionsRequest">GetMarketSubscriptionsRequest</a> | <a href="#rellm-GetMarketSubscriptionsResponse">GetMarketSubscriptionsResponse</a> | Gets MarketSubscriptions -- self-scoped ("MY subscriptions", <code>GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_PURCHASE</code>, the default) for any authenticated caller, or every <code>PURCHASE_TYPE_RELLM_HOSTING</code> subscription across every buyer (<code>GET_MARKET_SUBSCRIPTIONS_REQUEST_FOR_FULFILLMENT_ADMIN</code>, backing <code>/market/fulfillment</code> -- see <code>RellmHostingSubscriptionDetails.fulfillment_status</code>'s own doc) for an Admin. <em>Authenticated</em>. |
-      | MakeMarketPurchase | <a href="#rellm-MakeMarketPurchaseRequest">MakeMarketPurchaseRequest</a> | <a href="#rellm-MakeMarketPurchaseResponse">MakeMarketPurchaseResponse</a> | Starts (or resumes) buying a MarketProduct for the current user, returning a Stripe Checkout URL to redirect to. <em>Authenticated</em>. See <code>MakeMarketPurchaseRequest</code>'s own doc -- no MarketPurchase/ MarketSubscription is created by this call itself, only once Stripe confirms payment via webhook. If the buyer already has a <code>SUBSCRIPTION_ACTIVE_BUT_CANCELED</code> subscription to the product, it is resumed on the spot instead (no checkout, no charge) -- see <code>MakeMarketPurchaseResponse.resumed_subscription</code>. |
-      | RedeemAppleTransaction | <a href="#rellm-RedeemAppleTransactionRequest">RedeemAppleTransactionRequest</a> | <a href="#rellm-MarketSubscription">MarketSubscription</a> | Records a purchase (or a renewal) the App Store completed. <em>Authenticated</em>. The native app sends the signed transaction StoreKit returned after <code>MakeMarketPurchase</code> with <code>PAYMENT_PROVIDER_APPLE</code>; the server verifies Apple's signature and certificate chain, that it is for this server's app and the product named by the purchase attempt (its <code>appAccountToken</code>), and that the token was issued to the caller -- then creates the subscription, applies the entitlement and returns it. Idempotent: redeeming a transaction already recorded returns its subscription. A transaction of an existing subscription (a renewal, or buying again after it lapsed) extends it instead. The App Store Server Notifications webhook (<code>POST /webhooks/apple</code>) reports the same events without the app running. |
-      | SyncApplePrice | <a href="#rellm-SyncApplePriceRequest">SyncApplePriceRequest</a> | <a href="#rellm-SyncApplePriceResponse">SyncApplePriceResponse</a> | Sets a product's App Store price from this server, through the App Store Connect API credentials in <code>ServerConfiguration.app_store_connect_config</code>. <em>Admin only</em>. The price is the lowest App Store price point at or above <code>MarketProduct.apple_amount</code> in the US base territory (the product must be priced in US dollars, and its <code>apple_product_id</code> must already exist in App Store Connect -- this sets its price, it doesn't create the product). A subscription's current subscribers keep the price they pay. Errors: <code>app_store_connect_not_configured</code>, <code>product_not_sold_in_app_store</code>, <code>apple_price_needs_usd</code>, <code>app_store_product_not_found</code>, <code>app_store_price_unavailable</code>, <code>app_store_connect_rejected</code> (Apple refused the credentials or the change). |
-      | SetUpAppStore | <a href="#rellm-SetUpAppStoreRequest">SetUpAppStoreRequest</a> | <a href="#rellm-SetUpAppStoreResponse">SetUpAppStoreResponse</a> | Connects this server's Market to an app in App Store Connect, through the same API credentials. <em>Admin only</em>. With no <code>bundle_id</code>, only lists the apps the credentials can see. With one, points that app's App Store Server Notifications (version 2, production and sandbox) at this server's <code>/webhooks/apple</code> and turns <code>AppleConfig</code> on for it. Errors: <code>app_store_connect_not_configured</code>, <code>app_store_app_not_found</code>, <code>app_store_notification_url_in_use</code>, <code>app_store_needs_public_host</code> (this server has no public address Apple could reach), and <code>SyncApplePrice</code>'s. |
-      | CreateAppleProduct | <a href="#rellm-CreateAppleProductRequest">CreateAppleProductRequest</a> | <a href="#rellm-CreateAppleProductResponse">CreateAppleProductResponse</a> | Creates a product's in-app purchase in App Store Connect and saves its ID as <code>MarketProduct.apple_product_id</code>. <em>Admin only</em>. A monthly or annual product becomes an auto-renewable subscription in a subscription group of its own, a one-time product a non-consumable; each gets a name and description, and is offered in every territory at the prices Apple equates with <code>apple_amount</code>. A product that has an <code>apple_product_id</code> is created under it. Safe to repeat: what already exists is kept and only what is missing is added, so a call that failed halfway is finished by another. App Review's screenshot and the submission itself are left to App Store Connect. Errors: <code>apple_not_configured</code>, <code>app_store_product_mismatch</code> (a product with that ID and another period or type exists), <code>app_store_connect_busy</code> (Apple's request limit; try again later), and <code>SyncApplePrice</code>'s. |
-      | GetAppleProductStatuses | <a href="#rellm-GetAppleProductStatusesRequest">GetAppleProductStatusesRequest</a> | <a href="#rellm-GetAppleProductStatusesResponse">GetAppleProductStatusesResponse</a> | How this server's products stand in App Store Connect right now: each one's App Review state and US price. <em>Admin only</em>. Asks Apple every time (several requests, out of the API key's hourly limit), so call it when an admin looks, not on a timer. Changes nothing. Errors: <code>apple_not_configured</code>, <code>app_store_app_not_found</code>, <code>app_store_connect_busy</code>, and <code>SyncApplePrice</code>'s. |
-      | CancelMarketSubscription | <a href="#rellm-MarketSubscription">MarketSubscription</a> | <a href="#rellm-MarketSubscription">MarketSubscription</a> | Cancels a MarketSubscription by setting <code>canceled_at</code> to now -- entitlement (media storage quota, granted permissions, etc.) stays active until whichever is later of <code>renews_at</code>/<code>canceled_at</code>; the <code>renew_market_subscriptions</code> background job is what actually revokes it and sets <code>service_terminated_at</code>, once both have passed. <em>Authenticated</em> -- the subscription's own buyer, or an Admin. Refused (<code>manage_in_app_store</code>) for a subscription the App Store bills (<code>MarketSubscription.billed_by</code>): Apple keeps charging until the buyer cancels it in their App Store settings. |
-      | UpdateMarketSubscription | <a href="#rellm-MarketSubscription">MarketSubscription</a> | <a href="#rellm-MarketSubscription">MarketSubscription</a> | Appends to a MarketSubscription's own <code>fulfillment_notes</code> (any <code>PurchaseType</code> -- see <code>MediaStorageSubscriptionDetails.fulfillment_notes</code>; the request's <code>details</code> must be the variant matching the subscription's type; nothing else -- every other field, including <code>additional_information</code>, is immutable after purchase and silently ignored if changed) -- backs <code>/market/fulfillment</code>. A new entry must be appended (not inserted/reordered/removed) after whatever's already stored, and its <code>user_id</code> must match the caller's own -- the server stamps <code>created_at</code> itself, ignoring whatever the client sent. Its <code>note</code> text is required unless the entry also changes <code>fulfillment_status</code> from the previous entry's own value (see <code>FulfillmentNote.note</code>'s own doc). <code>fulfillment_status</code> on the returned <code>RellmHostingSubscriptionDetails</code> is always the last appended entry's own value -- there's no way to set it independently of a note. <em>Authenticated</em>, requires Admin (for now -- see that field's own doc on why this may loosen to "buyer, or Admin" later). |
-      | MarkFulfillmentNotesRead | <a href="#rellm-MarkFulfillmentNotesReadRequest">MarkFulfillmentNotesReadRequest</a> | <a href="#rellm-MarketSubscription">MarketSubscription</a> | Marks all of a MarketSubscription's current <code>fulfillment_notes</code> read (any <code>PurchaseType</code>) by stamping its details' <code>notes_last_read</code> with now. <em>Authenticated</em>, and only the subscription's own buyer (<code>PermissionDenied</code> otherwise -- even an Admin, since the marker is the buyer's) -- or, with <code>as_host_admin</code>, any Admin, moving their own <code>admin_notes_last_read</code> instead. Idempotent. Returns the updated subscription. |
-      | GenerateMedia | <a href="#rellm-GenerateMediaRequest">GenerateMediaRequest</a> | <a href="#rellm-Media">Media</a> | Generates (or edits, given reference <code>media_ids</code>) an image via one of the current user's AIModels, storing it as a new Media and, if <code>target</code> is set, attaching it to that Post/Event. <em>Authenticated</em> - caller must own or have been granted access to the chosen AIProvider, and (if <code>target</code> is set) have edit access to that Post/Event. A grantee (never the provider's own owner) spends real AIProviderGrant.tokens_remaining on every call - the provider's own reported token usage once generation succeeds, or (rejected before any request is even sent to the provider) a rough pre-flight estimate of the request's input cost alone, whichever catches an insufficient balance first. |
-      | GetRsvps | <a href="#rellm-GetRsvpsRequest">GetRsvpsRequest</a> | <a href="#rellm-Rsvps">Rsvps</a> | Gets Rsvps for an Occasion. <em>Publicly accessible <strong>or</strong> Authenticated.</em> |
-      | UpsertRsvp | <a href="#rellm-Rsvp">Rsvp</a> | <a href="#rellm-Rsvp">Rsvp</a> | Upsert an Rsvp. <em>Publicly accessible <strong>or</strong> Authenticated, with anonymous RSVP support.</em> See <a href="#rellm-Rsvp">Rsvp</a> and <a href="#rellm-AnonymousAttendee">AnonymousAttendee</a> for details. tl;dr: Anonymous RSVPs may updated/deleted with the <code>AnonymousAttendee.auth_token</code> returned by this RPC (the client should save this for the user, and ideally, offer a link with the token). |
-      | DeleteRsvp | <a href="#rellm-Rsvp">Rsvp</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Delete an Rsvp. <em>Publicly accessible <strong>or</strong> Authenticated, with anonymous RSVP support.</em> |
-      | FederateProfile | <a href="#rellm-FederatedAccount">FederatedAccount</a> | <a href="#rellm-FederatedAccount">FederatedAccount</a> | Federate the current user's profile with another user profile. <em>Authenticated</em>. |
-      | DefederateProfile | <a href="#rellm-FederatedAccount">FederatedAccount</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Authenticated*. |
-      | ExchangeMastodonCode | <a href="#rellm-ExchangeMastodonCodeRequest">ExchangeMastodonCodeRequest</a> | <a href="#rellm-ExchangeMastodonCodeResponse">ExchangeMastodonCodeResponse</a> | Finishes a sign-in to a Mastodon instance through the app this server's admin registered there (<a href="#rellm-MastodonServer"><code>MastodonServer</code></a>): exchanges the authorization code for an access token, adding the app's secret, which clients never see and Mastodon requires. <em>Publicly accessible</em> - connecting a Mastodon account needs no Rellm account - but only for the instances in <code>mastodon_servers</code>. Nothing is stored. Fails with <code>mastodon_server_not_configured</code> (no app registered for the instance), <code>mastodon_app_secret_missing</code>, <code>mastodon_app_rejected</code> (the instance refused the app ID/secret), <code>mastodon_code_rejected</code> (the code is expired or used, or doesn't match the verifier or redirect URI), <code>mastodon_request_failed</code>, or <code>too_many_mastodon_sign_ins</code> (too many at once; try again). |
-      | ConfigureServer | <a href="#rellm-ServerConfiguration">ServerConfiguration</a> | <a href="#rellm-ServerConfiguration">ServerConfiguration</a> | Configure the server (i.e. the response to <a href="#grpc-api-GetServerConfiguration"><code>GetServerConfiguration</code></a>). <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. Editing <code>cluster_resources</code> additionally requires <code>EDIT_CLUSTER_SETTINGS</code> - see that field's own doc. Editing <a href="#rellm-ServerConfiguration"><code>supported_contact_protocols</code></a> is validated, not just stored -- see <a href="#rellm-ContactProtocol"><code>ContactProtocol</code></a>'s own doc. |
-      | GetContactIntegrationsStatus | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | <a href="#rellm-ContactIntegrationsStatus">ContactIntegrationsStatus</a> | Checks the health of every configured SMS and email provider <em>right now</em> by calling their APIs (and, for email, looking up SPF/DKIM/DMARC DNS records) -- see <a href="#rellm-ContactIntegrationsStatus"><code>ContactIntegrationsStatus</code></a>. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. Slow (several outbound calls, made in parallel), so call it on demand, not on every page load. Never returns secrets. |
-      | GetCustomCSS | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | <a href="#rellm-CustomCSSConfiguration">CustomCSSConfiguration</a> | Gets the server's <a href="#rellm-CustomCSSConfiguration"><code>CustomCSSConfiguration</code></a>, including the (potentially large) <code>custom_css</code> text -- the only RPC that returns it: <a href="#grpc-api-GetServerConfiguration"><code>GetServerConfiguration</code></a> carries the rest of the message (media, forced theme) but never loads the stylesheet. An unset configuration returns an empty one. <em>Publicly accessible.</em> |
-      | ConfigureCustomCSS | <a href="#rellm-CustomCSSConfiguration">CustomCSSConfiguration</a> | <a href="#rellm-CustomCSSConfiguration">CustomCSSConfiguration</a> | Sets the server's <a href="#rellm-CustomCSSConfiguration"><code>CustomCSSConfiguration</code></a>, creating a new server configuration version (everything else is copied from the current one). Validated: at most 32 <code>media_ids</code>, each an existing <code>GLOBAL_PUBLIC</code> Media, at most 64 KiB of <code>custom_css</code>, and not both <code>force_light_theme</code> and <code>force_dark_theme</code>. An unset <code>custom_css</code> keeps the stored stylesheet. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. |
-      | DeleteLinkPreviewImages | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Unlinks all generated link preview images (see <a href="#rellm-MediaSettings"><code>MediaSettings.disable_link_preview_images</code></a>) from their posts and makes every post with a link eligible for preview generation again -- including posts that had given up after repeated failures. The old preview media is orphaned, not deleted: it's removed from storage by the next <a href="#grpc-api-DeleteUnownedMedia"><code>DeleteUnownedMedia</code></a> run (the periodic <code>delete_unowned_media</code> job, or call it directly). <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. |
-      | DeleteUnownedMedia | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Deletes all Media with no owner (e.g. orphaned by <a href="#grpc-api-DeleteLinkPreviewImages"><code>DeleteLinkPreviewImages</code></a> or by deleted users) from object storage and the database, and removes it from any posts still referencing it. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. |
-      | LockClusterResources | <a href="#rellm-LockClusterResourcesRequest">LockClusterResourcesRequest</a> | <a href="#rellm-LockClusterResourcesResponse">LockClusterResourcesResponse</a> | Attempts to acquire one or more <code>ClusterResource</code> locks on behalf of <code>namespace_id</code>. <em>Not part of the authenticated-user auth system</em> - this is server-to-server, cluster-internal coordination, authorized <em>entirely</em> by the <code>cluster-shared-secret</code> gRPC metadata header matching this server's own stored <a href="#rellm-ClusterResources"><code>ClusterResources.cluster_shared_secret</code></a> - knowing the secret is what makes a caller entitled to treat this server as the conductor, regardless of what this server's own <code>ClusterResources.namespace_id</code>/<code>conductor_host</code> happen to say. Fails with <code>FAILED_PRECONDITION</code> if this server has no <code>cluster_resources</code> configured at all (nothing to check the secret against), and with <code>UNAUTHENTICATED</code> if the header is missing or doesn't match. See <a href="#rellm-LockClusterResourcesResponse"><code>LockClusterResourcesResponse</code></a> for the polling contract this expects of callers. |
-      | FreeClusterResources | <a href="#rellm-FreeClusterResourcesRequest">FreeClusterResourcesRequest</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Releases resources previously acquired via <a href="#grpc-api-LockClusterResources"><code>LockClusterResources</code></a>. <em>Publicly accessible <strong>or</strong> Authenticated</em> - unlike <code>LockClusterResources</code>, this accepts <em>either</em> the <code>cluster-shared-secret</code> header (same as <code>LockClusterResources</code>) <em>or</em> normal per-user auth, in which case the caller needs <code>EDIT_CLUSTER_SETTINGS</code> (see that permission's own doc) and the header is ignored entirely - this is what lets an admin free a stuck lock straight from the Cluster tab UI rather than needing shell access to the cluster's shared secret. See <a href="#rellm-FreeClusterResourcesRequest"><code>FreeClusterResourcesRequest</code></a>'s own doc for its no-op-if-not-held behavior. |
-      | ResetData | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | <a href="#google-protobuf-Empty">.google.protobuf.Empty</a> | Delete ALL Media, Posts, Groups and Users except the user who performed the RPC. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. Note: Server Configuration is not deleted. |
-      | StreamReplies | <a href="#rellm-Post">Post</a> | <a href="#rellm-Post">Post</a> stream | (TODO) Reply streaming interface. Currently just streams fake example data. |
-    </p>
     <p><a name="authentication-proto"></a></p>
     <p align="right"><a href="#top">Top</a></p>
     <h2 id="authenticationproto"><a class="anchor" aria-hidden="true" tabindex="-1" href="#authenticationproto"><span class="octicon octicon-link"></span></a>authentication.proto</h2>
@@ -4145,12 +4511,10 @@ directory</a> is (<code>{name}</code> denotes a
         <tr>
           <td>VIEW_SERVER_LOGS</td>
           <td>10004</td>
-          <td>Allow the user to read the server's recent logs via <a href="#grpc-api-GetServerLogs"><code>GetServerLogs</code></a>.</td>
+          <td>Allow the user to read the server's recent logs via <a href="#grpc-api-GetServerLogs"><code>GetServerLogs</code></a>.<br><br>Server logs can contain other users' usernames, IP addresses and request details, and error output (panics, failed connections) that can echo server configuration. So - same reasoning as <code>EDIT_CLUSTER_SETTINGS</code> and <code>EDIT_SERVER_MEDIA_ALLOCATION</code> above - this is kept separate from <code>ADMIN</code> and <code>ADMIN</code> does <strong>not</strong> imply it: <code>GetServerLogs</code> requires this permission <em>exactly</em>. It is also deliberately <em>not</em> grantable via <a href="#grpc-api-UpdateUser"><code>UpdateUser</code></a> - an <code>UpdateUser</code> request can neither grant nor revoke it, it is always carried forward from what the user already has - and is only settable directly in the database (e.g. via the <code>set_permission</code> binary), so granting it is always a deliberate operator action.<br><br>Clients should recognize and display it (e.g. on a user's profile) but must <strong>not</strong> offer it in "grant permission" pickers.</td>
         </tr>
       </tbody>
     </table>
-    <p>Server logs can contain other users' usernames, IP addresses and request details, and error output (panics, failed connections) that can echo server configuration. So - same reasoning as <code>EDIT_CLUSTER_SETTINGS</code> and <code>EDIT_SERVER_MEDIA_ALLOCATION</code> above - this is kept separate from <code>ADMIN</code> and <code>ADMIN</code> does <strong>not</strong> imply it: <code>GetServerLogs</code> requires this permission <em>exactly</em>. It is also deliberately <em>not</em> grantable via <a href="#grpc-api-UpdateUser"><code>UpdateUser</code></a> - an <code>UpdateUser</code> request can neither grant nor revoke it, it is always carried forward from what the user already has - and is only settable directly in the database (e.g. via the <code>set_permission</code> binary), so granting it is always a deliberate operator action.</p>
-    <p>Clients should recognize and display it (e.g. on a user's profile) but must <strong>not</strong> offer it in "grant permission" pickers. |</p>
     <p><a name="users-proto"></a></p>
     <p align="right"><a href="#top">Top</a></p>
     <h2 id="usersproto"><a class="anchor" aria-hidden="true" tabindex="-1" href="#usersproto"><span class="octicon octicon-link"></span></a>users.proto</h2>
@@ -4946,18 +5310,35 @@ directory</a> is (<code>{name}</code> denotes a
         <tr>
           <td>USERS_TEXT_SEARCH</td>
           <td>5</td>
-          <td>Returns users matching the full-text <code>search_text</code> query, scoped the same way <code>EVERYONE</code> is. Requires <code>search_text</code> parameter.</td>
+          <td>Returns users matching the full-text <code>search_text</code> query, scoped the same way <code>EVERYONE</code> is. Requires <code>search_text</code> parameter.<br><br>Named <code>USERS_TEXT_SEARCH</code> (not the bare <code>TEXT_SEARCH</code> used by <a href="#rellm-PostListingType"><code>PostListingType</code></a>) because proto3 enum values share a single namespace across the whole <code>rellm</code> package (C++ scoping rules) - <a href="#rellm-PostListingType"><code>PostListingType</code></a> already claimed <code>TEXT_SEARCH</code>.</td>
+        </tr>
+        <tr>
+          <td>FOLLOWERS_TEXT_SEARCH</td>
+          <td>6</td>
+          <td>Scopes <code>TEXT_SEARCH</code> to users following <code>user_id</code>. Requires <code>search_text</code> and <code>user_id</code>.</td>
+        </tr>
+        <tr>
+          <td>FOLLOWING_TEXT_SEARCH</td>
+          <td>7</td>
+          <td>Scopes <code>TEXT_SEARCH</code> to users <code>user_id</code> follows. Requires <code>search_text</code> and <code>user_id</code>.</td>
+        </tr>
+        <tr>
+          <td>FRIENDS_TEXT_SEARCH</td>
+          <td>8</td>
+          <td>Scopes <code>TEXT_SEARCH</code> to <code>user_id</code>'s friends (mutual follows). Requires <code>search_text</code> and <code>user_id</code>.</td>
+        </tr>
+        <tr>
+          <td>FOLLOW_REQUESTS_TEXT_SEARCH</td>
+          <td>9</td>
+          <td>Scopes <code>TEXT_SEARCH</code> to the signed-in caller's pending follow requests. Requires <code>search_text</code>.</td>
+        </tr>
+        <tr>
+          <td>ADMINS</td>
+          <td>10</td>
+          <td>[TODO] Gets admins for a server.</td>
         </tr>
       </tbody>
     </table>
-    <p>
-      Named <code>USERS_TEXT_SEARCH</code> (not the bare <code>TEXT_SEARCH</code> used by <a href="#rellm-PostListingType"><code>PostListingType</code></a>) because proto3 enum values share a single namespace across the whole <code>rellm</code> package (C++ scoping rules) - <a href="#rellm-PostListingType"><code>PostListingType</code></a> already claimed <code>TEXT_SEARCH</code>. |
-      | FOLLOWERS_TEXT_SEARCH | 6 | Scopes <code>TEXT_SEARCH</code> to users following <code>user_id</code>. Requires <code>search_text</code> and <code>user_id</code>. |
-      | FOLLOWING_TEXT_SEARCH | 7 | Scopes <code>TEXT_SEARCH</code> to users <code>user_id</code> follows. Requires <code>search_text</code> and <code>user_id</code>. |
-      | FRIENDS_TEXT_SEARCH | 8 | Scopes <code>TEXT_SEARCH</code> to <code>user_id</code>'s friends (mutual follows). Requires <code>search_text</code> and <code>user_id</code>. |
-      | FOLLOW_REQUESTS_TEXT_SEARCH | 9 | Scopes <code>TEXT_SEARCH</code> to the signed-in caller's pending follow requests. Requires <code>search_text</code>. |
-      | ADMINS | 10 | [TODO] Gets admins for a server. |
-    </p>
     <p><a name="media-proto"></a></p>
     <p align="right"><a href="#top">Top</a></p>
     <h2 id="mediaproto"><a class="anchor" aria-hidden="true" tabindex="-1" href="#mediaproto"><span class="octicon octicon-link"></span></a>media.proto</h2>
@@ -5594,21 +5975,40 @@ directory</a> is (<code>{name}</code> denotes a
           <td>start_bpm</td>
           <td><a href="#float">float</a></td>
           <td>optional</td>
-          <td>For audio media: the track's tempo, in beats per minute -- at its start (<code>start_bpm</code>), at its end (<code>end_bpm</code>), and the slowest and fastest it gets anywhere in the track (<code>min_bpm</code>/<code>max_bpm</code>). For a steady track all four are about equal. Each must be finite, greater than 0 and at most 999, and <code>min_bpm</code> must not exceed <code>max_bpm</code>, else <code>UpdateMedia</code> fails with <code>INVALID_ARGUMENT</code> (<code>invalid_start_bpm</code>/<code>invalid_end_bpm</code>/<code>invalid_min_bpm</code>/<code>invalid_max_bpm</code>/<code>min_bpm_exceeds_max_bpm</code>). Fractions are fine (<code>127.5</code>). Unset clears it. (<code>start_bpm</code>/<code>end_bpm</code> aren't required to fall within <code>min_bpm</code>..<code>max_bpm</code>; clients may treat that as a hint to fix one.)</td>
+          <td>For audio media: the track's tempo, in beats per minute -- at its start (<code>start_bpm</code>), at its end (<code>end_bpm</code>), and the slowest and fastest it gets anywhere in the track (<code>min_bpm</code>/<code>max_bpm</code>). For a steady track all four are about equal. Each must be finite, greater than 0 and at most 999, and <code>min_bpm</code> must not exceed <code>max_bpm</code>, else <code>UpdateMedia</code> fails with <code>INVALID_ARGUMENT</code> (<code>invalid_start_bpm</code>/<code>invalid_end_bpm</code>/<code>invalid_min_bpm</code>/<code>invalid_max_bpm</code>/<code>min_bpm_exceeds_max_bpm</code>). Fractions are fine (<code>127.5</code>). Unset clears it. (<code>start_bpm</code>/<code>end_bpm</code> aren't required to fall within <code>min_bpm</code>..<code>max_bpm</code>; clients may treat that as a hint to fix one.)<br><br>Seeded when the track is first converted (<code>convert_media_sizes</code>): from the file's own BPM tag (ID3 <code>TBPM</code>/Vorbis <code>BPM</code>, which sets all four) if it has one, otherwise estimated from the audio -- the first and last 30s (silence trimmed) analyzed for start/end, and sliding 20s windows across the whole track for min/max. Estimates are best-effort: half/double time mistakes are the usual failure, so owners can correct them via <code>UpdateMedia</code>. Only ever filled while unset; an owner's edit (or clearing) is never overwritten by a later conversion.</td>
+        </tr>
+        <tr>
+          <td>end_bpm</td>
+          <td><a href="#float">float</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>min_bpm</td>
+          <td><a href="#float">float</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>max_bpm</td>
+          <td><a href="#float">float</a></td>
+          <td>optional</td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>start_key</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>For audio media: the track's musical key at its start (<code>start_key</code>) and end (<code>end_key</code>) -- equal for a track that doesn't modulate. Each is formatted <code>&#x26;lt;tonic&#x26;gt;&#x26;lt;accidental?&#x26;gt;&#x26;lt;mode?&#x26;gt;</code>: - tonic: one uppercase letter <code>A</code>-<code>G</code>; - accidental (optional): a sharp or flat, any of sharp: <code>#</code> (ASCII), <code>♯</code> (U+266F), <code>＃</code> (U+FF03), <code>﹟</code> (U+FE5F) flat: <code>b</code> (ASCII lowercase), <code>♭</code> (U+266D) optionally followed by the emoji variation selector U+FE0F (what emoji keyboards insert, e.g. <code>♭️</code>); - mode (optional): <code>m</code> or <code>-</code> for minor, <code>M</code> for major; no mode means major. E.g. <code>C#m</code>, <code>DbM</code>, <code>Db</code>, <code>F</code>, <code>Am</code>, <code>B♭-</code>, <code>F♯m</code>. Case matters (<code>am</code> and <code>db</code> are invalid), and <code>b</code> is only a flat <em>after</em> the tonic letter (<code>Bb</code> = B-flat; <code>B</code> = B). At most one accidental: double sharps/flats (<code>C##</code>, <code>Dbb</code>, <code>𝄪</code>, <code>𝄫</code>) aren't accepted, nor are naturals (<code>♮</code>) -- omit the accidental. Stored exactly as sent (trimmed), so the client's chosen glyphs round-trip; <code>UpdateMedia</code> fails with <code>INVALID_ARGUMENT</code> (<code>invalid_start_key</code>/<code>invalid_end_key</code>) for anything else. Unset (or blank) clears it. Validated identically by the Elm client (<code>Shared.MediaViewerPanel.keyError</code>) and the backend (<code>models::is_valid_musical_key</code>) -- keep them in sync.<br><br>Seeded like the BPMs: from the file's key tag (ID3 <code>TKEY</code>/<code>INITIALKEY</code>, which sets both; spelled-out forms like <code>A minor</code> are normalized to <code>Am</code>; Camelot codes like <code>8A</code> are ignored), else estimated from the first/last 30s of the audio. Estimates use bare majors and <code>m</code> minors, flats for <code>Db</code>/<code>Eb</code>/<code>Ab</code>/<code>Bb</code> and sharps for <code>F#</code>/<code>C#m</code>/<code>G#m</code>/<code>F#m</code> (e.g. <code>Bb</code>, <code>F#m</code>), and often confuse relative major/minor (<code>C</code> vs <code>Am</code>).</td>
+        </tr>
+        <tr>
+          <td>end_key</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td></td>
         </tr>
       </tbody>
     </table>
-    <p>
-      Seeded when the track is first converted (<code>convert_media_sizes</code>): from the file's own BPM tag (ID3 <code>TBPM</code>/Vorbis <code>BPM</code>, which sets all four) if it has one, otherwise estimated from the audio -- the first and last 30s (silence trimmed) analyzed for start/end, and sliding 20s windows across the whole track for min/max. Estimates are best-effort: half/double time mistakes are the usual failure, so owners can correct them via <code>UpdateMedia</code>. Only ever filled while unset; an owner's edit (or clearing) is never overwritten by a later conversion. |
-      | end_bpm | <a href="#float">float</a> | optional | |
-      | min_bpm | <a href="#float">float</a> | optional | |
-      | max_bpm | <a href="#float">float</a> | optional | |
-      | start_key | <a href="#string">string</a> | optional | For audio media: the track's musical key at its start (<code>start_key</code>) and end (<code>end_key</code>) -- equal for a track that doesn't modulate. Each is formatted <code>&#x26;lt;tonic&#x26;gt;&#x26;lt;accidental?&#x26;gt;&#x26;lt;mode?&#x26;gt;</code>: - tonic: one uppercase letter <code>A</code>-<code>G</code>; - accidental (optional): a sharp or flat, any of sharp: <code>#</code> (ASCII), <code>♯</code> (U+266F), <code>＃</code> (U+FF03), <code>﹟</code> (U+FE5F) flat: <code>b</code> (ASCII lowercase), <code>♭</code> (U+266D) optionally followed by the emoji variation selector U+FE0F (what emoji keyboards insert, e.g. <code>♭️</code>); - mode (optional): <code>m</code> or <code>-</code> for minor, <code>M</code> for major; no mode means major. E.g. <code>C#m</code>, <code>DbM</code>, <code>Db</code>, <code>F</code>, <code>Am</code>, <code>B♭-</code>, <code>F♯m</code>. Case matters (<code>am</code> and <code>db</code> are invalid), and <code>b</code> is only a flat <em>after</em> the tonic letter (<code>Bb</code> = B-flat; <code>B</code> = B). At most one accidental: double sharps/flats (<code>C##</code>, <code>Dbb</code>, <code>𝄪</code>, <code>𝄫</code>) aren't accepted, nor are naturals (<code>♮</code>) -- omit the accidental. Stored exactly as sent (trimmed), so the client's chosen glyphs round-trip; <code>UpdateMedia</code> fails with <code>INVALID_ARGUMENT</code> (<code>invalid_start_key</code>/<code>invalid_end_key</code>) for anything else. Unset (or blank) clears it. Validated identically by the Elm client (<code>Shared.MediaViewerPanel.keyError</code>) and the backend (<code>models::is_valid_musical_key</code>) -- keep them in sync.
-    </p>
-    <p>
-      Seeded like the BPMs: from the file's key tag (ID3 <code>TKEY</code>/<code>INITIALKEY</code>, which sets both; spelled-out forms like <code>A minor</code> are normalized to <code>Am</code>; Camelot codes like <code>8A</code> are ignored), else estimated from the first/last 30s of the audio. Estimates use bare majors and <code>m</code> minors, flats for <code>Db</code>/<code>Eb</code>/<code>Ab</code>/<code>Bb</code> and sharps for <code>F#</code>/<code>C#m</code>/<code>G#m</code>/<code>F#m</code> (e.g. <code>Bb</code>, <code>F#m</code>), and often confuse relative major/minor (<code>C</code> vs <code>Am</code>). |
-      | end_key | <a href="#string">string</a> | optional | |
-    </p>
     <p><a name="rellm-MediaReference"></a></p>
     <h3 id="mediareference"><a class="anchor" aria-hidden="true" tabindex="-1" href="#mediareference"><span class="octicon octicon-link"></span></a>MediaReference</h3>
     <p>
@@ -5884,16 +6284,25 @@ directory</a> is (<code>{name}</code> denotes a
         <tr>
           <td>UNLICENSED_PREVIEW_MEDIUM</td>
           <td>13</td>
-          <td>For audio and video media only: a medium-quality crop of the original from <code>MediaMetadata.unlicensed_preview_start_ms</code> to <code>unlicensed_preview_end_ms</code> (via <code>ffmpeg</code>), in the original's own container-family content type (video: <code>video/mp4</code>, audio: <code>audio/mpeg</code>). This is what viewers <em>without</em> a <a href="#rellm-License"><code>License</code></a> are served for <code>LICENSED</code> media. Regenerated by the <code>convert_media_sizes</code> background job; deleted (and marked for regeneration) whenever <code>UpdateMedia</code> changes either bound. May also be deleted manually via <code>DeleteMediaSizes</code>.</td>
+          <td>For audio and video media only: a medium-quality crop of the original from <code>MediaMetadata.unlicensed_preview_start_ms</code> to <code>unlicensed_preview_end_ms</code> (via <code>ffmpeg</code>), in the original's own container-family content type (video: <code>video/mp4</code>, audio: <code>audio/mpeg</code>). This is what viewers <em>without</em> a <a href="#rellm-License"><code>License</code></a> are served for <code>LICENSED</code> media. Regenerated by the <code>convert_media_sizes</code> background job; deleted (and marked for regeneration) whenever <code>UpdateMedia</code> changes either bound. May also be deleted manually via <code>DeleteMediaSizes</code>.<br><br>(Numbered 13 rather than 11 because <code>AUDIO_PREVIEW_THUMBNAIL_MEDIUM</code> already holds 11.)</td>
+        </tr>
+        <tr>
+          <td>AUDIO_COVER_ART_SMALL</td>
+          <td>15</td>
+          <td>For audio media only, and only when the file has embedded cover art (an ID3 <code>APIC</code> frame, a FLAC/Vorbis picture, an MP4 <code>covr</code> atom, ...): the cover image extracted via <code>ffmpeg</code>, as <code>image/jpeg</code>, resized to fit within 320x320 px, preserving aspect ratio (never upscaled) -- same dimension tier as <code>MEDIA_CONVERSION_SMALL</code>. Unlike the <code>AUDIO_PREVIEW_THUMBNAIL_*</code> waveforms, these are the artist's actual artwork, so clients should prefer them over a waveform for list/grid thumbnails and the player's artwork (waveforms remain for the playback progress display). Absent when the file has no embedded art. Generated by the <code>convert_media_sizes</code> background job; also servable to viewers without a license for <code>LICENSED</code> media (like waveforms). Request one via `GET /media/{id}?size=audio_cover_art_small</td>
+        </tr>
+        <tr>
+          <td>AUDIO_COVER_ART_MEDIUM</td>
+          <td>16</td>
+          <td>Same as <code>AUDIO_COVER_ART_SMALL</code>, but fit within 800x800 px -- the <code>MEDIA_CONVERSION_MEDIUM</code> tier.</td>
+        </tr>
+        <tr>
+          <td>AUDIO_COVER_ART_LARGE</td>
+          <td>17</td>
+          <td>Same as <code>AUDIO_COVER_ART_SMALL</code>, but fit within 1600x1600 px -- the <code>MEDIA_CONVERSION_LARGE</code> tier.</td>
         </tr>
       </tbody>
     </table>
-    <p>
-      (Numbered 13 rather than 11 because <code>AUDIO_PREVIEW_THUMBNAIL_MEDIUM</code> already holds 11.) |
-      | AUDIO_COVER_ART_SMALL | 15 | For audio media only, and only when the file has embedded cover art (an ID3 <code>APIC</code> frame, a FLAC/Vorbis picture, an MP4 <code>covr</code> atom, ...): the cover image extracted via <code>ffmpeg</code>, as <code>image/jpeg</code>, resized to fit within 320x320 px, preserving aspect ratio (never upscaled) -- same dimension tier as <code>MEDIA_CONVERSION_SMALL</code>. Unlike the <code>AUDIO_PREVIEW_THUMBNAIL_*</code> waveforms, these are the artist's actual artwork, so clients should prefer them over a waveform for list/grid thumbnails and the player's artwork (waveforms remain for the playback progress display). Absent when the file has no embedded art. Generated by the <code>convert_media_sizes</code> background job; also servable to viewers without a license for <code>LICENSED</code> media (like waveforms). Request one via <code>GET /media/{id}?size=audio_cover_art_small|medium|large</code>. |
-      | AUDIO_COVER_ART_MEDIUM | 16 | Same as <code>AUDIO_COVER_ART_SMALL</code>, but fit within 800x800 px -- the <code>MEDIA_CONVERSION_MEDIUM</code> tier. |
-      | AUDIO_COVER_ART_LARGE | 17 | Same as <code>AUDIO_COVER_ART_SMALL</code>, but fit within 1600x1600 px -- the <code>MEDIA_CONVERSION_LARGE</code> tier. |
-    </p>
     <p><a name="messages-proto"></a></p>
     <p align="right"><a href="#top">Top</a></p>
     <h2 id="messagesproto"><a class="anchor" aria-hidden="true" tabindex="-1" href="#messagesproto"><span class="octicon octicon-link"></span></a>messages.proto</h2>
@@ -6615,14 +7024,10 @@ directory</a> is (<code>{name}</code> denotes a
           <td>post_id</td>
           <td><a href="#string">string</a></td>
           <td></td>
-          <td>The <strong>federated post ID</strong>: a post's ID and where it lives, exactly as it appears in the web app's <code>/post/{id}</code> addresses.</td>
+          <td>The <strong>federated post ID</strong>: a post's ID and where it lives, exactly as it appears in the web app's <code>/post/{id}</code> addresses.<br><br>Rellm: <code>{post id}@{frontend host}</code>, such as <code>4rAfoSKAuJo@bullcity.social</code>. Mastodon: <code>{status id}@mastodon:{host}</code>, such as <code>113700000000000000@mastodon:mastodon.social</code>. Bluesky: <code>{did}~{rkey}@bluesky</code>, such as <code>did:plc:z72i7hdynmk6r22z27h6tvur~3lbqexample2x@bluesky</code>.<br><br>An ID is validated (<code>INVALID_ARGUMENT</code>, <code>invalid_federated_post_id</code>) and stored in one canonical spelling: hosts are lower-cased, and Bluesky's <code>@bluesky:</code>, <code>@bluesky:{handle}</code> and <code>at://{did}/app.bsky.feed.post/{rkey}</code> forms are accepted and become the one above. Responses always carry the canonical spelling. The server never contacts the other network: that the post exists isn't checked.<br><br><strong>A Mastodon status has a different ID on every instance.</strong> Clients must send the one of the instance the status was <em>written</em> on, which is in its ActivityPub <code>uri</code> (<code>https://{host}/users/{name}/statuses/{status id}</code>, or <code>https://{host}/ap/users/{number}/statuses/{status id}</code>), not the ID and host of the instance they happen to read it through; otherwise one post's stars are split over several IDs. Only when the <code>uri</code> has another form (other ActivityPub software) is the reading instance's ID and host the fallback. A client that has only the status's <code>url</code> finds the same ID there (<code>https://{host}/@{name}/{status id}</code>).<br><br>A post of the server being asked -- <code>{post id}</code> with no host, or with the server's own -- is handled like <a href="#grpc-api-StarPost"><code>StarPost</code></a>/<a href="#grpc-api-SavePost"><code>SavePost</code></a> would.</td>
         </tr>
       </tbody>
     </table>
-    <p>| Network | Form | Example | |----------|------------------------------|------------------------------------------------------------| | Rellm | <code>{post id}@{frontend host}</code> | <code>4rAfoSKAuJo@bullcity.social</code> | | Mastodon | <code>{status id}@mastodon:{host}</code>| <code>113700000000000000@mastodon:mastodon.social</code> | | Bluesky | <code>{did}~{rkey}@bluesky</code> | <code>did:plc:z72i7hdynmk6r22z27h6tvur~3lbqexample2x@bluesky</code> |</p>
-    <p>An ID is validated (<code>INVALID_ARGUMENT</code>, <code>invalid_federated_post_id</code>) and stored in one canonical spelling: hosts are lower-cased, and Bluesky's <code>@bluesky:</code>, <code>@bluesky:{handle}</code> and <code>at://{did}/app.bsky.feed.post/{rkey}</code> forms are accepted and become the one above. Responses always carry the canonical spelling. The server never contacts the other network: that the post exists isn't checked.</p>
-    <p><strong>A Mastodon status has a different ID on every instance.</strong> Clients must send the one of the instance the status was <em>written</em> on, which is in its ActivityPub <code>uri</code> (<code>https://{host}/users/{name}/statuses/{status id}</code>, or <code>https://{host}/ap/users/{number}/statuses/{status id}</code>), not the ID and host of the instance they happen to read it through; otherwise one post's stars are split over several IDs. Only when the <code>uri</code> has another form (other ActivityPub software) is the reading instance's ID and host the fallback. A client that has only the status's <code>url</code> finds the same ID there (<code>https://{host}/@{name}/{status id}</code>).</p>
-    <p>A post of the server being asked -- <code>{post id}</code> with no host, or with the server's own -- is handled like <a href="#grpc-api-StarPost"><code>StarPost</code></a>/<a href="#grpc-api-SavePost"><code>SavePost</code></a> would. |</p>
     <p><a name="rellm-FederatedPostStars"></a></p>
     <h3 id="federatedpoststars"><a class="anchor" aria-hidden="true" tabindex="-1" href="#federatedpoststars"><span class="octicon octicon-link"></span></a>FederatedPostStars</h3>
     <p>One server's stars on one post of any network. See <a href="#grpc-api-GetFederatedStars"><code>GetFederatedStars</code></a>.</p>
@@ -7344,18 +7749,40 @@ directory</a> is (<code>{name}</code> denotes a
           <td>quoted_post</td>
           <td><a href="#rellm-Post">Post</a></td>
           <td>optional</td>
-          <td>A post this post quotes (embeds), for posts translated from a federated network such as Bluesky or Mastodon. Only ever set client-side by the Elm frontend's federation translators -- Rellm servers never populate it. May itself quote another post, up to however many levels the client chose to resolve.</td>
+          <td>A post this post quotes (embeds), for posts translated from a federated network such as Bluesky or Mastodon. Only ever set client-side by the Elm frontend's federation translators -- Rellm servers never populate it. May itself quote another post, up to however many levels the client chose to resolve.<br><br>A Rellm post quotes another post by putting a link to it in its own <code>link</code> -- clients embed it when <code>link</code> is (or points at) a <code>/post/{id}</code>, <code>/event/{id}</code> or short <code>/{x}{id}</code> URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm <code>/post/{id}@bluesky:</code> / <code>@mastodon:{host}</code> route). That's only meaningful on a <code>POST</code>-context post (<code>link</code> is invalid for replies).</td>
+        </tr>
+        <tr>
+          <td>tags</td>
+          <td><a href="#rellm-Tag">Tag</a></td>
+          <td>repeated</td>
+          <td>Users tagged in this post (or, for an <code>EVENT</code>-context post, in the <a href="#rellm-Event"><code>Event</code></a>). Only ever set on <code>POST</code>- and <code>EVENT</code>-context posts, and only by <code>GetPosts</code>/<code>GetEvents</code>/<code>CreatePost</code>/<code>CreateEvent</code>/<code>UpdatePost</code>/etc. responses -- <em>ignored on requests</em> except by <code>CreatePost</code>/<code>CreateEvent</code> (the initial tags, as <code>Tag.tagged_user</code>s); after that tags are managed with <a href="#grpc-api-SetPostTags"><code>SetPostTags</code></a>. Everyone sees <code>APPROVED</code> tags; the post's author (and Admins) also see the <code>PENDING</code> ones awaiting approval, and each tagged user also sees their own <code>PENDING</code>/<code>REJECTED</code> tag. <code>REJECTED</code> tags are never shown to anyone else.</td>
+        </tr>
+        <tr>
+          <td>moderation_only</td>
+          <td><a href="#bool">bool</a></td>
+          <td>optional</td>
+          <td>Request only* (<a href="#grpc-api-UpdatePost"><code>UpdatePost</code></a>): apply just <code>moderation</code> -- the title, link, content, media, visibility and layout this request carries are ignored, so a moderator or Admin deciding on someone else's post can send only its <code>id</code> and the decision, and never writes back an older copy of what the author has edited since they read it. Without it an Admin's update replaces all of those fields (as it always has).</td>
+        </tr>
+        <tr>
+          <td>authenticated_star_count</td>
+          <td><a href="#int64">int64</a></td>
+          <td></td>
+          <td>The number of this server's accounts that starred the post with <a href="#grpc-api-StarPost"><code>StarPost</code></a>, each counted once. Like <code>unauthenticated_star_count</code>, for an event this is about the event's own post, and each date's post has its own. <em>Ignored on requests.</em></td>
+        </tr>
+        <tr>
+          <td>current_user_starred_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>When the current user starred the post; unset if they haven't (or nobody is signed in). Set in the response to an <em>authenticated</em> <a href="#grpc-api-StarPost"><code>StarPost</code></a>: a response without it means the star was counted anonymously (as a server that predates this field does for everyone), so the client has to remember it itself. <em>Ignored on requests.</em></td>
+        </tr>
+        <tr>
+          <td>current_user_saved_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td>optional</td>
+          <td>When the current user saved the post; unset if they haven't. Only ever shown to that user. <em>Ignored on requests.</em></td>
         </tr>
       </tbody>
     </table>
-    <p>
-      A Rellm post quotes another post by putting a link to it in its own <code>link</code> -- clients embed it when <code>link</code> is (or points at) a <code>/post/{id}</code>, <code>/event/{id}</code> or short <code>/{x}{id}</code> URL on any Rellm server, or a Bluesky or Mastodon post (its own URL, or a Rellm <code>/post/{id}@bluesky:</code> / <code>@mastodon:{host}</code> route). That's only meaningful on a <code>POST</code>-context post (<code>link</code> is invalid for replies). |
-      | tags | <a href="#rellm-Tag">Tag</a> | repeated | Users tagged in this post (or, for an <code>EVENT</code>-context post, in the <a href="#rellm-Event"><code>Event</code></a>). Only ever set on <code>POST</code>- and <code>EVENT</code>-context posts, and only by <code>GetPosts</code>/<code>GetEvents</code>/<code>CreatePost</code>/<code>CreateEvent</code>/<code>UpdatePost</code>/etc. responses -- <em>ignored on requests</em> except by <code>CreatePost</code>/<code>CreateEvent</code> (the initial tags, as <code>Tag.tagged_user</code>s); after that tags are managed with <a href="#grpc-api-SetPostTags"><code>SetPostTags</code></a>. Everyone sees <code>APPROVED</code> tags; the post's author (and Admins) also see the <code>PENDING</code> ones awaiting approval, and each tagged user also sees their own <code>PENDING</code>/<code>REJECTED</code> tag. <code>REJECTED</code> tags are never shown to anyone else. |
-      | moderation_only | <a href="#bool">bool</a> | optional | Request only* (<a href="#grpc-api-UpdatePost"><code>UpdatePost</code></a>): apply just <code>moderation</code> -- the title, link, content, media, visibility and layout this request carries are ignored, so a moderator or Admin deciding on someone else's post can send only its <code>id</code> and the decision, and never writes back an older copy of what the author has edited since they read it. Without it an Admin's update replaces all of those fields (as it always has). |
-      | authenticated_star_count | <a href="#int64">int64</a> | | The number of this server's accounts that starred the post with <a href="#grpc-api-StarPost"><code>StarPost</code></a>, each counted once. Like <code>unauthenticated_star_count</code>, for an event this is about the event's own post, and each date's post has its own. <em>Ignored on requests.</em> |
-      | current_user_starred_at | <a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a> | optional | When the current user starred the post; unset if they haven't (or nobody is signed in). Set in the response to an <em>authenticated</em> <a href="#grpc-api-StarPost"><code>StarPost</code></a>: a response without it means the star was counted anonymously (as a server that predates this field does for everyone), so the client has to remember it itself. <em>Ignored on requests.</em> |
-      | current_user_saved_at | <a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a> | optional | When the current user saved the post; unset if they haven't. Only ever shown to that user. <em>Ignored on requests.</em> |
-    </p>
     <p><a name="rellm-PostStar"></a></p>
     <h3 id="poststar"><a class="anchor" aria-hidden="true" tabindex="-1" href="#poststar"><span class="octicon octicon-link"></span></a>PostStar</h3>
     <p>One user's star on a post.</p>
@@ -8288,22 +8715,64 @@ directory</a> is (<code>{name}</code> denotes a
           <td>going_count</td>
           <td><a href="#uint32">uint32</a></td>
           <td></td>
-          <td>Totals over <em>every</em> RSVP the viewer is allowed to see for the Occasion -- not just the ones returned in <code>rsvps</code>. <code>GetEvents</code> caps how many <code>rsvps</code> it returns per Occasion (for big events), so these counts can be <em>greater than</em> <code>rsvps.length</code> -- much like <code>Post.reply_count</code> can exceed the replies actually loaded. (<code>GetRsvps</code> is not capped, so there they match <code>rsvps</code> exactly.)</td>
+          <td>Totals over <em>every</em> RSVP the viewer is allowed to see for the Occasion -- not just the ones returned in <code>rsvps</code>. <code>GetEvents</code> caps how many <code>rsvps</code> it returns per Occasion (for big events), so these counts can be <em>greater than</em> <code>rsvps.length</code> -- much like <code>Post.reply_count</code> can exceed the replies actually loaded. (<code>GetRsvps</code> is not capped, so there they match <code>rsvps</code> exactly.)<br><br><code>*_count</code> is a number of RSVPs; <code>*_attendees</code> is the sum of their <code>number_of_guests</code>. The per-status counts only include RSVPs whose moderation passes (<code>UNMODERATED</code>/<code>APPROVED</code>) -- the ones everyone can see. <code>pending_*</code> counts the <code>PENDING</code> ones the viewer can see (their own, or all of them for the event owner), whatever their status. <code>REJECTED</code> RSVPs are not counted.</td>
+        </tr>
+        <tr>
+          <td>going_attendees</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>interested_count</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>interested_attendees</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>requested_count</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>requested_attendees</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>not_going_count</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>not_going_attendees</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>pending_count</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>pending_attendees</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td></td>
+          <td></td>
         </tr>
       </tbody>
     </table>
-    <p>
-      <code>*_count</code> is a number of RSVPs; <code>*_attendees</code> is the sum of their <code>number_of_guests</code>. The per-status counts only include RSVPs whose moderation passes (<code>UNMODERATED</code>/<code>APPROVED</code>) -- the ones everyone can see. <code>pending_*</code> counts the <code>PENDING</code> ones the viewer can see (their own, or all of them for the event owner), whatever their status. <code>REJECTED</code> RSVPs are not counted. |
-      | going_attendees | <a href="#uint32">uint32</a> | | |
-      | interested_count | <a href="#uint32">uint32</a> | | |
-      | interested_attendees | <a href="#uint32">uint32</a> | | |
-      | requested_count | <a href="#uint32">uint32</a> | | |
-      | requested_attendees | <a href="#uint32">uint32</a> | | |
-      | not_going_count | <a href="#uint32">uint32</a> | | |
-      | not_going_attendees | <a href="#uint32">uint32</a> | | |
-      | pending_count | <a href="#uint32">uint32</a> | | |
-      | pending_attendees | <a href="#uint32">uint32</a> | | |
-    </p>
     <p><a name="rellm-SyncOccasionRequest"></a></p>
     <h3 id="syncoccasionrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#syncoccasionrequest"><span class="octicon octicon-link"></span></a>SyncOccasionRequest</h3>
     <p>Syncs (cross-posts) a single Occasion to one SyncDestination.</p>
@@ -9231,15 +9700,22 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
           <td>conductor_host</td>
           <td><a href="#string">string</a></td>
           <td></td>
-          <td>DNS hostname of whichever instance in the cluster is the "conductor" - the single instance that actually brokers <a href="#grpc-api-LockClusterResources"><code>LockClusterResources</code></a>/ <a href="#grpc-api-FreeClusterResources"><code>FreeClusterResources</code></a> calls for every other instance (including, by convention, itself - see <code>conductor_state</code>). Every instance in the cluster points this at the same host.</td>
+          <td>DNS hostname of whichever instance in the cluster is the "conductor" - the single instance that actually brokers <a href="#grpc-api-LockClusterResources"><code>LockClusterResources</code></a>/ <a href="#grpc-api-FreeClusterResources"><code>FreeClusterResources</code></a> calls for every other instance (including, by convention, itself - see <code>conductor_state</code>). Every instance in the cluster points this at the same host.<br><br>Note: callers should resolve this the same way any other cross-server Rellm call does -- via <a href="#http-based-client-host-negotiation-for-external-cdns-get-backend_host"><code>GET {conductor_host}/backend_host</code></a> first, falling back to <code>conductor_host</code> itself - rather than connecting to it directly, in case the conductor sits behind an <a href="#rellm-ExternalCDNConfig"><code>ExternalCDNConfig</code></a>.</td>
+        </tr>
+        <tr>
+          <td>cluster_shared_secret</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>Shared secret proving a <code>LockClusterResources</code>/<code>FreeClusterResources</code> caller is a legitimate member of this cluster, passed as the <code>cluster-shared-secret</code> gRPC metadata header (not a request field - there's no per-user auth involved in these calls at all, just this secret). The receiving server checks it against its own stored <code>cluster_shared_secret</code> - that's the <em>entire</em> authorization check: knowing the secret is what makes a caller entitled to treat that server as the conductor, regardless of what that server's own <code>namespace_id</code>/<code>conductor_host</code> happen to say (see <code>namespace_id</code>'s own doc on that being a display-only convention). Write-only, like <a href="#rellm-FacebookAuthConfig"><code>FacebookAuthConfig.app_secret</code></a>/ <a href="#rellm-WebPushConfig"><code>WebPushConfig.private_vapid_key</code></a> - <code>GetServerConfiguration</code> never sends the real value back to <em>any</em> client (not even an admin), and an empty incoming value on <code>ConfigureServer</code> means "leave the stored secret alone," not "clear it." Should never be transmitted over a non-TLS connection.</td>
+        </tr>
+        <tr>
+          <td>conductor_state</td>
+          <td><a href="#rellm-ClusterConductorState">ClusterConductorState</a></td>
+          <td>optional</td>
+          <td>The conductor's live view of who currently holds each <code>ClusterResource</code>'s lock. Only ever populated on whichever instance actually receives (and grants) <code>LockClusterResources</code> calls -- in a correctly configured cluster, that's the one instance every participant points <code>conductor_host</code> at (see that field's own doc), but nothing server-side enforces that; every other instance simply never gets asked to hold this state. Reflects the database directly, updated in place by <code>LockClusterResources</code>/<code>FreeClusterResources</code> - unlike the rest of <code>ServerConfiguration</code>, <a href="#grpc-api-ConfigureServer"><code>ConfigureServer</code></a> never lets a caller change this, and it isn't versioned the way other <code>ConfigureServer</code> changes are.</td>
         </tr>
       </tbody>
     </table>
-    <p>
-      Note: callers should resolve this the same way any other cross-server Rellm call does -- via <a href="#http-based-client-host-negotiation-for-external-cdns-get-backend_host"><code>GET {conductor_host}/backend_host</code></a> first, falling back to <code>conductor_host</code> itself - rather than connecting to it directly, in case the conductor sits behind an <a href="#rellm-ExternalCDNConfig"><code>ExternalCDNConfig</code></a>. |
-      | cluster_shared_secret | <a href="#string">string</a> | | Shared secret proving a <code>LockClusterResources</code>/<code>FreeClusterResources</code> caller is a legitimate member of this cluster, passed as the <code>cluster-shared-secret</code> gRPC metadata header (not a request field - there's no per-user auth involved in these calls at all, just this secret). The receiving server checks it against its own stored <code>cluster_shared_secret</code> - that's the <em>entire</em> authorization check: knowing the secret is what makes a caller entitled to treat that server as the conductor, regardless of what that server's own <code>namespace_id</code>/<code>conductor_host</code> happen to say (see <code>namespace_id</code>'s own doc on that being a display-only convention). Write-only, like <a href="#rellm-FacebookAuthConfig"><code>FacebookAuthConfig.app_secret</code></a>/ <a href="#rellm-WebPushConfig"><code>WebPushConfig.private_vapid_key</code></a> - <code>GetServerConfiguration</code> never sends the real value back to <em>any</em> client (not even an admin), and an empty incoming value on <code>ConfigureServer</code> means "leave the stored secret alone," not "clear it." Should never be transmitted over a non-TLS connection. |
-      | conductor_state | <a href="#rellm-ClusterConductorState">ClusterConductorState</a> | optional | The conductor's live view of who currently holds each <code>ClusterResource</code>'s lock. Only ever populated on whichever instance actually receives (and grants) <code>LockClusterResources</code> calls -- in a correctly configured cluster, that's the one instance every participant points <code>conductor_host</code> at (see that field's own doc), but nothing server-side enforces that; every other instance simply never gets asked to hold this state. Reflects the database directly, updated in place by <code>LockClusterResources</code>/<code>FreeClusterResources</code> - unlike the rest of <code>ServerConfiguration</code>, <a href="#grpc-api-ConfigureServer"><code>ConfigureServer</code></a> never lets a caller change this, and it isn't versioned the way other <code>ConfigureServer</code> changes are. |
-    </p>
     <p><a name="rellm-CustomCSSConfiguration"></a></p>
     <h3 id="customcssconfiguration"><a class="anchor" aria-hidden="true" tabindex="-1" href="#customcssconfiguration"><span class="octicon octicon-link"></span></a>CustomCSSConfiguration</h3>
     <p>
@@ -9563,11 +10039,10 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
           <td>show_started_or_long_events_by_default</td>
           <td><a href="#bool">bool</a></td>
           <td></td>
-          <td>Affects the Elm UI "▽" button on EventsPages (embedded or no). When this is false, that filter defaults to "on." When true, that filter defaults to "off."</td>
+          <td>Affects the Elm UI "▽" button on EventsPages (embedded or no). When this is false, that filter defaults to "on." When true, that filter defaults to "off."<br><br>For a band site (where you want to show your "true calendar"), this is best set to <code>true</code>. For a site where you have lots of event postings, it's best set to <code>false</code>.</td>
         </tr>
       </tbody>
     </table>
-    <p>For a band site (where you want to show your "true calendar"), this is best set to <code>true</code>. For a site where you have lots of event postings, it's best set to <code>false</code>. |</p>
     <p><a name="rellm-ExternalCDNConfig"></a></p>
     <h3 id="externalcdnconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#externalcdnconfig"><span class="octicon octicon-link"></span></a>ExternalCDNConfig</h3>
     <p>
@@ -10158,18 +10633,34 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
           <td>semantic_search_enabled</td>
           <td><a href="#bool">bool</a></td>
           <td></td>
-          <td>Whether this server builds and uses text embeddings for search. Defaults to <code>true</code>.</td>
+          <td>Whether this server builds and uses text embeddings for search. Defaults to <code>true</code>.<br><br>When enabled (and the cluster's embedding service is deployed -- see <code>embedding_service_available</code>): - the <code>generate_embeddings</code> background job asks the cluster's embedding service to embed Posts (<code>post_embeddings</code>), Events (<code>event_embeddings</code> -- the Event's Post plus its Occasions' times/places), Media (<code>media_embeddings</code>) and User profiles (<code>user_profile_embeddings</code>). Every embedding is made from the very same text Postgres full-text search indexes. - <code>TEXT_SEARCH</code>-style listings in <code>GetPosts</code>, <code>GetEvents</code>, <code>GetMedia</code> and <code>GetUsers</code> also consider semantically similar results (not just prefix matches) and rerank by fusing the full-text rank with embedding similarity.<br><br>Servers and jobs never load an embedding model themselves. When disabled, or when no embedding service is reachable, the job does nothing and search is plain Postgres full-text search. Existing embeddings are kept (re-enabling resumes where it left off).</td>
+        </tr>
+        <tr>
+          <td>embedding_model</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The <code>EmbeddingModel.id</code> the cluster's embedding service runs (empty if it can't be reached or is not deployed). Read-only: never a setting, ignored by <code>ConfigureServer</code>. Switching models means redeploying the service; every server then re-embeds in the background, and until a row has been redone it simply isn't a semantic candidate (full-text search still finds it).</td>
+        </tr>
+        <tr>
+          <td>available_models</td>
+          <td><a href="#rellm-EmbeddingModel">EmbeddingModel</a></td>
+          <td>repeated</td>
+          <td>The model in use, described (empty when none). Read-only; ignored by <code>ConfigureServer</code>.</td>
+        </tr>
+        <tr>
+          <td>model_chosen_by_cluster</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Always true now (kept for older clients): the model is chosen by the cluster's embedding service.</td>
+        </tr>
+        <tr>
+          <td>embedding_service_available</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Whether an embedding service is configured for this server (<code>RELLM_EMBEDDING_SERVICE_URL</code>). When false, semantic search can't work no matter what <code>semantic_search_enabled</code> says. Read-only.</td>
         </tr>
       </tbody>
     </table>
-    <p>When enabled (and the cluster's embedding service is deployed -- see <code>embedding_service_available</code>): - the <code>generate_embeddings</code> background job asks the cluster's embedding service to embed Posts (<code>post_embeddings</code>), Events (<code>event_embeddings</code> -- the Event's Post plus its Occasions' times/places), Media (<code>media_embeddings</code>) and User profiles (<code>user_profile_embeddings</code>). Every embedding is made from the very same text Postgres full-text search indexes. - <code>TEXT_SEARCH</code>-style listings in <code>GetPosts</code>, <code>GetEvents</code>, <code>GetMedia</code> and <code>GetUsers</code> also consider semantically similar results (not just prefix matches) and rerank by fusing the full-text rank with embedding similarity.</p>
-    <p>
-      Servers and jobs never load an embedding model themselves. When disabled, or when no embedding service is reachable, the job does nothing and search is plain Postgres full-text search. Existing embeddings are kept (re-enabling resumes where it left off). |
-      | embedding_model | <a href="#string">string</a> | | The <code>EmbeddingModel.id</code> the cluster's embedding service runs (empty if it can't be reached or is not deployed). Read-only: never a setting, ignored by <code>ConfigureServer</code>. Switching models means redeploying the service; every server then re-embeds in the background, and until a row has been redone it simply isn't a semantic candidate (full-text search still finds it). |
-      | available_models | <a href="#rellm-EmbeddingModel">EmbeddingModel</a> | repeated | The model in use, described (empty when none). Read-only; ignored by <code>ConfigureServer</code>. |
-      | model_chosen_by_cluster | <a href="#bool">bool</a> | | Always true now (kept for older clients): the model is chosen by the cluster's embedding service. |
-      | embedding_service_available | <a href="#bool">bool</a> | | Whether an embedding service is configured for this server (<code>RELLM_EMBEDDING_SERVICE_URL</code>). When false, semantic search can't work no matter what <code>semantic_search_enabled</code> says. Read-only. |
-    </p>
     <p><a name="rellm-SendgridConfig"></a></p>
     <h3 id="sendgridconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#sendgridconfig"><span class="octicon octicon-link"></span></a>SendgridConfig</h3>
     <p>
@@ -10800,24 +11291,76 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
           <td>custom_frontend_host</td>
           <td><a href="#string">string</a></td>
           <td>optional</td>
-          <td>A domain the owner points at this server to serve the subdomain from -- e.g. <code>usersite.com</code> as the frontend for <code>jon.bullcity.social</code>, whose gRPC backend stays <code>jon.&#x26;lt;ExternalCDNConfig.backend_host&#x26;gt;</code>. The owner owns the DNS/CDN for it, like the server's own <code>ExternalCDNConfig.frontend_host</code>. A request whose <code>Host</code> is this domain resolves to the subdomain exactly like <code>&#x26;lt;subdomain&#x26;gt;.&#x26;lt;frontend_host&#x26;gt;</code> does, and the subdomain's virtual <code>ServerConfiguration.external_cdn_config.frontend_host</code> is this domain instead, so pages adopt it as the site's identity -- which makes <code>&#x26;lt;subdomain&#x26;gt;.&#x26;lt;frontend_host&#x26;gt;</code> itself a non-primary address (it still answers, but a page loaded there would turn into this domain). Lower case, a hostname with at least one dot: no scheme, port or path, not an IP address, and not the server's own <code>frontend_host</code>/<code>backend_host</code> or anything beneath them. Unique among users; a domain held by a user whose subdomain is no longer enabled is free for another to take. On <code>SaveSubdomainSettings</code>: unset keeps the stored value, an empty string clears it. Unset in a <code>GetServerConfiguration</code> reply when there is none.</td>
+          <td>A domain the owner points at this server to serve the subdomain from -- e.g. <code>usersite.com</code> as the frontend for <code>jon.bullcity.social</code>, whose gRPC backend stays <code>jon.&#x26;lt;ExternalCDNConfig.backend_host&#x26;gt;</code>. The owner owns the DNS/CDN for it, like the server's own <code>ExternalCDNConfig.frontend_host</code>. A request whose <code>Host</code> is this domain resolves to the subdomain exactly like <code>&#x26;lt;subdomain&#x26;gt;.&#x26;lt;frontend_host&#x26;gt;</code> does, and the subdomain's virtual <code>ServerConfiguration.external_cdn_config.frontend_host</code> is this domain instead, so pages adopt it as the site's identity -- which makes <code>&#x26;lt;subdomain&#x26;gt;.&#x26;lt;frontend_host&#x26;gt;</code> itself a non-primary address (it still answers, but a page loaded there would turn into this domain). Lower case, a hostname with at least one dot: no scheme, port or path, not an IP address, and not the server's own <code>frontend_host</code>/<code>backend_host</code> or anything beneath them. Unique among users; a domain held by a user whose subdomain is no longer enabled is free for another to take. On <code>SaveSubdomainSettings</code>: unset keeps the stored value, an empty string clears it. Unset in a <code>GetServerConfiguration</code> reply when there is none.<br><br><strong>The domain must be proven to be the owner's</strong> before it serves anything: a newly set domain is <em>pending</em> (stored, shown to its owner in <code>User.subdomain</code>, but not resolved, and not the virtual <code>ExternalCDNConfig.frontend_host</code>) until the owner publishes the DNS <code>TXT</code> record <code>custom_frontend_host_challenge</code> describes (at <code>_rellm-challenge.&#x26;lt;the domain&#x26;gt;</code>) and the server sees it. The server looks whenever <code>SaveSubdomainSettings</code> is sent the <em>same</em> <code>custom_frontend_host</code> the user already has while it is still pending (there is no other "verify" call), and a response that now has <code>custom_frontend_host_verified</code> is the answer. A pending domain does not keep anyone else from claiming it (the new claim replaces it); a verified one does, while its owner's subdomain is enabled (<code>frontend_host_taken</code>). In a <code>GetServerConfiguration</code> reply (everyone's view) <code>custom_frontend_host</code> is only ever set when verified.</td>
+        </tr>
+        <tr>
+          <td>site_name</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>The site's own name, shown in place of the owner's display name (their real name, else their username) in the nav, the About tab, the browser title, link previews and the web app manifest (<code>ServerInfo.name</code> of the virtual <code>ServerConfiguration</code>). Public by the owner's own choice, so it is shown even when their profile isn't. Trimmed, at most 100 characters, no control characters. Here -- in <code>User.subdomain</code>, <code>GetServerConfiguration</code>'s <code>subdomain_settings</code> -- it is the <em>stored override</em>: unset when the owner never set one, in which case the virtual <code>ServerInfo.name</code> is the owner's display name. On <code>SaveSubdomainSettings</code>: unset keeps the stored value, an empty string clears it (back to the owner's display name).</td>
+        </tr>
+        <tr>
+          <td>site_short_name</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>The site's short name (<code>ServerInfo.short_name</code> of the virtual <code>ServerConfiguration</code>): the web app manifest's <code>short_name</code>, and what link previews call the site. Defaults to the owner's username. Trimmed, at most 30 characters, no control characters. Same unset / empty-string rules as <code>site_name</code>.</td>
+        </tr>
+        <tr>
+          <td>site_description</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>The site's description, Markdown (<code>ServerInfo.description</code> of the virtual <code>ServerConfiguration</code>): shown on the About tab, in link previews and in the web app manifest. Defaults to the owner's bio -- which is only shown when their profile is visible to the reader; an explicit description is always shown. At most 10,000 characters. Same unset / empty-string rules as <code>site_name</code>.</td>
+        </tr>
+        <tr>
+          <td>custom_tabs</td>
+          <td><a href="#rellm-CustomNavigationTabSet">CustomNavigationTabSet</a></td>
+          <td>optional</td>
+          <td>The site's own navigation: which tabs it shows (and where), what its home page is, and how the tabs are laid out -- the subdomain's counterpart of <code>ServerConfiguration.custom_tabs</code>, with the same validation (distinct paths, reserved paths only for their own tab, ...) plus what a one-user site allows: * tab targets are limited to the pages a subdomain has -- <code>EVENTS_TAB</code>, <code>POSTS_TAB</code>, <code>MEDIA_TAB</code>, <code>VIDEO_TAB</code>, <code>AUDIO_TAB</code>, <code>IMAGES_TAB</code>, <code>ABOUT_TAB</code> -- or a <code>post_id</code>; never People/Market/Home, nor <code>is_profile</code> (the About tab is the owner's profile); * every <code>post_id</code> (a tab's, the home page's, and the home page's <code>pinned_post_ids</code>) must be a post the owner wrote (<code>subdomain_tab_post_not_owned</code>, <code>subdomain_tab_post_not_found</code>); * every <code>icon_media_id</code> must be an existing <code>GLOBAL_PUBLIC</code> media item (anything less would not load for the site's visitors), like a stylesheet's <code>media_ids</code>; * at most 12 tabs, titles at most 40 characters. Here it is the stored value -- unset when the owner never customized the navigation, in which case the virtual <code>ServerConfiguration.custom_tabs</code> is the default subdomain tab set (Events, Posts, Media, Video, Audio, About). On <code>SaveSubdomainSettings</code>: unset keeps the stored value; a set with no <code>home</code>, no <code>tabs</code> and the default <code>tab_style</code> resets the navigation to the default; <code>tabs</code> left empty with a <code>home</code> or <code>tab_style</code> customizes only those, keeping the default tabs.</td>
+        </tr>
+        <tr>
+          <td>site_logo</td>
+          <td><a href="#rellm-ServerLogo">ServerLogo</a></td>
+          <td>optional</td>
+          <td>The site's own logo (<code>ServerInfo.logo</code> of the virtual <code>ServerConfiguration</code>): the square one is the site's favicon (<code>/favicon.ico</code>, <code>/favicon.png</code>), the web app manifest's icon and its link previews' <code>og:image</code>; the wide ones are the nav's wordmark where a frontend has one. Every media id must be an existing <code>GLOBAL_PUBLIC</code> media item (<code>subdomain_logo_media_not_found</code>, <code>subdomain_logo_media_must_be_global_public</code>). The parent server's logo is never shown on a subdomain: with none set here the site has the generic Rellm favicon and no preview image. On <code>SaveSubdomainSettings</code>: unset keeps the stored logo; a <code>ServerLogo</code> with no media id at all clears it.</td>
+        </tr>
+        <tr>
+          <td>site_colors</td>
+          <td><a href="#rellm-ServerColors">ServerColors</a></td>
+          <td>optional</td>
+          <td>The site's colors (<code>ServerInfo.colors</code> of the virtual <code>ServerConfiguration</code>): <code>primary</code> also becomes the web app manifest's theme/background color and the <code>--primary-color</code> of <code>/custom_css.css</code>, <code>navigation</code> the nav's. Each is an ARGB <code>uint32</code> like the server's own. The parent's colors are never shown on a subdomain. On <code>SaveSubdomainSettings</code>: unset keeps the stored colors; a <code>ServerColors</code> with no color at all clears them.</td>
+        </tr>
+        <tr>
+          <td>site_privacy_policy</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>The site's own privacy policy (Markdown). It does not replace the server's -- accounts live on the server and are governed by its policy -- but is shown after it, under a rule, in the virtual <code>ServerInfo.privacy_policy</code> (so on the About tab and during account creation). At most 20,000 characters. Same unset / empty-string rules as <code>site_name</code>.</td>
+        </tr>
+        <tr>
+          <td>site_media_policy</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>The site's own media policy: like <code>site_privacy_policy</code>, appended to the server's <code>ServerInfo.media_policy</code>.</td>
+        </tr>
+        <tr>
+          <td>disable_countabilibar</td>
+          <td><a href="#bool">bool</a></td>
+          <td>optional</td>
+          <td>Overrides <code>ServerInfo.disable_countabilibar</code> for this site: <code>true</code> hides the Countabilibar, <code>false</code> shows it even if the server hides it. Unset in a stored value = follow the server. On <code>SaveSubdomainSettings</code>: unset keeps the stored value (there is no way back to "follow the server" -- send the server's own value instead).</td>
+        </tr>
+        <tr>
+          <td>custom_frontend_host_verified</td>
+          <td><a href="#bool">bool</a></td>
+          <td>optional</td>
+          <td>Whether <code>custom_frontend_host</code> has been proven to be the owner's (see there). Unset when there is no custom domain, and in <code>GetServerConfiguration</code> replies (where a domain is only listed once verified).</td>
+        </tr>
+        <tr>
+          <td>custom_frontend_host_challenge</td>
+          <td><a href="#string">string</a></td>
+          <td>optional</td>
+          <td>While <code>custom_frontend_host</code> is pending: the value of the DNS <code>TXT</code> record to publish at <code>_rellm-challenge.&#x26;lt;custom_frontend_host&#x26;gt;</code> to prove it -- <code>rellm-site-verification=&#x26;lt;random token&#x26;gt;</code>. The token is specific to this claim (a new claim, even of the same domain, has a new one). Unset once verified, when there is no custom domain, and in <code>GetServerConfiguration</code> replies.</td>
         </tr>
       </tbody>
     </table>
-    <p>
-      <strong>The domain must be proven to be the owner's</strong> before it serves anything: a newly set domain is <em>pending</em> (stored, shown to its owner in <code>User.subdomain</code>, but not resolved, and not the virtual <code>ExternalCDNConfig.frontend_host</code>) until the owner publishes the DNS <code>TXT</code> record <code>custom_frontend_host_challenge</code> describes (at <code>_rellm-challenge.&#x26;lt;the domain&#x26;gt;</code>) and the server sees it. The server looks whenever <code>SaveSubdomainSettings</code> is sent the <em>same</em> <code>custom_frontend_host</code> the user already has while it is still pending (there is no other "verify" call), and a response that now has <code>custom_frontend_host_verified</code> is the answer. A pending domain does not keep anyone else from claiming it (the new claim replaces it); a verified one does, while its owner's subdomain is enabled (<code>frontend_host_taken</code>). In a <code>GetServerConfiguration</code> reply (everyone's view) <code>custom_frontend_host</code> is only ever set when verified. |
-      | site_name | <a href="#string">string</a> | optional | The site's own name, shown in place of the owner's display name (their real name, else their username) in the nav, the About tab, the browser title, link previews and the web app manifest (<code>ServerInfo.name</code> of the virtual <code>ServerConfiguration</code>). Public by the owner's own choice, so it is shown even when their profile isn't. Trimmed, at most 100 characters, no control characters. Here -- in <code>User.subdomain</code>, <code>GetServerConfiguration</code>'s <code>subdomain_settings</code> -- it is the <em>stored override</em>: unset when the owner never set one, in which case the virtual <code>ServerInfo.name</code> is the owner's display name. On <code>SaveSubdomainSettings</code>: unset keeps the stored value, an empty string clears it (back to the owner's display name). |
-      | site_short_name | <a href="#string">string</a> | optional | The site's short name (<code>ServerInfo.short_name</code> of the virtual <code>ServerConfiguration</code>): the web app manifest's <code>short_name</code>, and what link previews call the site. Defaults to the owner's username. Trimmed, at most 30 characters, no control characters. Same unset / empty-string rules as <code>site_name</code>. |
-      | site_description | <a href="#string">string</a> | optional | The site's description, Markdown (<code>ServerInfo.description</code> of the virtual <code>ServerConfiguration</code>): shown on the About tab, in link previews and in the web app manifest. Defaults to the owner's bio -- which is only shown when their profile is visible to the reader; an explicit description is always shown. At most 10,000 characters. Same unset / empty-string rules as <code>site_name</code>. |
-      | custom_tabs | <a href="#rellm-CustomNavigationTabSet">CustomNavigationTabSet</a> | optional | The site's own navigation: which tabs it shows (and where), what its home page is, and how the tabs are laid out -- the subdomain's counterpart of <code>ServerConfiguration.custom_tabs</code>, with the same validation (distinct paths, reserved paths only for their own tab, ...) plus what a one-user site allows: * tab targets are limited to the pages a subdomain has -- <code>EVENTS_TAB</code>, <code>POSTS_TAB</code>, <code>MEDIA_TAB</code>, <code>VIDEO_TAB</code>, <code>AUDIO_TAB</code>, <code>IMAGES_TAB</code>, <code>ABOUT_TAB</code> -- or a <code>post_id</code>; never People/Market/Home, nor <code>is_profile</code> (the About tab is the owner's profile); * every <code>post_id</code> (a tab's, the home page's, and the home page's <code>pinned_post_ids</code>) must be a post the owner wrote (<code>subdomain_tab_post_not_owned</code>, <code>subdomain_tab_post_not_found</code>); * every <code>icon_media_id</code> must be an existing <code>GLOBAL_PUBLIC</code> media item (anything less would not load for the site's visitors), like a stylesheet's <code>media_ids</code>; * at most 12 tabs, titles at most 40 characters. Here it is the stored value -- unset when the owner never customized the navigation, in which case the virtual <code>ServerConfiguration.custom_tabs</code> is the default subdomain tab set (Events, Posts, Media, Video, Audio, About). On <code>SaveSubdomainSettings</code>: unset keeps the stored value; a set with no <code>home</code>, no <code>tabs</code> and the default <code>tab_style</code> resets the navigation to the default; <code>tabs</code> left empty with a <code>home</code> or <code>tab_style</code> customizes only those, keeping the default tabs. |
-      | site_logo | <a href="#rellm-ServerLogo">ServerLogo</a> | optional | The site's own logo (<code>ServerInfo.logo</code> of the virtual <code>ServerConfiguration</code>): the square one is the site's favicon (<code>/favicon.ico</code>, <code>/favicon.png</code>), the web app manifest's icon and its link previews' <code>og:image</code>; the wide ones are the nav's wordmark where a frontend has one. Every media id must be an existing <code>GLOBAL_PUBLIC</code> media item (<code>subdomain_logo_media_not_found</code>, <code>subdomain_logo_media_must_be_global_public</code>). The parent server's logo is never shown on a subdomain: with none set here the site has the generic Rellm favicon and no preview image. On <code>SaveSubdomainSettings</code>: unset keeps the stored logo; a <code>ServerLogo</code> with no media id at all clears it. |
-      | site_colors | <a href="#rellm-ServerColors">ServerColors</a> | optional | The site's colors (<code>ServerInfo.colors</code> of the virtual <code>ServerConfiguration</code>): <code>primary</code> also becomes the web app manifest's theme/background color and the <code>--primary-color</code> of <code>/custom_css.css</code>, <code>navigation</code> the nav's. Each is an ARGB <code>uint32</code> like the server's own. The parent's colors are never shown on a subdomain. On <code>SaveSubdomainSettings</code>: unset keeps the stored colors; a <code>ServerColors</code> with no color at all clears them. |
-      | site_privacy_policy | <a href="#string">string</a> | optional | The site's own privacy policy (Markdown). It does not replace the server's -- accounts live on the server and are governed by its policy -- but is shown after it, under a rule, in the virtual <code>ServerInfo.privacy_policy</code> (so on the About tab and during account creation). At most 20,000 characters. Same unset / empty-string rules as <code>site_name</code>. |
-      | site_media_policy | <a href="#string">string</a> | optional | The site's own media policy: like <code>site_privacy_policy</code>, appended to the server's <code>ServerInfo.media_policy</code>. |
-      | disable_countabilibar | <a href="#bool">bool</a> | optional | Overrides <code>ServerInfo.disable_countabilibar</code> for this site: <code>true</code> hides the Countabilibar, <code>false</code> shows it even if the server hides it. Unset in a stored value = follow the server. On <code>SaveSubdomainSettings</code>: unset keeps the stored value (there is no way back to "follow the server" -- send the server's own value instead). |
-      | custom_frontend_host_verified | <a href="#bool">bool</a> | optional | Whether <code>custom_frontend_host</code> has been proven to be the owner's (see there). Unset when there is no custom domain, and in <code>GetServerConfiguration</code> replies (where a domain is only listed once verified). |
-      | custom_frontend_host_challenge | <a href="#string">string</a> | optional | While <code>custom_frontend_host</code> is pending: the value of the DNS <code>TXT</code> record to publish at <code>_rellm-challenge.&#x26;lt;custom_frontend_host&#x26;gt;</code> to prove it -- <code>rellm-site-verification=&#x26;lt;random token&#x26;gt;</code>. The token is specific to this claim (a new claim, even of the same domain, has a new one). Unset once verified, when there is no custom domain, and in <code>GetServerConfiguration</code> replies. |
-    </p>
     <p><a name="rellm-TelnyxConfig"></a></p>
     <h3 id="telnyxconfig"><a class="anchor" aria-hidden="true" tabindex="-1" href="#telnyxconfig"><span class="octicon octicon-link"></span></a>TelnyxConfig</h3>
     <p>
@@ -11613,17 +12156,34 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
           <td>unsecure_localhost_federated_auth_enabled</td>
           <td><a href="#bool">bool</a></td>
           <td>optional</td>
-          <td>If true, this server permits cross-server ("Sign in from...") federated auth to hand tokens to a plaintext <code>http://localhost</code> frontend, for local development. Frontends should otherwise refuse to send/receive federated auth tokens for <code>localhost</code>, and should show a warning to the user whenever they do proceed. Unset (including on servers predating this field) means false.</td>
+          <td>If true, this server permits cross-server ("Sign in from...") federated auth to hand tokens to a plaintext <code>http://localhost</code> frontend, for local development. Frontends should otherwise refuse to send/receive federated auth tokens for <code>localhost</code>, and should show a warning to the user whenever they do proceed. Unset (including on servers predating this field) means false.<br><br>Note this is only a frontend-enforced measure: the backend can't stop a modified client from moving its own tokens wherever it likes.</td>
+        </tr>
+        <tr>
+          <td>facebook_auth_config</td>
+          <td><a href="#rellm-FacebookAuthConfig">FacebookAuthConfig</a></td>
+          <td>optional</td>
+          <td>Facebook authentication configuration for the server. If set, allows users to create Facebook (and Instagram) SyncDestinations for their Posts and Occasions.</td>
+        </tr>
+        <tr>
+          <td>x_twitter_auth_config</td>
+          <td><a href="#rellm-XTwitterAuthConfig">XTwitterAuthConfig</a></td>
+          <td>optional</td>
+          <td>X (Twitter) authentication configuration for the server. If set, allows users to create X (Twitter) SyncDestinations for their Posts and Occasions - an admin registers one X Developer App here, and every user on the server connects their own X account through it via OAuth, the same relationship <code>facebook_auth_config</code> has to individual Facebook Pages. Until set, <a href="#rellm-XTwitterAccount"><code>XTwitterAccount</code></a> SyncDestinations always fail with <code>x_twitter_app_not_configured</code>.</td>
+        </tr>
+        <tr>
+          <td>mastodon_servers</td>
+          <td><a href="#rellm-MastodonServer">MastodonServer</a></td>
+          <td>repeated</td>
+          <td>Mastodon instances this server has a registered OAuth app on, letting users connect/read their own account on that instance. Unlike Facebook/X, Mastodon has no single central platform to register an app against - every instance is its own separate OAuth authority, so an admin has to register an app on each instance individually before users on it can connect. If a user's instance isn't listed here, clients should surface a "not configured" alert rather than attempting to open an OAuth popup with no app to authorize against. (A client could instead dynamically self-register a throwaway app with the instance directly, via Mastodon's own <code>POST /api/v1/apps</code>, and skip this entirely - Mastodon itself supports that. But that's a client-side choice the Rellm protocol doesn't get involved in either way: this field only covers the admin-pre-registered path, which is what lets an app ID be shown/reused consistently across every client on this server rather than each one self-registering its own.)</td>
+        </tr>
+        <tr>
+          <td>bluesky_servers</td>
+          <td><a href="#rellm-BlueskyServer">BlueskyServer</a></td>
+          <td>repeated</td>
+          <td>Bluesky/AT Protocol AppViews clients may read public posts from without any account - see <a href="#rellm-BlueskyServer"><code>BlueskyServer</code></a>. Unlike <code>mastodon_servers</code>, there are no secrets here: AT Protocol has no per-client app registration, so this list is purely a "which AppViews should clients browse by default" recommendation, mirroring <code>servers</code>' <code>configured_by_default</code>/ <code>pinned_by_default</code>.</td>
         </tr>
       </tbody>
     </table>
-    <p>
-      Note this is only a frontend-enforced measure: the backend can't stop a modified client from moving its own tokens wherever it likes. |
-      | facebook_auth_config | <a href="#rellm-FacebookAuthConfig">FacebookAuthConfig</a> | optional | Facebook authentication configuration for the server. If set, allows users to create Facebook (and Instagram) SyncDestinations for their Posts and Occasions. |
-      | x_twitter_auth_config | <a href="#rellm-XTwitterAuthConfig">XTwitterAuthConfig</a> | optional | X (Twitter) authentication configuration for the server. If set, allows users to create X (Twitter) SyncDestinations for their Posts and Occasions - an admin registers one X Developer App here, and every user on the server connects their own X account through it via OAuth, the same relationship <code>facebook_auth_config</code> has to individual Facebook Pages. Until set, <a href="#rellm-XTwitterAccount"><code>XTwitterAccount</code></a> SyncDestinations always fail with <code>x_twitter_app_not_configured</code>. |
-      | mastodon_servers | <a href="#rellm-MastodonServer">MastodonServer</a> | repeated | Mastodon instances this server has a registered OAuth app on, letting users connect/read their own account on that instance. Unlike Facebook/X, Mastodon has no single central platform to register an app against - every instance is its own separate OAuth authority, so an admin has to register an app on each instance individually before users on it can connect. If a user's instance isn't listed here, clients should surface a "not configured" alert rather than attempting to open an OAuth popup with no app to authorize against. (A client could instead dynamically self-register a throwaway app with the instance directly, via Mastodon's own <code>POST /api/v1/apps</code>, and skip this entirely - Mastodon itself supports that. But that's a client-side choice the Rellm protocol doesn't get involved in either way: this field only covers the admin-pre-registered path, which is what lets an app ID be shown/reused consistently across every client on this server rather than each one self-registering its own.) |
-      | bluesky_servers | <a href="#rellm-BlueskyServer">BlueskyServer</a> | repeated | Bluesky/AT Protocol AppViews clients may read public posts from without any account - see <a href="#rellm-BlueskyServer"><code>BlueskyServer</code></a>. Unlike <code>mastodon_servers</code>, there are no secrets here: AT Protocol has no per-client app registration, so this list is purely a "which AppViews should clients browse by default" recommendation, mirroring <code>servers</code>' <code>configured_by_default</code>/ <code>pinned_by_default</code>. |
-    </p>
     <p><a name="rellm-GetServiceVersionResponse"></a></p>
     <h3 id="getserviceversionresponse"><a class="anchor" aria-hidden="true" tabindex="-1" href="#getserviceversionresponse"><span class="octicon octicon-link"></span></a>GetServiceVersionResponse</h3>
     <p>Version information for the Rellm server.</p>

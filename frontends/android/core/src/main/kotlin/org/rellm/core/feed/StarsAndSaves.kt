@@ -66,13 +66,17 @@ object FederatedPostId {
     private fun blueskyRouteId(uri: String): String =
         if (uri.startsWith("at://")) uri.removePrefix("at://").replace("/app.bsky.feed.post/", "~") else uri
 
-    /** `https://{instance}/@{name}/{id}` or `https://{instance}/users/{name}/statuses/{id}` as `{id}@mastodon:{instance}`. */
+    /**
+     * `https://{instance}/@{name}/{id}`, `https://{instance}/users/{name}/statuses/{id}` or `https://{instance}/ap/users/{number}/statuses/{id}` as
+     * `{id}@mastodon:{instance}`.
+     */
     private fun mastodonOrigin(url: String): String? {
         val parts = url.split("/")
         if (parts.size < 5 || parts[0] != "https:" || parts[1].isNotEmpty() || parts[2].isEmpty()) return null
         // `/@name@elsewhere/{id}` is an instance's own page for someone else's status, so not its origin.
         val isPage = parts.size == 5 && parts[3].startsWith("@") && '@' !in parts[3].drop(1)
-        val isObject = parts.size == 7 && parts[3] == "users" && parts[5] == "statuses"
+        val isObject = (parts.size == 7 && parts[3] == "users" && parts[5] == "statuses") ||
+            (parts.size == 8 && parts[3] == "ap" && parts[4] == "users" && parts[6] == "statuses")
         val id = parts.last()
         if ((!isPage && !isObject) || id.isEmpty() || !id.all { it in '0'..'9' }) return null
         return "$id@mastodon:${parts[2].lowercase()}"
@@ -361,11 +365,12 @@ data class MarkedItem(
          * Posts and media in one list, most recently marked first. If one kind has more than was read, what the other has from before the last item
          * read is left out: it would stand where the unread ones belong.
          */
-        fun merge(posts: List<MarkedItem>, morePosts: Boolean, media: List<MarkedItem>, moreMedia: Boolean): List<MarkedItem> {
+        fun merge(posts: List<MarkedItem>, morePosts: Boolean, media: List<MarkedItem>, moreMedia: Boolean): MarkedPage {
             fun at(item: MarkedItem) = item.markedAt ?: Instant.MIN
             fun readTo(items: List<MarkedItem>, more: Boolean) = if (more) items.minOfOrNull(::at) ?: Instant.MIN else Instant.MIN
             val from = maxOf(readTo(posts, morePosts), readTo(media, moreMedia))
-            return (posts + media).filter { at(it) >= from }.sortedByDescending(::at)
+            val (recentMedia, olderMedia) = media.partition { at(it) >= from }
+            return MarkedPage((posts.filter { at(it) >= from } + recentMedia).sortedByDescending(::at), morePosts || moreMedia, olderMedia)
         }
     }
 }
@@ -419,14 +424,18 @@ suspend fun RellmDataSource.starredBy(id: String, page: Int): StarredByPage =
     if (FederatedMediaId.isMedia(id)) mediaStars(listOf(id), page).let { r -> StarredByPage(r.starredByList.map { StarredBy(adapter.author(it.user), it.starredAt.toInstant()) }, r.hasNextPage) }
     else federatedStars(listOf(id), page).let { r -> StarredByPage(r.starredByList.map { StarredBy(adapter.author(it.user), it.starredAt.toInstant()) }, r.hasNextPage) }
 
-data class MarkedPage(val items: List<MarkedItem>, val hasMore: Boolean)
+/**
+ * [hasMore]: there are others. [olderMedia]: what was read, but isn't in [items] as there are posts to come before it ([MarkedItem.merge]); the list of
+ * media alone has it.
+ */
+data class MarkedPage(val items: List<MarkedItem>, val hasMore: Boolean, val olderMedia: List<MarkedItem> = emptyList())
 
-/** The account's stars or saves, posts and media in one list, latest first: up to [limit] of each. `hasMore`: there are others. */
+/** The account's stars or saves, posts and media in one list, latest first: up to [limit] of each. */
 suspend fun RellmDataSource.marked(mark: Mark, limit: Int): MarkedPage = coroutineScope {
     val posts = async { collect(limit) { markedPosts(mark, it) } }
     val media = async { collect(limit) { markedMedia(mark, it) } }
     val (ofPosts, ofMedia) = posts.await() to media.await()
-    MarkedPage(MarkedItem.merge(ofPosts.items, ofPosts.hasMore, ofMedia.items, ofMedia.hasMore), ofPosts.hasMore || ofMedia.hasMore)
+    MarkedItem.merge(ofPosts.items, ofPosts.hasMore, ofMedia.items, ofMedia.hasMore)
 }
 
 private suspend fun collect(limit: Int, page: suspend (Int) -> MarkedPage): MarkedPage {

@@ -162,6 +162,10 @@ fn a_post_the_user_cannot_see_cannot_be_marked_but_can_be_unmarked() {
 
         let post = public_post(conn, &author);
         save_post(request(&post), &fan, conn)?;
+        star_post(request(&post), &Some(&author), conn)?;
+        for _ in 0..3 {
+            star_post(request(&post), &None, conn)?;
+        }
         update(posts::table.find(post.id)).set(posts::visibility.eq(Visibility::Private.to_string_visibility())).execute(conn).unwrap();
 
         // Still listed, so it can be taken off, but without saying anything about the post any more.
@@ -170,7 +174,13 @@ fn a_post_the_user_cannot_see_cannot_be_marked_but_can_be_unmarked() {
         assert_eq!(saved[0].post_id, post.id.to_proto_id());
         assert!(saved[0].post.is_none());
         assert!(get_federated_stars(stars_request(&[&post.id.to_proto_id()]), &Some(&fan), &[], conn)?.stars.is_empty());
-        unsave_post(request(&post), &fan, conn)?;
+        let counts = |p: Post| (p.authenticated_star_count, p.unauthenticated_star_count);
+        assert_eq!(counts(unsave_post(request(&post), &fan, conn)?), (0, 0), "how many stars it has is not theirs to know");
+        assert_eq!(counts(unstar_post(request(&post), &Some(&fan), conn)?), (0, 0));
+        assert_eq!(counts(unstar_post(request(&post), &None, conn)?), (0, 0));
+        let unstarred = unstar_federated_post(federated(&post.id.to_proto_id()), &fan, &[], conn)?;
+        assert_eq!((unstarred.star_count, unstarred.unauthenticated_star_count), (0, 0));
+        assert_eq!(counts(save_post(request(&post), &author, conn)?), (1, 2));
         assert!(get_saved_posts(GetSavedPostsRequest::default(), &fan, conn)?.posts.is_empty());
         Ok(())
     });

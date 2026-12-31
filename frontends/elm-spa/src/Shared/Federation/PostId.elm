@@ -37,7 +37,7 @@ forPost host post =
         post.id ++ "@" ++ String.toLower host
 
 
-{-| `https://{instance}/@{name}/{id}` or `https://{instance}/users/{name}/statuses/{id}` as `{id}@mastodon:{instance}`.
+{-| `https://{instance}/@{name}/{id}`, `https://{instance}/users/{name}/statuses/{id}` or `https://{instance}/ap/users/{number}/statuses/{id}` as `{id}@mastodon:{instance}`.
 -}
 mastodonOrigin : String -> Maybe String
 mastodonOrigin url =
@@ -60,6 +60,9 @@ mastodonOrigin url =
                 Nothing
 
         [ "https:", "", instance, "users", _, "statuses", id ] ->
+            named instance id
+
+        [ "https:", "", instance, "ap", "users", _, "statuses", id ] ->
             named instance id
 
         _ ->

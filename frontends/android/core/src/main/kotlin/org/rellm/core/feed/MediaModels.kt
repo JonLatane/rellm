@@ -70,8 +70,8 @@ data class MediaItem(
         }
 
     companion object {
-        /** A post's attachment as a playable/viewable item. */
-        fun ofAttachment(media: FeedMedia, source: FeedSource): MediaItem {
+        /** A post's attachment as a playable/viewable item. One of a Mastodon or Bluesky [post] is starred and saved by that post. */
+        fun ofAttachment(media: FeedMedia, source: FeedSource, post: FeedPost? = null): MediaItem {
             val kind = when (media.kind) {
                 FeedMediaKind.IMAGE -> MediaKind.IMAGE
                 FeedMediaKind.VIDEO -> MediaKind.VIDEO
@@ -93,7 +93,7 @@ data class MediaItem(
             return MediaItem(
                 id = id, mediaId = mediaId, source = source, name = media.alt.ifEmpty { null }, contentType = contentType, kind = kind, authorId = media.ownerId,
                 thumbnailUrl = media.previewUrl, viewUrl = if (kind == MediaKind.IMAGE) media.url else null, fileUrl = media.url,
-                isExternal = source.kind != SourceKind.RELLM, isLoopingClip = media.isLooping && kind == MediaKind.VIDEO, aspectRatio = media.aspectRatio,
+                isExternal = source.kind != SourceKind.RELLM, carrier = post?.takeIf { source.kind != SourceKind.RELLM }?.let(::CarrierPost), isLoopingClip = media.isLooping && kind == MediaKind.VIDEO, aspectRatio = media.aspectRatio,
             )
         }
     }

@@ -595,8 +595,15 @@
   padding: 0.05rem 0.3rem;
 }
 
+/* (A `button`, where it can be pressed.) */
 .post-star {
   display: inline-block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
   cursor: pointer;
   transition: color 0.2s ease, transform 0.15s ease;
 }

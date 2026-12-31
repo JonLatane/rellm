@@ -68,7 +68,7 @@ import Components.Users as Users
 import Gen.Route
 import Grpc
 import Html exposing (Html, a, button, div, h1, option, select, span, text)
-import Html.Attributes exposing (attribute, class, href, id, rel, selected, style, target, title, value)
+import Html.Attributes exposing (attribute, class, href, id, rel, selected, style, target, title, type_, value)
 import Html.Events
 import Proto.Rellm exposing (GetPostsResponse, Post, SyncDestination, defaultGetPostsRequest, defaultPost, unwrapPost)
 import Proto.Rellm.Moderation exposing (Moderation(..))
@@ -470,9 +470,16 @@ the same way. `stopPropagation`/`preventDefault` keep a click here from also fol
 starButton : String -> StarsView msg -> Html msg
 starButton postServerHost stars =
     let
+        -- (A real button, also inside a card that is a link: a press or a key on it is its own.)
         mark : String -> String -> Bool -> Maybe msg -> List (Html msg) -> Html msg
         mark markClass label on maybeMsg =
-            span
+            (case maybeMsg of
+                Just _ ->
+                    button
+
+                Nothing ->
+                    span
+            )
                 (classes
                     (hostnameToCSSClass postServerHost
                         :: "post-star"
@@ -488,7 +495,7 @@ starButton postServerHost stars =
                     :: (case maybeMsg of
                             Just msg ->
                                 [ stopPropagationAndPreventDefaultOnClick msg
-                                , attribute "role" "button"
+                                , type_ "button"
                                 , attribute "aria-label" label
                                 , attribute "aria-pressed"
                                     (if on then

@@ -61,7 +61,7 @@ final class StarredModel: ObservableObject {
         let accounts = markingAccounts
         places += stars.places(mark, item, accounts: accounts)
         for account in accounts where !places.contains(where: { $0.accountId == account.id }) {
-            guard lists.first(where: { $0.id == AccountList.id(mark, account.id) })?.items.contains(where: { $0.id == item.id }) ?? false else { continue }
+            guard lists.first(where: { $0.id == AccountList.id(mark, account.id) })?.names(item.id) ?? false else { continue }
             let isOwn = !item.isMedia && item.source.kind == .rellm && item.source.host.lowercased() == account.host.lowercased()
             places.append(isOwn ? .ownServer(accountId: account.id) : .otherServer(accountId: account.id, host: account.host))
         }
@@ -216,6 +216,8 @@ final class StarredModel: ObservableObject {
         guard !session.isDemo else { return }
         change { $0.sync(book: session.book, main: session.mainHost) }
         ask()
+        rereadStarredBy()
+        forgetStaleDetails()
         await loadLists()
     }
 
@@ -223,6 +225,8 @@ final class StarredModel: ObservableObject {
 
     struct StarredByServer: Identifiable, Equatable {
         var host: String
+        /// As whom the server was asked (`AccountBook.context(for:)`): it names only people that reader may see.
+        var context: [String]
         var people: [StarredBy] = []
         var page = 0
         var hasMore = false
@@ -236,37 +240,56 @@ final class StarredModel: ObservableObject {
 
     func toggleStarredBy(_ item: Markable) {
         if starredBy[item.id] != nil { starredBy[item.id] = nil; return }
-        let hosts = session.book.shownRellmServers(main: session.mainHost).filter { !stars.unsupported.contains($0) }
-        starredBy[item.id] = hosts.map { StarredByServer(host: $0) }
-        for host in hosts { loadStarredBy(item, host: host, page: 0) }
+        let servers = unreadStarredBy()
+        starredBy[item.id] = servers
+        for server in servers { loadStarredBy(item.id, server) }
+    }
+
+    private func unreadStarredBy() -> [StarredByServer] {
+        session.book.shownRellmServers(main: session.mainHost).filter { !stars.unsupported.contains($0) }
+            .map { StarredByServer(host: $0, context: session.book.context(for: FeedSource(kind: .rellm, host: $0))) }
+    }
+
+    /// The open lists follow the accounts: a server that is now asked as someone else is read again, one that was switched off goes.
+    private func rereadStarredBy() {
+        guard !starredBy.isEmpty else { return }
+        let current = unreadStarredBy()
+        for (id, known) in starredBy {
+            let servers = current.map { server in known.first { $0.host == server.host && $0.context == server.context } ?? server }
+            guard servers != known else { continue }
+            starredBy[id] = servers
+            for server in servers where !known.contains(where: { $0.host == server.host && $0.context == server.context }) { loadStarredBy(id, server) }
+        }
     }
 
     func moreStarredBy(_ item: Markable, host: String) {
         guard let known = starredBy[item.id]?.first(where: { $0.host == host }), !known.loading else { return }
-        updateStarredBy(item, host) { $0.loading = true; $0.failed = false }
-        loadStarredBy(item, host: host, page: known.page)
+        updateStarredBy(item.id, known) { $0.loading = true; $0.failed = false }
+        loadStarredBy(item.id, known)
     }
 
-    private func updateStarredBy(_ item: Markable, _ host: String, _ change: (inout StarredByServer) -> Void) {
-        guard let index = starredBy[item.id]?.firstIndex(where: { $0.host == host }) else { return }
-        change(&starredBy[item.id]![index])
+    /// Changes a server's list, if it is still as far along as `known`, and read by the same reader.
+    private func updateStarredBy(_ id: String, _ known: StarredByServer, _ change: (inout StarredByServer) -> Void) {
+        guard let index = starredBy[id]?.firstIndex(where: { $0.host == known.host && $0.context == known.context && $0.page == known.page }) else { return }
+        change(&starredBy[id]![index])
     }
 
-    private func loadStarredBy(_ item: Markable, host: String, page: Int) {
+    /// Reads the page after what `known` has.
+    private func loadStarredBy(_ id: String, _ known: StarredByServer) {
         Task {
             do {
-                guard let data = session.dataSource(host: host) else { throw AccountError.unknownAccount }
-                let (people, hasMore) = try await data.starredBy(item.id, page: page)
-                updateStarredBy(item, host) { list in
+                guard let data = session.dataSource(host: known.host) else { throw AccountError.unknownAccount }
+                let (people, hasMore) = try await data.starredBy(id, page: known.page)
+                updateStarredBy(id, known) { list in
                     // (Someone who starred it meanwhile moves the pages along: nobody is listed twice.)
-                    let known = Set(list.people.map(\.id))
-                    list.people += people.filter { !known.contains($0.id) }
-                    list.page = page + 1
+                    let listed = Set(list.people.map(\.id))
+                    list.people += people.filter { !listed.contains($0.id) }
+                    list.page += 1
                     list.hasMore = hasMore
                     list.loading = false
                 }
             } catch {
-                updateStarredBy(item, host) { $0.loading = false; $0.failed = true }
+                updateStarredBy(id, known) { $0.loading = false; $0.failed = true }
             }
         }
     }
@@ -284,7 +307,9 @@ final class StarredModel: ObservableObject {
 
     @Published private var details: [String: Detail] = [:]
     private var detailsRead: [String: Int] = [:]
-    /// Moves on with every pull to refresh, when what is shown is read again.
+    /// As whom each was read (`AccountBook.context(for:)`): an account that is gone leaves nothing behind that only it could see.
+    private var detailContexts: [String: (source: FeedSource, context: [String])] = [:]
+    /// Moves on with every pull to refresh, and when an account that something was read as changes: what is shown is read again.
     @Published private(set) var revision = 0
 
     /// What to draw for it; nil while it is being read.
@@ -305,10 +330,14 @@ final class StarredModel: ObservableObject {
         }
         guard again || detailsRead[item.id] != revision, !session.isDemo else { return }
         detailsRead[item.id] = revision
+        let context = session.book.context(for: item.source)
+        detailContexts[item.id] = (item.source, context)
         if again { details[item.id] = nil }
         do {
-            details[item.id] = try await fetch(item)
+            let detail = try await fetch(item)
+            if detailContexts[item.id]?.context == context { details[item.id] = detail }
         } catch {
+            guard detailContexts[item.id]?.context == context else { return }
             if Task.isCancelled { detailsRead[item.id] = nil; return }
             // Gone, or not theirs to see: that is an answer. Anything else (a server that didn't) is left to try again.
             let isGone = switch error {
@@ -318,6 +347,17 @@ final class StarredModel: ObservableObject {
             }
             if isGone { details[item.id] = .gone } else if details[item.id] == nil { details[item.id] = .failed }
         }
+    }
+
+    private func forgetStaleDetails() {
+        let stale = detailContexts.filter { session.book.context(for: $0.value.source) != $0.value.context }.map(\.key)
+        guard !stale.isEmpty else { return }
+        for id in stale {
+            details[id] = nil
+            detailsRead[id] = nil
+            detailContexts[id] = nil
+        }
+        revision += 1
     }
 
     private func fetch(_ item: MarkedItem) async throws -> Detail {
@@ -347,6 +387,9 @@ final class StarredModel: ObservableObject {
         var badge: String
         var avatarURL: URL?
         var items: [MarkedItem] = []
+        /// The media that isn't in `items` as there are unread posts to come before it (`MarkedItem.merge`). Only My Media, which lists
+        /// media alone, shows these.
+        var olderMedia: [MarkedItem] = []
         /// Where the next (older) page continues; nil when the list has been read to its end (and always for a Rellm account, whose
         /// list is read up to `maxListed` at once).
         var next: String?
@@ -361,6 +404,8 @@ final class StarredModel: ObservableObject {
         /// Which incarnation of the account's list this is: a read that began for an earlier one (the account was switched off
         /// and on again meanwhile) must not write into this one.
         var epoch = UUID()
+
+        func names(_ itemId: String) -> Bool { items.contains { $0.id == itemId } || olderMedia.contains { $0.id == itemId } }
 
         var id: String { Self.id(mark, accountId) }
         static func id(_ mark: Mark, _ accountId: String) -> String { "\(mark)|\(accountId)" }
@@ -446,6 +491,7 @@ final class StarredModel: ObservableObject {
 
     private struct Page {
         var items: [MarkedItem]
+        var olderMedia: [MarkedItem] = []
         var next: String?
         var hasMore: Bool
     }
@@ -458,8 +504,8 @@ final class StarredModel: ObservableObject {
             guard let account = book.rellm.first(where: { $0.id == list.accountId }), let data = session.dataSource(host: account.host, account: account.id)
             else { throw CancellationError() }
             do {
-                let (items, hasMore) = try await data.marked(list.mark, limit: Self.maxListed)
-                return Page(items: items, next: nil, hasMore: hasMore)
+                let (items, olderMedia, hasMore) = try await data.marked(list.mark, limit: Self.maxListed)
+                return Page(items: items, olderMedia: olderMedia, next: nil, hasMore: hasMore)
             } catch let error as RPCError where error.code == RPCError.unimplemented {
                 // A server from before accounts could star or save has no list to fail to read.
                 change { $0.markUnsupported(account.host) }
@@ -514,6 +560,7 @@ final class StarredModel: ObservableObject {
                             overrides[key(list, item)] == true && !incoming.contains { Self.isSame($0, item) }
                         }
                         list.items = fresh + incoming
+                        list.olderMedia = page.olderMedia.filter { overrides[key(list, $0)] == nil }
                         added = list.items.count
                     } else {
                         // (A status can arrive under the account's own instance's id while a copy seen through another instance is
@@ -576,6 +623,7 @@ final class StarredModel: ObservableObject {
         guard let index = lists.firstIndex(where: { $0.id == AccountList.id(mark, accountId) }) else { return }
         overrides[key(lists[index], item)] = on
         lists[index].items.removeAll { Self.isSame($0, item) }
+        lists[index].olderMedia.removeAll { Self.isSame($0, item) }
         if on { lists[index].items.insert(item, at: 0) }
     }
 

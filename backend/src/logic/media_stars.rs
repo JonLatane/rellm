@@ -37,7 +37,8 @@ fn parse_any_media_id(raw: &str, own_hosts: &[String]) -> Result<AnyMediaId, Sta
 }
 
 /// `StarMedia`/`UnstarMedia`/`SaveMedia`/`UnsaveMedia`: puts `mark` on a media item for the user, or takes it off. As for posts, only an item of
-/// this server that the user can see can be marked, and taking a mark off needs no such check.
+/// this server that the user can see can be marked. Taking a mark off needs no such check, but then the answer doesn't say how many stars an
+/// item the user can't see has.
 pub fn mark_media(
     mark: PostMark,
     on: bool,
@@ -48,11 +49,16 @@ pub fn mark_media(
 ) -> Result<MediaStars, Status> {
     let stars = match parse_any_media_id(&request.media_id, own_hosts)? {
         AnyMediaId::Local(id) => {
-            if on && crate::rpcs::visible_media_ids(&Some(user), &[id], conn)?.is_empty() {
+            let visible = !crate::rpcs::visible_media_ids(&Some(user), &[id], conn)?.is_empty();
+            if on && !visible {
                 return Err(Status::new(Code::NotFound, "media_not_found"));
             }
             models::set_media_mark(mark, on, user.id, id, conn).map_err(internal)?;
-            load_local(&[id], &Some(user), conn)?.remove(&id)
+            let mut stars = load_local(&[id], &Some(user), conn)?.remove(&id).unwrap_or_default();
+            if !visible {
+                stars.star_count = 0;
+            }
+            Some(stars)
         }
         AnyMediaId::Federated(id) => {
             models::set_federated_media_mark(mark, on, user.id, &id, conn).map_err(internal)?;
