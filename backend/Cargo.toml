@@ -30,7 +30,7 @@ tokio = { version = "1.20.0", features = [
 ] }
 tokio-stream = "0.1.15"
 tonic = { version = "0.14.6", features = [
-  "tls-ring",
+  "tls-aws-lc",
   "tls-native-roots",
   "tls-webpki-roots",
   "gzip",
@@ -52,8 +52,8 @@ hyper-util = { version = "0.1.21", features = [
   "tokio",
 ] }
 http-body-util = "0.1.5"
-# `ring` only: see the note on `reqwest`.
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+# `aws-lc-rs` only: see the note on `rustls`.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12", "logging"] }
 rocket = "0.5.2"
 rocket_async_compression = "0.6.1"
 async-compression = "0.4.12"
@@ -80,6 +80,8 @@ serde_json = "1.0.127"
 dotenvy = "0.15.7"
 bcrypt = "0.19.3"
 bs58 = "0.5.1"
+# Hashes, HMACs, random bytes, and the signatures other services dictate (ES256, RS256, Ed25519) -- never TLS, whose key
+# exchange is aws-lc-rs' (see the note on `rustls`).
 ring = "0.17.8"
 regex = "1.10.6"
 itertools = "0.15.0"
@@ -103,7 +105,10 @@ ico = "0.5.0"
 # For Preview Generator images only
 headless_chrome = "1.0.14"
 
-rustls = { version = "0.23.43", features = ["ring"] }
+# All our rustls TLS, in and out, uses the aws-lc-rs provider `init_crypto` (lib.rs) installs: unlike `ring` it has the
+# hybrid post-quantum key exchange X25519MLKEM768, which `prefer-post-quantum` offers first (clients and servers without
+# it still get X25519). Keep `ring` off tonic, tokio-rustls, reqwest and lettre, so none of them can fall back to it.
+rustls = { version = "0.23.43", features = ["aws-lc-rs", "prefer-post-quantum"] }
 
 rand = "0.10.2"
 http = "1.5.0"
@@ -127,20 +132,18 @@ reqwest = { version = "0.13", default-features = false, features = [
   "multipart",
   # APNs (`web_push::apns`) is HTTP/2 only.
   "http2",
-  # Avoids pulling in the aws-lc-rs crypto backend (which reqwest's plain
-  # "rustls" feature defaults to); we install the ring CryptoProvider
-  # globally at startup (see lib.rs) and rely on that everywhere, matching
-  # tonic's "tls-ring" feature.
+  # Uses the CryptoProvider we install globally at startup (see lib.rs and the
+  # note on `rustls`) rather than picking one of its own.
   "rustls-no-provider",
 ] }
 # SMTP submission (STARTTLS/implicit TLS + AUTH) for `logic::contact_methods::stalwart_email`. Explicit
-# features: `ring` + `webpki-roots` keep us off the aws-lc-rs backend (see the note on `reqwest`) and
+# features: `aws-lc-rs` matches our other TLS (see the note on `rustls`) and `webpki-roots` keeps us
 # off native-tls/openssl; the default `pool`/`hostname` features aren't needed.
 lettre = { version = "0.11.23", default-features = false, features = [
   "smtp-transport",
   "builder",
   "rustls",
-  "ring",
+  "aws-lc-rs",
   "webpki-roots",
 ] }
 rrule = "0.14"

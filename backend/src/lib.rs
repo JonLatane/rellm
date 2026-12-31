@@ -73,13 +73,17 @@ pub fn bind_address() -> String {
 }
 
 /// Idempotent: reqwest and tonic both require a process-wide rustls `CryptoProvider` to be
-/// installed (they're built with `rustls-no-provider`/`tls-ring` rather than a TLS backend that
+/// installed (they're built with `rustls-no-provider`/`tls-aws-lc` rather than a TLS backend that
 /// installs one for us), so every entry point -- `main`s and the test harness alike -- must be
 /// able to call this safely, including more than once from the same process.
+///
+/// The provider is aws-lc-rs for its hybrid post-quantum key exchange (X25519MLKEM768), which `ring` lacks: without it,
+/// recorded traffic could be decrypted once a large enough quantum computer exists. The public HTTPS listener
+/// (`servers::front`) uses it too.
 pub fn init_crypto() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
-        rustls::crypto::ring::default_provider()
+        rustls::crypto::aws_lc_rs::default_provider()
             .install_default()
             .expect("Failed to install rustls crypto provider");
     });

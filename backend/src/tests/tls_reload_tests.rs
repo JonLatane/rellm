@@ -13,6 +13,11 @@ use std::{
 
 use diesel::{r2d2::{ConnectionManager, Pool}, PgConnection};
 use s3::{creds::Credentials, Bucket, Region};
+use tokio_rustls::rustls::{
+    crypto::{aws_lc_rs::kx_group, CryptoProvider, SupportedKxGroup},
+    pki_types::{pem::PemObject, CertificateDer, ServerName},
+    ClientConfig, NamedGroup, RootCertStore,
+};
 
 use crate::{
     protos::rellm_client::RellmClient,
@@ -272,6 +277,50 @@ async fn secure_port_serves_renewed_certificates_without_restart() {
     install(dir.path(), "two");
     wait("cert-two").await.unwrap();
     assert_serves_grpc_web(dir.path(), &base).await;
+
+    server.abort();
+    clear_tls_env();
+}
+
+/// The key exchange the listener on `port` agrees on with a client that offers `groups`.
+async fn negotiated_group(dir: &Path, port: u16, groups: Vec<&'static dyn SupportedKxGroup>) -> NamedGroup {
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from_pem_file(dir.join("one.crt")).unwrap()).unwrap();
+    let mut provider = (**CryptoProvider::get_default().expect("`init_crypto` installs one")).clone();
+    provider.kx_groups = groups;
+    let config = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let socket = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from("site.test").unwrap(), socket)
+        .await
+        .expect("a TLS handshake");
+    stream.get_ref().1.negotiated_key_exchange_group().unwrap().name()
+}
+
+/// Traffic recorded today can't be decrypted by a later quantum computer: our listener and our own clients (which all
+/// use the installed provider's defaults) pick the hybrid key exchange. A client without it still connects.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tls_prefers_a_post_quantum_key_exchange() {
+    if !have_openssl() {
+        eprintln!("openssl not installed; skipping");
+        return;
+    }
+    let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    mint(dir.path(), "one", "cert-one");
+    install(dir.path(), "one");
+    let port = free_port();
+    let server = start(dir.path(), &[(port, PortMode::Secure)]).await;
+    eventually("443 opens", async || listening(port)).await;
+
+    let defaults = CryptoProvider::get_default().unwrap().kx_groups.clone();
+    assert_eq!(defaults[0].name(), NamedGroup::X25519MLKEM768, "what our clients offer first");
+    assert_eq!(negotiated_group(dir.path(), port, defaults).await, NamedGroup::X25519MLKEM768);
+    assert_eq!(negotiated_group(dir.path(), port, vec![kx_group::X25519]).await, NamedGroup::X25519);
 
     server.abort();
     clear_tls_env();
