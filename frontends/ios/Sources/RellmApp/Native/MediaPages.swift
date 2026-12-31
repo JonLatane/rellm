@@ -246,7 +246,7 @@ struct MediaManagement {
     var delete: () -> Void
 }
 
-/// The items of a media item's menu: queueing it, the post it is from and whose it is, its link, and editing or deleting it for those who can.
+/// The items of a media item's menu: queueing it, starring and saving it, the post it is from and whose it is, its link, and editing or deleting it for those who can.
 struct MediaActions: View {
     let item: MediaItem
     var accountId: String?
@@ -257,7 +257,7 @@ struct MediaActions: View {
     var askToDelete: (() -> Void)?
     @Environment(\.openRoute) private var openRoute
 
-    var isEmpty: Bool { !PlaybackQueue.accepts(item) && item.postRoute == nil && profile == nil && link == nil && edit == nil && askToDelete == nil }
+    var isEmpty: Bool { !PlaybackQueue.accepts(item) && item.marked == nil && item.postRoute == nil && profile == nil && link == nil && edit == nil && askToDelete == nil }
 
     /// What "Copy Link" copies: the item's own address on its server (none for a file from another network's post).
     private var link: URL? { MediaLink.url(for: item) }
@@ -267,6 +267,7 @@ struct MediaActions: View {
 
     var body: some View {
         QueueActions(item: item, accountId: accountId)
+        MarkMenuItems(media: item).menuGlyphs()
         Group {
             if let route = item.postRoute { Button("View Post", systemImage: "text.bubble") { openRoute(route) } }
             if let profile { Button("View Profile", systemImage: "person.crop.circle") { openRoute(.profile(profile)) } }
@@ -466,6 +467,7 @@ struct VideoCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                     MediaByline(item: item, showsSource: showsSource)
+                    if let marks = MarkButtons(media: item, spacing: 16) { marks.font(.subheadline).padding(.top, 4) }
                 }
                 Spacer(minLength: 0)
                 MoreMenu(actions: actions)
@@ -495,6 +497,15 @@ struct ImageCell: View {
         // (The label is set on the button itself, which keeps its action: VoiceOver reads this and opens the gallery.)
         .accessibilityLabel(accessibilityText)
         .contextMenu { actions }
+        // (Beside the button, not in it: a tap on the star doesn't open the picture.)
+        .overlay(alignment: .topTrailing) {
+            if let marks = MarkButtons(media: item, style: .onDark, spacing: 10) {
+                marks.font(.caption.weight(.semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(.black.opacity(0.5), in: Capsule())
+                    .padding(6)
+            }
+        }
     }
 
     /// The web tile's caption (title, author, server), always shown on a touch screen.
@@ -580,6 +591,7 @@ struct MediaRow: View {
             .buttonStyle(.plain)
             .contextMenu { menu }
             if downloading { ProgressView() }
+            if let marks = MarkButtons(media: item, spacing: 10) { marks.font(.footnote) }
             MoreMenu(actions: menu)
                 // (On this row's menu, not the page: the system points the confirmation at the view it is attached to.)
                 .confirmationDialog("Delete this?", isPresented: $confirmsDelete, titleVisibility: .visible) {
@@ -786,6 +798,7 @@ struct MediaGallery: View {
             }
             chrome.modifier(GalleryDragFade(offset: closeDrag, floor: 0, distance: 120)).opacity(isLeaving ? 0 : 1)
         }
+        .errorPopoverHost()
         .overlay(alignment: .bottom) {
             if showsDetails, let current { MediaDetails(item: current).transition(.move(edge: .bottom)) }
         }
@@ -824,6 +837,11 @@ struct MediaGallery: View {
                 if current.kind == .video {
                     Button { showsQueue = true } label: { disc("list.bullet") }
                         .accessibilityLabel("Queue")
+                }
+                if let marks = MarkButtons(media: current, style: .onDark, spacing: 14) {
+                    marks.font(.system(size: 16, weight: .semibold))
+                        .padding(.horizontal, 14).frame(height: 44)
+                        .background(.black.opacity(0.5), in: Capsule())
                 }
                 if current.visibility == .globalPublic, let url = current.fileURL {
                     ShareLink(item: url) { disc("square.and.arrow.up") }

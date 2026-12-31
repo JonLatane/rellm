@@ -68,7 +68,7 @@ final class NativeSession: ObservableObject {
     @Published var composer: ComposerRequest? { didSet { if composer != nil { noteNavigation() } } }
     /// Bumped when the reader creates or deletes something, so the feeds on screen load again.
     @Published private(set) var contentRevision = 0
-    /// Posts the reader has starred (kept on this device; the server only counts stars).
+    /// Posts starred on this device, with no account to keep the star.
     @Published private(set) var starred = StarredPosts()
     /// The reader's messages and tag approvals (the badge on the bar; the Messages page).
     let inbox: InboxModel
@@ -151,8 +151,8 @@ final class NativeSession: ObservableObject {
         Task { [weak self] in await self?.refreshAdminState() }
         // Not awaited: an unreachable saved server must not hold the app on the splash screen.
         Task { [weak self] in await self?.refreshMediaAuthorization() }
-        // The connected Mastodon/Bluesky accounts' stars are counted now, for the star button's second badge.
-        Task { [weak self] in await self?.starredModel.loadServer() }
+        // The accounts' stars are counted now, for the star button's second badge.
+        Task { [weak self] in await self?.starredModel.accountsChanged() }
         // Access tokens last 15 minutes and `accessToken(for:)` returns the saved one until its last minute, then mints a new one:
         // checking twice a minute can't step over that window (and a check that mints nothing makes no request).
         mediaTask = Task { [weak self] in
@@ -319,8 +319,8 @@ final class NativeSession: ObservableObject {
             mediaEpoch += 1
             pruneMediaTokens(for: latest)  // a signed-out account's token stops being sent *now*
             Task { [weak self] in await self?.refreshMediaAuthorization() }
-            // A connected Mastodon/Bluesky account switched on, off or signed out changes the server stars.
-            Task { [weak self] in await self?.starredModel.loadServer() }
+            // An account or server switched on, off or signed out changes what is starred, and by how many.
+            Task { [weak self] in await self?.starredModel.accountsChanged() }
             Task { [weak self] in await self?.refreshAdminState() }
             onAccountsChanged?()
         } else if sessionsChanged {
@@ -550,8 +550,6 @@ final class NativeSession: ObservableObject {
     /// Reads a Mastodon / Bluesky post by its ID (what the Starred list does for a post starred on this device).
     var federatedPosts: FederatedPostLoader { FederatedPostLoader(accounts: accounts) }
 
-    func isStarred(host: String, postId: String) -> Bool { starred.isStarred(host: host, postId: postId) }
-
     func isStarred(source: FeedSource, postId: String, address: String? = nil) -> Bool {
         starred.isStarred(source: source, postId: postId, address: address)
     }
@@ -561,19 +559,7 @@ final class NativeSession: ObservableObject {
         if let data = try? JSONEncoder().encode(next) { defaults.set(data, forKey: Self.starredKey) }
     }
 
-    /// Stars or unstars a Rellm post: remembered on this device at once, and counted on its server (best effort -- starring
-    /// needs no account, and a failure to count doesn't undo the reader's own star).
-    func toggleStar(host: String, postId: String) async -> Int? {
-        var next = starred
-        let nowStarred = next.toggle(host: host, postId: postId)
-        saveStarred(next)
-        guard let source = dataSource(host: host) else { return nil }
-        return try? await source.setStarred(postId: postId, starred: nowStarred)
-    }
-
-    /// Stars (or, with `false`, unstars) a Mastodon or Bluesky post *on this device* -- a bookmark that needs no account and
-    /// leaves the network's own count alone (`StarredModel.toggleFederatedStar` also favourites/likes it through a connected
-    /// account).
+    /// Stars (or, with `false`, unstars) a post *on this device*, which needs no account (`StarredModel.toggle` decides when).
     func setDeviceStar(_ starring: Bool, source: FeedSource, postId: String, address: String? = nil) {
         var next = starred
         guard next.set(starring, source: source, postId: postId, address: address) else { return }

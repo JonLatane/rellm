@@ -212,6 +212,7 @@ private struct PostDetailContent: View {
             VStack(alignment: .leading, spacing: 12) {
                 PostCard(post: thread.post, opens: false)
                 actions(thread)
+                StarredByList(item: thread.post.markable)
                 HStack {
                     Text(thread.replyTotal == 1 ? "1 reply" : "\(thread.replyTotal) replies").font(.headline)
                     Spacer()
@@ -309,7 +310,7 @@ private struct ReplyNode: View {
                 if !thread.post.content.isEmpty { RichBlocksView(blocks: thread.post.content) }
                 if !thread.post.media.isEmpty { MediaGrid(media: thread.post.media, sensitive: false, source: thread.post.source, scope: "postPage/\(thread.post.id)") }
                 HStack(spacing: 16) {
-                    StarButton(post: thread.post)
+                    MarkButtons(post: thread.post)
                     Button { session.composer = .post(host: model.host, replyTo: thread.editable.id) } label: {
                         Label("Reply", systemImage: "arrowshape.turn.up.left")
                     }

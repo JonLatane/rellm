@@ -114,6 +114,7 @@ final class ServerInfoSummaryTests: XCTestCase {
         let posts = values(built.section("feature-posts"))
         XCTAssertEqual(posts["Enable Replies"], "Yes")
         XCTAssertEqual(posts["Default Feed"], "Recently Popular Posts")
+        XCTAssertEqual(posts["Count Stars Without an Account (Posts and Events)"], "Yes", "on unless it was turned off")
         XCTAssertEqual(posts["Alias (Singular)"], "—")
         XCTAssertNil(posts["Visible"])
         let events = values(built.section("feature-events"))

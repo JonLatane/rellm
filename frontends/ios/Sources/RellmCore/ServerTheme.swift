@@ -167,7 +167,7 @@ struct ServerTheme: Equatable, Sendable {
     var primaryLuma: Double { primary.luma }
     var primarySaturation: Double { primary.saturation }
     var primaryBgColor: String { darkMode ? primary.darkColor : primary.lightColor }
-    /// The color of every link (Elm: `a { color: primaryAnchorColor }`), switch and starred heart: the variant of the primary color
+    /// The color of every link (Elm: `a { color: primaryAnchorColor }`), switch and star that is on: the variant of the primary color
     /// that reads as text on the page background -- the *lighter* one in dark mode, the *darker* one in light mode. A saturated
     /// primary is *not* kept as it is here (see `primaryContrastColor`): Bull City's navy would be unreadable on the dark page.
     var primaryAnchorColor: String { darkMode ? primary.lightColor : primary.darkColor }

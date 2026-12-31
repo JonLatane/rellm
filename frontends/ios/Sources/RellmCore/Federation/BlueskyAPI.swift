@@ -193,6 +193,24 @@ struct BlueskyAPI: Sendable {
         return FeedPage(items: json["feed"]?.array ?? [], cursor: json["cursor"]?.text)
     }
 
+    /// `app.bsky.bookmark.getBookmarks`: the account's own saved posts, newest first (each item's post is its `item`).
+    func bookmarks(host: String, accessJwt: String, cursor: String? = nil, limit: Int = 30) async throws -> FeedPage {
+        var query = [("limit", String(limit))]
+        if let cursor { query.append(("cursor", cursor)) }
+        let json = try await get(host: host, method: "app.bsky.bookmark.getBookmarks", query: query, bearer: accessJwt)
+        return FeedPage(items: json["bookmarks"]?.array ?? [], cursor: json["cursor"]?.text)
+    }
+
+    /// Saves the post at `uri` for the account, or takes it off its saved posts. Unlike a like this is no record in the account's
+    /// repository, just the AppView's own private note, so it shows in `bookmarks` at once and both are fine to repeat.
+    func setBookmark(_ save: Bool, uri: String, pds: String, accessJwt: String) async throws {
+        var body = ["uri": uri]
+        if save { body["cid"] = try await likeTarget(uri: uri, pds: pds, accessJwt: accessJwt).cid }
+        _ = try await post(
+            host: pds, method: "app.bsky.bookmark.\(save ? "createBookmark" : "deleteBookmark")", body: try JSONSerialization.data(withJSONObject: body),
+            bearer: accessJwt)
+    }
+
     // MARK: Posts
 
     /// Creates an `app.bsky.feed.post` (a reply when `reply` names its root and parent): the new record's URI.

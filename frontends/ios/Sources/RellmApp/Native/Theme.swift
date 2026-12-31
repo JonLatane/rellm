@@ -13,7 +13,7 @@ extension Color {
 /// identifier under the name Elm gives it -- they differ on purpose, so pick by what the color is *for*:
 ///
 /// - **anchor** colors are *text/icons/outlines on the page*: lighter than the server's color in dark mode, darker in light mode,
-///   so they read on the page background (Elm: links, switches, the starred heart, unread dots).
+///   so they read on the page background (Elm: links, switches, a star that is on, unread dots).
 /// - **contrast** colors keep a saturated color as it is: they are *fills* (with the page background as their text), never text on
 ///   the page -- a navy primary is navy in `primaryContrastColor` on a dark page, which is the wrong color for a link.
 /// - **fill + text** pairs (`primaryColor`/`primaryTextColor`, ...) are a solid area and what is written on it.

@@ -135,13 +135,19 @@ struct UploadStatusView: View {
     }
 }
 
+/// What My Media lists: the account's own files, or the ones (of any server) it has starred or saved.
+private enum MyMediaTab: Hashable {
+    case own, marked(Mark)
+}
+
 /// The signed-in reader's own media: what they've uploaded, with its storage use, an upload button, and each item's
-/// details and delete. For one account at a time (a chip row picks which when there are several).
+/// details and delete; and what they have starred and saved. For one account at a time (a chip row picks which when there are several).
 struct MyMediaView: View {
     @EnvironmentObject private var session: NativeSession
     @StateObject private var holder = Holder()
     @StateObject private var uploader = UploaderHolder()
     @State private var accountId: String?
+    @State private var tab = MyMediaTab.own
     @State private var picks: [PhotosPickerItem] = []
     @State private var importing = false
     @State private var deleteFailed = false
@@ -179,8 +185,18 @@ struct MyMediaView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if accounts.count > 1 { accountPicker(account: account, accounts: accounts) }
-                StorageMeterSection(account: account, details: details)
-                UploadSection(uploader: upload, picks: $picks, importing: $importing, busy: staging || pending != nil)
+                Picker("Show", selection: $tab) {
+                    Text("My Media").tag(MyMediaTab.own)
+                    Text("Starred").tag(MyMediaTab.marked(.star))
+                    Text("Saved").tag(MyMediaTab.marked(.save))
+                }
+                .pickerStyle(.segmented)
+                .blocksTabSwipe()
+                .padding(.horizontal, 12)
+                if tab == .own {
+                    StorageMeterSection(account: account, details: details)
+                    UploadSection(uploader: upload, picks: $picks, importing: $importing, busy: staging || pending != nil)
+                }
                 Picker("Kind", selection: Binding(get: { model.kindFilter }, set: { model.kindFilter = $0; Task { await model.reload() } })) {
                     Text("All").tag(MediaKind?.none)
                     Text("Video").tag(MediaKind?.some(.video))
@@ -190,16 +206,20 @@ struct MyMediaView: View {
                 .pickerStyle(.segmented)
                 .blocksTabSwipe()
                 .padding(.horizontal, 12)
-                // Keyed by account: switching accounts swaps the model, and the new list has to load on its own.
-                MediaListContent(model: model, onEdited: { Task { await details.load(account) } }) { item in
-                    MediaManagement(delete: {
-                        deleteFailed = false
-                        Task {
-                            if await model.delete(item) { await details.load(account) } else { deleteFailed = true }
-                        }
-                    })
+                if case .marked(let mark) = tab {
+                    MarkedMediaList(model: session.starredModel, account: account, mark: mark, kind: model.kindFilter).id(account.id)
+                } else {
+                    // Keyed by account: switching accounts swaps the model, and the new list has to load on its own.
+                    MediaListContent(model: model, onEdited: { Task { await details.load(account) } }) { item in
+                        MediaManagement(delete: {
+                            deleteFailed = false
+                            Task {
+                                if await model.delete(item) { await details.load(account) } else { deleteFailed = true }
+                            }
+                        })
+                    }
+                    .id(account.id)
                 }
-                .id(account.id)
             }
             .padding(.top, 4)
         }
@@ -207,6 +227,7 @@ struct MyMediaView: View {
         .contentMargins(.bottom, barInset, for: .scrollContent)
         .contentMargins(.bottom, barInset, for: .scrollIndicators)
         .refreshable {
+            if tab != .own { return await Task { await session.starredModel.refresh() }.value }
             await model.reload()
             await details.load(account)
         }
@@ -350,6 +371,41 @@ struct MyMediaView: View {
             created = made
             return made
         }
+    }
+}
+
+/// The media an account has starred or saved, latest first.
+private struct MarkedMediaList: View {
+    @ObservedObject var model: StarredModel
+    let account: RellmAccount
+    let mark: Mark
+    let kind: MediaKind?
+
+    var body: some View {
+        let list = model.accountLists(mark).first { $0.accountId == account.id }
+        let items = (list?.items ?? []).filter { item in
+            guard item.isMedia else { return false }
+            // (What an item only named here is, is known once it has been read.)
+            guard let kind, case .media(let media) = model.detail(item) else { return true }
+            return media.kind == kind
+        }
+        LazyVStack(spacing: 12) {
+            ForEach(items) { MarkedItemRow(model: model, mark: mark, item: $0) }
+            if let list, list.failed {
+                HStack {
+                    Label("Couldn't load these.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Retry") { Task { await model.retry(list.id) } }
+                }
+            } else if let list, list.loading || !list.loaded {
+                ProgressView().frame(maxWidth: .infinity).padding()
+            } else if items.isEmpty {
+                ContentUnavailableView(
+                    mark == .star ? "Nothing starred yet" : "Nothing saved yet", systemImage: mark == .star ? "star" : "bookmark",
+                    description: Text("\(mark == .star ? "Star" : "Save") a video, track or image anywhere to find it here."))
+            }
+        }
+        .padding(.horizontal, 12)
     }
 }
 

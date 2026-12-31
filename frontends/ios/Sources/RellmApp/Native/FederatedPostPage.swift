@@ -128,6 +128,7 @@ struct FederatedPostPage: View {
                     ForEach(thread.ancestors) { PostCard(post: $0) }
                     PostCard(post: thread.post, opens: false)
                     writeActions(thread.post)
+                    StarredByList(item: thread.post.markable)
                     if let link = session.webLink(for: thread.post) {
                         HStack(spacing: 16) {
                             ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }

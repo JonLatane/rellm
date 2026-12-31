@@ -165,7 +165,10 @@ struct ServerInfoSummary: Equatable, Sendable {
             rows.append(Row(label: "Alias (Plural)", value: draft.aliasPlural.isEmpty ? "—" : draft.aliasPlural))
         }
         if kind == .posts || kind == .events { rows.append(Row(label: "Enable Replies", value: yesNo(draft.enableReplies))) }
-        if kind == .posts { rows.append(Row(label: "Default Feed", value: sortText(draft.defaultSort))) }
+        if kind == .posts {
+            rows.append(Row(label: "Default Feed", value: sortText(draft.defaultSort)))
+            rows.append(Row(label: "Count Stars Without an Account (Posts and Events)", value: yesNo(draft.anonymousStars)))
+        }
         if kind == .events {
             rows.append(Row(label: "Calendar Lookback (Days)", value: draft.calendarLookbackDays.isEmpty ? "—" : draft.calendarLookbackDays))
             rows.append(Row(label: "Default Calendar Display Mode", value: calendarText(draft.calendarDisplayMode)))

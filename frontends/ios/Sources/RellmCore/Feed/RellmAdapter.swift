@@ -100,7 +100,8 @@ struct RellmAdapter: Sendable {
             author: post.hasAuthor ? author(post.author) : FeedAuthor(id: "", source: source, name: "Unknown", handle: "", avatarURL: nil, profile: nil),
             createdAt: (post.hasPublishedAt ? post.publishedAt : post.createdAt).date, title: title, content: content,
             media: post.media.compactMap(feedMedia),
-            replyCount: Int(post.replyCount), likeCount: Int(post.unauthenticatedStarCount), shareCount: 0,
+            replyCount: Int(post.replyCount), likeCount: Int(post.unauthenticatedStarCount + post.authenticatedStarCount),
+            starredHere: post.hasCurrentUserStarredAt, savedHere: post.hasCurrentUserSavedAt, isOccasion: post.context == .occasion, shareCount: 0,
             permalink: permalink, link: post.hasLink && !post.link.isEmpty ? post.link : nil, tags: post.tags.map(tag),
             quoted: post.hasQuotedPost ? [self.post(post.quotedPost)] : [])
     }
@@ -133,7 +134,7 @@ struct RellmAdapter: Sendable {
                 location: occasion.hasLocation ? occasion.location.uniformlyFormattedAddress : nil,
                 media: eventPost.media, permalink: endpoint.url(path: "/event/\(event.post.id)"),
                 goingCount: Int(rsvp?.goingAttendees ?? 0), interestedCount: Int(rsvp?.interestedAttendees ?? 0),
-                occasionCount: max(Int(event.occasionCount), event.occasions.count))
+                occasionCount: max(Int(event.occasionCount), event.occasions.count), markable: occasionPost.markable)
         }
     }
 }

@@ -366,15 +366,6 @@ extension RellmDataSource {
         let _: Rellm_Post = try await call("DeletePost", post)
     }
 
-    /// Stars (or unstars) a post; the server only keeps a count, who starred is kept on the device (`StarredPosts`).
-    @discardableResult
-    func setStarred(postId: String, starred: Bool) async throws -> Int {
-        var post = Rellm_Post()
-        post.id = postId
-        let response: Rellm_Post = try await call(starred ? "StarPost" : "UnstarPost", post)
-        return Int(response.unauthenticatedStarCount)
-    }
-
     func setTags(postId: String, userIds: [String]) async throws -> [FeedTag] {
         var request = Rellm_SetPostTagsRequest()
         request.postID = postId

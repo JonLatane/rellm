@@ -88,6 +88,7 @@ extension MediaItem {
         authorName = FederatedMedia.plainName(post.author)
         createdAt = post.createdAt
         postId = post.sourceId
+        carrier = CarrierPost(post: post)
     }
 }
 

@@ -65,7 +65,7 @@ struct FeedTag: Equatable, Hashable, Sendable {
 }
 
 /// What the signed-in account that read a post says about its own like: only present when the read was made *as* that account and the
-/// network reported it (Mastodon's `favourited`, Bluesky's `viewer.like`). Without it the heart can only know about likes this device made.
+/// network reported it (Mastodon's `favourited`, Bluesky's `viewer.like`). Without it the star can only know about likes this device made.
 struct ViewerStar: Equatable, Sendable {
     /// The account that made the read (whose like this is).
     var accountId: String
@@ -105,6 +105,11 @@ struct FeedPost: Identifiable, Equatable, Sendable {
     var replyCount: Int = 0
     /// Likes / favourites / stars.
     var likeCount: Int = 0
+    /// Rellm: whether the account the post was read as, on its own server, has starred and saved it.
+    var starredHere = false
+    var savedHere = false
+    /// Rellm: the post belongs to one date of an event (it has no title of its own unless that date does).
+    var isOccasion = false
     /// Reposts / boosts.
     var shareCount: Int = 0
     var permalink: URL?
@@ -147,6 +152,8 @@ struct FeedEvent: Identifiable, Equatable, Sendable {
     var interestedCount: Int = 0
     /// More than one occasion in the event (a series).
     var occasionCount: Int = 1
+    /// This date's own post as something to star or save, as on the web; nil for an event of another network.
+    var markable: Markable?
 }
 
 extension FeedEvent {

@@ -96,11 +96,7 @@ struct PostCard: View {
         HStack(spacing: 18) {
             counter("bubble.left", post.replyCount, "replies")
             counter("arrow.2.squarepath", post.shareCount, "boosts")
-            if post.source.kind == .rellm {
-                StarButton(post: post)
-            } else {
-                FederatedStarButton(post: post, model: session.starredModel)
-            }
+            MarkButtons(post: post)
             Spacer()
             if let link = session.webLink(for: post) {
                 BrowserLink(url: link) { Image(systemName: "safari") }
@@ -142,68 +138,6 @@ private struct PostCardChrome: ViewModifier {
                     RoundedRectangle(cornerRadius: 12).strokeBorder(
                         Color(hex: quotedTheme.theme.primaryAnchorColor).opacity(ServerTheme.cardBorderAlpha)))
         }
-    }
-}
-
-/// Stars a Rellm post: remembered on this device, counted on the server.
-struct StarButton: View {
-    let post: FeedPost
-    @EnvironmentObject private var session: NativeSession
-    @Environment(\.appTheme) private var theme
-    @State private var delta = 0
-    @State private var serverCount: Int?
-
-    var body: some View {
-        let starred = session.isStarred(host: post.source.host, postId: post.sourceId)
-        Button {
-            Task {
-                let willStar = !starred
-                delta += willStar ? 1 : -1
-                serverCount = await session.toggleStar(host: post.source.host, postId: post.sourceId)
-                if serverCount != nil { delta = 0 }
-            }
-        } label: {
-            Label("\(serverCount ?? max(0, post.likeCount + delta))", systemImage: starred ? "star.fill" : "star")
-                .foregroundStyle(starred ? Color(hex: theme.theme.primaryAnchorColor) : Color.secondary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(starred ? "Starred, \(serverCount ?? post.likeCount + delta) stars" : "Star, \(serverCount ?? post.likeCount + delta) stars")
-        .accessibilityHint("Stars or unstars this post")
-    }
-}
-
-/// The heart on a Mastodon or Bluesky post. It always works: the post is kept on this device (as a Rellm post's star is), and
-/// when an account of that network is connected it is also favourited / liked there (the web app's `ToggleFederatedStar`).
-struct FederatedStarButton: View {
-    let post: FeedPost
-    @ObservedObject private var model: StarredModel
-    @EnvironmentObject private var session: NativeSession
-    @Environment(\.appTheme) private var theme
-
-    init(post: FeedPost, model: StarredModel) {
-        self.post = post
-        _model = ObservedObject(wrappedValue: model)
-    }
-
-    var body: some View {
-        let accountId = model.serverStarAccount(for: post)
-        let starred = model.isFederatedStarred(post)
-        let count = model.serverStarCount(post, accountId: accountId)
-        let noun = post.source.kind == .bluesky ? "likes" : "favourites"
-        let network = post.source.kind == .bluesky ? "Bluesky" : "Mastodon"
-        Button {
-            Task { await model.toggleFederatedStar(post) }
-        } label: {
-            Label("\(count)", systemImage: starred ? "heart.fill" : "heart")
-                .foregroundStyle(starred ? Color(hex: theme.theme.primaryAnchorColor) : Color.secondary)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(starred ? "Starred, \(count) \(noun)" : "Star, \(count) \(noun)")
-        .accessibilityHint(accountId == nil ? "Keeps this post in your Starred list on this device" : "Saves this to your account on \(network) and to your Starred list")
-        .reportsError(
-            model.serverStarError.flatMap { $0.postId == post.id ? $0.message : nil },
-            retry: model.hasFailedStar(post) ? { _ = Task { await model.retryFailedStar(post) } } : nil,
-            onDismiss: { model.serverStarError = nil })
     }
 }
 

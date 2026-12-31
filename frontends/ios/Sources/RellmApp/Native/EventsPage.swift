@@ -261,6 +261,7 @@ struct EventCard: View {
                     Link("Open event", destination: link).font(.subheadline.weight(.semibold))
                 }
                 Spacer(minLength: 0)
+                if let marked = event.markable { MarkButtons(item: marked).font(.subheadline) }
                 if let export = EventExportButton(event: event) { export }
             }
         }

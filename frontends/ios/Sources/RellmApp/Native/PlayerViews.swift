@@ -144,6 +144,7 @@ struct PlayerSheet: View {
                             VStack(spacing: 4) {
                                 Text(item.title).font(.title3.weight(.bold)).multilineTextAlignment(.center)
                                 if let byline = item.byline { Text(byline).foregroundStyle(.secondary) }
+                                if let marks = MarkButtons(media: item, spacing: 20) { marks.padding(.top, 6) }
                                 if let route = item.postRoute {
                                     Button("View Post", systemImage: "text.bubble") {
                                         dismiss()
@@ -170,6 +171,7 @@ struct PlayerSheet: View {
             }
             .listStyle(.plain)
             .environment(\.editMode, $editMode)
+            .errorPopoverHost()
             .navigationTitle("Now Playing")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

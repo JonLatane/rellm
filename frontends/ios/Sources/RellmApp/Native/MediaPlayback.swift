@@ -1897,8 +1897,6 @@ struct VideoViewer: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Close")
-                Text(center.item?.title ?? "")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
                 Spacer(minLength: 0)
                 if playback.hasPrevious { barButton("backward.end.fill", "Previous") { playback.previous() } }
                 if playback.hasNext { barButton("forward.end.fill", "Next") { playback.next() } }
@@ -1917,6 +1915,16 @@ struct VideoViewer: View {
             .frame(minHeight: 48)
             .modifier(VideoPullFade(pull: pull, sooner: 2.5))
             .allowsHitTesting(!center.isFloatingOut && !isClosing)
+            HStack(spacing: 12) {
+                Text(center.item?.title ?? "")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                Spacer(minLength: 0)
+                if let item = center.item, let marks = MarkButtons(media: item, style: .onDark, spacing: 18) { marks }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 8)
+            .modifier(VideoPullFade(pull: pull, sooner: 2.5))
+            .allowsHitTesting(!center.isFloatingOut && !isClosing)
             VideoStage(
                 center: center, handle: stage, pull: pull, showsSystem: isSettled, released: released,
                 opening: { withAnimation(.easeOut(duration: 0.3)) { pull.shown = 1 } },
@@ -1929,6 +1937,7 @@ struct VideoViewer: View {
                 .modifier(VideoPullStyle(pull: pull))
                 .allowsHitTesting(!center.isFloatingOut && !isClosing)
         }
+        .errorPopoverHost()
         .background(Color.black.ignoresSafeArea().modifier(VideoPullFade(pull: pull)))
         // (The black is faded by the pull, so the cover itself has none: the page behind shows through.)
         .presentationBackground(.clear)

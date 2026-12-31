@@ -339,11 +339,14 @@ private struct EventDetailContent: View {
                     ShareLink(item: link) { Label("Share", systemImage: "square.and.arrow.up") }
                     BrowserLink("Open in Browser", url: link)
                 }
-                StarButton(post: detail.post)
                 if let occasion = model.occasion { EventExportButton(host: model.host, detail: detail, occasion: occasion) }
             }
             .font(.subheadline)
             .buttonStyle(.bordered)
+            // (Each date is starred by itself, by its own post.)
+            let marked = (model.occasion?.post ?? detail.post).markable
+            MarkButtons(item: marked).font(.subheadline)
+            StarredByList(item: marked)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)

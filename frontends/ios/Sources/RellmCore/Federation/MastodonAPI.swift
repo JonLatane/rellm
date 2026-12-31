@@ -147,9 +147,18 @@ struct MastodonAPI: Sendable {
     /// `GET /api/v1/favourites`: the statuses the account has favourited, newest favourite first. These pages are cut by the
     /// *favourite's* own ID, not the status's, so the next page's `max_id` is read from the `Link` header (`rel="next"`).
     func favourites(instance: String, token: String, cursor: String? = nil, limit: Int = 20) async throws -> Page {
+        try await list("favourites", instance: instance, token: token, cursor: cursor, limit: limit)
+    }
+
+    /// The account's bookmarks (`GET /api/v1/bookmarks`), Mastodon's private saves, paged as the favourites are.
+    func bookmarks(instance: String, token: String, cursor: String? = nil, limit: Int = 20) async throws -> Page {
+        try await list("bookmarks", instance: instance, token: token, cursor: cursor, limit: limit)
+    }
+
+    private func list(_ name: String, instance: String, token: String, cursor: String?, limit: Int) async throws -> Page {
         var query = [("limit", String(limit))]
         if let cursor { query.append(("max_id", cursor)) }
-        let (json, response) = try await sendKeepingResponse(instance: instance, path: "/api/v1/favourites", token: token, query: query)
+        let (json, response) = try await sendKeepingResponse(instance: instance, path: "/api/v1/\(name)", token: token, query: query)
         let statuses = json.array
         return Page(statuses: statuses, next: statuses.isEmpty ? nil : Self.nextCursor(inLinkHeader: response.value(forHTTPHeaderField: "Link")))
     }
@@ -201,6 +210,14 @@ struct MastodonAPI: Sendable {
     func setFavourite(_ favourite: Bool, id: String, instance: String, token: String) async throws -> JSON {
         try await send(
             instance: instance, path: "/api/v1/statuses/\(Self.pathSegment(id))/\(favourite ? "favourite" : "unfavourite")", method: "POST",
+            token: token)
+    }
+
+    /// Bookmarks a status, or takes it out. Needs the `write:bookmarks` scope, which an account connected before the app asked for it
+    /// doesn't have (a 403): it has to be connected again.
+    func setBookmark(_ bookmark: Bool, id: String, instance: String, token: String) async throws -> JSON {
+        try await send(
+            instance: instance, path: "/api/v1/statuses/\(Self.pathSegment(id))/\(bookmark ? "bookmark" : "unbookmark")", method: "POST",
             token: token)
     }
 
