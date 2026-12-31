@@ -61,7 +61,7 @@ data class FeatureDraft(
     // Posts and events.
     val enableReplies: Boolean = true,
     // Posts.
-    val defaultSort: DefaultPostsSort = DefaultPostsSort.DEFAULT_POSTS_SORT_RECENT,
+    val defaultSort: DefaultPostsSort = DefaultPostsSort.DEFAULT_POSTS_SORT_RECENT, val anonymousStars: Boolean = true,
     // Events.
     val calendarLookbackDays: String = "", val calendarDisplayMode: CalendarDisplayMode = CalendarDisplayMode.CALENDAR_DISPLAY_WEEK, val showStartedOrLongEventsByDefault: Boolean = false,
     // Media.
@@ -87,7 +87,7 @@ data class FeatureDraft(
                 it.visible = visible; it.defaultModeration = defaultModeration; it.defaultVisibility = defaultVisibility
                 alias(aliasSingular)?.let { a -> it.aliasSingular = a } ?: it.clearAliasSingular()
                 alias(aliasPlural)?.let { a -> it.aliasPlural = a } ?: it.clearAliasPlural()
-                it.enableReplies = enableReplies; it.defaultSort = defaultSort
+                it.enableReplies = enableReplies; it.defaultSort = defaultSort; it.unauthenticatedStarCountsEnabled = anonymousStars
             }.build()
             FeatureKind.EVENTS -> configuration.eventSettings = configuration.eventSettings.toBuilder().also {
                 it.visible = visible; it.defaultModeration = defaultModeration; it.defaultVisibility = defaultVisibility
@@ -119,6 +119,7 @@ data class FeatureDraft(
                 FeatureDraft(
                     it.visible, it.defaultModeration, it.defaultVisibility, if (it.hasAliasSingular()) it.aliasSingular else "", if (it.hasAliasPlural()) it.aliasPlural else "",
                     enableReplies = if (it.hasEnableReplies()) it.enableReplies else true, defaultSort = it.defaultSort,
+                    anonymousStars = if (it.hasUnauthenticatedStarCountsEnabled()) it.unauthenticatedStarCountsEnabled else true,
                 )
             }
             FeatureKind.EVENTS -> configuration.eventSettings.let {

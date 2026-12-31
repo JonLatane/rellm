@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import org.json.JSONArray
 import org.json.JSONObject
 import org.rellm.core.feed.FeedPost
+import org.rellm.core.feed.FeedSource
 import org.rellm.core.feed.SourceKind
 
 /** A post starred on this device (kept as a small snapshot so the Starred panel can show it without loading anything). */
@@ -13,7 +14,7 @@ data class StarredPost(
     val author: String, val title: String?, val text: String, val permalink: String?, val savedAt: Long,
 )
 
-/** Stars live on the device, as on the web: a list of posts the reader marked, newest first. */
+/** The posts starred on this device, newest first: what a reader with no account to star with has (an account's stars are its server's, `StarredModel`). */
 class Stars(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("stars", Context.MODE_PRIVATE)
     val items = mutableStateListOf<StarredPost>().also { list ->
@@ -33,25 +34,23 @@ class Stars(context: Context) {
      * Whether [saved] is this post: the same key, or -- for Mastodon, whose status ID means something only to the instance that served it --
      * the same address (the same status starred through another instance, e.g. an account's favourites, has another ID there).
      */
-    private fun matches(saved: StarredPost, post: FeedPost): Boolean =
-        saved.key == post.id || (post.source.kind == SourceKind.MASTODON && saved.kind == SourceKind.MASTODON && post.permalink != null && saved.permalink == post.permalink)
+    private fun matches(saved: StarredPost, source: FeedSource, sourceId: String, permalink: String?): Boolean =
+        saved.kind == source.kind && (saved.key == key(source, sourceId) || (source.kind == SourceKind.MASTODON && permalink != null && saved.permalink == permalink))
 
-    fun isStarred(post: FeedPost) = items.any { matches(it, post) }
+    private fun key(source: FeedSource, sourceId: String) = "${source.id}/$sourceId"
 
-    /** Stars (`starred`) or unstars a post; returns whether that changed anything. */
-    fun set(post: FeedPost, starred: Boolean): Boolean {
-        if (isStarred(post) == starred) return false
-        toggle(post)
-        return true
-    }
+    fun isStarred(source: FeedSource, sourceId: String, permalink: String?): Boolean = items.any { matches(it, source, sourceId, permalink) }
 
-    fun toggle(post: FeedPost) {
-        if (isStarred(post)) items.removeAll { matches(it, post) }
-        else items.add(0, StarredPost(post.id, post.source.kind, post.source.host, post.sourceId, post.author.name, post.title, post.content.joinToString("\n") { it.plainText }.take(280), post.permalink, System.currentTimeMillis()))
+    /** Stars or unstars a post here. [post]: what to remember of it, for when it can't be read. */
+    fun set(starred: Boolean, source: FeedSource, sourceId: String, post: FeedPost?) {
+        if (isStarred(source, sourceId, post?.permalink) == starred) return
+        if (!starred) items.removeAll { matches(it, source, sourceId, post?.permalink) }
+        else items.add(0, StarredPost(
+            key(source, sourceId), source.kind, source.host, sourceId, post?.author?.name.orEmpty(), post?.title,
+            post?.content.orEmpty().joinToString("\n") { it.plainText }.take(280), post?.permalink, System.currentTimeMillis(),
+        ))
         save()
     }
-
-    fun remove(key: String) { items.removeAll { it.key == key }; save() }
 
     private fun save() {
         val array = JSONArray()

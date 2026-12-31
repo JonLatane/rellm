@@ -282,6 +282,7 @@ fun EventCard(event: FeedEvent, calendar: org.rellm.core.feed.EventCalendar = or
                 Avatar(event.author, 20.dp)
                 Text(event.author.name, fontSize = 12.sp, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (event.goingCount > 0) Text("${event.goingCount} going", fontSize = 12.sp, color = theme.muted)
+                event.markable?.let { MarkButtons(it) }
             }
         }
         }

@@ -58,9 +58,9 @@ class ErrorNotices {
 
 private val LocalErrorNotices = staticCompositionLocalOf<ErrorNotices?> { null }
 
-/** Shows, over [content]'s top right corner, the errors reported inside it. */
+/** Shows, over [content]'s top right corner, the errors reported inside it. [card]: what the card keeps clear of there (a full-screen dialog's status bar). */
 @Composable
-fun ErrorHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun ErrorHost(modifier: Modifier = Modifier, card: Modifier = Modifier, content: @Composable () -> Unit) {
     val notices = remember { ErrorNotices() }
     // (The content is measured as if this box weren't here, and the card's layer takes the size it comes to.)
     Box(modifier, propagateMinConstraints = true) {
@@ -71,7 +71,7 @@ fun ErrorHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
         LaunchedEffect(notice) { if (notice != null) shown = notice }
         Box(Modifier.matchParentSize(), Alignment.TopEnd) {
             AnimatedVisibility(
-                notice != null, Modifier.padding(12.dp),
+                notice != null, card.padding(12.dp),
                 enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 },
             ) { (notice ?: shown)?.let { ErrorCard(it, notices::dismiss) } }
         }

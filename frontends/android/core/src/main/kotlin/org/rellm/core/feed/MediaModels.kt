@@ -52,6 +52,8 @@ data class MediaItem(
     val author: FeedAuthor? = null,
     /** The Mastodon or Bluesky post it came in, by its ID on [source] (null for a file of a library). */
     val postId: String? = null,
+    /** That post, which is what starring or saving the file does it to. */
+    val carrier: CarrierPost? = null,
 ) {
     data class Credit(val label: String, val value: String)
 

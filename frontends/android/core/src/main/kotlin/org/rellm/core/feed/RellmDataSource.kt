@@ -374,9 +374,6 @@ class RellmDataSource(
         call("DeletePost", Posts.Post.newBuilder().setId(id).build()) { }
     }
 
-    suspend fun setStarred(postId: String, starred: Boolean): Int =
-        call(if (starred) "StarPost" else "UnstarPost", Posts.Post.newBuilder().setId(postId).build()) { Posts.Post.parseFrom(it) }.unauthenticatedStarCount.toInt()
-
     // Events
 
     data class OccasionDetail(

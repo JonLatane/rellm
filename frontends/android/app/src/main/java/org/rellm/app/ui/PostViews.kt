@@ -24,8 +24,6 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.ui.draw.blur
 import androidx.compose.material3.Icon
@@ -153,20 +151,14 @@ fun PostActions(post: FeedPost, onReply: (() -> Unit)? = null) {
     val model = LocalModel.current
     val nav = LocalNav.current
     val context = LocalContext.current
-    val starred = model.stars.isStarred(post)
     val link = webLink(post, model.endpoint.host)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onReply ?: { nav.push(routeOf(post)) }) {
             Icon(Icons.AutoMirrored.Filled.Reply, null, Modifier.size(18.dp)); Text(if (post.replyCount > 0) " ${post.replyCount}" else " Reply", fontSize = 13.sp)
         }
         if (post.shareCount > 0) Text("↻ ${post.shareCount}", fontSize = 13.sp, color = theme.muted, modifier = Modifier.padding(end = 8.dp))
-        // A Mastodon/Bluesky post's heart is its star: it bookmarks the post on this device and, with an account of that network, also
-        // favourites/likes it there. A Rellm post has the plain star.
-        if (post.source.kind != SourceKind.RELLM) FederatedStarButton(post)
+        MarkButtons(post)
         Box(Modifier.weight(1f))
-        if (post.source.kind == SourceKind.RELLM) IconButton(onClick = { model.stars.toggle(post); model.refreshStarBadges() }) {
-            Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarBorder, if (starred) "Unstar" else "Star", tint = if (starred) Color(0xFFE5A100) else theme.muted)
-        }
         if (link != null) {
             IconButton(onClick = {
                 context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null))
@@ -174,34 +166,6 @@ fun PostActions(post: FeedPost, onReply: (() -> Unit)? = null) {
             IconButton(onClick = { nav.externalLink = link }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open in browser", tint = theme.muted) }
         }
     }
-}
-
-/**
- * The star of a Mastodon/Bluesky post: bookmarks it on this device and, with a connected account of that network, favourites/likes it there
- * too. With no such account the network's own count is left alone.
- */
-@Composable
-private fun FederatedStarButton(post: FeedPost) {
-    val theme = LocalAppTheme.current
-    val starred = LocalModel.current.starredModel
-    val account = starred.serverStarAccount(post)
-    val liked = starred.isFederatedStarred(post)
-    val count = starred.serverStarCount(post, account)
-    val noun = if (post.source.kind == SourceKind.BLUESKY) "likes" else "favourites"
-    val hint = if (account != null) "Stars it on this device and ${if (post.source.kind == SourceKind.BLUESKY) "likes" else "favourites"} it from your account" else "Keeps it in your Starred posts on this device"
-    TextButton(
-        onClick = { starred.toggleFederatedStar(post) },
-        modifier = Modifier.semantics {
-            contentDescription = "${if (liked) "Starred" else "Star"}, $count $noun"
-            stateDescription = hint
-        },
-    ) {
-        Text(if (count > 0 || account != null) "${if (liked) "♥" else "♡"} $count" else if (liked) "♥" else "♡", fontSize = 13.sp, color = if (liked) theme.primary else theme.muted)
-    }
-    ReportError(
-        starred.serverStarError?.takeIf { it.first == post.id }?.second,
-        retry = if (starred.hasFailedStar(post)) ({ starred.retryFailedStar(post) }) else null,
-    ) { starred.serverStarError = null }
 }
 
 @Composable

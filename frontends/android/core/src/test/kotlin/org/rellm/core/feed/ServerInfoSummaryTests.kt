@@ -116,6 +116,7 @@ class ServerInfoSummaryTests {
         val posts = summary.section("feature-posts").values()
         assertEquals("Yes", posts["Enable Replies"])
         assertEquals("Recently Popular Posts", posts["Default Feed"])
+        assertEquals("Yes", posts["Count Stars Without an Account (Posts and Events)"], "on unless it was turned off")
         assertEquals("—", posts["Alias (Singular)"])
         assertNull(posts["Visible"])
         val events = summary.section("feature-events").values()

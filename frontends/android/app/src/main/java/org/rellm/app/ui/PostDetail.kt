@@ -52,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.rellm.core.feed.FeedFailure
+import org.rellm.core.feed.markable
 import org.rellm.core.feed.FeedPost
 import org.rellm.core.feed.FeedReply
 import org.rellm.core.feed.FeedSource
@@ -124,7 +125,7 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Rel
                     LazyColumn(Modifier.fillMaxSize()) {
                         item("post") {
                             SourceCard(s.value.post.source) { _ ->
-                                Column { PostBody(s.value.post, Int.MAX_VALUE, showActions = false); DetailActions(s.value, viewer, onTags = { tagging = s.value }, onModerate = { status -> actionError = null; scope.launch { try { data.moderate(s.value.id, status); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } } }, onReply = { replyTo = s.value }, onEdit = { editing = s.value }, onDelete = { deleting = s.value }) }
+                                Column { PostBody(s.value.post, Int.MAX_VALUE, showActions = false); DetailActions(s.value, viewer, onTags = { tagging = s.value }, onModerate = { status -> actionError = null; scope.launch { try { data.moderate(s.value.id, status); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } } }, onReply = { replyTo = s.value }, onEdit = { editing = s.value }, onDelete = { deleting = s.value }); StarredByList(s.value.post.markable, Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)) }
                             }
                         }
                         item("replies-title") { if (s.value.replies.isNotEmpty()) SectionHeader("${s.value.replyTotal} ${if (s.value.replyTotal == 1) "Reply" else "Replies"}") }
@@ -349,6 +350,7 @@ fun FederatedPostPage(source: FeedSource, id: String) {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(s.value.ancestors, key = { "a:" + it.id }) { PostCard(it, compactBlocks = 6) }
                 item("post") { SourceCard(s.value.post.source) { _ -> PostBody(s.value.post, Int.MAX_VALUE, showActions = true) } }
+                item("starred-by") { StarredByList(s.value.post.markable, Modifier.padding(horizontal = 16.dp)) }
                 item("post-write") { NetworkWriteActions(s.value.post) { writing = it } }
                 if (s.value.replies.isNotEmpty()) item("title") { SectionHeader("${s.value.replyTotal} ${if (s.value.replyTotal == 1) "Reply" else "Replies"}") }
                 federatedReplies(s.value.replies, 0) { writing = it }

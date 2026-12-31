@@ -43,6 +43,7 @@ import org.rellm.core.RpcException
 import org.rellm.core.feed.EventCalendar
 import org.rellm.core.feed.ExportLinks
 import org.rellm.core.feed.FeedFailure
+import org.rellm.core.feed.markable
 import org.rellm.core.feed.RellmDataSource
 import android.content.Intent
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -61,13 +62,9 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import org.rellm.core.feed.Recurrence
 import java.time.ZoneId
@@ -312,15 +309,17 @@ private fun WhenSection(occasion: RellmDataSource.OccasionDetail, modifier: Modi
     }
 }
 
-/** Star, share, open in the browser and add to a calendar. */
+/** Share, open in the browser, add to a calendar, star and save, and who starred it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EventLinks(host: String, detail: RellmDataSource.EventDetail, occasion: RellmDataSource.OccasionDetail?, modifier: Modifier = Modifier) {
     val model = LocalModel.current
     val nav = LocalNav.current
     val context = LocalContext.current
-    val starred = model.stars.isStarred(detail.post)
-    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // (Each date is starred by itself, by its own post.)
+    val marked = (occasion?.post ?: detail.post).markable
+    Column(modifier.fillMaxWidth()) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         // The link is the shown date's own (`/event/<occasion post id>`, which the web app opens on that date), even when this reader sees only one date: the
         // recipient may see more, and the series' own link would let their app pick another.
         val shareLink = detail.permalink?.let { link ->
@@ -333,11 +332,10 @@ private fun EventLinks(host: String, detail: RellmDataSource.EventDetail, occasi
             }
             OutlinedButton(onClick = { nav.externalLink = link }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)); Text(" Open in Browser") }
         }
-        OutlinedButton(onClick = { model.stars.toggle(detail.post); model.refreshStarBadges() }) {
-            Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarBorder, null, Modifier.size(18.dp), tint = if (starred) Color(0xFFE5A100) else LocalContentColor.current)
-            Text(if (starred) " Starred" else " Star")
-        }
         AddToCalendar(host, detail, occasion)
+        MarkButtons(marked)
+    }
+    StarredByList(marked)
     }
 }
 

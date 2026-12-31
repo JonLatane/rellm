@@ -372,6 +372,11 @@ private class VideoPullState {
     }
 }
 
+/** A full-screen dialog with an [ErrorHost] of its own, for what is refused while it is up. */
+@Composable
+private fun HostedDialog(onDismissRequest: () -> Unit, properties: DialogProperties, content: @Composable () -> Unit) =
+    Dialog(onDismissRequest, properties) { ErrorHost(Modifier.fillMaxSize(), Modifier.statusBarsPadding(), content) }
+
 /** Takes the system's own dimming and animation off a dialog that fades and moves by itself. */
 @Composable
 private fun PlainDialogWindow() {
@@ -428,7 +433,7 @@ fun VideoViewer() {
             center.handBack()
         }
     }
-    Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    HostedDialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainDialogWindow()
         LaunchedEffect(Unit) {
             // (Not before there is a picture here: until then the one it grows from is still on the page.)
@@ -464,7 +469,8 @@ fun VideoViewer() {
             else if (progress.isBuffering) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
             AnimatedVisibility(controls && !pulled, Modifier.align(Alignment.TopStart), enter = fadeIn() + slideInVertically { -it }, exit = fadeOut() + slideOutVertically { -it }) {
                 // (The title and close sit above the player's own controls, so the close button can't land on one of them.)
-                Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.5f)).statusBarsPadding()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton({ close() }) { Icon(Icons.Filled.Close, "Close", tint = Color.White) }
                     Text(item.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     item.postRoute?.let { route ->
@@ -472,6 +478,8 @@ fun VideoViewer() {
                     }
                     IconButton({ showsQueue = true }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = Color.White) }
                     if (center.canPictureInPicture && activity != null) IconButton({ center.enterSystemPip(activity) }) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = Color.White) }
+                }
+                MarkButtons(item, Modifier.align(Alignment.End).padding(horizontal = 8.dp), onDark = true)
                 }
             }
             AnimatedVisibility(controls && !pulled, Modifier.align(Alignment.BottomStart), enter = fadeIn() + slideInVertically { it }, exit = fadeOut() + slideOutVertically { it }) {
@@ -640,7 +648,7 @@ fun ImageGallery(
         stage.leaving = true
         leaving.launch { stage.shrinkTo(home); first(); closeNow() }
     }
-    Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    HostedDialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         PlainDialogWindow()
         LaunchedEffect(Unit) {
             // (Not before a video has its picture here: until then the one it grows from is still on the page.)

@@ -446,7 +446,7 @@ class AppModel(context: Context) {
             // Keep the tokens fresh (they last 15 minutes) and follow sign-ins, sign-outs and switches.
             // (Demo accounts have no sessions: nothing is asked of any server for them.)
             if (demo) return@launch
-            launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState(); starredModel.loadServer() } }
+            launch { accounts.bookFlow.collect { refreshMediaTokens(); refreshAdminState(); starredModel.accountsChanged() } }
             while (true) { delay(MEDIA_TOKEN_REFRESH_MS); refreshMediaTokens().join() }
         }
     }

@@ -99,7 +99,8 @@ class RellmAdapter(val endpoint: ServerEndpoint) {
             id = "${source.id}/${post.id}", sourceId = post.id, source = source,
             author = if (post.hasAuthor()) author(post.author) else FeedAuthor("", source, "Unknown", "", null, null),
             createdAt = (if (post.hasPublishedAt()) post.publishedAt else post.createdAt).toInstant(), title = title, content = content,
-            media = post.mediaList.mapNotNull(::feedMedia), replyCount = post.replyCount, likeCount = post.unauthenticatedStarCount.toInt(),
+            media = post.mediaList.mapNotNull(::feedMedia), replyCount = post.replyCount, likeCount = (post.unauthenticatedStarCount + post.authenticatedStarCount).toInt(),
+            starredHere = post.hasCurrentUserStarredAt(), savedHere = post.hasCurrentUserSavedAt(), isOccasion = post.context == Posts.PostContext.OCCASION,
             permalink = endpoint.url("/post/${post.id}"), link = if (post.hasLink() && post.link.isNotEmpty()) post.link else null,
             tags = post.tagsList.map(::tag), quoted = if (post.hasQuotedPost()) listOf(post(post.quotedPost)) else emptyList(),
         )
@@ -130,7 +131,7 @@ class RellmAdapter(val endpoint: ServerEndpoint) {
                 location = if (occasion.hasLocation()) occasion.location.uniformlyFormattedAddress else null,
                 media = eventPost.media, permalink = endpoint.url("/event/${event.post.id}"),
                 goingCount = rsvp?.goingAttendees ?: 0, interestedCount = rsvp?.interestedAttendees ?: 0,
-                occasionCount = maxOf(event.occasionCount.toInt(), event.occasionsCount),
+                occasionCount = maxOf(event.occasionCount.toInt(), event.occasionsCount), markable = occasionPost.markable,
             )
         }
     }
