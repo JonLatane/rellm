@@ -7,7 +7,7 @@ A **fully native** iOS and macOS app for a Rellm server -- no web views -- with 
 name and icon. Its pages parallel the web app's (the Elm SPA in `frontends/elm-spa`).
 
 * **Pages are SwiftUI**: Home (pinned posts that collapse, an Events strip in Row or a shortened Calendar, "maximize" buttons
-  to the Events/Posts tabs), Posts, Events (Row, List, Grid and Calendar views), Media, Video, Audio (a mini player and a
+  to the Events/Posts tabs), Posts, Events (List, Grid and Calendar views), Media, Video, Audio (a mini player and a
   full player with lock-screen controls, playing in the background), Market (products and your subscriptions, bought with the
   App Store), People, About, profiles, **My Media** (upload, edit details, delete) and the Accounts panel, with the
   server's colors run through the web app's contrast rules ([Theme](#theme)).
@@ -83,7 +83,7 @@ What each of the server's tabs shows:
 |---|---|
 | Home | the server's name and description, its pinned posts (collapsible), an Events strip (Row or a short Calendar) and the Posts feed -- or whatever the server makes Home -- with "maximize" buttons to the Events and Posts tabs |
 | Posts | the merged feed + Countabilibar |
-| Events | Row, List, Grid and Calendar views + Countabilibar |
+| Events | List, Grid and Calendar views + Countabilibar |
 | People | searchable list of a server's users; tapping one opens the profile |
 | About | the server's description (Markdown) |
 | a pinned post | that post |
