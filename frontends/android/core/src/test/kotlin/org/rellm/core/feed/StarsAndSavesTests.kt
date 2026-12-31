@@ -286,7 +286,10 @@ class MarkedListTests {
 class StarRpcTests {
     private class Fake(private val answers: Map<String, MessageLite>) : HttpTransport {
         val calls = mutableListOf<Pair<String, ByteArray>>()
+        var sentAt: Instant = Instant.MIN
         override suspend fun send(request: HttpRequest): HttpResponse {
+            sentAt = Instant.now()
+            kotlinx.coroutines.delay(10)
             val method = request.url.substringAfterLast('/')
             val body = request.body
             if (body != null && body.size >= 5) calls += method to body.copyOfRange(5, body.size)
@@ -301,6 +304,11 @@ class StarRpcTests {
         val fake = Fake(answers.toMap())
         val rpc = RellmRpc(fake)
         return fake to RellmDataSource(ServerEndpoint("rellm.org")!!, rpc, AccountService(NoStore(), rpc = rpc))
+    }
+
+    @Test fun aPostIsDatedFromWhenItWasAskedFor() = runBlocking {
+        val (fake, data) = harness("GetPosts" to Posts.GetPostsResponse.newBuilder().addPosts(Posts.Post.newBuilder().setId("p")).build())
+        assertFalse(data.post("p")!!.readAt.isAfter(fake.sentAt))
     }
 
     @Test fun eachMarkHasItsOwnCall() = runBlocking {

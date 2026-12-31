@@ -303,7 +303,7 @@ struct StarsState: Equatable, Sendable {
     /// What `item`'s own server says about it now.
     private func ownSay(_ item: Markable) -> MarkSay {
         guard let known = own[item.id] else { return MarkSay(count: item.count, starred: item.starred, saved: item.saved) }
-        // (One that arrived since, but still has the reader's star the old way, was asked for before.)
+        // (Unless it still has the reader's star the old way.)
         if let readAt = item.readAt, readAt > known.at, known.anonymously || known.say.starred == item.starred { return MarkSay(count: item.count, starred: known.say.starred, saved: known.say.saved) }
         return known.say
     }
@@ -589,6 +589,7 @@ extension RellmDataSource {
     }
 
     private func markedPosts(_ mark: Mark, page: Int) async throws -> (items: [MarkedItem], hasMore: Bool) {
+        let adapter = await adapter()
         let marked: [Rellm_MarkedPost]
         let hasMore: Bool
         if mark == .star {
@@ -602,7 +603,6 @@ extension RellmDataSource {
             let response: Rellm_GetSavedPostsResponse = try await call("GetSavedPosts", request)
             (marked, hasMore) = (response.posts, response.hasNextPage_p)
         }
-        let adapter = await adapter()
         let items = marked.compactMap { entry -> MarkedItem? in
             if entry.hasPost { return MarkedItem(post: adapter.post(entry.post), markedAt: entry.markedAt.date) }
             return MarkedItem(id: entry.postID.contains("@") ? entry.postID : "\(entry.postID)@\(endpoint.host.lowercased())", markedAt: entry.markedAt.date)
@@ -637,8 +637,8 @@ extension RellmDataSource {
         guard !postIds.isEmpty else { return [] }
         var request = Rellm_GetEventsRequest()
         request.occasionPostIds = postIds
-        let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
         let adapter = await adapter()
+        let response: Rellm_GetEventsResponse = try await call("GetEvents", request)
         return response.events.flatMap(adapter.events)
     }
 }

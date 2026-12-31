@@ -284,6 +284,8 @@ final class MarkedListTests: XCTestCase {
     }
 }
 
+private final class StampBox: @unchecked Sendable { var date = Date.distantPast }
+
 final class StarRPCTests: XCTestCase {
     private func harness() -> (FakeRellm, RellmDataSource) {
         let fake = FakeRellm()
@@ -292,6 +294,22 @@ final class StarRPCTests: XCTestCase {
     }
 
     private func stamp(_ seconds: Double) -> Google_Protobuf_Timestamp { Google_Protobuf_Timestamp(date: Date(timeIntervalSince1970: seconds)) }
+
+    func testAPostIsDatedFromWhenItWasAskedFor() async throws {
+        let (fake, data) = harness()
+        let answered = StampBox()
+        fake.on("GetPosts") { _ in
+            answered.date = Date()
+            Thread.sleep(forTimeInterval: 0.01)
+            var response = Rellm_GetPostsResponse()
+            var post = Rellm_Post()
+            post.id = "p"
+            response.posts = [post]
+            return response
+        }
+        let post = try await data.post(id: "p")
+        XCTAssertLessThanOrEqual(try XCTUnwrap(post).readAt, answered.date)
+    }
 
     func testEachMarkHasItsOwnCall() async throws {
         let (fake, data) = harness()

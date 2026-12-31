@@ -110,7 +110,7 @@ struct FeedPost: Identifiable, Equatable, Sendable {
     /// Rellm: whether the account the post was read as, on its own server, has starred and saved it.
     var starredHere = false
     var savedHere = false
-    /// When this copy arrived, which tells whether its stars are from before or after one given here (`StarsState`).
+    /// When this copy was asked for, which tells whether its stars are from before or after one given here (`StarsState`).
     var readAt = Date()
     /// Rellm: the post belongs to one date of an event (it has no title of its own unless that date does).
     var isOccasion = false

@@ -279,7 +279,7 @@ class StarsState {
     /** What [item]'s own server says about it now. */
     private fun ownSay(item: Markable): MarkSay {
         val known = own[item.id] ?: return MarkSay(item.count, item.starred, item.saved)
-        // (One that arrived since, but still has the reader's star the old way, was asked for before.)
+        // (Unless it still has the reader's star the old way.)
         if (item.readAt?.isAfter(known.at) == true && (known.anonymously || known.say.starred == item.starred)) return known.say.copy(count = item.count)
         return known.say
     }
@@ -462,6 +462,7 @@ private suspend fun collect(limit: Int, page: suspend (Int) -> MarkedPage): Mark
 }
 
 private suspend fun RellmDataSource.markedPosts(mark: Mark, page: Int): MarkedPage {
+    val adapter = adapterNow()
     val (marked, hasMore) = if (mark == Mark.STAR) {
         call("GetStarredPosts", Posts.GetStarredPostsRequest.newBuilder().setPage(page).build()) { Posts.GetStarredPostsResponse.parseFrom(it) }.let { it.postsList to it.hasNextPage }
     } else {
@@ -491,7 +492,7 @@ private suspend fun RellmDataSource.markedMedia(mark: Mark, page: Int): MarkedPa
 /** The dates of events whose own posts these are (what a starred event is), each as one calendar entry. */
 suspend fun RellmDataSource.occasions(postIds: List<String>): List<FeedEvent> =
     if (postIds.isEmpty()) emptyList()
-    else call("GetEvents", Events.GetEventsRequest.newBuilder().addAllOccasionPostIds(postIds).build()) { Events.GetEventsResponse.parseFrom(it) }.eventsList.flatMap(adapter::events)
+    else adapterNow().let { adapter -> call("GetEvents", Events.GetEventsRequest.newBuilder().addAllOccasionPostIds(postIds).build()) { Events.GetEventsResponse.parseFrom(it) }.eventsList.flatMap(adapter::events) }
 
 /** Adds a post to a connected account's Mastodon bookmarks or Bluesky saved posts, or takes it out. */
 suspend fun AccountService.setServerSave(saving: Boolean, source: FeedSource, sourceId: String, permalink: String?, accountId: String) {

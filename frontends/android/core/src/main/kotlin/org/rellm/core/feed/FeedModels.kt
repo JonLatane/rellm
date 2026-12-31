@@ -85,7 +85,7 @@ data class FeedPost(
     /** Rellm: whether the account the post was read as, on its own server, has starred and saved it. */
     val starredHere: Boolean = false,
     val savedHere: Boolean = false,
-    /** When this copy arrived, which tells whether its stars are from before or after one given here ([StarsState]). */
+    /** When this copy was asked for, which tells whether its stars are from before or after one given here ([StarsState]). */
     val readAt: Instant = Instant.now(),
     /** Rellm: the post belongs to one date of an event (it has no title of its own unless that date does). */
     val isOccasion: Boolean = false,

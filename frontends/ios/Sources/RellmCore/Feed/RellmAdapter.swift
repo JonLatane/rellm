@@ -6,6 +6,8 @@ import SwiftProtobuf
 /// image is drawn (`MediaAuthorizer`), so it never outlives itself inside a stored model.
 struct RellmAdapter: Sendable {
     let endpoint: ServerEndpoint
+    /// When what it adapts was asked for (`FeedPost.readAt`): make the adapter before the request.
+    var readAt = Date()
 
     var source: FeedSource { FeedSource(kind: .rellm, host: endpoint.host) }
     private var markdown: MarkdownParser { MarkdownParser(base: endpoint.origin) }
@@ -101,7 +103,7 @@ struct RellmAdapter: Sendable {
             createdAt: (post.hasPublishedAt ? post.publishedAt : post.createdAt).date, title: title, content: content,
             media: post.media.compactMap(feedMedia),
             replyCount: Int(post.replyCount), likeCount: Int(post.unauthenticatedStarCount + post.authenticatedStarCount),
-            starredHere: post.hasCurrentUserStarredAt, savedHere: post.hasCurrentUserSavedAt, isOccasion: post.context == .occasion, shareCount: 0,
+            starredHere: post.hasCurrentUserStarredAt, savedHere: post.hasCurrentUserSavedAt, readAt: readAt, isOccasion: post.context == .occasion, shareCount: 0,
             permalink: permalink, link: post.hasLink && !post.link.isEmpty ? post.link : nil, tags: post.tags.map(tag),
             quoted: post.hasQuotedPost ? [self.post(post.quotedPost)] : [])
     }
