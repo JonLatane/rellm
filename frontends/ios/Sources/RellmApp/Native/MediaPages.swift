@@ -771,6 +771,7 @@ struct MediaGallery: View {
     @State private var demand = 0
     @State var selection: String
     @State private var showsDetails = false
+    @State private var detailsHeight: CGFloat = 0
     /// The photos pinched in past 1x: a drag on one of those pans it, so it doesn't close the gallery.
     @State private var zoomed: Set<String> = []
     /// How far the photo has followed a closing swipe. Held in an object only `GalleryDragStyle`/`GalleryDragFade` observe, so a touch
@@ -822,13 +823,16 @@ struct MediaGallery: View {
     }
 
     private func content(insets: EdgeInsets) -> some View {
-        ZStack(alignment: .top) {
+        // (A video's controls move up over the details.)
+        var controls = insets
+        if showsDetails { controls.bottom += detailsHeight }
+        return ZStack(alignment: .top) {
             Color.black.ignoresSafeArea().modifier(GalleryDragFade(offset: closeDrag, floor: 0.25, distance: 300)).opacity(isLeaving ? 0 : 1)
             TabView(selection: $selection) {
                 ForEach(items) { item in
                     // (Each page says so too: the system lays it out inside the safe area again.)
                     if item.kind == .video {
-                        GalleryVideoPage(item: item, hostKey: videoHostKey(item.id), insets: insets).ignoresSafeArea().tag(item.id)
+                        GalleryVideoPage(item: item, hostKey: videoHostKey(item.id), insets: controls).ignoresSafeArea().tag(item.id)
                     } else {
                         ZoomableImage(item: item, isZoomed: zoomedBinding(for: item.id)).ignoresSafeArea().tag(item.id)
                     }
@@ -868,7 +872,11 @@ struct MediaGallery: View {
             chrome.modifier(GalleryDragFade(offset: closeDrag, floor: 0, distance: 120)).opacity(isLeaving ? 0 : 1)
         }
         .overlay(alignment: .bottom) {
-            if showsDetails, let current { MediaDetails(item: current).transition(.move(edge: .bottom)) }
+            if showsDetails, let current {
+                MediaDetails(item: current)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { detailsHeight = SettledMeasurement.settled(detailsHeight, measured: $0) }
+                    .transition(.move(edge: .bottom))
+            }
         }
     }
 

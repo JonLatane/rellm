@@ -722,9 +722,12 @@ final class VideoCenter: NSObject, ObservableObject, @preconcurrency AVPictureIn
     }
 
     /// The picture's shape, width over height.
-    var pictureAspect: CGFloat {
+    var pictureAspect: CGFloat { knownPictureAspect ?? 16.0 / 9 }
+
+    /// The same, once enough of the video is loaded to say.
+    var knownPictureAspect: CGFloat? {
         let size = player?.currentItem?.presentationSize ?? .zero
-        return size.width > 0 && size.height > 0 ? size.width / size.height : 16.0 / 9
+        return size.width > 0 && size.height > 0 ? size.width / size.height : nil
     }
 
     /// Plays one of the queue's videos: in the viewer if that is up (the last video was in it), else in Picture in Picture (or the
@@ -1905,12 +1908,22 @@ struct VideoViewer: View {
     @State private var showsBar = true
     /// Bumped by every tap: the bar shows, and stays its few seconds from then.
     @State private var barAsks = 0
+    @State private var isPlaying = false
+    @State private var pointer = Pointer()
 
     private static let barHeight: CGFloat = 48
 
-    /// What brings the bar back: a tap, another video, or the screen turned.
+    /// A mouse over the viewer. (An object nothing observes: it moves many times a second.)
+    private final class Pointer {
+        var lastMoved = Date.distantPast
+        var isOverBar = false
+        var isBusy: Bool { isOverBar || Date().timeIntervalSince(lastMoved) < 3 }
+    }
+
+    /// What brings the bar back: a tap, the video stopping, another video, or the screen turned.
     private struct BarMoment: Equatable {
         let asks: Int
+        let isPlaying: Bool
         let video: String?
         let screen: CGSize
     }
@@ -1951,6 +1964,7 @@ struct VideoViewer: View {
             LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea(edges: [.top, .horizontal]).allowsHitTesting(false)
         }
+        .onHover { pointer.isOverBar = $0 }
         .opacity(showsBar ? 1 : 0)
         .modifier(VideoPullFade(pull: pull, sooner: 2.5))
         .allowsHitTesting(showsBar && !center.isFloatingOut && !isClosing)
@@ -1977,7 +1991,7 @@ struct VideoViewer: View {
         repeat {
             try? await Task.sleep(for: .seconds(3.5))
             guard !Task.isCancelled else { return }
-        } while !isSettled || showsQueue || !center.progress.isPlaying || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        } while !isSettled || showsQueue || !center.progress.isPlaying || center.knownPictureAspect == nil || pointer.isBusy || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
         guard VideoScreen.isCovered(top: safeTop + Self.barHeight, width: screen.width, height: screen.height, aspect: center.pictureAspect) else { return }
         withAnimation(.easeIn(duration: 0.3)) { showsBar = false }
     }
@@ -1990,12 +2004,15 @@ struct VideoViewer: View {
                 picture
                 bar
             }
-            .task(id: BarMoment(asks: barAsks, video: center.item?.id, screen: screen)) { await passBar(over: screen, safeTop: insets.top) }
+            .task(id: BarMoment(asks: barAsks, isPlaying: isPlaying, video: center.item?.id, screen: screen)) { await passBar(over: screen, safeTop: insets.top) }
         }
         // (A mouse has no need to click for it.)
         .onContinuousHover { phase in
-            if case .active = phase, !showsBar { barAsks += 1 }
+            guard case .active = phase else { return }
+            pointer.lastMoved = Date()
+            if !showsBar { barAsks += 1 }
         }
+        .onReceive(center.progress.$isPlaying.removeDuplicates()) { isPlaying = $0 }
         .background(Color.black.ignoresSafeArea().modifier(VideoPullFade(pull: pull)))
         // (The black is faded by the pull, so the cover itself has none: the page behind shows through.)
         .presentationBackground(.clear)
