@@ -550,6 +550,7 @@
         userAgent: navigator.userAgent,
         starredPosts: storedStarredPosts,
         federatedAuthKeyPair: storedFederatedAuthKeyPair,
+        federatedAuthAvailable: subtleCryptoAvailable(),
         userPreferences: storedUserPreferences,
         blueskyAccounts: storedBlueskyAccounts,
         mastodonAccountsAndServers: storedMastodonAccountsAndServers
@@ -1997,28 +1998,25 @@
       return !!(window.crypto && window.crypto.subtle);
     }
 
-    // Makes what a "Sign in from <server>" link offers: a one-time PKCE pair (the `codeVerifier` stays here, its SHA-256 hash is the
-    // `codeChallenge` in the link), and a keypair for a server that predates one-time codes. `existing`, if not null, is a stored
-    // record from before there were codes: its keys are kept, since a sign-in may be under way with them.
-    app.ports.federatedAuthGenerateKeyPair.subscribe(function (existing) {
+    // Makes what one "Sign in from <server>" link offers: a one-time PKCE pair (the `codeVerifier` stays here, its SHA-256 hash is the
+    // `codeChallenge` in the link), and a keypair for a server that predates one-time codes.
+    app.ports.federatedAuthGenerateKeyPair.subscribe(function () {
       if (!subtleCryptoAvailable()) {
         console.warn("Cross-host auth unavailable: WebCrypto requires a secure context (HTTPS, or http://localhost).");
         return;
       }
       try {
-        var keys = existing
-          ? Promise.resolve({ publicKey: existing.publicKey, privateKey: existing.privateKey })
-          : window.crypto.subtle
-              .generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
-              .then(function (keyPair) {
-                return Promise.all([
-                  window.crypto.subtle.exportKey("raw", keyPair.publicKey),
-                  window.crypto.subtle.exportKey("pkcs8", keyPair.privateKey)
-                ]);
-              })
-              .then(function (exported) {
-                return { publicKey: base64UrlEncode(exported[0]), privateKey: base64UrlEncode(exported[1]) };
-              });
+        var keys = window.crypto.subtle
+          .generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
+          .then(function (keyPair) {
+            return Promise.all([
+              window.crypto.subtle.exportKey("raw", keyPair.publicKey),
+              window.crypto.subtle.exportKey("pkcs8", keyPair.privateKey)
+            ]);
+          })
+          .then(function (exported) {
+            return { publicKey: base64UrlEncode(exported[0]), privateKey: base64UrlEncode(exported[1]) };
+          });
         Promise.all([keys, generateCodeChallenge()])
           .then(function (made) {
             app.ports.federatedAuthKeyPairGenerated.send({
@@ -2036,12 +2034,7 @@
       }
     });
 
-    app.ports.persistFederatedAuthKeyPair.subscribe(function (keyPair) {
-      localStorage.setItem("rellmFederatedAuthKeyPair", JSON.stringify(keyPair));
-    });
-
-    // Leaves for another server's sign-in page. What the answer will need is stored first, all of it: another tab may have
-    // replaced the stored record since this one loaded, and this link carries this tab's.
+    // Leaves for another server's sign-in page. What the answer will need is stored first.
     app.ports.federatedAuthStartSignIn.subscribe(function (request) {
       localStorage.setItem("rellmFederatedAuthKeyPair", JSON.stringify(request.pending));
       window.location.href = request.url;

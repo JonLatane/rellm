@@ -176,9 +176,10 @@ fn a_code_without_its_verifier_is_refused_and_not_used_up() {
 fn an_expired_code_is_refused_and_swept() {
     let mut conn = test_conn();
     conn.test_transaction::<_, Status, _>(|conn| {
-        user_with_password(conn, "code_expired");
+        let user = user_with_password(conn, "code_expired");
         let expired = code_for(conn, "code_expired");
-        diesel::update(sign_in_codes::table)
+        // Only this user's: another spec commits a code of its own while this one runs.
+        diesel::update(sign_in_codes::table.filter(sign_in_codes::user_id.eq(user.id)))
             .set(sign_in_codes::expires_at.eq(SystemTime::now() - Duration::from_secs(60)))
             .execute(conn)
             .unwrap();

@@ -4597,7 +4597,7 @@ fieldClearButton fieldDisabled visible domId clearMsg titleText =
 {-| Cross-server SSO hand-off (see `Shared.FederatedAuth`): lets someone who's
 already signed into the Server field's host, elsewhere, sign in here without
 retyping that host's password into this origin. Leaves for `Pages.Auth.To.Key_`
-on that host, at `FederatedAuth.signInUrl`.
+on that host (`FederatedAuth.SignInStarted`).
 
 Only shown once the Server field names a host other than our own
 (`AccountsPanel.isMainServer`) -- username/password auth (see
@@ -4610,42 +4610,40 @@ username/password for other hosts too, but never suppresses this button for
 -}
 signInFromButton : Shared.Model -> Route -> Bool -> Html Shared.Msg
 signInFromButton shared currentRoute accountFieldsDisabled =
-    let
-        accountsPanelModel : AccountsPanel.Model
-        accountsPanelModel =
-            shared.accounts
+    if shared.panels.federatedAuth.available then
+        let
+            accountsPanelModel : AccountsPanel.Model
+            accountsPanelModel =
+                shared.accounts
 
-        server : String
-        server =
-            String.trim accountsPanelModel.accountForm.server
-    in
-    case
-        ( FederatedAuth.signInUrl
-            { server = server
-            , returnHost = RellmServers.returnHost accountsPanelModel.browsingHost accountsPanelModel.browsingPort
-            , startPath = Route.toHref currentRoute
-            }
-            shared.panels.federatedAuth
-        , not (String.isEmpty server) && not (AccountsPanel.isMainServer accountsPanelModel server)
-        )
-    of
-        ( Just url, visible ) ->
-            collapsible visible
-                []
-                (div [ class "sign-in-from-row" ]
-                    [ --hideAddAccountFormButton shared accountFieldsDisabled
-                      button
-                        [ type_ "button"
-                        , onClick (Shared.FederatedAuthMsg (FederatedAuth.SignInStarted { server = server, url = url }))
-                        , disabled accountFieldsDisabled
-                        , classes [ "sign-in-from-button", hostnameToCSSClass <| formThemeHost accountsPanelModel, "background-color-primary" ]
-                        ]
-                        [ text ("Sign in from " ++ server ++ "…") ]
+            server : String
+            server =
+                String.trim accountsPanelModel.accountForm.server
+        in
+        collapsible (not (String.isEmpty server) && not (AccountsPanel.isMainServer accountsPanelModel server))
+            []
+            (div [ class "sign-in-from-row" ]
+                [ --hideAddAccountFormButton shared accountFieldsDisabled
+                  button
+                    [ type_ "button"
+                    , onClick
+                        (Shared.FederatedAuthMsg
+                            (FederatedAuth.SignInStarted
+                                { server = server
+                                , returnHost = RellmServers.returnHost accountsPanelModel.browsingHost accountsPanelModel.browsingPort
+                                , startPath = Route.toHref currentRoute
+                                }
+                            )
+                        )
+                    , disabled accountFieldsDisabled
+                    , classes [ "sign-in-from-button", hostnameToCSSClass <| formThemeHost accountsPanelModel, "background-color-primary" ]
                     ]
-                )
+                    [ text ("Sign in from " ++ server ++ "…") ]
+                ]
+            )
 
-        _ ->
-            text ""
+    else
+        text ""
 
 
 

@@ -36,7 +36,6 @@ port module Ports exposing
     , miniVideoState
     , persistAccountsAndServers
     , persistBlueskyAccounts
-    , persistFederatedAuthKeyPair
     , persistMastodonAccountsAndServers
     , persistStarredPosts
     , persistThemePreference
@@ -442,31 +441,25 @@ isLoginResultFrom provider value =
 -- `public/index.html` for the JS side of all of these.
 
 
-{-| Generates a fresh one-time secret and ECDH (P-256) keypair; the result
-arrives via `federatedAuthKeyPairGenerated`. `Encode.null`, or a keypair
-stored before there were one-time codes, to be kept and given a secret.
+{-| Generates a fresh one-time secret and ECDH (P-256) keypair, for one
+sign-in; the result arrives via `federatedAuthKeyPairGenerated`. The
+argument is unused.
 -}
 port federatedAuthGenerateKeyPair : Encode.Value -> Cmd msg
 
 
 {-| `{ publicKey, privateKey, codeVerifier, codeChallenge : String }`, all
-base64url -- see `Shared.FederatedAuth.pendingDecoder`.
+base64url -- see `Shared.FederatedAuth.secretsDecoder`.
 -}
 port federatedAuthKeyPairGenerated : (Encode.Value -> msg) -> Sub msg
 
 
-{-| Persists the current keypair (see `federatedAuthKeyPairGenerated`) to its
-own localStorage key, mirroring `persistStarredPosts`/`persistThemePreference`.
--}
-port persistFederatedAuthKeyPair : Encode.Value -> Cmd msg
-
-
-{-| `{ pending, url }`: persists `pending` (as `persistFederatedAuthKeyPair` does), then leaves for `url`, the other server's sign-in page.
+{-| `{ pending, url }`: persists `pending` (what the answer will need) to its own localStorage key, then leaves for `url`, the other server's sign-in page.
 -}
 port federatedAuthStartSignIn : Encode.Value -> Cmd msg
 
 
-{-| Drops the persisted keypair from localStorage -- called once a received
+{-| Drops what `federatedAuthStartSignIn` persisted from localStorage -- called once a received
 account has been accepted or declined (see `Shared.FederatedAuth.Discarded`),
 so a used private key doesn't linger. The argument is unused, same as
 `federatedAuthGenerateKeyPair`.

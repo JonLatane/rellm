@@ -80,9 +80,9 @@ init shared req =
         startPath =
             Dict.get "start_path" req.query |> Maybe.withDefault "/"
     in
-    case ( FederatedAuth.parsePayload req.params.encryptedAccountAuthTokens, shared.panels.federatedAuth.privateKey ) of
-        ( Just (FederatedAuth.CodePayload { code, server }), _ ) ->
-            case ( shared.panels.federatedAuth.server, shared.panels.federatedAuth.codeVerifier ) of
+    case ( FederatedAuth.parsePayload req.params.encryptedAccountAuthTokens, shared.panels.federatedAuth.pending ) of
+        ( Just (FederatedAuth.CodePayload { code, server }), pending ) ->
+            case ( Maybe.andThen .server pending, Maybe.andThen .codeVerifier pending ) of
                 ( Just asked, Just codeVerifier ) ->
                     if FederatedAuth.sameServer asked server then
                         ( { status = SigningIn, startPath = startPath }
@@ -97,7 +97,7 @@ init shared req =
                 _ ->
                     ( { status = Failed noPendingSignIn, startPath = startPath }, Effect.none )
 
-        ( Just (FederatedAuth.EncryptedPayload encrypted), Just privateKey ) ->
+        ( Just (FederatedAuth.EncryptedPayload encrypted), Just { privateKey } ) ->
             ( { status = Decrypting, startPath = startPath }
             , FederatedAuth.decrypt privateKey encrypted |> Effect.fromCmd
             )

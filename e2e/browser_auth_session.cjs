@@ -493,18 +493,23 @@ async function openSignedIn(browser, account, tokens, options = {}) {
         });
       }
       const page = await context.newPage();
-      await page.goto(`https://${HOST_B}/posts`);
-      await page.locator(".accounts-menu-row button").first().click({ timeout: 60000 });
-      const form = page.locator(".add-account-server-form-body.is-open");
-      await sleep(1000);
-      if ((await form.count()) === 0) await page.locator(".show-add-account-form-button").first().click();
-      await page.locator("#account-form-server").fill(HOST);
-      await page.locator(".add-server-button").click();
-      const link = page.locator(".sign-in-from-button:not([disabled])"); // offered once the server is known
-      const toSignInPage = page.waitForURL((url) => url.hostname === HOST && url.pathname.startsWith("/auth/to/"), { timeout: 30000 });
-      await link.click();
-      await toSignInPage;
-      const asked = new URL(page.url());
+      const startSignIn = async ({ knownServer }) => { // as far as the other server's page
+        await page.goto(`https://${HOST_B}/posts`);
+        await page.locator(".accounts-menu-row button").first().click({ timeout: 60000 });
+        const form = page.locator(".add-account-server-form-body.is-open");
+        await sleep(1000);
+        if ((await form.count()) === 0) await page.locator(".show-add-account-form-button").first().click();
+        await page.locator("#account-form-server").fill(HOST);
+        if (!knownServer) await page.locator(".add-server-button").click();
+        const link = page.locator(".sign-in-from-button:not([disabled])"); // offered once the server is known
+        const toSignInPage = page.waitForURL((url) => url.hostname === HOST && url.pathname.startsWith("/auth/to/"), { timeout: 30000 });
+        await link.click();
+        await toSignInPage;
+        return new URL(page.url());
+      };
+      const abandoned = await startSignIn({ knownServer: false });
+      const asked = await startSignIn({ knownServer: true });
+      check(`${label}: each try offers a challenge and a key of its own`, abandoned.searchParams.get("code_challenge") !== asked.searchParams.get("code_challenge") && abandoned.pathname !== asked.pathname);
       const kept = async () => JSON.parse(await page.evaluate(() => localStorage.getItem("rellmFederatedAuthKeyPair")) || "{}");
       check(`${label}: the link offers a challenge and a key`, (asked.searchParams.get("code_challenge") || "").length === 43 && asked.pathname.split("@")[0].length > 80, page.url());
       if (legacy) { asked.searchParams.delete("code_challenge"); await page.goto(asked.href); } // what a site from before the codes sends
@@ -521,7 +526,7 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       check(`${label}: ...at the page the sign-in was started from`, new URL(page.url()).pathname === "/posts", page.url());
       const { sessions } = await listSessions(HOST, owner.access.token);
       check(`${label}: the session is named for the site that has it`, sessions.some((s) => (s.deviceName || "").endsWith(`via ${HOST_B}`)), JSON.stringify(sessions.map((s) => s.deviceName)));
-      check(`${label}: the secrets are replaced once used`, (await kept()).codeVerifier !== undefined && (await kept()).server === undefined);
+      check(`${label}: the secrets are dropped once used`, Object.keys(await kept()).length === 0);
       for (const s of sessions.filter((s) => (s.deviceName || "").endsWith(`via ${HOST_B}`))) await deleteRefreshTokens(HOST, owner.access.token, { ids: [s.id] });
       await context.close();
     };

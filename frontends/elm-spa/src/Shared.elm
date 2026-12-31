@@ -600,8 +600,12 @@ init req flags =
         ( accountsPanelModel, accountsPanelCmd ) =
             AccountsPanel.init req accountsPanelFlags blueskyAccountsFlags mastodonAccountsAndServersFlags
 
-        ( federatedAuthModel, federatedAuthCmd ) =
-            FederatedAuth.init federatedAuthFlags
+        federatedAuthModel : FederatedAuth.Model
+        federatedAuthModel =
+            FederatedAuth.init
+                { available = Decode.decodeValue (Decode.field "federatedAuthAvailable" Decode.bool) flags |> Result.withDefault False
+                , pending = federatedAuthFlags
+                }
 
         model : Model
         model =
@@ -677,7 +681,6 @@ init req flags =
     , Cmd.batch
         [ Cmd.map StarredPanelMsg serverStarsCmd
         , Cmd.map AccountsPanelMsg accountsPanelCmd
-        , Cmd.map FederatedAuthMsg federatedAuthCmd
         , Ports.setTheme (appliedTheme model)
 
         -- `mainFrontendHost`'s branding isn't fetched yet at this point, so

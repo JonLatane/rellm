@@ -4,6 +4,7 @@ module FederatedAuthTests exposing (suite)
 -}
 
 import Expect
+import Json.Decode as Decode
 import Json.Encode as Encode
 import Shared.FederatedAuth as FederatedAuth exposing (Offer(..), Payload(..))
 import Test exposing (Test, describe, test)
@@ -14,15 +15,33 @@ challenge =
     "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 
 
-stored : List ( String, String ) -> FederatedAuth.Model
-stored fields =
-    FederatedAuth.init (Encode.object (( "publicKey", "KEY" ) :: ( "privateKey", "PRIVATE" ) :: fields |> List.map (Tuple.mapSecond Encode.string)))
-        |> Tuple.first
+destination : FederatedAuth.Destination
+destination =
+    { server = "bullcity.social", returnHost = "localhost:1234", startPath = "/events?a=b" }
 
 
-link : FederatedAuth.Model -> Maybe String
-link =
-    FederatedAuth.signInUrl { server = "bullcity.social", returnHost = "localhost:1234", startPath = "/events?a=b" }
+secrets : Encode.Value
+secrets =
+    [ ( "publicKey", "KEY" ), ( "privateKey", "PRIVATE" ), ( "codeVerifier", "SECRET" ), ( "codeChallenge", challenge ) ]
+        |> List.map (Tuple.mapSecond Encode.string)
+        |> Encode.object
+
+
+after : List FederatedAuth.Msg -> FederatedAuth.Model
+after =
+    List.foldl (\msg model -> FederatedAuth.update msg model |> Tuple.first)
+        (FederatedAuth.init
+            { available = True
+            , pending = Encode.object [ ( "privateKey", Encode.string "OLD" ), ( "codeVerifier", Encode.string "USED" ), ( "server", Encode.string "evil.example" ) ]
+            }
+        )
+
+
+{-| The verifier an answer would be redeemed with, and the only server it would be shown to.
+-}
+kept : FederatedAuth.Model -> Maybe ( Maybe String, Maybe String )
+kept =
+    .pending >> Maybe.map (\pending -> ( pending.server, pending.codeVerifier ))
 
 
 {-| Which kind of answer a link asks for (`Offer`'s contents are opaque).
@@ -46,26 +65,23 @@ suite =
         [ describe "the link there"
             [ test "offers a code challenge and, for older servers, a key; never the secrets" <|
                 \_ ->
-                    stored [ ( "codeVerifier", "SECRET" ), ( "codeChallenge", challenge ) ]
-                        |> link
-                        |> Expect.equal (Just ("https://bullcity.social/auth/to/KEY@localhost:1234?code_challenge=" ++ challenge ++ "&start_path=%2Fevents%3Fa%3Db"))
-            , test "waits for the challenge of a key stored before there were codes, which is kept" <|
+                    Decode.decodeValue FederatedAuth.secretsDecoder secrets
+                        |> Result.map (FederatedAuth.signInUrl destination)
+                        |> Expect.equal (Ok ("https://bullcity.social/auth/to/KEY@localhost:1234?code_challenge=" ++ challenge ++ "&start_path=%2Fevents%3Fa%3Db"))
+            , test "what a sign-in left for is still known when its answer loads the page" <|
+                \_ -> after [] |> kept |> Expect.equal (Just ( Just "evil.example", Just "USED" ))
+            , test "each sign-in gets a secret of its own, never one another server may have been shown" <|
                 \_ ->
-                    let
-                        old : FederatedAuth.Model
-                        old =
-                            stored []
-                    in
-                    ( link old, old.privateKey /= Nothing ) |> Expect.equal ( Nothing, True )
-            , test "is waited for when nothing is stored" <|
-                \_ -> FederatedAuth.init Encode.null |> Tuple.first |> link |> Expect.equal Nothing
-            , test "remembers the server it leaves for" <|
+                    after [ FederatedAuth.SignInStarted destination, FederatedAuth.GotSecrets secrets ]
+                        |> kept
+                        |> Expect.equal (Just ( Just "bullcity.social", Just "SECRET" ))
+            , test "a second click while leaving changes nothing" <|
                 \_ ->
-                    stored [ ( "codeVerifier", "SECRET" ), ( "codeChallenge", challenge ) ]
-                        |> FederatedAuth.update (FederatedAuth.SignInStarted { server = "bullcity.social", url = "" })
-                        |> Tuple.first
-                        |> .server
-                        |> Expect.equal (Just "bullcity.social")
+                    after [ FederatedAuth.SignInStarted destination, FederatedAuth.GotSecrets secrets, FederatedAuth.GotSecrets Encode.null ]
+                        |> kept
+                        |> Expect.equal (Just ( Just "bullcity.social", Just "SECRET" ))
+            , test "a finished one is forgotten" <|
+                \_ -> after [ FederatedAuth.Discarded ] |> kept |> Expect.equal Nothing
             ]
         , describe "offerFromLink"
             [ test "a challenge asks for a code" <|

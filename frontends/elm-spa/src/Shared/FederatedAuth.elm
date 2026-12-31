@@ -1,11 +1,14 @@
 module Shared.FederatedAuth exposing
     ( CodeChallenge
+    , Destination
     , Model
     , Msg(..)
     , Offer(..)
     , Payload(..)
+    , Pending
     , PrivateKey
     , PublicKey
+    , Secrets
     , codeChallengeToString
     , codePayload
     , decrypt
@@ -16,6 +19,7 @@ module Shared.FederatedAuth exposing
     , offerFromLink
     , parsePayload
     , sameServer
+    , secretsDecoder
     , signInUrl
     , subscriptions
     , update
@@ -34,8 +38,9 @@ Servers from before those codes hand over the tokens themselves, encrypted to a 
 always offers such a key too (`Offer`), and the receiving side takes either `Payload`. That encryption (ephemeral ECDH + HKDF-SHA256 +
 AES-256-GCM) happens in JS behind `Ports`, as does hashing the verifier: Elm has no crypto of its own.
 
-What is kept here is single-use: `Pages.Auth.From.EncryptedAccountAuthTokens_` sends `Discarded` once an account has been added, so a
-used secret doesn't linger in localStorage, and a fresh one is always ready for the next attempt.
+What is kept here is made afresh for each sign-in, when it is started: a server that was shown a verifier (even one that then refused, or
+whose sign-in was abandoned) must never know the next one, which may be for another server. `Pages.Auth.From.EncryptedAccountAuthTokens_`
+sends `Discarded` once an account has been added, so a used secret doesn't linger in localStorage.
 
 -}
 
@@ -47,23 +52,47 @@ import Url
 
 
 type alias Model =
-    { publicKey : Maybe PublicKey
-    , privateKey : Maybe PrivateKey
+    { -- Whether this page has the browser's WebCrypto (HTTPS or localhost only): without it no sign-in can be started.
+      available : Bool
 
-    -- The PKCE pair (see the module doc). `Nothing` only for a moment, after loading a keypair stored before there were codes.
+    -- The sign-in being started, until its secrets are made (near-instant).
+    , starting : Maybe Destination
+    , pending : Maybe Pending
+    }
+
+
+{-| Where a sign-in goes: `server`'s sign-in page, to come back to `startPath` on `returnHost`.
+-}
+type alias Destination =
+    { server : String, returnHost : String, startPath : String }
+
+
+{-| The sign-in this browser last left for, as persisted. `Nothing`s are of a record stored by an older version of this app.
+-}
+type alias Pending =
+    { privateKey : PrivateKey
     , codeVerifier : Maybe String
-    , codeChallenge : Maybe CodeChallenge
 
-    -- The server this browser was last sent to for signing in (`SignInStarted`). The verifier is only ever shown to that one:
-    -- otherwise a server could answer with a code from another, and be handed both halves of a sign-in there.
+    -- The server this browser was sent to. The verifier is only ever shown to that one: otherwise a server could answer with a code
+    -- from another, and be handed both halves of a sign-in there.
     , server : Maybe String
     }
 
 
+{-| What was just made for one sign-in (`Ports.federatedAuthKeyPairGenerated`).
+-}
+type alias Secrets =
+    { publicKey : PublicKey
+    , privateKey : PrivateKey
+    , codeVerifier : String
+    , codeChallenge : CodeChallenge
+    }
+
+
 type Msg
-    = GotKeyPair Decode.Value
-      -- Leaves for `server`'s sign-in page, at `url`.
-    | SignInStarted { server : String, url : String }
+    = GotSecrets Decode.Value
+      -- Makes fresh secrets, then leaves for the server's sign-in page.
+    | SignInStarted Destination
     | Discarded
 
 
@@ -79,81 +108,75 @@ type CodeChallenge
     = CodeChallenge String
 
 
-empty : Model
-empty =
-    { publicKey = Nothing, privateKey = Nothing, codeVerifier = Nothing, codeChallenge = Nothing, server = Nothing }
-
-
-{-| Loads what was persisted by a previous session (`flags` is whatever was under the `federatedAuthKeyPair` flag key, `null` if none), or
-generates it afresh if there wasn't anything. A keypair from before there were codes is kept -- a sign-in may be under way -- and
-gets a verifier.
+{-| `pending` is whatever a previous page load persisted (`null` if nothing): a sign-in may be on its way back.
 -}
-init : Decode.Value -> ( Model, Cmd Msg )
-init flags =
-    case Decode.decodeValue (Decode.nullable pendingDecoder) flags of
-        Ok (Just model) ->
-            ( model
-            , if model.codeVerifier == Nothing then
-                Ports.federatedAuthGenerateKeyPair (encodePending model)
-
-              else
-                Cmd.none
-            )
-
-        _ ->
-            ( empty, Ports.federatedAuthGenerateKeyPair Encode.null )
+init : { available : Bool, pending : Decode.Value } -> Model
+init { available, pending } =
+    { available = available
+    , starting = Nothing
+    , pending = Decode.decodeValue pendingDecoder pending |> Result.toMaybe
+    }
 
 
 subscriptions : Sub Msg
 subscriptions =
-    Ports.federatedAuthKeyPairGenerated GotKeyPair
+    Ports.federatedAuthKeyPairGenerated GotSecrets
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
-        GotKeyPair value ->
-            case Decode.decodeValue pendingDecoder value of
-                Ok newModel ->
-                    ( newModel, Ports.persistFederatedAuthKeyPair value )
+        SignInStarted destination ->
+            ( { model | starting = Just destination }, Ports.federatedAuthGenerateKeyPair Encode.null )
 
-                Err _ ->
-                    ( model, Cmd.none )
+        GotSecrets value ->
+            case ( model.starting, Decode.decodeValue secretsDecoder value ) of
+                ( Just destination, Ok secrets ) ->
+                    let
+                        pending : Pending
+                        pending =
+                            { privateKey = secrets.privateKey, codeVerifier = Just secrets.codeVerifier, server = Just destination.server }
+                    in
+                    ( { model | starting = Nothing, pending = Just pending }
+                    , Ports.federatedAuthStartSignIn
+                        (Encode.object
+                            [ ( "pending", encodePending pending )
+                            , ( "url", Encode.string (signInUrl destination secrets) )
+                            ]
+                        )
+                    )
 
-        SignInStarted { server, url } ->
-            let
-                started : Model
-                started =
-                    { model | server = Just server }
-            in
-            ( started
-            , Ports.federatedAuthStartSignIn (Encode.object [ ( "pending", encodePending started ), ( "url", Encode.string url ) ])
-            )
+                _ ->
+                    ( { model | starting = Nothing }, Cmd.none )
 
         Discarded ->
-            ( empty
-            , Cmd.batch [ Ports.clearFederatedAuthKeyPair Encode.null, Ports.federatedAuthGenerateKeyPair Encode.null ]
-            )
+            ( { model | pending = Nothing }, Ports.clearFederatedAuthKeyPair Encode.null )
 
 
-pendingDecoder : Decoder Model
+secretsDecoder : Decoder Secrets
+secretsDecoder =
+    Decode.map4 Secrets
+        (Decode.field "publicKey" (Decode.map PublicKey Decode.string))
+        (Decode.field "privateKey" (Decode.map PrivateKey Decode.string))
+        (Decode.field "codeVerifier" Decode.string)
+        (Decode.field "codeChallenge" (Decode.map CodeChallenge Decode.string))
+
+
+pendingDecoder : Decoder Pending
 pendingDecoder =
-    Decode.map5 Model
-        (Decode.field "publicKey" (Decode.map (PublicKey >> Just) Decode.string))
-        (Decode.field "privateKey" (Decode.map (PrivateKey >> Just) Decode.string))
+    Decode.map3 Pending
+        (Decode.field "privateKey" (Decode.map PrivateKey Decode.string))
         (Decode.maybe (Decode.field "codeVerifier" Decode.string))
-        (Decode.maybe (Decode.field "codeChallenge" (Decode.map CodeChallenge Decode.string)))
         (Decode.maybe (Decode.field "server" Decode.string))
 
 
-encodePending : Model -> Encode.Value
-encodePending model =
-    [ ( "publicKey", model.publicKey |> Maybe.map (\(PublicKey key) -> key) )
-    , ( "privateKey", model.privateKey |> Maybe.map (\(PrivateKey key) -> key) )
-    , ( "codeVerifier", model.codeVerifier )
-    , ( "codeChallenge", model.codeChallenge |> Maybe.map codeChallengeToString )
-    , ( "server", model.server )
-    ]
+encodePending : Pending -> Encode.Value
+encodePending pending =
+    let
+        (PrivateKey privateKey) =
+            pending.privateKey
+    in
+    [ ( "privateKey", Just privateKey ), ( "codeVerifier", pending.codeVerifier ), ( "server", pending.server ) ]
         |> List.filterMap (\( name, value ) -> Maybe.map (\v -> ( name, Encode.string v )) value)
         |> Encode.object
 
@@ -162,25 +185,22 @@ encodePending model =
 -- THE LINK THERE
 
 
-{-| The link to `server`'s sign-in page, or `Nothing` while what it offers is still being made (near-instant after app load).
--}
-signInUrl : { server : String, returnHost : String, startPath : String } -> Model -> Maybe String
-signInUrl { server, returnHost, startPath } model =
-    Maybe.map2
-        (\(PublicKey publicKey) (CodeChallenge challenge) ->
-            "https://"
-                ++ server
-                ++ "/auth/to/"
-                ++ publicKey
-                ++ "@"
-                ++ returnHost
-                ++ "?code_challenge="
-                ++ challenge
-                ++ "&start_path="
-                ++ Url.percentEncode startPath
-        )
-        model.publicKey
-        model.codeChallenge
+signInUrl : Destination -> Secrets -> String
+signInUrl { server, returnHost, startPath } { publicKey, codeChallenge } =
+    let
+        (PublicKey key) =
+            publicKey
+    in
+    "https://"
+        ++ server
+        ++ "/auth/to/"
+        ++ key
+        ++ "@"
+        ++ returnHost
+        ++ "?code_challenge="
+        ++ codeChallengeToString codeChallenge
+        ++ "&start_path="
+        ++ Url.percentEncode startPath
 
 
 {-| How a link to `/auth/to` asks for its answer.
