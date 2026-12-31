@@ -73,6 +73,7 @@ pub fn generate_refresh_and_access_token(
         access_token: Some(access_token),
         user: None,
         verification_challenge: None,
+        sign_in_code: None,
     }
 }
 

@@ -9,7 +9,8 @@ import Foundation
     private typealias KeyHash = Crypto.SHA256
 #endif
 
-/// The hybrid encryption of the Elm web app's federated sign-in (`Shared.FederatedAuth`, `public/index.html`'s `federatedAuthEncrypt`/
+/// How a Rellm server from before one-time sign-in codes (`BrowserSignInLink.Payload`) answers a sign-in: the hybrid encryption of the Elm
+/// web app's federated sign-in (`Shared.FederatedAuth`, `public/index.html`'s `federatedAuthEncrypt`/
 /// `federatedAuthDecrypt`), so a Rellm server's `/auth/to` page can hand this app a fresh token pair that nothing in between can read:
 /// ephemeral ECDH on P-256, HKDF-SHA256 (empty salt, empty info) into an AES-256-GCM key, a 12-byte IV, the 16-byte tag after the
 /// ciphertext. Keys travel as base64url: the public key as the raw uncompressed point (65 bytes), the private key as PKCS#8 (DER); a
@@ -81,6 +82,27 @@ enum FederatedCrypto {
 /// The link a server's `/auth/to?app=1` page ends a browser sign-in with: `https://<this app's host>/auth/app/<payload>`
 /// (see `AccountService.finishBrowserSignIn`).
 enum BrowserSignInLink {
+    /// What such a link holds, told apart by its number of parts.
+    enum Payload: Equatable, Sendable {
+        /// `<code>.<base64url(server)>`: a one-time code (`RedeemSignInCode`) and the server it is from.
+        case code(String, server: String)
+        /// `ephemeralPublicKey.iv.ciphertext`, from a server that predates the codes: the session's tokens (`FederatedCrypto`).
+        case encrypted(String)
+
+        init?(_ text: String) {
+            let parts = text.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+            if parts.count == 2, !parts[0].isEmpty, let server = FederatedCrypto.decodeBase64URL(parts[1]).flatMap({ String(data: $0, encoding: .utf8) }),
+                !server.isEmpty
+            {
+                self = .code(parts[0], server: server)
+            } else if parts.count == 3 {
+                self = .encrypted(text)
+            } else {
+                return nil
+            }
+        }
+    }
+
     private static let prefix = "/auth/app/"
 
     /// The payload of such a link on `host` (or `www.` of it), or `nil` for any other address -- another host, another path, a

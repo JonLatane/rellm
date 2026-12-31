@@ -642,6 +642,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    sign_in_codes (id) {
+        id -> Int8,
+        user_id -> Int8,
+        code_hash -> Varchar,
+        challenge -> Varchar,
+        refresh_token_expires_at -> Nullable<Timestamp>,
+        expires_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     sync_destinations (id) {
         id -> Int8,
         user_id -> Int8,
@@ -908,6 +919,7 @@ diesel::joinable!(posts -> sync_sources (sync_source_id));
 diesel::joinable!(posts -> users (user_id));
 diesel::joinable!(push_subscriptions -> user_refresh_tokens (refresh_token_id));
 diesel::joinable!(push_subscriptions -> users (user_id));
+diesel::joinable!(sign_in_codes -> users (user_id));
 diesel::joinable!(sync_destinations -> users (user_id));
 diesel::joinable!(sync_sources -> users (user_id));
 diesel::joinable!(user_access_tokens -> user_refresh_tokens (refresh_token_id));
@@ -980,6 +992,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     posts,
     push_subscriptions,
     server_configurations,
+    sign_in_codes,
     subdomain_frontend_hosts,
     sync_destinations,
     sync_sources,

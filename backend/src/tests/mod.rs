@@ -7,6 +7,7 @@ mod media_star_tests;
 mod star_tests;
 
 mod auth_token_tests;
+mod sign_in_code_tests;
 mod login_throttle_tests;
 mod backfill_audio_metadata_tests;
 mod bluesky_sync_tests;

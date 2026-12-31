@@ -638,6 +638,8 @@ struct BrowserSignInRequest: Equatable, Sendable {
 private struct PendingBrowserSignIn: Codable {
     var server: String
     var privateKey: String
+    /// Nil only for one started before an update of the app brought one-time codes.
+    var codeVerifier: String?
     var startedAt: Date
 }
 
@@ -659,15 +661,17 @@ extension AccountService {
     /// Starts signing in to `rawServer` through that server's own web page (`/auth/to`, the web app's "Sign in from <server>"): the person
     /// types their password into their own browser, at the server's real address, where a password manager matches it by host, and
     /// never into the app. `returnHost` is where the page sends the answer back to: this app's own host, whose `/auth/app/...` links the
-    /// app claims. A fresh one-time keypair is made and its public half put in the link; the private half is kept (in the Keychain, in
-    /// the app) until `finishBrowserSignIn`, for up to `pendingSignInSeconds`. Starting again replaces an earlier attempt.
+    /// app claims. The link carries the hash of a fresh one-time secret (PKCE), which the page's one-time code will be good only with,
+    /// and a one-time public key, for a server from before those codes. The secrets are kept (in the Keychain, in the app) until
+    /// `finishBrowserSignIn`, for up to `pendingSignInSeconds`. Starting again replaces an earlier attempt.
     func beginBrowserSignIn(server rawServer: String, returnHost: String) throws -> BrowserSignInRequest {
         guard let server = ServerEndpoint(rawServer), let returnTo = ServerEndpoint(returnHost) else { throw AccountError.unknownAccount }
         let keys = FederatedCrypto.generateKeys()
-        let pending = PendingBrowserSignIn(server: server.host, privateKey: keys.privateKey, startedAt: now())
-        // The key must be safely stored *before* the browser is sent off, or the answer could never be decrypted.
+        let pkce = PKCE.generate()
+        let pending = PendingBrowserSignIn(server: server.host, privateKey: keys.privateKey, codeVerifier: pkce.verifier, startedAt: now())
+        // The secrets must be safely stored *before* the browser is sent off, or the answer could never be used.
         do { try browserPending?.write(try JSONEncoder().encode(pending)) } catch { throw AccountError.storageFailed }
-        guard let url = server.url(path: "/auth/to/\(keys.publicKey)@\(returnTo.host)?app=1") else { throw AccountError.unknownAccount }
+        guard let url = server.url(path: "/auth/to/\(keys.publicKey)@\(returnTo.host)?app=1&code_challenge=\(pkce.challenge)") else { throw AccountError.unknownAccount }
         return BrowserSignInRequest(server: server.host, url: url)
     }
 
@@ -685,18 +689,51 @@ extension AccountService {
     func cancelBrowserSignIn() { try? browserPending?.write(nil) }
 
     /// Completes the sign-in from the link the server's page returned (`https://<this app's host>/auth/app/<payload>`), `payload` being
-    /// the part after `/auth/app/`: decrypts it with the one-time key `beginBrowserSignIn` made, checks it is from the server asked
-    /// for, reads who signed in from that server itself (`GetCurrentUser`) and adds the account. A payload that doesn't decrypt -- one
-    /// made for someone else, a stale tab's, a forged one -- is refused and leaves the waiting sign-in alone; one that does is used up.
+    /// the part after `/auth/app/` (`BrowserSignInLink.Payload`): checks it is from the server asked for, trades its one-time code there
+    /// for a session, with the secret `beginBrowserSignIn` made, and adds the account. A payload that isn't this sign-in's -- one made
+    /// for someone else, a stale tab's, a forged one -- is refused and leaves the waiting sign-in alone; so does a server that couldn't
+    /// be reached, so the link can be tapped again.
     @discardableResult
     func finishBrowserSignIn(payload: String) async throws -> RellmAccount {
         guard let pending = readPendingBrowser() else {
             try? browserPending?.write(nil)
             throw AccountError.noPendingSignIn
         }
+        switch BrowserSignInLink.Payload(payload) {
+        case .code(let code, let server):
+            guard let verifier = pending.codeVerifier else { throw AccountError.signInRefused }
+            return try await redeemBrowserSignIn(code: code, from: server, verifier: verifier, pending: pending)
+        case .encrypted(let encrypted):
+            return try await finishBrowserSignIn(encrypted: encrypted, pending: pending)
+        case nil:
+            throw AccountError.signInRefused
+        }
+    }
+
+    private func redeemBrowserSignIn(code: String, from server: String, verifier: String, pending: PendingBrowserSignIn) async throws -> RellmAccount {
+        // The secret goes only to the server the reader asked for: another one's code, relayed by it, would be a sign-in for it to take.
+        guard let host = ServerEndpoint(server)?.host, host == pending.server else { throw AccountError.signInRefused }
+        var request = Rellm_RedeemSignInCodeRequest()
+        request.code = code
+        request.codeVerifier = verifier
+        if let deviceName { request.deviceName = deviceName }
+        let response: Rellm_RefreshTokenResponse
+        do {
+            response = try await rpc.call("RedeemSignInCode", request, on: try endpoint(host), approving: true)
+        } catch let error as RPCError where error.message == "sign_in_code_invalid" {
+            throw AccountError.signInRefused
+        }
+        // Used up -- unless the reader has started another one meanwhile, which is still waiting.
+        if readPendingBrowser()?.codeVerifier == verifier { try? browserPending?.write(nil) }
+        return try adopt(response, host: host)
+    }
+
+    /// The answer of a server from before one-time codes: its page made the session, and handed over the tokens encrypted to the one-time
+    /// key. Who signed in is read from the server itself (`GetCurrentUser`).
+    private func finishBrowserSignIn(encrypted: String, pending: PendingBrowserSignIn) async throws -> RellmAccount {
         let tokens: FederatedTokens
         do {
-            let text = try FederatedCrypto.decrypt(privateKey: pending.privateKey, encoded: payload)
+            let text = try FederatedCrypto.decrypt(privateKey: pending.privateKey, encoded: encrypted)
             tokens = try JSONDecoder().decode(FederatedTokens.self, from: Data(text.utf8))
         } catch { throw AccountError.signInRefused }
         // The key is spent from here on, whatever happens next.

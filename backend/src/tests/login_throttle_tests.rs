@@ -49,6 +49,7 @@ fn password_login(
                 device_name: None,
                 user_id,
             })),
+            code_challenge: None,
         },
         conn,
     )

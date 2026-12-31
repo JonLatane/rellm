@@ -159,6 +159,13 @@ pub fn default_login_device_name(request: &mut LoginRequest, user_agent: Option<
     }
 }
 
+/// Gives a `RedeemSignInCodeRequest` that names no device its automatic name (see `automatic_device_name`).
+pub fn default_redeem_device_name(request: &mut RedeemSignInCodeRequest, user_agent: Option<&str>, via_host: Option<&str>) {
+    if needs_default(&request.device_name) {
+        request.device_name = automatic_device_name(user_agent, via_host);
+    }
+}
+
 /// Gives an `AccessTokenRequest` that names no device its automatic name (see `automatic_device_name`). `AccessToken` uses the name to
 /// keep an un-renamed session's current (see `rpcs::access_token`), so one the server can make nothing of stays `None` and changes nothing.
 pub fn default_access_token_device_name(request: &mut AccessTokenRequest, user_agent: Option<&str>, via_host: Option<&str>) {
@@ -425,6 +432,7 @@ mod tests {
                 device_name: Some("Rellm Flutter App".to_string()),
                 ..Default::default()
             })),
+            code_challenge: None,
         };
         default_login_device_name(&mut login, Some(CHROME), Some("rellm.org"));
         match &login.request {
@@ -433,6 +441,7 @@ mod tests {
         }
         let mut unnamed = LoginRequest {
             request: Some(login_request::Request::UsernamePassword(UsernamePasswordLoginRequest::default())),
+            code_challenge: None,
         };
         default_login_device_name(&mut unnamed, Some(CHROME), Some("rellm.org"));
         match &unnamed.request {
@@ -529,6 +538,7 @@ mod tests {
                 device_name: device_name.map(str::to_string),
                 ..Default::default()
             })),
+            code_challenge: None,
         };
         let name_of = |request: &LoginRequest| match &request.request {
             Some(login_request::Request::UsernamePassword(r)) => r.device_name.clone(),

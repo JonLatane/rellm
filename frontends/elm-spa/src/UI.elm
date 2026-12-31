@@ -4596,11 +4596,8 @@ fieldClearButton fieldDisabled visible domId clearMsg titleText =
 
 {-| Cross-server SSO hand-off (see `Shared.FederatedAuth`): lets someone who's
 already signed into the Server field's host, elsewhere, sign in here without
-retyping that host's password into this origin. Sends this origin's public
-key (once generated -- near-instant after app load) to
-`https://{form.server}/auth/to/{publicKey}@{browsingHost}`, which is
-`Pages.Auth.To.Key_` on that host -- a plain cross-origin `<a>` is enough,
-`Main.elm`'s `onUrlRequest` already falls through to a full page load for it.
+retyping that host's password into this origin. Leaves for `Pages.Auth.To.Key_`
+on that host (`FederatedAuth.SignInStarted`).
 
 Only shown once the Server field names a host other than our own
 (`AccountsPanel.isMainServer`) -- username/password auth (see
@@ -4613,44 +4610,40 @@ username/password for other hosts too, but never suppresses this button for
 -}
 signInFromButton : Shared.Model -> Route -> Bool -> Html Shared.Msg
 signInFromButton shared currentRoute accountFieldsDisabled =
-    let
-        accountsPanelModel : AccountsPanel.Model
-        accountsPanelModel =
-            shared.accounts
+    if shared.panels.federatedAuth.available then
+        let
+            accountsPanelModel : AccountsPanel.Model
+            accountsPanelModel =
+                shared.accounts
 
-        server : String
-        server =
-            String.trim accountsPanelModel.accountForm.server
-    in
-    case ( shared.panels.federatedAuth.publicKey, not (String.isEmpty server) && not (AccountsPanel.isMainServer accountsPanelModel server) ) of
-        ( Just publicKey, visible ) ->
-            collapsible visible
-                []
-                (div [ class "sign-in-from-row" ]
-                    [ --hideAddAccountFormButton shared accountFieldsDisabled
-                      button
-                        [ type_ "button"
-                        , onClick
-                            (Shared.NavigateExternal
-                                ("https://"
-                                    ++ server
-                                    ++ "/auth/to/"
-                                    ++ FederatedAuth.publicKeyToUrlString publicKey
-                                    ++ "@"
-                                    ++ RellmServers.returnHost accountsPanelModel.browsingHost accountsPanelModel.browsingPort
-                                    ++ "?start_path="
-                                    ++ Url.percentEncode (Route.toHref currentRoute)
-                                )
+            server : String
+            server =
+                String.trim accountsPanelModel.accountForm.server
+        in
+        collapsible (not (String.isEmpty server) && not (AccountsPanel.isMainServer accountsPanelModel server))
+            []
+            (div [ class "sign-in-from-row" ]
+                [ --hideAddAccountFormButton shared accountFieldsDisabled
+                  button
+                    [ type_ "button"
+                    , onClick
+                        (Shared.FederatedAuthMsg
+                            (FederatedAuth.SignInStarted
+                                { server = server
+                                , returnHost = RellmServers.returnHost accountsPanelModel.browsingHost accountsPanelModel.browsingPort
+                                , startPath = Route.toHref currentRoute
+                                }
                             )
-                        , disabled accountFieldsDisabled
-                        , classes [ "sign-in-from-button", hostnameToCSSClass <| formThemeHost accountsPanelModel, "background-color-primary" ]
-                        ]
-                        [ text ("Sign in from " ++ server ++ "…") ]
+                        )
+                    , disabled accountFieldsDisabled
+                    , classes [ "sign-in-from-button", hostnameToCSSClass <| formThemeHost accountsPanelModel, "background-color-primary" ]
                     ]
-                )
+                    [ text ("Sign in from " ++ server ++ "…") ]
+                ]
+            )
 
-        _ ->
-            text ""
+    else
+        text ""
 
 
 

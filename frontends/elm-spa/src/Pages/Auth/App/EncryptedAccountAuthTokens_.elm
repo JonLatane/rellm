@@ -3,11 +3,11 @@ module Pages.Auth.App.EncryptedAccountAuthTokens_ exposing (Model, Msg, page)
 {-| `/auth/app/:encryptedAccountAuthTokens` -- where `Pages.Auth.To.Key_` sends the answer to a sign-in a *native app* started
 (`/auth/to/...?app=1`; see its doc and the "Federated Authentication" section of `rellm.proto`). The apps claim this path as a
 universal link / app link, so on a phone with the app installed tapping the link never loads this page: it opens the app, which
-decrypts the payload with the key it made, signs in and discards it.
+redeems the one-time code in the payload with the secret it kept, and signs in.
 
 This page is what shows when it did load -- the app isn't installed (or isn't up to date), the link was opened on another device or in a
 browser that doesn't hand links to apps. It deliberately never reads the payload (only the app that started the sign-in holds the
-key, and the web app's own sign-in comes back through `/auth/from`), and says what to do instead.
+secret, and the web app's own sign-in comes back through `/auth/from`), and says what to do instead.
 
 -}
 

@@ -6,27 +6,29 @@ the sending side of the cross-server SSO hand-off (see
 `browsingHost` (`Shared.AccountsPanel.Model.browsingHost`), or -- if nobody
 is -- lets them type in (or pick, via `usernameField`'s quick-fill buttons)
 the username to sign in as. Either way, asks for their password (a fresh
-Login RPC, not reusing any already-stored tokens, since only a freshly issued
-token pair is transferred) -- or, where the server offers it, for a one-time
+Login RPC, not reusing any already-stored tokens) -- or, where the server offers it, for a one-time
 code texted or emailed to a verified contact (the same two-phase `Login` as the
 Accounts panel's, `ContactAuth`; the only way in for an account with no
-password) -- then encrypts the resulting `RellmAccountAuthTokens`
-(just this server's hostname plus that fresh token pair -- everything else an
-`RellmAccount` needs is hydrated on the other end, via `GetCurrentUser`) to
-`requestingHost`'s public key and redirects back to
-`https://requestingHost/auth/from/...`. The receiving side is
+password). The Login carries the `?code_challenge=` this page was opened with,
+so what it answers is a one-time code, not tokens: that, and this server's name,
+go back in a redirect to `https://requestingHost/auth/from/...`, and
+`requestingHost`'s own page redeems it for the session. The receiving side is
 `Pages.Auth.From.EncryptedAccountAuthTokens_`.
+
+A site or app from before those codes sends no challenge, only a public key. It
+gets what it always did: a fresh token pair (an `RellmAccountAuthTokens`)
+encrypted to that key.
 
 Optionally (`alsoSignInHere`), that same username/password is also used for a
 _second_, independent Login RPC (see `GotLoginResult`/`GotLocalSignInResult`)
 whose fresh token pair is fed into this browser's own `Shared.AccountsPanel`
-instead of being sent anywhere -- so the transfer to `requestingHost` and
-this browser's own sign-in on `browsingHost` never share a token pair. A code
+-- so `requestingHost`'s session and this browser's own on `browsingHost`
+are never the same one. A code
 signs in only once, so a code sign-in only transfers and offers no such box.
 
-**A native app can be the requesting side too** (`?app=1`): the app made the key, and opened this page in the person's own browser --
+**A native app can be the requesting side too** (`?app=1`): the app made the challenge (and key), and opened this page in the person's own browser --
 never a web view inside the app, so the address is visible and the password manager matches the real host. The answer then isn't a redirect
-to `/auth/from` (that page belongs to the web app, whose key is in the browser) but a confirmation that waits for a tap -- iOS and Android
+to `/auth/from` (that page belongs to the web app, whose secret is in the browser) but a confirmation that waits for a tap -- iOS and Android
 open a universal / app link only from one -- on a link to `https://requestingHost/auth/app/...`, which the app claims. The page is the
 same otherwise, except that the checkbox starts off: signing in *here* too is the web app's side effect, not what an app asked for.
 (`Pages.Auth.App.EncryptedAccountAuthTokens_` is what that link shows where the app isn't installed.)
@@ -81,7 +83,9 @@ page shared req =
 
 type alias Model =
     { requestingHost : String
-    , publicKey : Maybe FederatedAuth.PublicKey
+
+    -- How `requestingHost` wants its answer: a one-time code, or (an older one) encrypted tokens. `Nothing` if the link is malformed.
+    , offer : Maybe FederatedAuth.Offer
 
     -- Only used/shown when nobody's currently signed in to `browsingHost` --
     -- see `usernameField`. Otherwise the signed-in account's own username is
@@ -94,12 +98,11 @@ type alias Model =
     -- `browsingHost` -- see `GotLoginResult`/`GotLocalSignInResult`.
     , alsoSignInHere : Bool
 
-    -- The transfer `RellmAccountAuthTokens` (bound for `requestingHost`) and its public key,
-    -- held here between `GotLoginResult` and `GotLocalSignInResult` while
+    -- What is bound for `requestingHost`, held here between `GotLoginResult` and `GotLocalSignInResult` while
     -- `alsoSignInHere`'s second Login RPC is still in flight. `Nothing` the
     -- rest of the time -- including once that second RPC settles, at which
-    -- point it's consumed to actually kick off the encrypt/redirect.
-    , pendingTransferAccount : Maybe ( RellmAccountAuthTokens, FederatedAuth.PublicKey )
+    -- point it's consumed to actually kick off the redirect.
+    , pendingTransfer : Maybe Transfer
     , status : FormStatus
 
     -- The text message / email sign-in's fields and pending code (see `ContactAuth`), and the number of the latest code request:
@@ -113,16 +116,23 @@ type alias Model =
     -- The path the user was on when they
     -- clicked "Sign in from <server>" (see `UI.signInFromButton`) -- passed
     -- through unchanged into the redirect back to `requestingHost` (see
-    -- `GotEncryptResult`) so `Pages.Auth.From.EncryptedAccountAuthTokens_` can send them
+    -- `handOff`) so `Pages.Auth.From.EncryptedAccountAuthTokens_` can send them
     -- back where they started instead of just the home page.
     , startPath : Maybe String
 
     -- `?app=1`: a native app started this sign-in (see the module doc).
     , viaApp : Bool
 
-    -- Set (for `viaApp` only) once the transfer payload is encrypted: the `/auth/app/...` link the confirmation's button opens.
+    -- Set (for `viaApp` only) once the answer is ready: the `/auth/app/...` link the confirmation's button opens.
     , appReturnUrl : Maybe String
     }
+
+
+{-| What a login for `requestingHost` yielded: a payload ready to go back, or tokens that have yet to be encrypted.
+-}
+type Transfer
+    = CodeTransfer String
+    | TokensTransfer FederatedAuth.PublicKey RellmAccountAuthTokens
 
 
 type Msg
@@ -131,16 +141,16 @@ type Msg
     | UsernameButtonClicked String
     | AlsoSignInHereToggled
     | SignInClicked
-    | GotLoginResult (Result Grpc.Error ( Maybe RellmAccountAuthTokens, FederatedAuth.PublicKey ))
+    | GotLoginResult (Result Grpc.Error (Maybe Transfer))
     | GotLocalSignInResult (Result Grpc.Error (Maybe RellmAccount))
     | GotEncryptResult Encode.Value
       -- `ContactAuthView`'s widgets speak `AccountsPanel.Msg`; this page handles those itself, against its own `contactAuth`.
     | ContactFormMsg AccountsPanel.Msg
-    | GotCodeLoginResult Int FederatedAuth.PublicKey (Result Grpc.Error RefreshTokenResponse)
+    | GotCodeLoginResult Int (Result Grpc.Error RefreshTokenResponse)
     | SharedMsg Shared.Msg
 
 
-{-| `rawKey` is `PUBLIC_KEY_URLSTRING@requestingHost` -- always both parts,
+{-| The `key` param is `PUBLIC_KEY_URLSTRING@requestingHost` -- always both parts,
 unlike `Components.PostCard.parsePostRouteId`'s `id[@host]`, since this route
 has no "current server" to fall back to.
 -}
@@ -150,10 +160,10 @@ init shared req =
         ( keyString, requestingHost ) =
             case String.split "@" req.params.key of
                 [ key, host ] ->
-                    ( Just key, host )
+                    ( key, host )
 
                 _ ->
-                    ( Nothing, "" )
+                    ( "", "" )
 
         browsingHost : String
         browsingHost =
@@ -180,11 +190,11 @@ init shared req =
                             ""
     in
     ( { requestingHost = requestingHost
-      , publicKey = keyString |> Maybe.andThen FederatedAuth.urlStringToPublicKey
+      , offer = FederatedAuth.offerFromLink { key = keyString, codeChallenge = Dict.get "code_challenge" req.query }
       , username = defaultUsername
       , password = ""
       , alsoSignInHere = not viaApp
-      , pendingTransferAccount = Nothing
+      , pendingTransfer = Nothing
       , status = Idle
       , contactAuth = ContactAuth.initial
       , codeRequestId = 0
@@ -257,15 +267,15 @@ update shared msg model =
                 browsingHost =
                     shared.accounts.browsingHost
             in
-            case ( RellmServers.rellmServerForHost shared.accounts.servers browsingHost |> Maybe.andThen ifConnected, model.publicKey ) of
-                ( Just server, Just publicKey ) ->
+            case ( RellmServers.rellmServerForHost shared.accounts.servers browsingHost |> Maybe.andThen ifConnected, model.offer ) of
+                ( Just server, Just offer ) ->
                     if blockedUnsecureLocalhost shared model then
                         ( { model | status = Errored unsecureLocalhostBlockedMessage }, Effect.none )
 
                     else
                         ( { model | status = Submitting }
-                        , loginTask server (effectiveUsername shared model) model.password
-                            |> Task.map (\resp -> ( accountAuthTokensFromLogin (payloadServer shared model) resp, publicKey ))
+                        , loginTask server (codeChallengeOf offer) (effectiveUsername shared model) model.password
+                            |> Task.map (transferFromLogin (payloadServer shared model offer) offer)
                             |> Task.attempt GotLoginResult
                             |> Effect.fromCmd
                         )
@@ -275,7 +285,7 @@ update shared msg model =
                     , Effect.none
                     )
 
-        GotLoginResult (Ok ( Just account, publicKey )) ->
+        GotLoginResult (Ok (Just transfer)) ->
             if model.alsoSignInHere then
                 let
                     browsingHost : String
@@ -284,85 +294,66 @@ update shared msg model =
                 in
                 case RellmServers.rellmServerForHost shared.accounts.servers browsingHost |> Maybe.andThen ifConnected of
                     Just server ->
-                        ( { model | pendingTransferAccount = Just ( account, publicKey ) }
-                        , loginTask server (effectiveUsername shared model) model.password
+                        ( { model | pendingTransfer = Just transfer }
+                        , loginTask server Nothing (effectiveUsername shared model) model.password
                             |> Task.map (accountFromLogin browsingHost)
                             |> Task.attempt GotLocalSignInResult
                             |> Effect.fromCmd
                         )
 
                     Nothing ->
-                        ( model, encryptAndSendEffect publicKey account )
+                        sendTransfer transfer model
 
             else
-                ( model, encryptAndSendEffect publicKey account )
+                sendTransfer transfer model
 
-        GotLoginResult (Ok ( Nothing, _ )) ->
+        GotLoginResult (Ok Nothing) ->
             ( { model | status = Errored "Server response was missing user/token data." }, Effect.none )
 
         GotLoginResult (Err err) ->
             ( { model | status = Errored (AccountsPanel.grpcErrorToString err) }, Effect.none )
 
         GotLocalSignInResult (Ok (Just localAccount)) ->
-            case model.pendingTransferAccount of
-                Just ( account, publicKey ) ->
+            case model.pendingTransfer of
+                Just transfer ->
                     -- Writes `localAccount`'s tokens into `Shared.AccountsPanel` (and
                     -- has it kick off `persist`, via `FederatedAccountReceived`) before
-                    -- the batched `encryptAndSendEffect` below ever navigates away --
+                    -- the batched transfer below ever navigates away --
                     -- `Main.elm`'s `Effect.partitionShared` applies a page's forwarded
                     -- `Shared.Msg`s synchronously, in this very update cycle.
-                    ( { model | pendingTransferAccount = Nothing }
-                    , Effect.batch
-                        [ Effect.fromShared (Shared.AccountsPanelMsg (AccountsPanel.FederatedAccountReceived localAccount))
-                        , encryptAndSendEffect publicKey account
-                        ]
-                    )
+                    sendTransfer transfer { model | pendingTransfer = Nothing }
+                        |> Tuple.mapSecond
+                            (\send ->
+                                Effect.batch
+                                    [ Effect.fromShared (Shared.AccountsPanelMsg (AccountsPanel.FederatedAccountReceived localAccount))
+                                    , send
+                                    ]
+                            )
 
                 Nothing ->
                     ( model, Effect.none )
 
         GotLocalSignInResult (Ok Nothing) ->
-            ( { model | status = Errored "Server response was missing user/token data.", pendingTransferAccount = Nothing }
+            ( { model | status = Errored "Server response was missing user/token data.", pendingTransfer = Nothing }
             , Effect.none
             )
 
         GotLocalSignInResult (Err err) ->
-            ( { model | status = Errored (AccountsPanel.grpcErrorToString err), pendingTransferAccount = Nothing }
+            ( { model | status = Errored (AccountsPanel.grpcErrorToString err), pendingTransfer = Nothing }
             , Effect.none
             )
 
         GotEncryptResult value ->
             case FederatedAuth.encryptResult value of
                 Ok ciphertext ->
-                    if model.viaApp then
-                        -- Not a redirect: iOS and Android open an app from a link only when it is tapped (see the module doc).
-                        ( { model | appReturnUrl = Just (originOf model.requestingHost ++ "/auth/app/" ++ ciphertext), status = Idle }
-                        , Effect.none
-                        )
-
-                    else
-                        ( model
-                        , Nav.load
-                            (originOf model.requestingHost
-                                ++ "/auth/from/"
-                                ++ ciphertext
-                                ++ (case model.startPath of
-                                        Just startPath ->
-                                            "?start_path=" ++ Url.percentEncode startPath
-
-                                        Nothing ->
-                                            ""
-                                   )
-                            )
-                            |> Effect.fromCmd
-                        )
+                    handOff ciphertext model
 
                 Err err ->
                     ( { model | status = Errored err }, Effect.none )
 
         ContactFormMsg (AccountsPanel.ContactAuthMsg contactMsg) ->
             if ContactAuth.resetsForm contactMsg && model.status == Submitting then
-                -- No backing out mid-request: a code being redeemed, or the hand-off being encrypted, still signs in.
+                -- No backing out mid-request: a code being redeemed, or a hand-off under way, still signs in.
                 ( model, Effect.none )
 
             else
@@ -392,7 +383,7 @@ update shared msg model =
         ContactFormMsg _ ->
             ( model, Effect.none )
 
-        GotCodeLoginResult requestId publicKey result ->
+        GotCodeLoginResult requestId result ->
             if not (ContactAuth.replyIsCurrent { currentId = model.codeRequestId, replyId = requestId, submitting = model.status == Submitting }) then
                 ( model, Effect.none )
 
@@ -402,9 +393,9 @@ update shared msg model =
                         ( { model | status = Errored (AccountsPanel.authErrorToString err) }, Effect.none )
 
                     Ok resp ->
-                        case ( accountAuthTokensFromLogin (payloadServer shared model) resp, resp.user, resp.verificationChallenge ) of
-                            ( Just account, Just user, _ ) ->
-                                ( { model | codeSignInUsername = Just user.username }, encryptAndSendEffect publicKey account )
+                        case ( model.offer |> Maybe.andThen (\offer -> transferFromLogin (payloadServer shared model offer) offer resp), resp.user, resp.verificationChallenge ) of
+                            ( Just transfer, Just user, _ ) ->
+                                sendTransfer transfer { model | codeSignInUsername = Just user.username }
 
                             ( _, _, Just challenge ) ->
                                 let
@@ -443,7 +434,7 @@ sendCodeLogin shared withCode model =
             ( RellmServers.rellmServerForHost shared.accounts.servers shared.accounts.browsingHost
                 |> Maybe.andThen ifConnected
                 |> Maybe.andThen RellmServers.connectionOf
-            , model.publicKey
+            , model.offer
             , AccountsPanel.contactLoginRequest model.contactAuth
                 (if withCode then
                     Just model.contactAuth.code
@@ -453,14 +444,14 @@ sendCodeLogin shared withCode model =
                 )
             )
         of
-            ( Just connection, Just publicKey, Just body ) ->
+            ( Just connection, Just offer, Just body ) ->
                 ( { model | status = Submitting, codeRequestId = model.codeRequestId + 1 }
-                , Grpc.new Rellm.login { request = Just body }
+                , Grpc.new Rellm.login { request = Just body, codeChallenge = codeChallengeOf offer }
                     |> Grpc.setHost (RellmServers.connectionUrl connection)
                     -- The code step can't be left mid-request, so a request nothing answers has to end.
                     |> Grpc.setTimeout 30000
                     |> Grpc.toTask
-                    |> Task.attempt (GotCodeLoginResult (model.codeRequestId + 1) publicKey)
+                    |> Task.attempt (GotCodeLoginResult (model.codeRequestId + 1))
                     |> Effect.fromCmd
                 )
 
@@ -500,7 +491,7 @@ originOf host =
 
 
 {-| Whether `model.requestingHost` is `localhost` (which gets a plaintext `http://` redirect -- see
-`GotEncryptResult`) while `browsingHost`'s server hasn't opted in via
+`originOf`) while `browsingHost`'s server hasn't opted in via
 `FederationInfo.unsecure_localhost_federated_auth_enabled`. Frontend-only guard.
 -}
 blockedUnsecureLocalhost : Shared.Model -> Model -> Bool
@@ -518,8 +509,8 @@ unsecureLocalhostBlockedMessage =
     "This server hasn't enabled sign-in to unsecure localhost, so it can't send your sign-in to http://localhost."
 
 
-loginTask : RellmServer -> String -> String -> Task Grpc.Error RefreshTokenResponse
-loginTask server username password =
+loginTask : RellmServer -> Maybe String -> String -> String -> Task Grpc.Error RefreshTokenResponse
+loginTask server codeChallenge username password =
     case RellmServers.connectionOf server of
         -- Both call sites only ever pass a `server` that just passed `ifConnected`
         -- -- unreachable in practice.
@@ -538,15 +529,76 @@ loginTask server username password =
                             , userId = Nothing
                             }
                         )
+                , codeChallenge = codeChallenge
                 }
                 |> Grpc.setHost (RellmServers.connectionUrl connection)
                 |> Grpc.toTask
 
 
-encryptAndSendEffect : FederatedAuth.PublicKey -> RellmAccountAuthTokens -> Effect Msg
-encryptAndSendEffect publicKey tokens =
-    FederatedAuth.encrypt publicKey (Encode.encode 0 (RellmAccounts.encodeRellmAccountAuthTokens tokens))
-        |> Effect.fromCmd
+codeChallengeOf : FederatedAuth.Offer -> Maybe String
+codeChallengeOf offer =
+    case offer of
+        FederatedAuth.OfferCode challenge ->
+            Just (FederatedAuth.codeChallengeToString challenge)
+
+        FederatedAuth.OfferKey _ ->
+            Nothing
+
+
+{-| What to send `requestingHost`, from the `Login` made for it. `Nothing` if the response lacks it -- which, for a code, includes a server
+too old to know of them (mid-rollout, say) answering with tokens: they were not asked for, and aren't sent.
+-}
+transferFromLogin : String -> FederatedAuth.Offer -> RefreshTokenResponse -> Maybe Transfer
+transferFromLogin server offer resp =
+    case offer of
+        FederatedAuth.OfferCode _ ->
+            resp.signInCode |> Maybe.map (\{ code } -> CodeTransfer (FederatedAuth.codePayload { code = code, server = server }))
+
+        FederatedAuth.OfferKey publicKey ->
+            accountAuthTokensFromLogin server resp |> Maybe.map (TokensTransfer publicKey)
+
+
+{-| Hands the transfer over: at once, or for tokens once `GotEncryptResult` has them encrypted.
+-}
+sendTransfer : Transfer -> Model -> ( Model, Effect Msg )
+sendTransfer transfer model =
+    case transfer of
+        CodeTransfer payload ->
+            handOff payload model
+
+        TokensTransfer publicKey tokens ->
+            ( model
+            , FederatedAuth.encrypt publicKey (Encode.encode 0 (RellmAccounts.encodeRellmAccountAuthTokens tokens))
+                |> Effect.fromCmd
+            )
+
+
+{-| Goes back to `requestingHost` with `payload`.
+-}
+handOff : String -> Model -> ( Model, Effect Msg )
+handOff payload model =
+    if model.viaApp then
+        -- Not a redirect: iOS and Android open an app from a link only when it is tapped (see the module doc).
+        ( { model | appReturnUrl = Just (originOf model.requestingHost ++ "/auth/app/" ++ payload), status = Idle }
+        , Effect.none
+        )
+
+    else
+        ( model
+        , Nav.load
+            (originOf model.requestingHost
+                ++ "/auth/from/"
+                ++ payload
+                ++ (case model.startPath of
+                        Just startPath ->
+                            "?start_path=" ++ Url.percentEncode startPath
+
+                        Nothing ->
+                            ""
+                   )
+            )
+            |> Effect.fromCmd
+        )
 
 
 
@@ -566,7 +618,7 @@ view shared req model =
 
 signInView : Shared.Model -> Model -> Html Msg
 signInView shared model =
-    case ( model.publicKey, String.isEmpty model.requestingHost ) of
+    case ( model.offer, String.isEmpty model.requestingHost ) of
         ( Nothing, _ ) ->
             div [ class "auth-to-page" ] [ p [] [ text "This sign-in link is malformed." ] ]
 
@@ -922,12 +974,12 @@ ifConnected server =
         Just server
 
 
-{-| The `server` a transfer payload names. A native app asked for a server by its full authority (`example.org:8443`) and refuses a payload
-naming any other, so for `?app=1` that is the page's own `host[:port]`; the web's `/auth/from` has always been sent the bare host.
+{-| The `server` a transfer payload names: with a code, this page's own `host[:port]`, since whoever asked gives its secret only to the very address it
+asked. So with tokens for a native app; a site from before the codes has always been sent the bare host.
 -}
-payloadServer : Shared.Model -> Model -> String
-payloadServer shared model =
-    if model.viaApp then
+payloadServer : Shared.Model -> Model -> FederatedAuth.Offer -> String
+payloadServer shared model offer =
+    if model.viaApp || codeChallengeOf offer /= Nothing then
         RellmServers.returnHost shared.accounts.browsingHost shared.accounts.browsingPort
 
     else

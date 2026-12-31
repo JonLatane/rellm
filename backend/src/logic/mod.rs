@@ -43,6 +43,7 @@ pub mod mastodon_oauth;
 pub mod policies;
 
 pub mod device_names;
+pub mod sign_in_codes;
 
 mod contact_methods;
 pub use contact_methods::*;
