@@ -1028,8 +1028,8 @@ app from a link only when the person taps it, which is why the page asks for a t
 3. `/auth/app/*` is claimed by the app (a universal link / Android App Link; it is deliberately the only part of this
 flow that is, and [`/auth/from`](#authfrompayload-receiving-side) is not, since the browser
 holds a web app&#39;s secret). The app refuses the payload unless it names the server it asked, calls
-[`RedeemSignInCode`](#grpc-api-RedeemSignInCode) there with its verifier, and adds the account. The verifier is spent once it
-has been sent. Where the app is not installed, `/auth/app/{payload}` is an ordinary Elm page saying the sign-in is meant for an
+[`RedeemSignInCode`](#grpc-api-RedeemSignInCode) there with its verifier, and adds the account; the verifier is then
+forgotten. Where the app is not installed, `/auth/app/{payload}` is an ordinary Elm page saying the sign-in is meant for an
 app.
 
 ##### Servers and apps from before the one-time code

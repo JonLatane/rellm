@@ -1818,8 +1818,8 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
         <code>/auth/app/*</code> is claimed by the app (a universal link / Android App Link; it is deliberately the only part of this
         flow that is, and <a href="#authfrompayload-receiving-side"><code>/auth/from</code></a> is not, since the browser
         holds a web app's secret). The app refuses the payload unless it names the server it asked, calls
-        <a href="#grpc-api-RedeemSignInCode"><code>RedeemSignInCode</code></a> there with its verifier, and adds the account. The verifier is spent once it
-        has been sent. Where the app is not installed, <code>/auth/app/{payload}</code> is an ordinary Elm page saying the sign-in is meant for an
+        <a href="#grpc-api-RedeemSignInCode"><code>RedeemSignInCode</code></a> there with its verifier, and adds the account; the verifier is then
+        forgotten. Where the app is not installed, <code>/auth/app/{payload}</code> is an ordinary Elm page saying the sign-in is meant for an
         app.
       </li>
     </ol>
