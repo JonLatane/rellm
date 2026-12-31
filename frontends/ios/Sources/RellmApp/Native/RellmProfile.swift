@@ -928,10 +928,11 @@ final class SessionsModel: ObservableObject {
         refused = nil
         do {
             try await work(data)
-            await load()
         } catch {
             refused = (target, WriteFailure.message(for: error))
         }
+        // After a failure too: some of several devices may have been signed out before it.
+        await load()
     }
 
     /// `refused`, if it was about this.

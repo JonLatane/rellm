@@ -185,8 +185,11 @@ type alias Card =
     -- after it, and would otherwise put the old names, or the device just signed out, back until the next refresh.
     , generation : Int
 
-    -- The last thing that went wrong for this account that isn't a rename form's own error (a sign-out, or a refresh).
+    -- Why the list couldn't be read again; the next read that works clears it.
     , error : Maybe String
+
+    -- What the last sign-out was refused for. Kept through the reload that follows it, until another try.
+    , refused : Maybe String
     }
 
 
@@ -319,7 +322,19 @@ sessionKey id =
 
 freshCard : String -> Card
 freshCard token =
-    { forToken = token, load = Loading, renames = Dict.empty, signingOut = False, generation = 0, error = Nothing }
+    { forToken = token, load = Loading, renames = Dict.empty, signingOut = False, generation = 0, error = Nothing, refused = Nothing }
+
+
+{-| What went wrong, for the card to say: what a sign-out was refused for before why the list couldn't be read again.
+-}
+shownError : Card -> Maybe String
+shownError card =
+    case card.refused of
+        Just _ ->
+            card.refused
+
+        Nothing ->
+            card.error
 
 
 {-| Marks a change to the account's sessions as started (or finished): list requests sent before now are out of date.
@@ -972,7 +987,7 @@ personalItems shared model =
                                         BodyFailed err
 
                                     Loaded _ ->
-                                        BodyReady c.error c.signingOut
+                                        BodyReady (shownError c) c.signingOut
                 in
                 { key = key
                 , level = accountsLevel
@@ -1272,7 +1287,7 @@ updateData shared msg model =
         RetryClicked key ->
             case findAccount shared key of
                 Just account ->
-                    ( { model | refreshing = model.refreshing + 1 } |> updateCard key (\card -> { card | load = Loading, error = Nothing })
+                    ( { model | refreshing = model.refreshing + 1 } |> updateCard key (\card -> { card | load = Loading, error = Nothing, refused = Nothing })
                     , fetchCard shared account (generationOf model account)
                     )
 
@@ -1396,26 +1411,36 @@ updateData shared msg model =
             signOut shared key (Users.deleteRefreshTokensWhere (isInactive model.now)) model
 
         GotSignOut key result ->
-            case ( result, findAccount shared key ) of
-                -- Reload to see what is left (the list is the server's to say, not a guess of ours).
-                ( Ok _, Just account ) ->
+            let
+                refused : Maybe String
+                refused =
+                    case result of
+                        Ok _ ->
+                            Nothing
+
+                        Err err ->
+                            Just (AccountsPanel.grpcErrorToString err)
+
+                answered : Model
+                answered =
+                    updateCard key (\card -> { card | refused = refused } |> bumpGeneration) model
+            in
+            case findAccount shared key of
+                -- Reload to see what is left (the list is the server's to say, not a guess of ours) -- after a failure too: some of
+                -- several sessions may have been signed out before it.
+                Just account ->
                     let
                         bumped : Model
                         bumped =
-                            updateCard key bumpGeneration { model | refreshing = model.refreshing + 1 }
+                            { answered | refreshing = answered.refreshing + 1 }
                     in
                     ( bumped
                     , Effect.batch [ accountsPanelEffect (AccountsPanel.tokenRefreshOf result), fetchCard shared account (generationOf bumped account) ]
                     )
 
-                ( Ok _, Nothing ) ->
-                    ( model, accountsPanelEffect (AccountsPanel.tokenRefreshOf result) )
-
-                ( Err err, _ ) ->
-                    ( model
-                        |> updateCard key (\card -> { card | signingOut = False, error = Just (AccountsPanel.grpcErrorToString err) })
-                        |> updateCard key bumpGeneration
-                    , Effect.none
+                Nothing ->
+                    ( updateCard key (\card -> { card | signingOut = False }) answered
+                    , accountsPanelEffect (AccountsPanel.tokenRefreshOf result)
                     )
 
         SharedMsgReceived subMsg ->
@@ -1442,7 +1467,7 @@ signOut shared key request model =
     case findAccount shared key of
         Just account ->
             ( model
-                |> updateCard key (\card -> { card | signingOut = True, error = Nothing })
+                |> updateCard key (\card -> { card | signingOut = True, error = Nothing, refused = Nothing })
                 |> updateCard key bumpGeneration
             , request shared.accounts (accountServer account)
                 |> Task.attempt (GotSignOut key)

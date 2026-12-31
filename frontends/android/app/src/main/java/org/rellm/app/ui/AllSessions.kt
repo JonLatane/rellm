@@ -179,6 +179,7 @@ private fun AccountSessionsSection(account: RellmAccount, model: SessionsModel, 
                 Text(listOfNotNull(count, if (unfolded) "▲" else "▼").joinToString(" "), fontSize = 12.sp, color = theme.muted)
             }
         }
+        ReportError(model.refused) { model.refused = null }
         if (!unfolded) return@Column
         model.error?.let { ErrorLine(it, onRetry = refresh) }
         if (items == null && model.error == null) Loading(Modifier.fillMaxWidth())
@@ -269,6 +270,9 @@ class SessionsModel(private val app: AppModel, val account: RellmAccount) {
         }
     }
 
+    /** What the last rename or sign-out was refused for (apart from [error], which the next successful read clears). */
+    var refused by mutableStateOf<String?>(null)
+
     suspend fun rename(item: RellmDataSource.SessionItem, name: String) = write { data().renameSession(if (item.isThisDevice) null else item.id, name) }
     suspend fun signOut(item: RellmDataSource.SessionItem) = write { data().signOutSession(item.id) }
     suspend fun signOutOthers() = write { data().signOutOtherSessions() }
@@ -284,7 +288,9 @@ class SessionsModel(private val app: AppModel, val account: RellmAccount) {
     }
 
     private suspend fun write(work: suspend () -> Unit) {
-        try { work(); error = null } catch (e: CancellationException) { throw e } catch (e: Exception) { error = FeedFailure.message(e); return }
+        refused = null
+        try { work() } catch (e: CancellationException) { throw e } catch (e: Exception) { refused = FeedFailure.message(e) }
+        // After a failure too: some of several devices may have been signed out before it.
         load()
     }
 }

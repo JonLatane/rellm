@@ -157,6 +157,12 @@ suite =
                     SessionsPage.applyListReply "token" 1 (Ok [ session 1 Nothing False ]) signingOut
                         |> (\card -> ( card.signingOut, card.load ))
                         |> Expect.equal ( False, Loaded [ session 1 Nothing False ] )
+            , test "the reload after a refused sign-out shows what is left, and still says what was refused" <|
+                \_ ->
+                    { loadedCard | signingOut = True, refused = Just "Nope" }
+                        |> SessionsPage.applyListReply "token" 0 (Ok [ session 1 Nothing False ])
+                        |> (\card -> ( card.signingOut, card.load, card.refused ))
+                        |> Expect.equal ( False, Loaded [ session 1 Nothing False ], Just "Nope" )
             , test "one for another session of the account (another token) is dropped" <|
                 \_ ->
                     loadedCard
