@@ -80,7 +80,7 @@ TBD. Should be a matter of doing a `cargo test`. Ideally there shoouldn't be so 
 Some really dumb integration tests are provided in `backend/Makefile`. You need `grpc_cli` installed (`brew install grpc_cli`). `make test_list_services` and `make test_authentication` will test Rellm's gRPC reflection and the actual authentication locally with `grpc_cli`.
 
 ## Deploying
-The quickest way to deploy is to simply run `make create_backend_postgres create_internal_backend([^_]) from the root of this repo. This will create a database and two `rellm` service replicas in your Kubernetes cluster. No compilation required. Note that by default, Rellm will run without TLS, so passwords, tokens, and everything goes back and forth as plain text!
+The quickest way to deploy is to run `make -C deploys create_backend_data create_internal_backend NAMESPACE=my-site` from the root of this repo. This will create a database, object storage and two `rellm` service replicas in your Kubernetes cluster. No compilation required. Note that by default, Rellm will run without TLS, so passwords, tokens, and everything goes back and forth as plain text!
 
 ### Deploying with TLS support
 1. Initial TLS Setup
@@ -118,4 +118,4 @@ Images are built by CI ([`server_ci_cd.yml`](../.github/workflows/server_ci_cd.y
 
 1. Fork this repo, enable GitHub Actions on it, and set the `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` repository secrets to your own Docker Hub account.
 2. Push to your fork's `main`. CI pushes `rellm`, `rellm_preview_generator` and `rellm_embeddings` images to your account, tagged with the version in `Cargo.toml` (and with that version plus the commit). The later jobs, which deploy to and release this project's own sites, need secrets and a cluster your fork doesn't have; remove or adapt them.
-3. Replace `docker.io/jonlatane` with your account in the `image:` lines of [`deploys/k8s`](../deploys/k8s), then deploy as [above](#deploying).
+3. Replace `docker.io/jonlatane` with your account in the `image:` lines of [`deploys/k8s`](../deploys/k8s), then deploy from your checkout: `make -C deploys create_backend_data create_internal_backend NAMESPACE=my-site`.
