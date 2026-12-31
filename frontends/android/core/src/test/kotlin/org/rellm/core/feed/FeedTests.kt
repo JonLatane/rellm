@@ -99,6 +99,13 @@ class EventCalendarTests {
     private val zone = ZoneId.of("UTC")
     private val calendar = EventCalendar(zone, DayOfWeek.SUNDAY)
 
+    @Test fun layoutsOfferedByPageKind() {
+        assertEquals(listOf(EventLayout.LIST, EventLayout.GRID, EventLayout.CALENDAR), EventLayout.allowed(embedded = false), "the row is for strips")
+        assertEquals(listOf(EventLayout.ROW, EventLayout.CALENDAR), EventLayout.allowed(embedded = true), "a strip is a row or a calendar")
+        assertEquals(EventLayout.LIST, EventLayout.initial(embedded = false, prefersCalendar = false))
+        assertEquals(EventLayout.ROW, EventLayout.initial(embedded = true, prefersCalendar = false))
+    }
+
     @Test fun monthGridIsWholeWeeks() {
         val weeks = calendar.weeks(LocalDate.of(2026, 2, 10), emptyList(), Instant.parse("2026-02-10T00:00:00Z"))
         assertTrue(weeks.all { it.size == 7 })
