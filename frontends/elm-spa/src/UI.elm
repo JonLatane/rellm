@@ -4593,11 +4593,8 @@ fieldClearButton fieldDisabled visible domId clearMsg titleText =
 
 {-| Cross-server SSO hand-off (see `Shared.FederatedAuth`): lets someone who's
 already signed into the Server field's host, elsewhere, sign in here without
-retyping that host's password into this origin. Sends this origin's public
-key (once generated -- near-instant after app load) to
-`https://{form.server}/auth/to/{publicKey}@{browsingHost}`, which is
-`Pages.Auth.To.Key_` on that host -- a plain cross-origin `<a>` is enough,
-`Main.elm`'s `onUrlRequest` already falls through to a full page load for it.
+retyping that host's password into this origin. Leaves for `Pages.Auth.To.Key_`
+on that host, at `FederatedAuth.signInUrl`.
 
 Only shown once the Server field names a host other than our own
 (`AccountsPanel.isMainServer`) -- username/password auth (see
@@ -4619,26 +4616,24 @@ signInFromButton shared currentRoute accountFieldsDisabled =
         server =
             String.trim accountsPanelModel.accountForm.server
     in
-    case ( shared.panels.federatedAuth.publicKey, not (String.isEmpty server) && not (AccountsPanel.isMainServer accountsPanelModel server) ) of
-        ( Just publicKey, visible ) ->
+    case
+        ( FederatedAuth.signInUrl
+            { server = server
+            , returnHost = RellmServers.returnHost accountsPanelModel.browsingHost accountsPanelModel.browsingPort
+            , startPath = Route.toHref currentRoute
+            }
+            shared.panels.federatedAuth
+        , not (String.isEmpty server) && not (AccountsPanel.isMainServer accountsPanelModel server)
+        )
+    of
+        ( Just url, visible ) ->
             collapsible visible
                 []
                 (div [ class "sign-in-from-row" ]
                     [ --hideAddAccountFormButton shared accountFieldsDisabled
                       button
                         [ type_ "button"
-                        , onClick
-                            (Shared.NavigateExternal
-                                ("https://"
-                                    ++ server
-                                    ++ "/auth/to/"
-                                    ++ FederatedAuth.publicKeyToUrlString publicKey
-                                    ++ "@"
-                                    ++ RellmServers.returnHost accountsPanelModel.browsingHost accountsPanelModel.browsingPort
-                                    ++ "?start_path="
-                                    ++ Url.percentEncode (Route.toHref currentRoute)
-                                )
-                            )
+                        , onClick (Shared.FederatedAuthMsg (FederatedAuth.SignInStarted { server = server, url = url }))
                         , disabled accountFieldsDisabled
                         , classes [ "sign-in-from-button", hostnameToCSSClass <| formThemeHost accountsPanelModel, "background-color-primary" ]
                         ]

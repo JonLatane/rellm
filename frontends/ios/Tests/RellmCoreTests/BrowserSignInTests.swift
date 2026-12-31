@@ -59,6 +59,95 @@ final class BrowserSignInLinkTests: XCTestCase {
     }
 }
 
+final class BrowserSignInPayloadTests: XCTestCase {
+    func testTellsACodeFromEncryptedTokens() {
+        typealias Payload = BrowserSignInLink.Payload
+        // What the web app makes (`FederatedAuthTests.elm`).
+        XCTAssertEqual(Payload("a-b_c.YnVsbGNpdHkuc29jaWFsOjg0NDM"), .code("a-b_c", server: "bullcity.social:8443"))
+        XCTAssertEqual(Payload("a.b.c"), .encrypted("a.b.c"))
+        for malformed in ["", "a", ".", "a.", ".YQ", "a.*", "a.b.c.d"] { XCTAssertNil(Payload(malformed), malformed) }
+    }
+}
+
+/// A server that answers with a one-time code (`RedeemSignInCode`).
+final class BrowserSignInCodeTests: XCTestCase {
+    private func service(_ pending: InMemorySecretStore, _ fake: FakeRellm) -> AccountService {
+        AccountService(store: InMemorySecretStore(), browserPending: pending, rpc: RellmRPC(transport: fake), deviceName: "Test Phone")
+    }
+
+    private func challenge(of url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "code_challenge" }?.value
+    }
+
+    private func payload(_ code: String, from server: String = "bullcity.social") -> String { "\(code).\(PKCE.base64URL(Array(server.utf8)))" }
+
+    /// A server that made code `good` for the sign-in at `url`, as the real one judges it.
+    private func answer(_ fake: FakeRellm, for url: URL) {
+        let expected = challenge(of: url)
+        fake.on("RedeemSignInCode") { call in
+            let request = try Rellm_RedeemSignInCodeRequest(serializedBytes: call.body)
+            guard request.code == "good", PKCE.challenge(for: request.codeVerifier) == expected else {
+                return .failure(RPCError(code: RPCError.invalidArgument, message: "sign_in_code_invalid"))
+            }
+            var response = Rellm_RefreshTokenResponse()
+            response.user.id = "u1"
+            response.user.username = "jon"
+            response.refreshToken.token = "refresh-1"
+            response.accessToken.token = "access-1"
+            let bytes: [UInt8] = try response.serializedBytes()
+            return .success(bytes)
+        }
+    }
+
+    private func assertRefused(_ accounts: AccountService, _ payload: String, line: UInt = #line) async {
+        do { _ = try await accounts.finishBrowserSignIn(payload: payload); XCTFail("expected a refusal", line: line) } catch {
+            XCTAssertEqual(error as? AccountError, .signInRefused, line: line)
+        }
+    }
+
+    func testTheCodeIsTradedForASessionWithTheSecretTheLinkOnlyHashed() async throws {
+        let pending = InMemorySecretStore()
+        let fake = FakeRellm()
+        let request = try await service(pending, fake).beginBrowserSignIn(server: "bullcity.social", returnHost: "rellm.org")
+        XCTAssertEqual(challenge(of: request.url)?.count, 43)
+        answer(fake, for: request.url)
+
+        // A new service: the app was ended while the browser was open.
+        let account = try await service(pending, fake).finishBrowserSignIn(payload: payload("good"))
+
+        XCTAssertEqual(account.username, "jon")
+        XCTAssertEqual(account.host, "bullcity.social")
+        XCTAssertEqual(account.refreshToken, "refresh-1")
+        let sent = try fake.calls("RedeemSignInCode").map { try Rellm_RedeemSignInCodeRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(sent.map(\.deviceName), ["Test Phone"])
+        XCTAssertFalse(request.url.absoluteString.contains(sent[0].codeVerifier))
+        XCTAssertNil(try pending.read(), "the secret is spent")
+        do { _ = try await service(pending, fake).finishBrowserSignIn(payload: payload("good")); XCTFail() } catch {
+            XCTAssertEqual(error as? AccountError, .noPendingSignIn)
+        }
+    }
+
+    func testAnotherServersCodeIsRefusedWithoutSendingItTheSecret() async throws {
+        let fake = FakeRellm()
+        let accounts = service(InMemorySecretStore(), fake)
+        let request = try await accounts.beginBrowserSignIn(server: "bullcity.social", returnHost: "rellm.org")
+        answer(fake, for: request.url)
+        await assertRefused(accounts, payload("good", from: "evil.example"))
+        XCTAssertTrue(fake.calls("RedeemSignInCode").isEmpty)
+    }
+
+    func testARefusedCodeLeavesTheSignInWaiting() async throws {
+        let fake = FakeRellm()
+        let accounts = service(InMemorySecretStore(), fake)
+        let request = try await accounts.beginBrowserSignIn(server: "bullcity.social", returnHost: "rellm.org")
+        answer(fake, for: request.url)
+        await assertRefused(accounts, payload("forged"))
+        let account = try await accounts.finishBrowserSignIn(payload: payload("good"))
+        XCTAssertEqual(account.username, "jon")
+    }
+}
+
+/// A server from before one-time codes, which answers with encrypted tokens.
 final class BrowserSignInServiceTests: XCTestCase {
     private func service(_ pending: InMemorySecretStore, _ fake: FakeRellm = FakeRellm(), now: @escaping @Sendable () -> Date = { Date() }) -> AccountService {
         AccountService(store: InMemorySecretStore(), browserPending: pending, rpc: RellmRPC(transport: fake), deviceName: "Test Phone", now: now)
@@ -90,7 +179,7 @@ final class BrowserSignInServiceTests: XCTestCase {
         let request = try await service(InMemorySecretStore()).beginBrowserSignIn(server: " https://BullCity.Social/about ", returnHost: "rellm.org")
         XCTAssertEqual(request.server, "bullcity.social")
         XCTAssertTrue(request.url.absoluteString.hasPrefix("https://bullcity.social/auth/to/"), request.url.absoluteString)
-        XCTAssertTrue(request.url.absoluteString.hasSuffix("@rellm.org?app=1"), request.url.absoluteString)
+        XCTAssertTrue(request.url.absoluteString.contains("@rellm.org?app=1&code_challenge="), request.url.absoluteString)
         XCTAssertEqual(publicKey(of: request.url).count, 87, "a raw P-256 point, base64url")
     }
 

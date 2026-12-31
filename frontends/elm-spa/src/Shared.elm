@@ -321,7 +321,6 @@ type Msg
     | HomeLinkClicked Bool
     | ScrollToTop
     | NavLinksScrolled { scrollLeft : Float, scrollWidth : Float, clientWidth : Float }
-    | NavigateExternal String
     | WindowResized Int Int
       -- `Ports.pushNotificationClicked`: a push notification for another server (cross-origin from
       -- this tab, so `service-worker.js` couldn't navigate to it itself) was clicked -- the payload
@@ -3745,9 +3744,6 @@ sharedUpdate req msg model =
               }
             , Cmd.none
             )
-
-        NavigateExternal url ->
-            ( model, Nav.load url )
 
         PushNotificationClicked rawUrl ->
             case PushNotificationLink.toInAppPath model.accounts.mainFrontendHost rawUrl of

@@ -91,6 +91,36 @@ message LoginRequest {
     SMSLoginRequest sms = 2;
     EmailLoginRequest email = 3;
   }
+  // Signs in *on behalf of another client*: a successful login then answers `RefreshTokenResponse.sign_in_code` in
+  // place of tokens, and makes no session here. This is the `code_challenge` that client put in its link to this server's sign-in page
+  // (see "Federated Authentication" in the protocol docs): the base64url (unpadded) SHA-256 hash of a secret only it knows, 43
+  // characters. Only a client that has the secret can turn the code into tokens
+  // ([`RedeemSignInCode`](#grpc-api-RedeemSignInCode)). The first phase of an SMS/email login ignores it. The session gets its
+  // name from the client that redeems the code, so `device_name` is not used, while `expires_at` applies to the session's
+  // refresh token as usual.
+  optional string code_challenge = 4;
+}
+
+// Request for [`RedeemSignInCode`](#grpc-api-RedeemSignInCode).
+message RedeemSignInCodeRequest {
+  // `SignInCode.code`, as the sign-in page handed it back.
+  string code = 1;
+  // The secret whose SHA-256 hash was the login's `code_challenge`: 43 to 128 characters from `A-Z a-z 0-9 - . _ ~` (as PKCE's
+  // `code_verifier`, RFC 7636).
+  string code_verifier = 2;
+  // The name of the device the session is for. See `RefreshTokenMetadata.device_name` for the rules; if unset, the server
+  // describes the device from the request's `User-Agent`, as for a login.
+  optional string device_name = 3;
+}
+
+// A one-time code standing for a completed sign-in, returned by [`Login`](#grpc-api-Login) in place of tokens when the
+// request has a `code_challenge`. It is safe to carry in a URL: it can be used once, soon, and only along with the secret
+// behind the challenge.
+message SignInCode {
+  // The code, for [`RedeemSignInCode`](#grpc-api-RedeemSignInCode).
+  string code = 1;
+  // When the code stops working (5 minutes after the login).
+  google.protobuf.Timestamp expires_at = 2;
 }
 
 // Request to login with username + password.
@@ -200,6 +230,9 @@ message RefreshTokenResponse {
   // a code was sent (or, for login, would have been -- see `LoginRequest`), and the client should
   // prompt for it and repeat the request with the code filled in.
   optional VerificationChallenge verification_challenge = 4;
+  // Set *instead of* the tokens when this was a successful [`LoginRequest`](#rellm-LoginRequest) with a `code_challenge` (`user`
+  // still says who signed in). A server that predates it ignores the challenge and answers with tokens.
+  optional SignInCode sign_in_code = 5;
 }
 
 // Returned in [`RefreshTokenResponse.verification_challenge`](#rellm-RefreshTokenResponse) after the

@@ -356,6 +356,7 @@ fn a_login_records_the_device_it_names_and_leaves_an_unnamed_one_unnamed() {
                         device_name: device_name.map(str::to_string),
                         user_id: None,
                     })),
+                    code_challenge: None,
                 },
                 conn,
             )

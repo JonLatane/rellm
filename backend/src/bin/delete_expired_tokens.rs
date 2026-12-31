@@ -27,6 +27,8 @@ pub fn main() {
     )
     .execute(&mut conn)
     .unwrap_or(0);
+    log::info!("Deleting Expired Sign-In Codes...");
+    rellm::logic::sign_in_codes::prune_expired(&mut conn);
     log::info!("Deleting Expired Pending Contact Verifications...");
     // Codes expire after `CODE_TTL`; anything sent longer ago than that is dead weight (and no
     // longer counts toward CreateAccount's hourly send cap either way).

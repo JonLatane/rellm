@@ -110,6 +110,14 @@ async function loginTokens(host, username, password = PASSWORD, expiresAtSecs, {
   ]);
   return tokensOf(await call(host, "Login", bytesField(1, request), undefined, browserHeaders({ userAgent, origin })));
 }
+/** `Login` for a one-time code instead of a session (`LoginRequest.code_challenge` = 4): `code` is `RefreshTokenResponse.sign_in_code` (5)'s `code` (1). */
+async function loginForCode(host, username, codeChallenge, password = PASSWORD) {
+  const r = tokensOf(await call(host, "Login", Buffer.concat([bytesField(1, Buffer.concat([str(1, username), str(2, password)])), str(4, codeChallenge)])));
+  return { ...r, code: r.fields.has(5) ? text(decode(r.fields.get(5)[0]), 1) : undefined };
+}
+/** `RedeemSignInCode` (code = 1, code_verifier = 2, device_name = 3). */
+const redeemSignInCode = async (host, code, codeVerifier, { deviceName, userAgent, origin } = {}) =>
+  tokensOf(await call(host, "RedeemSignInCode", Buffer.concat([str(1, code), str(2, codeVerifier), ...(deviceName === undefined ? [] : [str(3, deviceName)])]), undefined, browserHeaders({ userAgent, origin })));
 /** `AccessToken` (refresh_token = 1): `refresh` is set only when the server sent a replacement refresh token. */
 const accessTokenRpc = async (host, refreshToken, { deviceName, userAgent, origin } = {}) =>
   tokensOf(await call(host, "AccessToken", Buffer.concat([str(1, refreshToken), ...(deviceName === undefined ? [] : [str(3, deviceName)])]), undefined, browserHeaders({ userAgent, origin }))); // device_name = 3
@@ -189,4 +197,4 @@ function grantPermission(databaseUrl, username, permission) {
     `UPDATE users SET permissions = permissions || '["${permission}"]'::jsonb WHERE username = '${username.replace(/'/g, "''")}' AND NOT permissions ? '${permission}'`], { stdio: "inherit" });
 }
 
-module.exports = { sendMessage, grantPermission, PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, setRealName, grantAdmin };
+module.exports = { sendMessage, grantPermission, PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, loginForCode, redeemSignInCode, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshToken, updateRefreshToken, listSessions, getAccountSessions, setRealName, grantAdmin };

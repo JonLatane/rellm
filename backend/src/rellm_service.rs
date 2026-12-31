@@ -338,6 +338,18 @@ impl Rellm for RellmService {
         )
     }
 
+    async fn redeem_sign_in_code(
+        &self,
+        request: Request<RedeemSignInCodeRequest>,
+    ) -> Result<Response<RefreshTokenResponse>, Status> {
+        auth_rpc_naming_device!(
+            self,
+            rpcs::redeem_sign_in_code,
+            crate::logic::device_names::default_redeem_device_name,
+            request
+        )
+    }
+
     async fn access_token(
         &self,
         request: Request<AccessTokenRequest>,

@@ -24,6 +24,7 @@ port module Ports exposing
     , federatedAuthEncrypted
     , federatedAuthGenerateKeyPair
     , federatedAuthKeyPairGenerated
+    , federatedAuthStartSignIn
     , flipChildren
     , hideSplash
     , mastodonAccountsAndServersUpdated
@@ -435,20 +436,21 @@ isLoginResultFrom provider value =
 
 
 -- FEDERATED AUTH (see `Shared.FederatedAuth`) -- SSO-style cross-server
--- account hand-off, encrypted with a per-browser ECDH keypair via the
--- browser's WebCrypto `SubtleCrypto` API (no crypto primitives in Elm
--- itself). See `public/index.html` for the JS side of all of these.
+-- account hand-off, by one-time code or (with servers from before those)
+-- encrypted with a per-browser ECDH keypair, via the browser's WebCrypto
+-- `SubtleCrypto` API (no crypto primitives in Elm itself). See
+-- `public/index.html` for the JS side of all of these.
 
 
-{-| Generates a fresh ECDH (P-256) keypair; the result arrives via
-`federatedAuthKeyPairGenerated`. The argument is unused (ports need a
-JSON-encodable payload) -- always call with `Encode.null`.
+{-| Generates a fresh one-time secret and ECDH (P-256) keypair; the result
+arrives via `federatedAuthKeyPairGenerated`. `Encode.null`, or a keypair
+stored before there were one-time codes, to be kept and given a secret.
 -}
 port federatedAuthGenerateKeyPair : Encode.Value -> Cmd msg
 
 
-{-| `{ publicKey : String, privateKey : String }`, both base64url-encoded --
-see `Shared.FederatedAuth.keyPairDecoder`.
+{-| `{ publicKey, privateKey, codeVerifier, codeChallenge : String }`, all
+base64url -- see `Shared.FederatedAuth.pendingDecoder`.
 -}
 port federatedAuthKeyPairGenerated : (Encode.Value -> msg) -> Sub msg
 
@@ -457,6 +459,11 @@ port federatedAuthKeyPairGenerated : (Encode.Value -> msg) -> Sub msg
 own localStorage key, mirroring `persistStarredPosts`/`persistThemePreference`.
 -}
 port persistFederatedAuthKeyPair : Encode.Value -> Cmd msg
+
+
+{-| `{ pending, url }`: persists `pending` (as `persistFederatedAuthKeyPair` does), then leaves for `url`, the other server's sign-in page.
+-}
+port federatedAuthStartSignIn : Encode.Value -> Cmd msg
 
 
 {-| Drops the persisted keypair from localStorage -- called once a received

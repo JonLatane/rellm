@@ -406,7 +406,13 @@ class AccountService(
     class BrowserSignInRequest(val server: String, val url: String)
 
     @kotlinx.serialization.Serializable
-    private data class PendingBrowserSignIn(val server: String, val privateKey: String, val startedAt: Long)
+    private data class PendingBrowserSignIn(
+        val server: String,
+        val privateKey: String,
+        val startedAt: Long,
+        /** Null only for one started before an update of the app brought one-time codes. */
+        val codeVerifier: String? = null,
+    )
 
     @kotlinx.serialization.Serializable
     private data class FederatedToken(val token: String, val expiresAt: Long? = null)
@@ -418,20 +424,21 @@ class AccountService(
      * Starts signing in to [rawServer] through that server's own web page (`/auth/to`, the web app's "Sign in from <server>"): the person
      * types their password into their own browser, at the server's real address, where a password manager matches it by host, and never
      * into the app. [returnHost] is where the page sends the answer back to: this app's own host, whose `/auth/app/...` links the app
-     * claims. A fresh one-time keypair is made and its public half put in the link; the private half is kept (encrypted, if [browserPendingStore]
-     * is given) until [finishBrowserSignIn], for up to [PENDING_SIGN_IN_MS]. Starting again replaces an earlier attempt.
+     * claims. The link carries the hash of a fresh one-time secret (PKCE), which the page's one-time code will be good only with, and a
+     * one-time public key, for a server from before those codes. The secrets are kept (encrypted, if [browserPendingStore] is given) until [finishBrowserSignIn], for up to [PENDING_SIGN_IN_MS]. Starting again replaces an earlier attempt.
      */
     fun beginBrowserSignIn(rawServer: String, returnHost: String): BrowserSignInRequest {
         val server = ServerEndpoint(rawServer) ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
         val returnTo = ServerEndpoint(returnHost) ?: throw AccountException(AccountError.UNKNOWN_ACCOUNT)
         val keys = FederatedCrypto.generateKeys()
-        // The key must be safely stored *before* the browser is sent off, or the answer could never be decrypted.
+        val verifier = Pkce.verifier()
+        // The secrets must be safely stored *before* the browser is sent off, or the answer could never be used.
         try {
-            browserPendingStore?.write(json.encodeToString(PendingBrowserSignIn.serializer(), PendingBrowserSignIn(server.host, keys.privateKey, now())))
+            browserPendingStore?.write(json.encodeToString(PendingBrowserSignIn.serializer(), PendingBrowserSignIn(server.host, keys.privateKey, now(), verifier)))
         } catch (e: Exception) {
             throw AccountException(AccountError.STORAGE_FAILED)
         }
-        return BrowserSignInRequest(server.host, server.url("/auth/to/${keys.publicKey}@${returnTo.host}?app=1"))
+        return BrowserSignInRequest(server.host, server.url("/auth/to/${keys.publicKey}@${returnTo.host}?app=1&code_challenge=${Pkce.challenge(verifier)}"))
     }
 
     /** Whether a browser sign-in is waiting for its answer (within [PENDING_SIGN_IN_MS]), and for which server. */
@@ -448,19 +455,56 @@ class AccountService(
 
     /**
      * Completes the sign-in from the link the server's page returned (`https://<this app's host>/auth/app/<payload>`), [payload] being the part
-     * after `/auth/app/`: decrypts it with the one-time key [beginBrowserSignIn] made, checks it is from the server asked for, reads who signed in
-     * from that server itself (`GetCurrentUser`) and adds the account. A payload that doesn't decrypt -- one made for someone else, a
-     * stale tab's, a forged one -- is refused and leaves the waiting sign-in alone; a payload that does is used up (the key is removed).
+     * after `/auth/app/` ([BrowserSignInLink.Payload]): checks it is from the server asked for, trades its one-time code there for a session,
+     * with the secret [beginBrowserSignIn] made, and adds the account. A payload that isn't this sign-in's -- one made for someone else, a
+     * stale tab's, a forged one -- is refused and leaves the waiting sign-in alone; so does a server that couldn't be reached, so the link
+     * can be tapped again.
      */
     suspend fun finishBrowserSignIn(payload: String): RellmAccount {
+        val pending = requirePendingBrowser()
+        return when (val answer = BrowserSignInLink.Payload.of(payload)) {
+            is BrowserSignInLink.Payload.Code -> redeemBrowserSignIn(answer, pending)
+            is BrowserSignInLink.Payload.Encrypted -> finishEncryptedBrowserSignIn(answer.text)
+            null -> throw AccountException(AccountError.SIGN_IN_REFUSED)
+        }
+    }
+
+    private fun requirePendingBrowser(): PendingBrowserSignIn = synchronized(this) {
+        readPendingBrowser() ?: run {
+            runCatching { browserPendingStore?.write(null) }
+            throw AccountException(AccountError.NO_PENDING_SIGN_IN)
+        }
+    }
+
+    private suspend fun redeemBrowserSignIn(answer: BrowserSignInLink.Payload.Code, pending: PendingBrowserSignIn): RellmAccount {
+        // The secret goes only to the server the reader asked for: another one's code, relayed by it, would be a sign-in for it to take.
+        val host = ServerEndpoint(answer.server)?.host
+        val verifier = pending.codeVerifier
+        if (host == null || host != pending.server || verifier == null) throw AccountException(AccountError.SIGN_IN_REFUSED)
+        val request = Authentication.RedeemSignInCodeRequest.newBuilder().setCode(answer.code).setCodeVerifier(verifier)
+        deviceName?.let { request.deviceName = it }
+        val response = try {
+            rpc.call("RedeemSignInCode", request.build(), endpoint(host), approving = true) { Authentication.RefreshTokenResponse.parseFrom(it) }
+        } catch (e: RpcException) {
+            if (e.serverMessage == "sign_in_code_invalid") throw AccountException(AccountError.SIGN_IN_REFUSED)
+            throw e
+        }
+        // Used up -- unless the reader has started another one meanwhile, which is still waiting.
+        synchronized(this) {
+            if (readPendingBrowser()?.codeVerifier == verifier) runCatching { browserPendingStore?.write(null) }
+        }
+        return adopt(response, host)
+    }
+
+    /**
+     * The answer of a server from before one-time codes: its page made the session, and handed over the tokens encrypted to the one-time key.
+     * Who signed in is read from the server itself (`GetCurrentUser`).
+     */
+    private suspend fun finishEncryptedBrowserSignIn(payload: String): RellmAccount {
         // Reading the key, decrypting with it and spending it are one step under the lock: two callbacks arriving together (the tab's link and the
         // app link) can't both find the key and both use the payload -- the second finds no pending sign-in.
         val (pending, tokens) = synchronized(this) {
-            val pending = readPendingBrowser()
-            if (pending == null) {
-                runCatching { browserPendingStore?.write(null) }
-                throw AccountException(AccountError.NO_PENDING_SIGN_IN)
-            }
+            val pending = requirePendingBrowser()
             val tokens = try {
                 json.decodeFromString(FederatedTokens.serializer(), FederatedCrypto.decrypt(pending.privateKey, payload))
             } catch (e: Exception) {

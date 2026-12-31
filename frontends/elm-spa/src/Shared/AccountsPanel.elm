@@ -2593,7 +2593,7 @@ sendContactLogin req withCode model =
             , RellmServers.resolveHost (RellmServers.isSecure req) model.servers (String.trim model.accountForm.server)
                 |> Task.andThen
                     (\( connection, config ) ->
-                        Grpc.new Rellm.login { request = Just request }
+                        Grpc.new Rellm.login { request = Just request, codeChallenge = Nothing }
                             |> Grpc.setHost (RellmServers.connectionUrl connection)
                             |> Grpc.toTask
                             |> Task.map (\resp -> ( connection, config, resp ))
@@ -2805,6 +2805,7 @@ sendUpdate req msg model =
                                         , userId = Nothing
                                         }
                                     )
+                            , codeChallenge = Nothing
                             }
                             |> Grpc.setHost (RellmServers.connectionUrl connection)
                             |> Grpc.toTask
@@ -6645,6 +6646,10 @@ grpcErrorToString err =
                 -- `update_user`: a contact verified during this sign-in can't be switched on for signing in until you sign in again.
                 "sign_in_contact_needs_fresh_session" ->
                     "To use this for signing in, sign out and back in first (this number or email was verified during your current sign-in)."
+
+                -- "Sign in from <server>" (`redeem_sign_in_code`).
+                "sign_in_code_invalid" ->
+                    "That sign-in has expired or was already used. Start it again from the Accounts panel."
 
                 "too_many_attempts" ->
                     "Too many wrong attempts. Wait a while and try again."

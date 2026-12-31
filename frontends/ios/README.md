@@ -440,13 +440,14 @@ page of *another* server: the tabs are the app's own server's navigation, so onl
 
 **Sign in from the server's own page** (`RellmCore/FederatedCrypto.swift`, `AccountService.beginBrowserSignIn`/`finishBrowserSignIn`,
 `Native/BrowserSignIn.swift`; the web app's "Sign in from <server>" counterpart, documented under *Federated Authentication* in `protos/rellm.proto`):
-in the add-account form's Rellm tab, a known server gets **"Sign in from <server>..."**. It makes a one-time P-256 key, keeps the private half in
-its own Keychain item (15 minutes), and opens `https://<server>/auth/to/<public key>@<this app's host>?app=1` in the **system's default browser** --
+in the add-account form's Rellm tab, a known server gets **"Sign in from <server>..."**. It makes a one-time secret (PKCE) and keeps it in
+its own Keychain item (15 minutes), and opens `https://<server>/auth/to/<public key>@<this app's host>?app=1&code_challenge=<the secret's hash>` in the **system's default browser** --
 never an in-app sheet -- so the password is typed into the browser at the server's real address (where a password manager matches it by host) and
-never reaches the app. The page ends with an "Open the app" link to `https://<this app's host>/auth/app/<ciphertext>`, which `AppModel.open` takes (a
-universal link; it needs a tap, which is why the page has a button): the app decrypts it, refuses it unless it names the server asked for, reads who
-signed in with `GetCurrentUser` on that server and adds the account. The crypto is CryptoKit's (swift-crypto on Linux, `Package.swift`) and is tested
-against a payload made by the web app's own WebCrypto code (`BrowserSignInTests.swift`). **"Sign in Via Webview"**, a second button shown only while the
+never reaches the app. The page ends with an "Open the app" link to `https://<this app's host>/auth/app/<code>.<server>`, which `AppModel.open` takes (a
+universal link; it needs a tap, which is why the page has a button): the app refuses it unless it names the server asked for, trades the one-time code and
+its secret there for a session (`RedeemSignInCode`) and adds the account. A server from before those codes ignores the hash and hands over the session's
+tokens encrypted to the link's one-time P-256 public key instead, which the app still reads (CryptoKit's crypto, swift-crypto on Linux, tested against a
+payload made by the web app's own WebCrypto code, `BrowserSignInTests.swift`). **"Sign in Via Webview"**, a second button shown only while the
 admin Debug tab's switch of that name is on (off by default, kept on the device), shows the same page in a small `WKWebView` in a globe tab of the
 Accounts panel (just right of the first tab, only while a web sign-in is under way; non-persistent data store, only that server's https pages, the
 return link intercepted) under the warning "Entering important passwords in WebViews is always a bad idea, in any app." in orange. None of this has been

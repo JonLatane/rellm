@@ -245,6 +245,7 @@ fn send_codes(
         verification_challenge: Some(verification_challenge(
             to_verify.iter().map(|c| c.value.clone()).collect(),
         )),
+        sign_in_code: None,
     })
 }
 
@@ -517,6 +518,7 @@ fn insert_account(
                 access_token: tokens.access_token,
                 user: Some(proto_user),
                 verification_challenge: None,
+                sign_in_code: None,
             })
         }
     }

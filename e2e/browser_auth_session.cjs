@@ -13,13 +13,16 @@
 //   6. the profile page lists the owner's devices and signs them out, and changing a password asks for the current one;
 //   7. the /sessions page lists each signed-in account's devices by name, marks this one, renames a device (really: on the server)
 //      and signs the others out.
+//   8. "Sign in from <server>": the one-time code a server's own page hands back signs in on another site, and so do the encrypted
+//      tokens of the flow from before those codes.
 //
 // Needs Playwright, like browser_multi_server.cjs.
 // Usage: ELM_URL=http://localhost:1234 HOSTS=127.0.0.2,127.0.0.3 node e2e/browser_auth_session.cjs
 
-const { createAccountTokens, loginTokens, accessTokenRpc, listSessions, setRealName, grantAdmin, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
+const { createAccountTokens, loginTokens, accessTokenRpc, deleteRefreshToken, listSessions, setRealName, grantAdmin, PASSWORD, decode, text, GRPC_PORT } = require("./grpc_web.cjs");
 
 const HOST = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[0];
+const HOST_B = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[1];
 const ELM_URL = process.env.ELM_URL || "http://localhost:1234";
 
 let chromium;
@@ -397,7 +400,6 @@ async function openSignedIn(browser, account, tokens, options = {}) {
   // 9b. An admin on two servers picks which one the Admin tab shows; the choice is in the URL.
   {
     const urls = (process.env.E2E_DATABASE_URLS || "").split(",");
-    const HOST_B = (process.env.HOSTS || "127.0.0.2,127.0.0.3").split(",")[1];
     if (!urls[0] || !urls[1] || !HOST_B) {
       console.log("(needs two servers and their database URLs: skipping the Admin server selector)");
     } else {
@@ -439,6 +441,64 @@ async function openSignedIn(browser, account, tokens, options = {}) {
       check("a link with ?server= opens that server", (await select.inputValue()) === HOST_B && (await waitFor(nameB)));
       await context.close();
     }
+  }
+
+  // 11. Signing in from another server's own page, between two *sites* (each its server's, over https as federated sign-in demands: the
+  // browser is told `https://<host>` and Playwright answers from the server, or for pages from the Elm build).
+  if (HOST_B) {
+    const username = `fed_${Date.now().toString(36)}`;
+    const owner = await createAccountTokens(HOST, username);
+    const signIn = async ({ legacy }) => {
+      const label = legacy ? "encrypted tokens (the older flow)" : "a one-time code";
+      const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+      const visited = [], redeemedAt = [];
+      for (const host of [HOST, HOST_B]) {
+        await context.route((url) => url.hostname === host, async (route) => {
+          const request = route.request(), url = new URL(request.url());
+          const rpc = url.pathname.startsWith("/rellm.Rellm/");
+          if (request.isNavigationRequest()) visited.push(url);
+          if (url.pathname === "/rellm.Rellm/RedeemSignInCode") redeemedAt.push(host);
+          try {
+            const page = url.pathname === "/backend_host" || rpc ? `http://${host}:${GRPC_PORT}` : ELM_URL;
+            await route.fulfill({ response: await route.fetch({ url: page + url.pathname + url.search }) });
+          } catch { await route.abort().catch(() => {}); }
+        });
+      }
+      const page = await context.newPage();
+      await page.goto(`https://${HOST_B}/posts`);
+      await page.locator(".accounts-menu-row button").first().click({ timeout: 60000 });
+      const form = page.locator(".add-account-server-form-body.is-open");
+      await sleep(1000);
+      if ((await form.count()) === 0) await page.locator(".show-add-account-form-button").first().click();
+      await page.locator("#account-form-server").fill(HOST);
+      await page.locator(".add-server-button").click();
+      const link = page.locator(".sign-in-from-button:not([disabled])"); // offered once the server is known
+      const toSignInPage = page.waitForURL((url) => url.hostname === HOST && url.pathname.startsWith("/auth/to/"), { timeout: 30000 });
+      await link.click();
+      await toSignInPage;
+      const asked = new URL(page.url());
+      const kept = async () => JSON.parse(await page.evaluate(() => localStorage.getItem("rellmFederatedAuthKeyPair")) || "{}");
+      check(`${label}: the link offers a challenge and a key`, (asked.searchParams.get("code_challenge") || "").length === 43 && asked.pathname.split("@")[0].length > 80, page.url());
+      if (legacy) { asked.searchParams.delete("code_challenge"); await page.goto(asked.href); } // what a site from before the codes sends
+      await page.locator(".auth-to-page input[type=text]").first().fill(username);
+      await page.locator(".auth-to-page input[type=password]").first().fill(PASSWORD);
+      await page.locator(".auth-to-signin-button").click();
+      const back = await page.waitForURL((url) => url.hostname === HOST_B && !url.pathname.startsWith("/auth/"), { timeout: 30000 }).then(() => true, () => false);
+      await sleep(1500);
+      const stored = ((await storedState(page)).accounts || []).find((a) => a.server === HOST && a.username === username);
+      check(`${label}: the account is signed in on the other site`, back && !!stored && (await accessTokenRpc(HOST, stored.refreshToken.token)).ok, `${page.url()} ${(await page.locator(".auth-error, .auth-from-page").allTextContents()).join()}`);
+      const answer = visited.find((url) => url.hostname === HOST_B && url.pathname.startsWith("/auth/from/"));
+      const payload = answer ? answer.pathname.slice("/auth/from/".length) : "";
+      check(`${label}: ...with that kind of payload`, payload.split(".").length === (legacy ? 3 : 2) && redeemedAt.join() === (legacy ? "" : HOST), `${payload.split(".").length} parts, redeemed at ${redeemedAt.join()}`);
+      check(`${label}: ...at the page the sign-in was started from`, new URL(page.url()).pathname === "/posts", page.url());
+      const { sessions } = await listSessions(HOST, owner.access.token);
+      check(`${label}: the session is named for the site that has it`, sessions.some((s) => (s.deviceName || "").endsWith(`via ${HOST_B}`)), JSON.stringify(sessions.map((s) => s.deviceName)));
+      check(`${label}: the secrets are replaced once used`, (await kept()).codeVerifier !== undefined && (await kept()).server === undefined);
+      for (const s of sessions.filter((s) => (s.deviceName || "").endsWith(`via ${HOST_B}`))) await deleteRefreshToken(HOST, owner.access.token, { id: s.id });
+      await context.close();
+    };
+    await signIn({ legacy: false });
+    await signIn({ legacy: true });
   }
 
   // 10. Everything fine: nothing needs refreshing, nothing is flagged.

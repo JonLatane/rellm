@@ -829,7 +829,8 @@
     // which only ever returns a Promise, but Mastodon's flow already has to tolerate an async gap
     // before it has anything to redirect to at all (see `mastodonAuthorizeUrl` below), so there's
     // no synchronous-`window.open` constraint left to preserve by using the weaker method here.
-    function generateMastodonCodeChallenge() {
+    // (Also what a "Sign in from <server>" link's one-time code is bound to: see FEDERATED AUTH below.)
+    function generateCodeChallenge() {
       var bytes = new Uint8Array(48);
       window.crypto.getRandomValues(bytes);
       var binary = "";
@@ -1029,7 +1030,7 @@
       };
 
       if (payload.provider === "mastodon") {
-        generateMastodonCodeChallenge()
+        generateCodeChallenge()
           .then(function (pkce) {
             mastodonCodeVerifier = pkce.codeVerifier;
             // Use the admin-registered app (see `MastodonConnectClicked`'s own doc) when there is
@@ -1934,11 +1935,10 @@
       }
     });
 
-    // FEDERATED AUTH -- SSO-style cross-server account hand-off (see
-    // `Shared.FederatedAuth` and `Ports.elm`). Real ECIES-style hybrid
-    // encryption -- ephemeral ECDH (P-256) + HKDF-SHA256 + AES-256-GCM --
-    // via the browser's WebCrypto `SubtleCrypto` API, since Elm has no
-    // crypto/bigint support of its own.
+    // FEDERATED AUTH -- SSO-style cross-server account hand-off (see `Shared.FederatedAuth` and `Ports.elm`). The hand-off
+    // itself is a one-time code bound to a secret this browser keeps (PKCE). The rest is for servers and apps from before
+    // that, which hand over encrypted tokens instead: ECIES-style hybrid encryption -- ephemeral ECDH (P-256) +
+    // HKDF-SHA256 + AES-256-GCM -- via the browser's WebCrypto `SubtleCrypto` API, since Elm has no crypto of its own.
 
     function base64UrlEncode(bytes) {
       var binary = "";
@@ -1997,24 +1997,35 @@
       return !!(window.crypto && window.crypto.subtle);
     }
 
-    app.ports.federatedAuthGenerateKeyPair.subscribe(function () {
+    // Makes what a "Sign in from <server>" link offers: a one-time PKCE pair (the `codeVerifier` stays here, its SHA-256 hash is the
+    // `codeChallenge` in the link), and a keypair for a server that predates one-time codes. `existing`, if not null, is a stored
+    // record from before there were codes: its keys are kept, since a sign-in may be under way with them.
+    app.ports.federatedAuthGenerateKeyPair.subscribe(function (existing) {
       if (!subtleCryptoAvailable()) {
         console.warn("Cross-host auth unavailable: WebCrypto requires a secure context (HTTPS, or http://localhost).");
         return;
       }
       try {
-        window.crypto.subtle
-          .generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
-          .then(function (keyPair) {
-            return Promise.all([
-              window.crypto.subtle.exportKey("raw", keyPair.publicKey),
-              window.crypto.subtle.exportKey("pkcs8", keyPair.privateKey)
-            ]);
-          })
-          .then(function (exported) {
+        var keys = existing
+          ? Promise.resolve({ publicKey: existing.publicKey, privateKey: existing.privateKey })
+          : window.crypto.subtle
+              .generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])
+              .then(function (keyPair) {
+                return Promise.all([
+                  window.crypto.subtle.exportKey("raw", keyPair.publicKey),
+                  window.crypto.subtle.exportKey("pkcs8", keyPair.privateKey)
+                ]);
+              })
+              .then(function (exported) {
+                return { publicKey: base64UrlEncode(exported[0]), privateKey: base64UrlEncode(exported[1]) };
+              });
+        Promise.all([keys, generateCodeChallenge()])
+          .then(function (made) {
             app.ports.federatedAuthKeyPairGenerated.send({
-              publicKey: base64UrlEncode(exported[0]),
-              privateKey: base64UrlEncode(exported[1])
+              publicKey: made[0].publicKey,
+              privateKey: made[0].privateKey,
+              codeVerifier: made[1].codeVerifier,
+              codeChallenge: made[1].codeChallenge
             });
           })
           .catch(function (e) {
@@ -2027,6 +2038,13 @@
 
     app.ports.persistFederatedAuthKeyPair.subscribe(function (keyPair) {
       localStorage.setItem("rellmFederatedAuthKeyPair", JSON.stringify(keyPair));
+    });
+
+    // Leaves for another server's sign-in page. What the answer will need is stored first, all of it: another tab may have
+    // replaced the stored record since this one loaded, and this link carries this tab's.
+    app.ports.federatedAuthStartSignIn.subscribe(function (request) {
+      localStorage.setItem("rellmFederatedAuthKeyPair", JSON.stringify(request.pending));
+      window.location.href = request.url;
     });
 
     app.ports.clearFederatedAuthKeyPair.subscribe(function () {

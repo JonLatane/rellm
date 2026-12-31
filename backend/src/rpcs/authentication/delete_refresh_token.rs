@@ -67,6 +67,8 @@ pub fn delete_refresh_token(
             match target {
                 Target::One(id) => delete(own.filter(user_refresh_tokens::id.eq(id))).execute(conn),
                 Target::AllBut(current) => {
+                    // A sign-in on its way to another device counts as one.
+                    crate::logic::sign_in_codes::revoke_all(user.id, conn)?;
                     delete(own.filter(user_refresh_tokens::id.ne(current))).execute(conn)
                 }
             }

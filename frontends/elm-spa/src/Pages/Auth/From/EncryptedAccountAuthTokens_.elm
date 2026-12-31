@@ -1,18 +1,16 @@
 module Pages.Auth.From.EncryptedAccountAuthTokens_ exposing (Model, Msg, page)
 
-{-| `/auth/from/:encryptedAccountAuthTokens` -- the receiving side of the
-cross-server SSO hand-off (see `Shared.FederatedAuth`): decrypts
-`:encryptedAccountAuthTokens` with this origin's own private key into an
-`RellmAccountAuthTokens` (just a server hostname plus a fresh
-`refreshToken`/`accessToken` pair -- see that type's own doc), calls
-`GetCurrentUser` against that server to hydrate everything else, then adds the
-resulting account straight to `Shared.AccountsPanel` and navigates on -- no
-confirmation step. Decryption succeeding is itself the authenticity check
-(the ciphertext is AEAD-encrypted to this origin's own one-time private key,
-so a forged/replayed payload just fails to decrypt), so there's nothing left
-for a human to usefully confirm; `Shared.AccountsPanel`'s own
-`federatedSignInNotice` (see `UI.elm`'s `federatedSignInNoticeView`) is what
-tells the user it happened. The sending side is `Pages.Auth.To.Key_`.
+{-| `/auth/from/:payload` -- the receiving side of the cross-server SSO hand-off (see `Shared.FederatedAuth`), whose sending side is
+`Pages.Auth.To.Key_`. The payload holds a one-time code and the server it is from: if that is the server this browser was sent
+to, the code is traded there for a session (`RedeemSignInCode`), with the secret only this origin has. The account is added straight to
+`Shared.AccountsPanel` and the user sent on -- no confirmation step: a code someone else asked for was issued for another secret, so
+it signs in to nothing here. `Shared.AccountsPanel`'s own `federatedSignInNotice` (see `UI.elm`'s
+`federatedSignInNoticeView`) is what tells the user it happened.
+
+From a server that predates those codes the payload is an `RellmAccountAuthTokens` (a server hostname plus a fresh `refreshToken`/
+`accessToken` pair) encrypted to this origin's own one-time key, which `GetCurrentUser` hydrates; decrypting it is then the
+check.
+
 -}
 
 import Browser.Navigation as Nav
@@ -69,7 +67,7 @@ type Msg
 
 type Status
     = Decrypting
-    | DecryptFailed String
+    | Failed String
     | SigningIn
     | SignInFailed String
     | Accepted
@@ -82,14 +80,38 @@ init shared req =
         startPath =
             Dict.get "start_path" req.query |> Maybe.withDefault "/"
     in
-    case shared.panels.federatedAuth.privateKey of
-        Nothing ->
-            ( { status = DecryptFailed "No pending sign-in was started from this browser.", startPath = startPath }, Effect.none )
+    case ( FederatedAuth.parsePayload req.params.encryptedAccountAuthTokens, shared.panels.federatedAuth.privateKey ) of
+        ( Just (FederatedAuth.CodePayload { code, server }), _ ) ->
+            case ( shared.panels.federatedAuth.server, shared.panels.federatedAuth.codeVerifier ) of
+                ( Just asked, Just codeVerifier ) ->
+                    if FederatedAuth.sameServer asked server then
+                        ( { status = SigningIn, startPath = startPath }
+                        , RellmAccounts.redeemFederatedSignIn (RellmServers.isSecure req) shared.accounts.servers { server = server, code = code, codeVerifier = codeVerifier }
+                            |> Task.attempt GotSignInResult
+                            |> Effect.fromCmd
+                        )
 
-        Just privateKey ->
+                    else
+                        ( { status = Failed ("This sign-in is from " ++ server ++ ", but the one started here was for " ++ asked ++ "."), startPath = startPath }, Effect.none )
+
+                _ ->
+                    ( { status = Failed noPendingSignIn, startPath = startPath }, Effect.none )
+
+        ( Just (FederatedAuth.EncryptedPayload encrypted), Just privateKey ) ->
             ( { status = Decrypting, startPath = startPath }
-            , FederatedAuth.decrypt privateKey req.params.encryptedAccountAuthTokens |> Effect.fromCmd
+            , FederatedAuth.decrypt privateKey encrypted |> Effect.fromCmd
             )
+
+        ( Just (FederatedAuth.EncryptedPayload _), Nothing ) ->
+            ( { status = Failed noPendingSignIn, startPath = startPath }, Effect.none )
+
+        ( Nothing, _ ) ->
+            ( { status = Failed "This sign-in link is malformed.", startPath = startPath }, Effect.none )
+
+
+noPendingSignIn : String
+noPendingSignIn =
+    "No pending sign-in was started from this browser."
 
 
 subscriptions : Model -> Sub Msg
@@ -112,10 +134,10 @@ update shared req msg model =
                             )
 
                         Err _ ->
-                            ( { model | status = DecryptFailed "The received sign-in data was malformed." }, Effect.none )
+                            ( { model | status = Failed "The received sign-in data was malformed." }, Effect.none )
 
                 Err err ->
-                    ( { model | status = DecryptFailed err }, Effect.none )
+                    ( { model | status = Failed err }, Effect.none )
 
         GotSignInResult (Ok Nothing) ->
             ( { model | status = SignInFailed "that server hasn't enabled federated sign-in to unsecure localhost." }, Effect.none )
@@ -187,7 +209,7 @@ statusView req model =
                     SigningIn ->
                         "Signing in…"
 
-                    DecryptFailed err ->
+                    Failed err ->
                         err
 
                     SignInFailed err ->

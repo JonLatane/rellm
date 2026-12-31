@@ -82,7 +82,7 @@
                 <data android:path="/videos" />
                 <data android:path="/audio" />
                 <data android:path="/images" />
-                <!-- The end of a sign-in the app started in the browser (`/auth/to/...?app=1`): the server's page links here with the encrypted tokens. -->
+                <!-- The end of a sign-in the app started in the browser (`/auth/to/...?app=1`): the server's page links here with a one-time code. -->
                 <data android:pathPrefix="/auth/app/" />
             </intent-filter>
 

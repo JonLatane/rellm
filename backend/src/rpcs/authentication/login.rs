@@ -29,9 +29,13 @@ pub fn login_at(
     request: LoginRequest,
     conn: &mut PgPooledConnection,
 ) -> Result<RefreshTokenResponse, Status> {
+    let challenge = request.code_challenge.as_deref();
+    if let Some(challenge) = challenge {
+        sign_in_codes::validate_challenge(challenge)?;
+    }
     match request.request {
         Some(login_request::Request::UsernamePassword(request)) => {
-            username_password_login(request, conn)
+            username_password_login(request, challenge, conn)
         }
         Some(login_request::Request::Sms(request)) => contact_login(
             base_url,
@@ -43,6 +47,7 @@ pub fn login_at(
             request.device_name,
             request.user_id,
             request.consent_to_contact,
+            challenge,
         ),
         Some(login_request::Request::Email(request)) => contact_login(
             base_url,
@@ -54,33 +59,54 @@ pub fn login_at(
             request.device_name,
             request.user_id,
             request.consent_to_contact,
+            challenge,
         ),
         None => Err(Status::new(Code::InvalidArgument, "login_request_required")),
     }
 }
 
-/// Builds the tokens + `User` response every successful login returns.
-fn login_response(
+/// What a successful login answers: a session's tokens or, for a login on behalf of another client (`code_challenge`), a one-time code
+/// for that client to redeem (`logic::sign_in_codes`) -- and then no session.
+fn login_or_code_response(
+    user: &models::User,
+    expires_at: &Option<Timestamp>,
+    device_name: Option<&str>,
+    challenge: Option<&str>,
+    conn: &mut PgPooledConnection,
+) -> Result<RefreshTokenResponse, Status> {
+    let Some(challenge) = challenge else {
+        return Ok(login_response(user, expires_at, device_name, conn));
+    };
+    let refresh_token_expires_at = expires_at.and_then(|at| SystemTime::try_from(at).ok());
+    let code = sign_in_codes::issue(user.id, challenge, refresh_token_expires_at, conn)?;
+    Ok(RefreshTokenResponse { user: Some(own_user(user, conn)), sign_in_code: Some(code), ..Default::default() })
+}
+
+/// The user as they see themself.
+fn own_user(user: &models::User, conn: &mut PgPooledConnection) -> User {
+    let avatar: Option<models::MediaReference> = match user.avatar_media_id {
+        None => None,
+        Some(amid) => models::get_media_reference(amid, conn).ok(),
+    };
+    let lookup = avatar.to_media_lookup();
+    let mut proto_user = user.to_proto(&None, &None, lookup.as_ref(), &Some(user), Some(conn));
+    crate::rpcs::attach_own_advanced_data(&mut proto_user, user, conn);
+    proto_user
+}
+
+/// Starts a session: the tokens + `User` response of every successful login.
+pub(super) fn login_response(
     user: &models::User,
     expires_at: &Option<Timestamp>,
     device_name: Option<&str>,
     conn: &mut PgPooledConnection,
 ) -> RefreshTokenResponse {
-    let avatar: Option<models::MediaReference> = match user.avatar_media_id {
-        None => None,
-        Some(amid) => models::get_media_reference(amid, conn).ok(),
-    };
     let tokens = auth::generate_refresh_and_access_token(user.id, conn, expires_at, device_name);
-    let lookup = avatar.to_media_lookup();
-
-    let mut proto_user = user.to_proto(&None, &None, lookup.as_ref(), &Some(user), Some(conn));
-    crate::rpcs::attach_own_advanced_data(&mut proto_user, user, conn);
-
     RefreshTokenResponse {
         refresh_token: tokens.refresh_token,
         access_token: tokens.access_token,
-        user: Some(proto_user),
-        verification_challenge: None,
+        user: Some(own_user(user, conn)),
+        ..Default::default()
     }
 }
 
@@ -98,6 +124,7 @@ fn dummy_password_hash() -> &'static str {
 /// exactly like one that does.
 fn username_password_login(
     request: UsernamePasswordLoginRequest,
+    challenge: Option<&str>,
     conn: &mut PgPooledConnection,
 ) -> Result<RefreshTokenResponse, Status> {
     validate_username(&request.username)?;
@@ -137,7 +164,7 @@ fn username_password_login(
         return Err(permission_denied);
     };
     auth_throttle::succeeded(conn, &attempt);
-    let response = login_response(&user, &request.expires_at, request.device_name.as_deref(), conn);
+    let response = login_or_code_response(&user, &request.expires_at, request.device_name.as_deref(), challenge, conn)?;
 
     log::info!("Logged in via password, user_id={}", user.id);
 
@@ -166,6 +193,7 @@ fn contact_login(
     device_name: Option<String>,
     requested_user_id: Option<String>,
     consent_to_contact: bool,
+    challenge: Option<&str>,
 ) -> Result<RefreshTokenResponse, Status> {
     // Server-wide capability checks -- these say nothing about any particular account.
     if !authentication_feature_enabled(conn, kind.login_feature()) {
@@ -209,10 +237,8 @@ fn contact_login(
         None => {
             send_login_code(base_url, conn, kind, &value, matched, consent_to_contact);
             Ok(RefreshTokenResponse {
-                refresh_token: None,
-                access_token: None,
-                user: None,
                 verification_challenge: Some(verification_challenge(vec![value])),
+                ..Default::default()
             })
         }
         Some(code) => {
@@ -273,7 +299,7 @@ fn contact_login(
                 .filter(id.eq(user.id))
                 .first::<models::User>(conn)
                 .unwrap_or(user);
-            let response = login_response(&user, &expires_at, device_name.as_deref(), conn);
+            let response = login_or_code_response(&user, &expires_at, device_name.as_deref(), challenge, conn)?;
             log::info!("Logged in via {:?} code, user_id={}", kind, user.id);
             Ok(response)
         }

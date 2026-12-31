@@ -188,6 +188,7 @@ fn sms_login_consent(
             user_id,
             consent_to_contact,
         })),
+        code_challenge: None,
     }
 }
 
@@ -211,6 +212,7 @@ fn email_login_consent(
             user_id,
             consent_to_contact,
         })),
+        code_challenge: None,
     }
 }
 
@@ -223,6 +225,7 @@ fn password_login(username: &str, password: &str) -> LoginRequest {
             device_name: None,
             user_id: None,
         })),
+        code_challenge: None,
     }
 }
 
