@@ -42,11 +42,11 @@ class FederatedMediaTests {
         browsedMastodon = listOf("n.example", "m.example"), browsedBluesky = "public.api.bsky.app",
     )
 
-    @Test fun videoReadsEveryNetworkAudioOnlyMastodonAndImagesNeither() {
+    @Test fun videoAndImagesReadEveryNetworkAndAudioOnlyMastodon() {
         fun hosts(kind: MediaKind?) = FeedLoader.mediaSources(book(), "rellm.org", kind).map { it.id }
         assertEquals(listOf("mastodon:m.example", "mastodon:n.example", "bluesky:bsky.app"), hosts(MediaKind.VIDEO))
         assertEquals(listOf("mastodon:m.example", "mastodon:n.example"), hosts(MediaKind.AUDIO))
-        assertEquals(emptyList(), hosts(MediaKind.IMAGE))
+        assertEquals(hosts(MediaKind.VIDEO), hosts(MediaKind.IMAGE))
         assertEquals(emptyList(), hosts(null))
     }
 
@@ -66,6 +66,7 @@ class FederatedMediaTests {
         assertEquals(Instant.ofEpochSecond(100), videos[0].createdAt)
         assertTrue(videos.all { it.isExternal && PlaybackQueue.accepts(it) }, "a GIF is a video like any other here")
         assertEquals(listOf<String?>("3"), FederatedMedia.items(posts, MediaKind.AUDIO).map { it.postId })
+        assertEquals(listOf<String?>("https://files.example/a.png"), FederatedMedia.items(posts, MediaKind.IMAGE).map { it.viewUrl })
     }
 
     @Test fun aLongTextIsCutAndNoTextLeavesItUntitled() {

@@ -181,11 +181,44 @@
   font-weight: 700;
 }
 
+/* Every item is in a `.flip-animated-item` (flip.css; `Components.MediaFeed.animatedCard`), which grows to its height as it arrives and
+   shrinks as it leaves, as posts and events do. Its clipping layer has no padding of its own, so it shrinks to nothing: what is under a
+   card is the card's own margin. */
+.media-feed-items>.flip-animated-item>* {
+  min-width: 0;
+  padding-bottom: 0;
+}
+
+.media-feed-items>.flip-animated-item.flip-collapsed {
+  grid-template-rows: 0fr;
+}
+
+.media-feed-items>.flip-animated-item.is-leaving {
+  pointer-events: none;
+}
+
+/* Items just appear and go. (`!important`: `UI.Flip` writes the fade and scale as inline styles.) */
+@media (prefers-reduced-motion: reduce) {
+  .media-feed-items>.flip-animated-item {
+    transition: none;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .media-feed-items>.flip-animated-item.flip-collapsed {
+    grid-template-rows: 1fr;
+  }
+
+  .media-feed-items>.flip-animated-item.is-leaving {
+    display: none;
+  }
+}
+
 /* Video: a responsive grid of cards, each the shape of its video (`MediaRenderer.videoCardShape`). */
 .media-feed-videos .media-feed-items {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
-  gap: 1.5rem 1rem;
+  gap: 0 1rem;
   align-items: start;
 
   /* As wide as the window rather than the page's 800px, as `.events-grid` (events.css explains the numbers; `1rem` is `main`'s padding). */
@@ -194,17 +227,17 @@
 }
 
 /* With several columns, `<card-columns>` (public/index.html) gives each card as many of these thin rows as it is tall, so a tall one
-   leaves no hole beside it. (The gap below a card is part of its rows.) */
+   leaves no hole beside it -- all of them at once, so a card opens where it will stay while the ones it displaces slide out of its way. */
 .media-feed-videos .media-feed-items.is-packed {
   grid-auto-rows: 8px;
   grid-auto-flow: dense;
-  row-gap: 0;
 }
 
 .video-card {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  margin-bottom: 1.5rem;
 }
 
 /* The video's own shape is set inline; this one is for a video nothing tells the shape of. Only a video taller than the window has room
@@ -317,13 +350,15 @@
 .media-feed-images .media-feed-items {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 0.5rem;
+  gap: 0 0.5rem;
+  align-items: start;
 }
 
 .image-tile {
   position: relative;
   border-radius: 8px;
   overflow: hidden;
+  margin-bottom: 0.5rem;
 }
 
 .image-tile .media-card-thumb {
