@@ -16,6 +16,9 @@ enum NavBarMetrics {
     static let stripAccountsHeight: CGFloat = 44
     /// The browser's, Messages' and Starred's buttons in the control strip, stacked right on it.
     static let stripExtraHeight: CGFloat = 36
+    /// The control strip's back button: the size other apps' have there (measured from a screenshot of the Claude app's), narrower
+    /// than the column of tabs below it.
+    static let stripBackDiameter: CGFloat = 48
     /// At this width and wider (a Mac window, an iPad, a phone on its side; not the Duo, which keeps its side strip) the tabs move to a sidebar on the left.
     static let sidebarMinWidth: CGFloat = 700
     static let sidebarWidth: CGFloat = 248
@@ -139,7 +142,7 @@ enum NavBarMetrics {
     /// Where the column sits in the strip, for the whole screen `screen` (the window plus every safe-area inset).
     ///
     /// - Held upright (the closed Duo) the system draws its status at the top of the strip -- the clock, and the connection and
-    ///   battery ring, which end ~190 pt down -- so the column stays below it. (As it has been placed since it shipped, which is
+    ///   battery ring, which end ~163 pt down -- so the column stays below it. (As it has been placed since it shipped, which is
     ///   what the reader approved: raised by the home indicator's inset, `safeBottom`, from where `bottomPadding` alone would put it.)
     /// - On its side the *closed* screen hides the status bar, as an iPhone does, but the camera hole is in the strip's corner: at the
     ///   bottom end when the strip is at the right, at the top end when it is at the left (the same corner of the same screen, turned
@@ -174,14 +177,16 @@ enum NavBarMetrics {
         guard let extent, extent > 0 else { return worst }
         return min(maxTopReserve, max(floor, extent + sideStripStatusMargin))
     }
-    /// The status ends ~190 pt down upright with no Live Activity, ~110 pt on the open display in landscape; a margin below each.
-    /// `sideStripStatusMargin` adds nothing: on a Duo the reading itself reached ~15 pt below what is drawn (screenshots).
-    static let sideStripPortraitTopFloor: CGFloat = 200
+    /// The status is drawn to ~163 pt down upright with no Live Activity, ~110 pt on the open display in landscape; a margin below
+    /// each. Upright the reserved regions then reach 174 pt (245 with one activity), and that is where other apps' strip buttons
+    /// start, so the floor is just under it: it only catches a reading that isn't the status (the status bar's frame alone says 2).
+    /// `sideStripStatusMargin` adds nothing: the reading itself reaches ~11 pt below what is drawn (screenshots).
+    static let sideStripPortraitTopFloor: CGFloat = 170
     static let sideStripOpenLandscapeTopFloor: CGFloat = 120
     static let sideStripStatusMargin: CGFloat = 0
     static let maxTopReserve: CGFloat = 400
     /// Held upright the status ends ~248 pt down with two Live Activities showing (their pills come first in the strip: in the
-    /// screenshots a sports score and a camera indicator) -- ~190 pt with none -- so this is the worst case measured, with a margin. There is no way to ask how
+    /// screenshots a sports score and a camera indicator) -- ~163 pt with none -- so this is the worst case measured, with a margin. There is no way to ask how
     /// many are showing, so the column always leaves room for two; a third would still overlap it.
     static let sideStripPortraitTopReserve: CGFloat = 250
     /// The open display's status (clock, connection and battery ring) ends ~110 pt down, ~209 pt with two Live Activities (the same
@@ -287,8 +292,7 @@ struct NativeSideNavigationBar: View {
         return count * Self.tabHeight + max(count - 1, 0) * Self.tabSpacing + 2 * Self.columnPadding
     }
     private var showsBack: Bool { back.canGoBack(tab: selection) }
-    /// The back button is a circle as wide as the column.
-    private var backDiameter: CGFloat { width }
+    private var backDiameter: CGFloat { min(NavBarMetrics.stripBackDiameter, width) }
     /// The column's own height: its content, or what is left of `maxHeight` below it for the back button (while it shows) and the
     /// Accounts button.
     private var columnHeight: CGFloat { columnHeight(withBack: showsBack) }
@@ -387,7 +391,7 @@ struct NativeSideNavigationBar: View {
             back.goBack(tab: selection)
         } label: {
             Image(systemName: "chevron.backward")
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .frame(width: backDiameter, height: backDiameter)
                 .foregroundStyle(Color.primary)
                 .contentShape(Circle())
