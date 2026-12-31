@@ -167,7 +167,7 @@ fn session(conn: &mut crate::db_connection::PgPooledConnection, user_id: i64) ->
         .unwrap()
 }
 
-/// Signs `session_id` out the way `DeleteRefreshToken` does: the refresh token's row goes (and what references it with it).
+/// Signs `session_id` out the way `DeleteRefreshTokens` does: the refresh token's row goes (and what references it with it).
 fn sign_out(conn: &mut crate::db_connection::PgPooledConnection, session_id: i64) {
     use diesel::prelude::*;
     use crate::schema::user_refresh_tokens;

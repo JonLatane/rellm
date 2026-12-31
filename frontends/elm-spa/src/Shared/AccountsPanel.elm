@@ -1942,7 +1942,7 @@ missingBlueskyAvatarCmd account =
         Cmd.none
 
 
-{-| Ends the account's session on its server (`DeleteRefreshToken`, no `id`: this session) as it is removed here,
+{-| Ends the account's session on its server (`DeleteRefreshTokens`, no `ids`: this session) as it is removed here,
 so a copy of its tokens -- a browser profile on a shared computer, say -- stops working rather than living
 on forever (refresh tokens don't expire by default). Best effort and in the background: the account is forgotten
 locally either way, and an account whose tokens are already dead (`needsPassword`), whose server is unreachable or
@@ -1964,7 +1964,7 @@ signOutOnServer model id =
                             RellmAccounts.performWithRellmAccount connection
                                 account
                                 (\token ->
-                                    Grpc.new Rellm.deleteRefreshToken { id = Nothing, others = False }
+                                    Grpc.new Rellm.deleteRefreshTokens { ids = [], others = False }
                                         |> Grpc.setHost (RellmServers.connectionUrl connection)
                                         |> RellmServers.withAccessToken (Just token)
                                         |> Grpc.toTask

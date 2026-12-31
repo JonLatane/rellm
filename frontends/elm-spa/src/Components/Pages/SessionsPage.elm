@@ -31,7 +31,7 @@ module Components.Pages.SessionsPage exposing
 **Personal.** For each of your accounts (disabled ones too, see `sessionAccounts`), the sessions it has on its server
 (`GetCurrentUserRefreshTokens`: one per device that has signed in, see `Components.Users.getRefreshTokens`), the one this
 browser is using marked "This device" and listed first. Every session's device can be renamed (`UpdateRefreshToken`,
-inline); every *other* one can be signed out (`DeleteRefreshToken`), singly, all at once (a button right below this browser's), or
+inline); every *other* one can be signed out (`DeleteRefreshTokens`), singly, all at once (a button right below this browser's), or
 just those not active for a month (`isInactive`: a button above the first of them, when there are any), each after the app's shared
 confirmation dialog (`Components.SignOut` has the words, the same in every client). This browser's own session has
 no "Sign Out" here -- signing out of an account is the Accounts panel's job, which also forgets the tokens locally (see
@@ -1501,10 +1501,10 @@ updateData shared msg model =
                 request.cardKey
                 (case request.sessions of
                     SignOut.OneSession { id } ->
-                        deleteSessions { id = Just id, others = False }
+                        deleteSessions { ids = [ id ], others = False }
 
                     SignOut.EverywhereElse ->
-                        deleteSessions { id = Nothing, others = True }
+                        deleteSessions { ids = [], others = True }
 
                     SignOut.InactiveSessions ->
                         Users.deleteRefreshTokensWhere (isInactive model.now)
@@ -1519,15 +1519,15 @@ updateData shared msg model =
             ( synced, Effect.batch [ Effect.fromShared subMsg, syncEffect ] )
 
 
-{-| A sign-out of some of an account's sessions, as `Users.deleteRefreshToken` and `Users.deleteRefreshTokensWhere` make it.
+{-| A sign-out of some of an account's sessions, as `Users.deleteRefreshTokens` and `Users.deleteRefreshTokensWhere` make it.
 -}
 type alias SignOut =
     AccountsPanel.Model -> AccountsPanel.MaybeAccountServer -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty )
 
 
-deleteSessions : { id : Maybe Int64, others : Bool } -> SignOut
+deleteSessions : { ids : List Int64, others : Bool } -> SignOut
 deleteSessions request accounts server =
-    Users.deleteRefreshToken accounts server request
+    Users.deleteRefreshTokens accounts server request
 
 
 signOut : Shared.Model -> String -> SignOut -> Model -> ( Model, Effect Msg )

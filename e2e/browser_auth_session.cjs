@@ -134,8 +134,8 @@ async function openSignedIn(browser, account, tokens, options = {}) {
     await page.locator(".remove-btn:not([disabled])").first().click(); // (a server with accounts on it has a disabled one)
     await page.locator(".confirm-delete-button").click();
     // (The request goes out the moment the dialog is confirmed, so watch the list of calls rather than wait for a request.)
-    for (let i = 0; i < 30 && !calls.includes("DeleteRefreshToken"); i++) await sleep(500);
-    check("removing an account in the app calls DeleteRefreshToken", calls.includes("DeleteRefreshToken"), calls.slice(callsBefore).join(","));
+    for (let i = 0; i < 30 && !calls.includes("DeleteRefreshTokens"); i++) await sleep(500);
+    check("removing an account in the app calls DeleteRefreshTokens", calls.includes("DeleteRefreshTokens"), calls.slice(callsBefore).join(","));
     await sleep(2000);
     const refused = await accessTokenRpc(HOST, tokens.refresh);
     check("...so the removed account's refresh token no longer works on the server", !refused.ok && refused.statusMessage === "not_authorized", `${refused.status} ${refused.statusMessage}`);

@@ -328,7 +328,7 @@ class AccountService(
             for (approving in listOf(false, true)) {
                 try {
                     suspend fun delete(token: String) =
-                        rpc.callUnit("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.getDefaultInstance(), endpoint(account.host), token, approving)
+                        rpc.callUnit("DeleteRefreshTokens", Authentication.DeleteRefreshTokensRequest.getDefaultInstance(), endpoint(account.host), token, approving)
                     try {
                         val token = accessToken(accountId, approving)
                         // A sign-in that replaced the account's session meanwhile has its own tokens, which this sign-out never revokes or forgets.

@@ -30,7 +30,7 @@ module Components.Users exposing
     , profileHref
     , resetPassword
     , getRefreshTokens
-    , deleteRefreshToken
+    , deleteRefreshTokens
     , deleteRefreshTokensWhere
     , updateRefreshToken
     , getAccountSessions
@@ -63,13 +63,14 @@ import Grpc
 import Html exposing (Html, a, div, img, text)
 import Html.Attributes exposing (alt, attribute, href, src)
 import Proto.Google.Protobuf
-import Proto.Rellm exposing (Author, ContactMethod, DeleteRefreshTokenRequest, FederatedAccount, Follow, GetUsersResponse, GetAccountSessionsRequest, GetAccountSessionsResponse, RefreshTokenMetadata, UpdateRefreshTokenRequest, User, UserRefreshTokensResponse, VerifyContactMethodRequest, defaultGetUsersRequest, defaultGetUsersResponse, unwrapMediaReference)
+import Proto.Rellm exposing (Author, ContactMethod, DeleteRefreshTokensRequest, FederatedAccount, Follow, GetUsersResponse, GetAccountSessionsRequest, GetAccountSessionsResponse, RefreshTokenMetadata, UpdateRefreshTokenRequest, User, UserRefreshTokensResponse, VerifyContactMethodRequest, defaultGetUsersRequest, defaultGetUsersResponse, unwrapMediaReference)
 import Proto.Rellm.Moderation exposing (Moderation(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.Rellm as Rellm
 import Proto.Rellm.UserListingType exposing (UserListingType(..))
 import Proto.Rellm.Visibility exposing (Visibility(..))
 import Components.Users.Username as Username
+import Protobuf.Types.Int64 exposing (Int64)
 import Shared.AccountsPanel as AccountsPanel exposing (performWithAccountServer, performWithOptionalAccountServer)
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer, withAccessToken)
@@ -446,27 +447,27 @@ getRefreshTokens accountsPanelModel maybeAccountServer =
         )
 
 
-{-| Signs out of a session (`DeleteRefreshToken`): `{ id = Just id }` one of the caller's own, `{ others =
-True }` every one but the current, or neither for the current session itself.
+{-| Signs out of sessions (`DeleteRefreshTokens`): `ids` some of the caller's own, `{ others = True }` every one
+but the current, or neither for the current session itself (so never pass an empty list of others' `ids`).
 -}
-deleteRefreshToken :
+deleteRefreshTokens :
     AccountsPanel.Model
     -> AccountsPanel.MaybeAccountServer
-    -> DeleteRefreshTokenRequest
+    -> DeleteRefreshTokensRequest
     -> Task Grpc.Error ( Maybe AccountsPanel.Msg, Proto.Google.Protobuf.Empty )
-deleteRefreshToken accountsPanelModel maybeAccountServer request =
+deleteRefreshTokens accountsPanelModel maybeAccountServer request =
     performWithAccountServer
         accountsPanelModel
         maybeAccountServer
         (\server token ->
-            Grpc.new Rellm.deleteRefreshToken request
+            Grpc.new Rellm.deleteRefreshTokens request
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
                 |> withAccessToken (Just token)
                 |> Grpc.toTask
         )
 
 
-{-| Signs out of every one of the caller's *other* sessions that `matches`, one `DeleteRefreshToken` each. The sessions are read again
+{-| Signs out of every one of the caller's *other* sessions that `matches`, in one `DeleteRefreshTokens`. The sessions are read again
 first, so it goes by what the server says now, not by a list that may have been on screen for a while. One that is already gone counts as
 signed out.
 -}
@@ -481,26 +482,31 @@ deleteRefreshTokensWhere matches accountsPanelModel maybeAccountServer =
         maybeAccountServer
         (\server token ->
             let
-                delete : RefreshTokenMetadata -> Task Grpc.Error ()
-                delete session =
-                    Grpc.new Rellm.deleteRefreshToken { id = Just session.id, others = False }
-                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
-                        |> withAccessToken (Just token)
-                        |> Grpc.toTask
-                        |> Task.map (always ())
-                        |> Task.onError
-                            (\error ->
-                                case error of
-                                    Grpc.BadStatus { status } ->
-                                        if status == Grpc.NotFound then
-                                            Task.succeed ()
+                -- (No IDs at all would mean *this* session.)
+                delete : List Int64 -> Task Grpc.Error Proto.Google.Protobuf.Empty
+                delete ids =
+                    if List.isEmpty ids then
+                        Task.succeed {}
 
-                                        else
+                    else
+                        Grpc.new Rellm.deleteRefreshTokens { ids = ids, others = False }
+                            |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                            |> withAccessToken (Just token)
+                            |> Grpc.toTask
+                            |> Task.onError
+                                (\error ->
+                                    case error of
+                                        Grpc.BadStatus { status } ->
+                                            -- (Every one of them is gone already.)
+                                            if status == Grpc.NotFound then
+                                                Task.succeed {}
+
+                                            else
+                                                Task.fail error
+
+                                        _ ->
                                             Task.fail error
-
-                                    _ ->
-                                        Task.fail error
-                            )
+                                )
             in
             Grpc.new Rellm.getCurrentUserRefreshTokens {}
                 |> Grpc.setHost (RellmServers.rellmServerUrl server)
@@ -510,10 +516,9 @@ deleteRefreshTokensWhere matches accountsPanelModel maybeAccountServer =
                     (\response ->
                         response.refreshTokens
                             |> List.filter (\session -> not session.isThisDevice && matches session)
-                            |> List.map delete
-                            |> Task.sequence
+                            |> List.map .id
+                            |> delete
                     )
-                |> Task.map (always {})
         )
 
 

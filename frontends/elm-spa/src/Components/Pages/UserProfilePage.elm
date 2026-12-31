@@ -4502,10 +4502,10 @@ signOutSessions shared model { cardKey, sessions } =
                 ( { model | signingOutSessions = True }
                 , (case sessions of
                     SignOut.OneSession { id } ->
-                        Users.deleteRefreshToken shared.accounts target { id = Just id, others = False }
+                        Users.deleteRefreshTokens shared.accounts target { ids = [ id ], others = False }
 
                     SignOut.EverywhereElse ->
-                        Users.deleteRefreshToken shared.accounts target { id = Nothing, others = True }
+                        Users.deleteRefreshTokens shared.accounts target { ids = [], others = True }
 
                     SignOut.InactiveSessions ->
                         Users.deleteRefreshTokensWhere (SessionsPage.isInactive shared.time.now) shared.accounts target
@@ -7280,7 +7280,7 @@ accountActionsSection canEdit needsCurrentPassword maybePasswordResetEdit user =
 
 {-| "Signed-In Devices" -- the profile owner's own sessions, one per device that has signed in, so a device
 that shouldn't be (or one they've lost) can be signed out. Collapsed until opened, which is also what loads it.
-Signing out is final for that device: its tokens stop working at once (`DeleteRefreshToken`). Naming devices, and
+Signing out is final for that device: its tokens stop working at once (`DeleteRefreshTokens`). Naming devices, and
 every other signed-in account's sessions, are on the `/sessions` page (`Pages.Sessions`), which this links to.
 -}
 sessionsSection : SharedTime.BrowserTimeZone -> Bool -> Model -> Html Msg

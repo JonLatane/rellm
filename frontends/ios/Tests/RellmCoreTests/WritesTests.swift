@@ -725,14 +725,14 @@ final class AccountOpsTests: XCTestCase {
 
     func testSigningOutOneDeviceOrTheOthers() async throws {
         let (fake, data) = harness()
-        fake.on("DeleteRefreshToken") { _ in Google_Protobuf_Empty() }
+        fake.on("DeleteRefreshTokens") { _ in Google_Protobuf_Empty() }
         try await data.signOutSession(id: 7)
         try await data.signOutOtherSessions()
-        let calls = try fake.calls("DeleteRefreshToken").map { try Rellm_DeleteRefreshTokenRequest(serializedBytes: $0.body) }
-        XCTAssertEqual(calls[0].id, 7)
+        let calls = try fake.calls("DeleteRefreshTokens").map { try Rellm_DeleteRefreshTokensRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(calls[0].ids, [7])
         XCTAssertFalse(calls[0].others)
         XCTAssertTrue(calls[1].others)
-        XCTAssertFalse(calls[1].hasID)
+        XCTAssertTrue(calls[1].ids.isEmpty)
     }
 
     func testSigningOutInactiveDevicesTakesOnlyThoseNotActiveForAMonth() async throws {
@@ -752,15 +752,20 @@ final class AccountOpsTests: XCTestCase {
             response.refreshTokens = [token(1, days: 90, this: true), token(2, days: 1), token(3, days: 30), token(4, days: 31), token(5, days: 60), token(6, days: nil)]
             return response
         }
-        fake.on("DeleteRefreshToken") { call -> Result<[UInt8], RPCError> in
-            // The first is gone already: the rest are still signed out.
-            let id = try Rellm_DeleteRefreshTokenRequest(serializedBytes: call.body).id
-            return id == 4 ? .failure(RPCError(code: RPCError.notFound, message: "refresh_token_not_found")) : .success([])
-        }
+        fake.on("DeleteRefreshTokens") { _ in .success([]) }
         try await data.signOutInactiveSessions(now: now)
-        let calls = try fake.calls("DeleteRefreshToken").map { try Rellm_DeleteRefreshTokenRequest(serializedBytes: $0.body) }
-        XCTAssertEqual(calls.map(\.id), [4, 5])
-        XCTAssertFalse(calls.contains { $0.others })
+        let calls = try fake.calls("DeleteRefreshTokens").map { try Rellm_DeleteRefreshTokensRequest(serializedBytes: $0.body) }
+        XCTAssertEqual(calls.map(\.ids), [[4, 5]], "in one call")
+        XCTAssertFalse(calls[0].others)
+
+        // All gone already counts as signed out.
+        fake.on("DeleteRefreshTokens") { _ in .failure(RPCError(code: RPCError.notFound, message: "refresh_token_not_found")) }
+        try await data.signOutInactiveSessions(now: now)
+
+        // With none inactive nothing is sent: a request without IDs would sign *this* device out.
+        let sent = fake.calls("DeleteRefreshTokens").count
+        try await data.signOutInactiveSessions(now: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(fake.calls("DeleteRefreshTokens").count, sent)
     }
 
     func testRenamingThisDeviceSendsNoId() async throws {

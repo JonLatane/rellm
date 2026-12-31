@@ -25,18 +25,18 @@ class InactiveSessionsTests {
         override fun write(value: String?) { text = value }
     }
 
-    private class Server(private val sessions: ByteArray, private val gone: Long) : HttpTransport {
-        val deleted = mutableListOf<Authentication.DeleteRefreshTokenRequest>()
+    private class Server(private val sessions: ByteArray, var allGone: Boolean = false) : HttpTransport {
+        val deleted = mutableListOf<Authentication.DeleteRefreshTokensRequest>()
         private fun frame(flag: Int, payload: ByteArray) = byteArrayOf(flag.toByte()) + java.nio.ByteBuffer.allocate(4).putInt(payload.size).array() + payload
         private fun answer(payload: ByteArray, status: Int = 0) =
             HttpResponse(200, mapOf("content-type" to "application/grpc-web+proto"), (if (status == 0) frame(0, payload) else ByteArray(0)) + frame(0x80, "grpc-status: $status\r\n".toByteArray()))
 
         override suspend fun send(request: HttpRequest): HttpResponse = when (request.url.substringAfterLast("/")) {
             "GetCurrentUserRefreshTokens" -> answer(sessions)
-            "DeleteRefreshToken" -> {
-                val body = Authentication.DeleteRefreshTokenRequest.parseFrom(request.body!!.drop(5).toByteArray())
+            "DeleteRefreshTokens" -> {
+                val body = Authentication.DeleteRefreshTokensRequest.parseFrom(request.body!!.drop(5).toByteArray())
                 deleted += body
-                answer(ByteArray(0), if (body.id == gone) 5 else 0)
+                answer(ByteArray(0), if (allGone) 5 else 0)
             }
             else -> answer(ByteArray(0))
         }
@@ -52,17 +52,26 @@ class InactiveSessionsTests {
             // (6: a server that doesn't say when a session was last active.)
             listOf(session(1, 90, thisDevice = true), session(2, 1), session(3, 30), session(4, 31), session(5, 60), session(6, null)),
         ).build()
-        // The first is gone already: the rest are still signed out.
-        val server = Server(sessions.toByteArray(), gone = 4)
+        val server = Server(sessions.toByteArray())
         val service = AccountService(MemoryStore(), rpc = RellmRpc(server))
         val me = RellmAccount(
             host = "rellm.org", userId = "u1", username = "me", refreshToken = "r", accessToken = "t",
             accessTokenExpiresAt = System.currentTimeMillis() + 3_600_000,
         )
         service.update { it.copy(rellm = listOf(me)) }
-        RellmDataSource(ServerEndpoint("rellm.org")!!, RellmRpc(server), service, me.id).signOutInactiveSessions(now)
-        assertEquals(listOf(4L, 5L), server.deleted.map { it.id })
+        val data = RellmDataSource(ServerEndpoint("rellm.org")!!, RellmRpc(server), service, me.id)
+        data.signOutInactiveSessions(now)
+        assertEquals(listOf(listOf(4L, 5L)), server.deleted.map { it.idsList.toList() }, "in one call")
         assertEquals(emptyList(), server.deleted.filter { it.others })
+
+        // All gone already counts as signed out.
+        server.allGone = true
+        data.signOutInactiveSessions(now)
+        assertEquals(2, server.deleted.size)
+
+        // With none inactive nothing is sent: a request without IDs would sign *this* device out.
+        data.signOutInactiveSessions(Instant.EPOCH)
+        assertEquals(2, server.deleted.size)
     }
 
     private companion object { const val DAY = 86_400L }

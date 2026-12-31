@@ -103,26 +103,31 @@ extension RellmDataSource {
     }
 
     func signOutSession(id: UInt64) async throws {
-        var request = Rellm_DeleteRefreshTokenRequest()
-        request.id = id
-        let _: Google_Protobuf_Empty = try await call("DeleteRefreshToken", request)
+        try await signOutSessions(ids: [id])
+    }
+
+    private func signOutSessions(ids: [UInt64]) async throws {
+        var request = Rellm_DeleteRefreshTokensRequest()
+        request.ids = ids
+        let _: Google_Protobuf_Empty = try await call("DeleteRefreshTokens", request)
     }
 
     func signOutOtherSessions() async throws {
-        var request = Rellm_DeleteRefreshTokenRequest()
+        var request = Rellm_DeleteRefreshTokensRequest()
         request.others = true
-        let _: Google_Protobuf_Empty = try await call("DeleteRefreshToken", request)
+        let _: Google_Protobuf_Empty = try await call("DeleteRefreshTokens", request)
     }
 
     /// Signs out the devices not active for a month. The list is read again first, so it goes by what the server says now, not by one
     /// that may have been on screen for a while; a device that is already gone counts as signed out.
     func signOutInactiveSessions(now: Date = Date()) async throws {
-        for item in try await sessions() where item.isInactive(now: now) {
-            do {
-                try await signOutSession(id: item.id)
-            } catch let error as RPCError where error.code == RPCError.notFound {
-                continue
-            }
+        let ids = try await sessions().filter { $0.isInactive(now: now) }.map(\.id)
+        // (No IDs at all would mean *this* session.)
+        guard !ids.isEmpty else { return }
+        do {
+            try await signOutSessions(ids: ids)
+        } catch let error as RPCError where error.code == RPCError.notFound {
+            // Every one of them is gone already.
         }
     }
 

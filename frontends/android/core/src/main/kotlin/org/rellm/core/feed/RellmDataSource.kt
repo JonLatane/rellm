@@ -1028,12 +1028,14 @@ class RellmDataSource(
         )
     }
 
-    suspend fun signOutSession(id: Long) {
-        call("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.newBuilder().setId(id).build()) { }
+    suspend fun signOutSession(id: Long) = signOutSessions(listOf(id))
+
+    private suspend fun signOutSessions(ids: List<Long>) {
+        call("DeleteRefreshTokens", Authentication.DeleteRefreshTokensRequest.newBuilder().addAllIds(ids).build()) { }
     }
 
     suspend fun signOutOtherSessions() {
-        call("DeleteRefreshToken", Authentication.DeleteRefreshTokenRequest.newBuilder().setOthers(true).build()) { }
+        call("DeleteRefreshTokens", Authentication.DeleteRefreshTokensRequest.newBuilder().setOthers(true).build()) { }
     }
 
     /**
@@ -1041,9 +1043,10 @@ class RellmDataSource(
      * been on screen for a while; a device that is already gone counts as signed out.
      */
     suspend fun signOutInactiveSessions(now: Instant = Instant.now()) {
-        for (item in sessions().filter { it.isInactive(now) }) {
-            try { signOutSession(item.id) } catch (e: RpcException) { if (e.code != RpcException.NOT_FOUND) throw e }
-        }
+        val ids = sessions().filter { it.isInactive(now) }.map { it.id }
+        if (ids.isEmpty()) return // (No IDs at all would mean *this* session.)
+        // (Not found: every one of them is gone already.)
+        try { signOutSessions(ids) } catch (e: RpcException) { if (e.code != RpcException.NOT_FOUND) throw e }
     }
 
     suspend fun renameSession(id: Long?, name: String) {
