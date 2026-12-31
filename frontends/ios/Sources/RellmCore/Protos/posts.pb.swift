@@ -752,8 +752,8 @@ nonisolated struct Rellm_GetFederatedStarsRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. An
-  /// ID that isn't valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_post_id`).
+  /// Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. One
+  /// that isn't valid is left out of the answer.
   var postIds: [String] = []
 
   /// With exactly one `post_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise.

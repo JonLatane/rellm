@@ -4403,7 +4403,7 @@ hiddenFlipState =
 
 
 {-| The enter/leave state `key`'s row renders with: instantly hidden if the showing tab doesn't show it;
-else its own (enter / unstar-fade) state while that's removing; else, on the Server tab, its section's
+else its own (enter / unstar-fade) state while that's removing; else, on the Server and Saved tabs, its section's
 collapse state (if it has one); else its own.
 -}
 effectiveFlipState : Model -> StarredTab -> Bool -> String -> UI.Flip.State Msg
@@ -4417,7 +4417,7 @@ effectiveFlipState model tab shown key =
             own =
                 Dict.get key model.starAnimations |> Maybe.withDefault UI.Flip.restingState
         in
-        if own.removing || own.entering || tab /= ServerTab then
+        if own.removing || own.entering || tab == BrowserTab then
             own
 
         else

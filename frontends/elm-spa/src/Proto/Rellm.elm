@@ -3999,8 +3999,8 @@ encodeGetFederatedStarsRequest =
 
 ### postIds
 
- Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. An
- ID that isn't valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_post_id`).
+ Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. One
+ that isn't valid is left out of the answer.
 
 
 ### page
@@ -15013,8 +15013,8 @@ encodeGetMediaStarsRequest =
 
 ### mediaIds
 
- Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server's and others' in any mix; at most 500. An ID that
- isn't valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_media_id`).
+ Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server's and others' in any mix; at most 500. One that isn't
+ valid is left out of the answer.
 
 
 ### page

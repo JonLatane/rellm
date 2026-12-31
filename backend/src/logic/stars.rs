@@ -256,11 +256,8 @@ pub fn federated_stars(
     if request.post_ids.len() > MAX_FEDERATED_STARS {
         return Err(Status::new(Code::InvalidArgument, "too_many_post_ids"));
     }
-    let ids = request
-        .post_ids
-        .iter()
-        .map(|raw| parse_any_post_id(raw, own_hosts))
-        .collect::<Result<Vec<AnyPostId>, Status>>()?;
+    // (One that isn't valid is left out: it must not cost the others of a client's batch their stars.)
+    let ids: Vec<AnyPostId> = request.post_ids.iter().filter_map(|raw| parse_any_post_id(raw, own_hosts).ok()).collect();
 
     let local_ids: Vec<i64> = ids.iter().filter_map(|id| if let AnyPostId::Local(id) = id { Some(*id) } else { None }).collect();
     let visible = crate::rpcs::visible_post_ids(viewer, &local_ids, conn)?;
@@ -286,7 +283,7 @@ pub fn federated_stars(
         .collect();
 
     let mut response = GetFederatedStarsResponse { stars, ..Default::default() };
-    if let [id] = ids.as_slice() {
+    if let ([id], 1) = (ids.as_slice(), request.post_ids.len()) {
         let visibilities = public_string_visibilities(viewer);
         let viewer_id = viewer.map(|u| u.id);
         // One more than a page: seeing it is how the response knows there is a next page.

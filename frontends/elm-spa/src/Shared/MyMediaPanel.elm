@@ -231,6 +231,8 @@ type Msg
     | SearchDebounced Int
     | CloseClicked
     | TabClicked MarkedMedia.Tab
+      -- While something in the open tab's list has yet to be read (`subscriptions`).
+    | MarkedMediaPending
       -- A starred or saved item: opened, or its marks changed.
     | MarkedMediaClicked (List MediaReference) (Maybe Post) String String
     | StarredPanelMsg StarredPanel.Msg
@@ -436,13 +438,19 @@ isOpen model =
 {-| The `Sub` driving every tile's enter/leave fade -- gated on `isOpen`
 (unlike e.g. `Shared.StarredPanel.subscriptions`' own `AnimateItemFlip`
 sub, this panel's tiles only ever render while it's open, so nothing outside
-`view` could still be mid-animation once it's closed).
+`view` could still be mid-animation once it's closed). Also what reads the items that the Starred
+and Saved tabs' lists only name: a list can arrive after its tab was opened.
 -}
-subscriptions : Model -> Sub Msg
-subscriptions model =
+subscriptions : StarredPanel.Model -> Model -> Sub Msg
+subscriptions starredPanelModel model =
     if isOpen model then
         Sub.batch
-            [ if isUploading model.uploadStatus then
+            [ if model.tab /= MarkedMedia.Uploads && StarredPanel.hasPendingFetches starredPanelModel then
+                Time.every 1500 (\_ -> MarkedMediaPending)
+
+              else
+                Sub.none
+            , if isUploading model.uploadStatus then
                 Http.track uploadTrackerId UploadProgress
 
               else
@@ -514,6 +522,9 @@ update accountsPanelModel msg model =
 
                 ( TabClicked _, _ ) ->
                     -- Items the account's list only names are read now.
+                    Just (StarredRequest StarredPanel.PollStarredPosts)
+
+                ( MarkedMediaPending, _ ) ->
                     Just (StarredRequest StarredPanel.PollStarredPosts)
 
                 ( MarkedMediaClicked media maybePost mediaId host, _ ) ->
@@ -685,6 +696,9 @@ sendUpdate accountsPanelModel msg model =
 
         TabClicked tab ->
             ( { model | tab = tab, menu = Nothing }, Cmd.none, ( Nothing, Nothing ) )
+
+        MarkedMediaPending ->
+            ( model, Cmd.none, ( Nothing, Nothing ) )
 
         MarkedMediaClicked _ _ _ _ ->
             ( model, Cmd.none, ( Nothing, Nothing ) )

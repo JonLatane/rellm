@@ -128,11 +128,8 @@ pub fn media_stars(
     if request.media_ids.len() > MAX_FEDERATED_STARS {
         return Err(Status::new(Code::InvalidArgument, "too_many_media_ids"));
     }
-    let ids = request
-        .media_ids
-        .iter()
-        .map(|raw| parse_any_media_id(raw, own_hosts))
-        .collect::<Result<Vec<AnyMediaId>, Status>>()?;
+    // (One that isn't valid is left out: it must not cost the others of a client's batch their stars.)
+    let ids: Vec<AnyMediaId> = request.media_ids.iter().filter_map(|raw| parse_any_media_id(raw, own_hosts).ok()).collect();
     let local_ids: Vec<i64> = ids.iter().filter_map(|id| if let AnyMediaId::Local(id) = id { Some(*id) } else { None }).collect();
     let federated_ids: Vec<String> =
         ids.iter().filter_map(|id| if let AnyMediaId::Federated(id) = id { Some(id.clone()) } else { None }).collect();
@@ -151,7 +148,7 @@ pub fn media_stars(
         .collect();
 
     let mut response = GetMediaStarsResponse { stars, ..Default::default() };
-    if let [id] = ids.as_slice() {
+    if let ([id], 1) = (ids.as_slice(), request.media_ids.len()) {
         let visibilities = public_string_visibilities(viewer);
         let viewer_id = viewer.map(|u| u.id);
         // One more than a page: seeing it is how the response knows there is a next page.

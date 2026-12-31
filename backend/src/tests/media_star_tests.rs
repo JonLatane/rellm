@@ -105,7 +105,11 @@ fn other_servers_media_is_counted_by_its_federated_id() {
 
         for bad in ["", "nonsense", "12@mastodon:mastodon.social", "did:plc:abc~3lbq@bluesky"] {
             assert_eq!(star_media(named(bad), &owner, &own, conn).unwrap_err().message(), "invalid_federated_media_id");
-            assert_eq!(ask(&[bad], None, &own, conn).unwrap_err().message(), "invalid_federated_media_id");
+            // Asked about with others, it is left out, and still nobody is named.
+            let response = ask(&[bad, &there], None, &own, conn)?;
+            assert_eq!(response.stars.iter().map(|s| (s.media_id.as_str(), s.star_count)).collect::<Vec<_>>(), vec![(there.as_str(), 1)]);
+            assert!(response.starred_by.is_empty());
+            assert!(ask(&[bad], None, &own, conn)?.stars.is_empty());
         }
         assert_eq!(ask(&vec![there.as_str(); 501], None, &own, conn).unwrap_err().message(), "too_many_media_ids");
         Ok(())

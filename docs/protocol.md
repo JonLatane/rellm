@@ -2646,7 +2646,7 @@ Asks one server how many of its accounts starred some media items, and -- for a 
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| media_ids | [string](#string) | repeated | Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server&#39;s and others&#39; in any mix; at most 500. An ID that isn&#39;t valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_media_id`). |
+| media_ids | [string](#string) | repeated | Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server&#39;s and others&#39; in any mix; at most 500. One that isn&#39;t valid is left out of the answer. |
 | page | [uint32](#uint32) |  | With exactly one `media_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise. |
 
 
@@ -3419,7 +3419,7 @@ Asks one server how many of its accounts starred some posts, and -- for a single
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
-| post_ids | [string](#string) | repeated | Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. An ID that isn&#39;t valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_post_id`). |
+| post_ids | [string](#string) | repeated | Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. One that isn&#39;t valid is left out of the answer. |
 | page | [uint32](#uint32) |  | With exactly one `post_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise. |
 
 

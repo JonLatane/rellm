@@ -106,8 +106,20 @@ async function until(probe, ms = 15000) {
   check("and so does its Saved tab", await until(async () => (await rows()).length === 2), JSON.stringify(await rows()));
   await page.waitForTimeout(800);
   await shot(page, "panel-saved");
+  const heights = () => panel.locator(".starred-post-entry").evaluateAll((all) => all.map((row) => {
+    let height = Infinity;
+    for (let el = row; el && !el.classList.contains("starred-panel"); el = el.parentElement) height = Math.min(height, el.getBoundingClientRect().height);
+    return Math.round(height);
+  }));
+  // (The Server tab's own chip stays in the page, unseen.)
+  const chip = panel.locator("xpath=.//*[contains(@class, 'starred-server-account-chip') and not(ancestor::*[contains(@style, 'pointer-events: none')])]");
+  await chip.click();
+  check("folding the account there hides its rows", await until(async () => (await heights()).every((h) => h < 3), 4000), JSON.stringify(await heights()));
+  await chip.click();
+  check("and unfolding it shows them", await until(async () => { const h = await heights(); return h.length === 2 && h.every((x) => x > 20); }, 4000), JSON.stringify(await heights()));
 
-  // My Media.
+  // My Media, whose lists arrive after the tab is opened.
+  await page.route(/Rellm\/GetStarredMedia$/, async (route) => { await new Promise((r) => setTimeout(r, 3000)); await route.continue(); });
   await page.goto(`${ELM_URL}/media?tab=my`);
   // (The app-wide panel has the same, hidden.)
   const item = page.locator(".my-media-panel-grid .my-media-panel-item:visible");
@@ -115,6 +127,7 @@ async function until(probe, ms = 15000) {
     await page.locator(".my-media-tabs button:visible", { hasText: tab }).click();
     check(`My Media's ${tab} tab shows the image`, await until(async () => (await item.count()) === 1));
   }
+  await page.unroute(/Rellm\/GetStarredMedia$/);
   await shot(page, "my-media");
   marks.length = 0;
   await saveOf(item).click();

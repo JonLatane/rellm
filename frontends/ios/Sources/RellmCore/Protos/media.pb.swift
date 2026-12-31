@@ -964,8 +964,8 @@ nonisolated struct Rellm_GetMediaStarsRequest: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server's and others' in any mix; at most 500. An ID that
-  /// isn't valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_media_id`).
+  /// Media IDs (see [`MediaStarRequest`](#rellm-MediaStarRequest)), this server's and others' in any mix; at most 500. One that isn't
+  /// valid is left out of the answer.
   var mediaIds: [String] = []
 
   /// With exactly one `media_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise.

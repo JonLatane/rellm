@@ -63,7 +63,7 @@ page shared req =
         { init = init shared req
         , update = update shared req
         , view = view shared req
-        , subscriptions = subscriptions
+        , subscriptions = subscriptions shared
         }
 
 
@@ -298,8 +298,8 @@ initProfile shared req =
                     |> Tuple.mapSecond (Effect.map ProfileMsg)
 
 
-subscriptions : Model -> Sub Msg
-subscriptions model =
+subscriptions : Shared.Model -> Model -> Sub Msg
+subscriptions shared model =
     case model of
         Profile subModel ->
             Sub.map ProfileMsg (UserProfilePage.subscriptions subModel)
@@ -326,7 +326,7 @@ subscriptions model =
             Sub.map MarketMsg (MarketPage.subscriptions subModel)
 
         EmbeddedMedia subModel ->
-            Sub.map MediaMsg (MediaPage.subscriptions subModel)
+            Sub.map MediaMsg (MediaPage.subscriptions shared subModel)
 
         EmbeddedPost subModel ->
             Sub.map EmbeddedPostMsg (PostPage.subscriptions subModel)

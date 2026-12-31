@@ -22,7 +22,7 @@ page shared req =
         { init = init shared req
         , update = update shared
         , view = view shared req
-        , subscriptions = MediaPage.subscriptions
+        , subscriptions = MediaPage.subscriptions shared
         }
 
 

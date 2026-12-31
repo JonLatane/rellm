@@ -565,10 +565,10 @@ updateTab shared msg model =
             ( enteredModel, Effect.batch [ Effect.fromShared subMsg, videoEffect, audioEffect, imagesEffect, enterEffect ] )
 
 
-subscriptions : Model -> Sub Msg
-subscriptions model =
+subscriptions : Shared.Model -> Model -> Sub Msg
+subscriptions shared model =
     Sub.batch
-        [ Sub.map MyMediaMsg (MyMediaPanel.subscriptions model.myMedia)
+        [ Sub.map MyMediaMsg (MyMediaPanel.subscriptions shared.panels.starredPanel model.myMedia)
         , feedSubscriptions VideoMsg model.video
         , feedSubscriptions AudioMsg model.audio
         , feedSubscriptions ImagesMsg model.images

@@ -731,7 +731,7 @@ subscriptions model =
             Sub.none
         , Sub.map VideoPlayerPanelMsg VideoPlayerPanel.subscriptions
         , AudioPlayerPanel.handoffSubscription AudioHandoffRequested
-        , Sub.map MyMediaPanelMsg (MyMediaPanel.subscriptions model.panels.myMediaPanel)
+        , Sub.map MyMediaPanelMsg (MyMediaPanel.subscriptions model.panels.starredPanel model.panels.myMediaPanel)
         , Sub.map MessagingPanelMsg (MessagingPanel.subscriptions model.panels.messagingPanel)
         , Sub.map InboxStreamsMsg InboxStreams.subscriptions
         , Sub.map MarkdownPanelMsg (MarkdownPanel.subscriptions model.panels.markdownPanel)

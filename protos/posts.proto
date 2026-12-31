@@ -295,8 +295,8 @@ message FederatedPostStars {
 
 // Asks one server how many of its accounts starred some posts, and -- for a single post -- who.
 message GetFederatedStarsRequest {
-  // Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. An
-  // ID that isn't valid fails the whole request (`INVALID_ARGUMENT`, `invalid_federated_post_id`).
+  // Federated post IDs (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), of any mix of networks; at most 500. One
+  // that isn't valid is left out of the answer.
   repeated string post_ids = 1;
   // With exactly one `post_ids`, the page of `starred_by` to return (100 users per page). Defaults to 0. Ignored otherwise.
   uint32 page = 2;

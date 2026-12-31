@@ -235,7 +235,11 @@ fn federated_posts_are_counted_per_canonical_id() {
 
         for bad in ["", "nonsense", "12@mastodon:localhost"] {
             assert_eq!(star_federated_post(federated(bad), &a, &[], conn).unwrap_err().message(), "invalid_federated_post_id");
-            assert_eq!(get_federated_stars(stars_request(&[bad]), &None, &[], conn).unwrap_err().message(), "invalid_federated_post_id");
+            // Asked about with others, it is left out, and still nobody is named.
+            let response = get_federated_stars(stars_request(&[bad, BLUESKY]), &None, &[], conn)?;
+            assert_eq!(response.stars.iter().map(|s| (s.post_id.as_str(), s.star_count)).collect::<Vec<_>>(), vec![(BLUESKY, 1)]);
+            assert!(response.starred_by.is_empty());
+            assert!(get_federated_stars(stars_request(&[bad]), &None, &[], conn)?.stars.is_empty());
         }
         let too_many = vec![MASTODON; 501];
         assert_eq!(get_federated_stars(stars_request(&too_many), &None, &[], conn).unwrap_err().message(), "too_many_post_ids");

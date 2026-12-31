@@ -5506,7 +5506,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>media_ids</td>
           <td><a href="#string">string</a></td>
           <td>repeated</td>
-          <td>Media IDs (see <a href="#rellm-MediaStarRequest"><code>MediaStarRequest</code></a>), this server's and others' in any mix; at most 500. An ID that isn't valid fails the whole request (<code>INVALID_ARGUMENT</code>, <code>invalid_federated_media_id</code>).</td>
+          <td>Media IDs (see <a href="#rellm-MediaStarRequest"><code>MediaStarRequest</code></a>), this server's and others' in any mix; at most 500. One that isn't valid is left out of the answer.</td>
         </tr>
         <tr>
           <td>page</td>
@@ -7090,7 +7090,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>post_ids</td>
           <td><a href="#string">string</a></td>
           <td>repeated</td>
-          <td>Federated post IDs (see <a href="#rellm-FederatedPostRequest"><code>FederatedPostRequest</code></a>), of any mix of networks; at most 500. An ID that isn't valid fails the whole request (<code>INVALID_ARGUMENT</code>, <code>invalid_federated_post_id</code>).</td>
+          <td>Federated post IDs (see <a href="#rellm-FederatedPostRequest"><code>FederatedPostRequest</code></a>), of any mix of networks; at most 500. One that isn't valid is left out of the answer.</td>
         </tr>
         <tr>
           <td>page</td>
