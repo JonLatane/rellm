@@ -675,9 +675,9 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  1. Say a user is on `jonline.io`, adding a new account, and enters `bullcity.social` as the server. Since that
  isn't the current host, the Accounts panel offers a "Sign in from bullcity.social" button instead of (or alongside)
  a normal username/password form.
- 2. The page has made a random secret (the *verifier*), which stays in the browser's storage for `jonline.io`. Clicking the
- button remembers `bullcity.social` next to it and does a full-page navigation there, carrying only the secret's SHA-256
- hash (the *challenge*) and `jonline.io`'s hostname: `/auth/to/{public_key}@jonline.io?code_challenge={challenge}`.
+ 2. Clicking the button makes a random secret (the *verifier*) for this sign-in only, stores it with the name
+ `bullcity.social` in the browser's storage for `jonline.io`, and does a full-page navigation there, carrying only the secret's
+ SHA-256 hash (the *challenge*) and `jonline.io`'s hostname: `/auth/to/{public_key}@jonline.io?code_challenge={challenge}`.
  (`{public_key}` is for servers that predate the code, [below](#servers-and-apps-from-before-the-one-time-code).)
  3. `bullcity.social` shows its own sign-in form, plus an "Also sign in here" checkbox, checked by default.
  4. The user authenticates via the [`Login`](#grpc-api-Login) RPC, sent with the `code_challenge`. The server answers with a
@@ -689,7 +689,8 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  6. `jonline.io` checks that the server named is the one it asked in step 2, and calls
  [`RedeemSignInCode`](#grpc-api-RedeemSignInCode) on `bullcity.social` with the code and its verifier. That makes the
  session (named for the browser and site now using it) and returns its tokens and the user. The account is added to the Accounts
- panel and the user navigated onward - no confirmation step. The verifier is then discarded and a new one made.
+ panel and the user navigated onward - no confirmation step. The verifier is then discarded.
+ It must never be used for another sign-in, even if this one failed or was abandoned: `bullcity.social` may have seen it.
 
  What this rests on: someone who reads the links (browser history, a proxy's log, another app) has the challenge and a
  code, which are useless without the verifier -- and the code is dead once redeemed, or after 5 minutes. Hashing is all the
@@ -1094,8 +1095,8 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  * **Behavior**: refuses a payload naming a server other than the one this browser was sent to, calls
  [`RedeemSignInCode`](#grpc-api-RedeemSignInCode) there with the secret this origin made, adds the account it answers straight to
  the local Accounts panel and navigates to `start_path` - no confirmation step (the secret is itself the check: a code asked for
- by anyone else was issued for a different challenge). Once the account is added the one-time secret and key are discarded and
- fresh ones made. If something fails an error is shown instead.
+ by anyone else was issued for a different challenge). Once the account is added the one-time secret and key are
+ discarded. If something fails an error is shown instead.
 
  ##### `/auth/app/{payload}`: native app return link
  `Pages.Auth.App.EncryptedAccountAuthTokens_`. The link [`/auth/to`](#authtopublic_keyrequesting_host-sending-side)

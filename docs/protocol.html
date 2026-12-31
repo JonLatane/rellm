@@ -1763,9 +1763,9 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
         a normal username/password form.
       </li>
       <li>
-        The page has made a random secret (the <em>verifier</em>), which stays in the browser's storage for <code>jonline.io</code>. Clicking the
-        button remembers <code>bullcity.social</code> next to it and does a full-page navigation there, carrying only the secret's SHA-256
-        hash (the <em>challenge</em>) and <code>jonline.io</code>'s hostname: <code>/auth/to/{public_key}@jonline.io?code_challenge={challenge}</code>.
+        Clicking the button makes a random secret (the <em>verifier</em>) for this sign-in only, stores it with the name
+        <code>bullcity.social</code> in the browser's storage for <code>jonline.io</code>, and does a full-page navigation there, carrying only the secret's
+        SHA-256 hash (the <em>challenge</em>) and <code>jonline.io</code>'s hostname: <code>/auth/to/{public_key}@jonline.io?code_challenge={challenge}</code>.
         (<code>{public_key}</code> is for servers that predate the code, <a href="#servers-and-apps-from-before-the-one-time-code">below</a>.)
       </li>
       <li><code>bullcity.social</code> shows its own sign-in form, plus an "Also sign in here" checkbox, checked by default.</li>
@@ -1783,7 +1783,8 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
         <code>jonline.io</code> checks that the server named is the one it asked in step 2, and calls
         <a href="#grpc-api-RedeemSignInCode"><code>RedeemSignInCode</code></a> on <code>bullcity.social</code> with the code and its verifier. That makes the
         session (named for the browser and site now using it) and returns its tokens and the user. The account is added to the Accounts
-        panel and the user navigated onward - no confirmation step. The verifier is then discarded and a new one made.
+        panel and the user navigated onward - no confirmation step. The verifier is then discarded.
+        It must never be used for another sign-in, even if this one failed or was abandoned: <code>bullcity.social</code> may have seen it.
       </li>
     </ol>
     <p>
@@ -2265,8 +2266,8 @@ directory</a> is (<code>{name}</code> denotes a
         <strong>Behavior</strong>: refuses a payload naming a server other than the one this browser was sent to, calls
         <a href="#grpc-api-RedeemSignInCode"><code>RedeemSignInCode</code></a> there with the secret this origin made, adds the account it answers straight to
         the local Accounts panel and navigates to <code>start_path</code> - no confirmation step (the secret is itself the check: a code asked for
-        by anyone else was issued for a different challenge). Once the account is added the one-time secret and key are discarded and
-        fresh ones made. If something fails an error is shown instead.
+        by anyone else was issued for a different challenge). Once the account is added the one-time secret and key are
+        discarded. If something fails an error is shown instead.
       </li>
     </ul>
     <h5 id="authapppayload-native-app-return-link"><a class="anchor" aria-hidden="true" tabindex="-1" href="#authapppayload-native-app-return-link"><span class="octicon octicon-link"></span></a><code>/auth/app/{payload}</code>: native app return link</h5>
