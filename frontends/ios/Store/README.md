@@ -78,7 +78,7 @@ server's content, not the capture.
 frontends/ios/scripts/generate.sh bullcity
 xcodebuild build -project frontends/ios/Rellm.xcodeproj -scheme Rellm -configuration Release \
   -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO
-frontends/ios/Store/capture-ios.sh bullcity /tmp/dd/Build/Products/Release-iphonesimulator/Rellm.app /tmp/raw
+frontends/ios/Store/capture-ios.sh bullcity "/tmp/dd/Build/Products/Release-iphonesimulator/Bull City Social.app" /tmp/raw
 cd frontends/ios/Store && npm install --no-save playwright && node compose.mjs --brand bullcity --raw /tmp/raw --out /tmp/listing
 ```
 

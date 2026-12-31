@@ -40,7 +40,10 @@ targets:
       - path: Generated/Brand.xcassets
     settings:
       base:
-        PRODUCT_NAME: Rellm
+        # The brand's own name, since it is also the bundle's file name: a Mac installs every app into /Applications, so
+        # brands that were all "Rellm.app" replaced one another there. The Swift module keeps one name for every brand.
+        PRODUCT_NAME: $(BRAND_APP_NAME)
+        PRODUCT_MODULE_NAME: Rellm
         PRODUCT_BUNDLE_IDENTIFIER: $(BRAND_BUNDLE_ID)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"

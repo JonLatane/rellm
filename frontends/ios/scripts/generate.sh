@@ -59,12 +59,22 @@ launch_image="$(optional_image LaunchImage.png "$logo")"
 mac_icon="$(optional_image AppIconMac.png "$brand_dir/AppIcon.png")"
 
 # --- brand.xcconfig -----------------------------------------------------------------------------------------------
-setting() { # value of an active (non-commented) `KEY = value` line
+setting() { # setting <KEY> [xcconfig]: value of an active (non-commented) `KEY = value` line (default: this brand's)
   sed -n -E "s|^[[:space:]]*$1[[:space:]]*=[[:space:]]*([^/[:space:]][^[:space:]]*(.*[^[:space:]])?)[[:space:]]*(//.*)?$|\1|p" \
-    "$brand_dir/brand.xcconfig" | tail -n 1
+    "${2:-$brand_dir/brand.xcconfig}" | tail -n 1
 }
 for key in BRAND_APP_NAME BRAND_BUNDLE_ID BRAND_SERVER_HOST MARKETING_VERSION; do
   [[ -n "$(setting "$key")" ]] || die "Brands/$brand/brand.xcconfig must set $key"
+done
+# The app name is also the bundle's file name (PRODUCT_NAME), and on a Mac every brand's app is installed into the same
+# /Applications: two brands with one name would replace each other there. (Its file system ignores case.)
+app_name="$(setting BRAND_APP_NAME)"
+[[ "$app_name" != *[/:]* ]] || die "BRAND_APP_NAME '$app_name' can't contain / or : (it is the app's file name)"
+for other in "$root"/Brands/*/brand.xcconfig; do
+  [[ "$other" != "$brand_dir/brand.xcconfig" ]] || continue
+  other_name="$(setting BRAND_APP_NAME "$other")"
+  [[ "$(tr '[:upper:]' '[:lower:]' <<<"$other_name")" != "$(tr '[:upper:]' '[:lower:]' <<<"$app_name")" ]] \
+    || die "BRAND_APP_NAME '$app_name' is also the name of ${other#"$root/"}; each brand's must be different"
 done
 bundle_id="$(setting BRAND_BUNDLE_ID)"
 [[ "$bundle_id" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$ ]] \

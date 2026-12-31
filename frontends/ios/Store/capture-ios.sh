@@ -2,7 +2,7 @@
 # Boots the biggest iPhone, an iPad and an iPhone Duo simulator, installs a built simulator app, opens it on each of the brand's screens
 # (Store/store.default.json, Brands/<brand>/store.json) and saves a screenshot of each.
 #
-#   capture-ios.sh <brand> <path to Rellm.app built for the iOS Simulator> <output dir>
+#   capture-ios.sh <brand> <path to the brand's .app built for the iOS Simulator> <output dir>
 #
 # Writes <output dir>/iphone/NN-<id>.png, <output dir>/ipad/NN-<id>.png and <output dir>/duo/NN-<id>.png at the
 # simulators' native resolution. The devices are the newest "iPhone N Pro Max" (6.9") and "iPad Pro 13-inch" the newest
