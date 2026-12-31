@@ -877,8 +877,12 @@ final class SessionsModel: ObservableObject {
     @Published private(set) var loading = false
     /// Why the list couldn't be read (the page reads it again and again, so this stays a line in the list).
     @Published var error: String?
-    /// What the last rename or sign-out was refused for, and the device it was about (nil: all the others).
-    @Published private(set) var refused: (item: SessionItem.ID?, message: String)?
+    /// What a rename or sign-out is about.
+    enum Target: Equatable { case device(SessionItem.ID), others, inactive }
+    /// What the last rename or sign-out was refused for, and what it was about.
+    @Published private(set) var refused: (target: Target, message: String)?
+    /// The inactive devices are being signed out, one after another: the button waits.
+    @Published private(set) var signingOutInactive = false
     private let session: NativeSession
     let account: RellmAccount
 
@@ -919,23 +923,30 @@ final class SessionsModel: ObservableObject {
         }
     }
 
-    private func run(_ item: SessionItem?, _ work: (RellmDataSource) async throws -> Void) async {
+    private func run(_ target: Target, _ work: (RellmDataSource) async throws -> Void) async {
         guard let data else { return }
         refused = nil
         do {
             try await work(data)
-            await load()
         } catch {
-            refused = (item?.id, WriteFailure.message(for: error))
+            refused = (target, WriteFailure.message(for: error))
         }
+        // After a failure too: some of several devices may have been signed out before it.
+        await load()
     }
 
-    /// `refused`, if it was about this device (nil: about signing out all the others).
-    func refusal(of item: SessionItem?) -> String? { refused.flatMap { $0.item == item?.id ? $0.message : nil } }
+    /// `refused`, if it was about this.
+    func refusal(of target: Target) -> String? { refused.flatMap { $0.target == target ? $0.message : nil } }
 
-    func rename(_ item: SessionItem, to name: String) async { await run(item) { try await $0.renameSession(id: item.isThisDevice ? nil : item.id, to: name) } }
-    func signOut(_ item: SessionItem) async { await run(item) { try await $0.signOutSession(id: item.id) } }
-    func signOutOthers() async { await run(nil) { try await $0.signOutOtherSessions() } }
+    func rename(_ item: SessionItem, to name: String) async { await run(.device(item.id)) { try await $0.renameSession(id: item.isThisDevice ? nil : item.id, to: name) } }
+    func signOut(_ item: SessionItem) async { await run(.device(item.id)) { try await $0.signOutSession(id: item.id) } }
+    func signOutOthers() async { await run(.others) { try await $0.signOutOtherSessions() } }
+    func signOutInactive() async {
+        guard !signingOutInactive else { return }
+        signingOutInactive = true
+        defer { signingOutInactive = false }
+        await run(.inactive) { try await $0.signOutInactiveSessions() }
+    }
 }
 
 /// An admin's view of every account's sessions on their server (`GetAccountSessions`, read-only): the web app's `/sessions` Admin
@@ -1077,6 +1088,31 @@ struct SessionsPage: View {
     }
 }
 
+/// A button that signs something out once the reader has said so: it asks `question` first.
+struct SignOutButton: View {
+    let title: String
+    let question: SignOutQuestion
+    let signOut: () async -> Void
+    @State private var asking = false
+
+    var body: some View {
+        Button(title, role: .destructive) { asking = true }
+            // (On the button, not the page: the system points the confirmation at the view it is attached to.)
+            .confirmsSignOut(question, isPresented: $asking) { Task { await signOut() } }
+    }
+}
+
+extension View {
+    /// Asks before signing out (or disconnecting an account), in the words every client uses.
+    func confirmsSignOut(_ question: SignOutQuestion, isPresented: Binding<Bool>, _ proceed: @escaping () -> Void) -> some View {
+        confirmationDialog(question.heading, isPresented: isPresented, titleVisibility: .visible) {
+            Button(question.action, role: .destructive, action: proceed)
+        } message: {
+            Text(question.message)
+        }
+    }
+}
+
 /// The reader's own devices (observing the model, so a load redraws them).
 struct MySessionsRows: View {
     @ObservedObject var model: SessionsModel
@@ -1085,36 +1121,51 @@ struct MySessionsRows: View {
 
     var body: some View {
         if let error = model.error { ErrorLine(message: error) }
-        ForEach(model.items) { item in
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(item.deviceName.isEmpty ? "Unnamed device" : item.deviceName).font(.headline)
-                    if item.isThisDevice { Text("This device").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(.green.opacity(0.2), in: Capsule()) }
-                    if item.thirdParty { Text("Another app").font(.caption).foregroundStyle(.secondary) }
-                }
-                if let active = item.lastActiveAt {
-                    Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
-                }
-                if let push = SessionPush.summary(item.push) { Text(push).font(.caption).foregroundStyle(.secondary) }
-                HStack {
-                    Button("Rename") {
-                        newName = item.deviceName
-                        renaming = item
-                    }
-                    if !item.isThisDevice {
-                        Button("Sign Out", role: .destructive) { Task { await model.signOut(item) } }
-                    }
-                }
-                .font(.subheadline)
-                .buttonStyle(.bordered)
+        // One list for the devices and the buttons between them (which come and go with what they sign out), so that every change to it
+        // animates: a row that is gone collapses and fades out.
+        ForEach(SessionListRow.rows(model.items, now: Date())) { listed in
+            switch listed {
+            case .session(let item): row(item)
+            case .signOutEverywhereElse:
+                SignOutButton(title: SignOutQuestion.everywhereElse, question: question(listed)) { await model.signOutOthers() }
+                    .reportsError(model.refusal(of: .others))
+            case .signOutInactive:
+                SignOutButton(title: SignOutQuestion.inactive, question: question(listed)) { await model.signOutInactive() }
+                    .disabled(model.signingOutInactive)
+                    .reportsError(model.refusal(of: .inactive))
             }
-            .reportsError(model.refusal(of: item))
-        }
-        if model.items.contains(where: { !$0.isThisDevice }) {
-            Button("Sign Out Everywhere Else", role: .destructive) { Task { await model.signOutOthers() } }
-                .reportsError(model.refusal(of: nil))
         }
         if model.loading && model.items.isEmpty { ProgressView().frame(maxWidth: .infinity) }
+    }
+
+    private func question(_ listed: SessionListRow) -> SignOutQuestion {
+        SignOutQuestion(listed, account: "\(model.account.username)@\(model.account.host)")
+    }
+
+    private func row(_ item: SessionItem) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(item.shownName).font(.headline)
+                if item.isThisDevice { Text("This device").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(.green.opacity(0.2), in: Capsule()) }
+                if item.thirdParty { Text("Another app").font(.caption).foregroundStyle(.secondary) }
+            }
+            if let active = item.lastActiveAt {
+                Text("Last active \(active.formatted(.relative(presentation: .named)))").font(.caption).foregroundStyle(.secondary)
+            }
+            if let push = SessionPush.summary(item.push) { Text(push).font(.caption).foregroundStyle(.secondary) }
+            HStack {
+                Button("Rename") {
+                    newName = item.deviceName
+                    renaming = item
+                }
+                if !item.isThisDevice {
+                    SignOutButton(title: SignOutQuestion.action, question: question(.session(item))) { await model.signOut(item) }
+                }
+            }
+            .font(.subheadline)
+            .buttonStyle(.bordered)
+        }
+        .reportsError(model.refusal(of: .device(item.id)))
     }
 }
 
@@ -1137,7 +1188,7 @@ struct AdminSessionsRows: View {
                     ForEach(SessionItem.ordered(entry.sessions)) { item in
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
-                                Text(item.deviceName.isEmpty ? "Unnamed device" : item.deviceName).font(.subheadline.weight(.semibold))
+                                Text(item.shownName).font(.subheadline.weight(.semibold))
                                 if item.isThisDevice {
                                     Text("This device").font(.caption).padding(.horizontal, 6).padding(.vertical, 2).background(.green.opacity(0.2), in: Capsule())
                                 }

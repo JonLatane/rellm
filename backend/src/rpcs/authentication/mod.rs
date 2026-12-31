@@ -20,8 +20,8 @@ mod session_push;
 mod get_current_user_refresh_tokens;
 pub use get_current_user_refresh_tokens::get_current_user_refresh_tokens;
 
-mod delete_refresh_token;
-pub use delete_refresh_token::delete_refresh_token;
+mod delete_refresh_tokens;
+pub use delete_refresh_tokens::delete_refresh_tokens;
 
 mod get_account_sessions;
 pub use get_account_sessions::get_account_sessions;

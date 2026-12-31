@@ -32,6 +32,7 @@ import Components.MediaMaintenance as MediaMaintenance
 import Components.MediaRenderer as MediaRenderer
 import Components.Pages.MessagesPage as MessagesPage
 import Components.Posts as Posts
+import Components.SignOut as SignOut
 import Components.SyncSources as SyncSources
 import Components.Users as Users
 import Dict
@@ -283,6 +284,8 @@ type Msg
     | GotOccasionSyncDestinationDeleteResult String (Result Grpc.Error ( Maybe AccountsPanel.Msg, () ))
       -- `ConfirmNewAnonymousRsvp` confirmed -- occasion id, then `targetHost`.
     | NewAnonymousRsvpConfirmed String String
+      -- `ConfirmSessionSignOut` confirmed: the page that asked does it.
+    | SessionSignOutConfirmed SignOut.Request
       -- `ConfirmPostSyncDestinationDelete`'s own result -- mirrors
       -- `GotOccasionSyncDestinationDeleteResult`'s own doc exactly, just
       -- for `Components.Pages.PostPage`/`Components.Pages.UserProfilePage`'s
@@ -432,6 +435,11 @@ type DeleteConfirmation
       -- unlike the others, `ConfirmDelete` just reports back with `NewAnonymousRsvpConfirmed` and
       -- lets whichever page owns that RSVP form do the (purely local) reset.
     | ConfirmNewAnonymousRsvp String String
+      -- Signing out some of an account's other sessions (`Components.Pages.SessionsPage`, and a profile's "Signed-In Devices"). Like
+      -- `ConfirmNewAnonymousRsvp`, `ConfirmDelete` only reports back (`SessionSignOutConfirmed`): the page holds the list it changes.
+    | ConfirmSessionSignOut SignOut.Request
+      -- Taking a Bluesky account (its handle) off this device.
+    | ConfirmBlueskyDisconnect String
     | ConfirmUserDelete User String
       -- Not a confirmation: the same dialog reporting that a delete the user confirmed *failed* (heading, then message), with
       -- a single "OK" (`UI.deleteConfirmationModal`). The confirm dialog closes the moment "Delete" is pressed, before the
@@ -3337,6 +3345,16 @@ sharedUpdate req msg model =
                     , Task.perform (\_ -> NewAnonymousRsvpConfirmed occasionId host) (Task.succeed ())
                     )
 
+                Just (ConfirmSessionSignOut request) ->
+                    ( { model | panels = { panels | confirmingDeleteFor = Nothing } }
+                    , Task.perform (\_ -> SessionSignOutConfirmed request) (Task.succeed ())
+                    )
+
+                Just (ConfirmBlueskyDisconnect handle) ->
+                    ( { model | panels = { panels | confirmingDeleteFor = Nothing } }
+                    , Task.perform (\_ -> AccountsPanelMsg (AccountsPanel.RemoveBlueskyAccountClicked handle)) (Task.succeed ())
+                    )
+
                 Just (ConfirmUserDelete user host) ->
                     ( { model | panels = { panels | confirmingDeleteFor = Nothing } }
                     , Users.deleteUser
@@ -3447,6 +3465,9 @@ sharedUpdate req msg model =
 
         -- Purely a page-level signal (see `ConfirmNewAnonymousRsvp`) -- nothing for Shared itself to do.
         NewAnonymousRsvpConfirmed _ _ ->
+            ( model, Cmd.none )
+
+        SessionSignOutConfirmed _ ->
             ( model, Cmd.none )
 
         GotPostSyncDestinationDeleteResult _ (Ok ( maybeAccountsPanelMsg, _ )) ->

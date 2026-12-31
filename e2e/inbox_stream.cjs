@@ -9,7 +9,7 @@
 //   - `GetInbox` agrees with what the stream delivered;
 //   - a change to the user's permissions (promoted to Admin) arrives as a fresh snapshot on their open stream, and resuming across one
 //     starts with a snapshot rather than a delta;
-//   - signing the session out (`DeleteRefreshToken`) ends its open stream `Unauthenticated` before anything more is delivered to it;
+//   - signing the session out (`DeleteRefreshTokens`) ends its open stream `Unauthenticated` before anything more is delivered to it;
 //   - a bad access token ends the stream `Unauthenticated`, and a user may hold only 8 streams at once (`ResourceExhausted`).
 //
 // The server (and its poller interval, `logic::inbox_dispatcher`) is the real one -- nothing is faked. Needs HOSTS (first host is used).
@@ -202,7 +202,7 @@ const markRead = (token, messageId) => g.call(HOST, "MarkMessagesRead", str(2, m
   const daveId = g.text(g.decode(daveTokens.fields.get(3)[0]), 1);
   const daveStream = await openStream(daveTokens.access.token);
   check("(dave's stream starts with a snapshot)", (await daveStream.next())?.kind === "snapshot");
-  const signedOut = await g.deleteRefreshToken(HOST, daveTokens.access.token);
+  const signedOut = await g.deleteRefreshTokens(HOST, daveTokens.access.token);
   check("(dave signed his session out)", signedOut.ok, signedOut.statusMessage);
   await sendMessage(aliceToken, daveId, "After sign-out", "should never arrive");
   const daveFrame = await daveStream.nextMatching((frame) => frame.kind === "event", 8000);

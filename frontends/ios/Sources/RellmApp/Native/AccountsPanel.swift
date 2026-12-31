@@ -359,7 +359,7 @@ private struct AccountsPanelContent: View {
                     canMoveUp: up, canMoveDown: down,
                     move: { delta in Task { await model.moveAccount(id, by: delta) } },
                     drop: { dragged in Task { await model.moveAccount(dragged, onto: id) } },
-                    removeTitle: "Sign out", remove: { Task { await model.signOut(account) } },
+                    removeQuestion: SignOutQuestion(account: "\(account.username)@\(account.host)"), remove: { Task { await model.signOut(account) } },
                     expandable: true,
                     expanded: expandedAccount == id,
                     toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
@@ -390,7 +390,7 @@ private struct AccountsPanelContent: View {
                     canMoveUp: up, canMoveDown: down,
                     move: { delta in Task { await model.moveAccount(id, by: delta) } },
                     drop: { dragged in Task { await model.moveAccount(dragged, onto: id) } },
-                    removeTitle: "Disconnect", remove: { Task { await model.disconnect(account) } },
+                    removeQuestion: SignOutQuestion(disconnecting: account.handle), remove: { Task { await model.disconnect(account) } },
                     expandable: true,
                     expanded: expandedAccount == id,
                     toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
@@ -409,7 +409,7 @@ private struct AccountsPanelContent: View {
                     canMoveUp: up, canMoveDown: down,
                     move: { delta in Task { await model.moveAccount(id, by: delta) } },
                     drop: { dragged in Task { await model.moveAccount(dragged, onto: id) } },
-                    removeTitle: "Disconnect", remove: { Task { await model.removeLocal(id: id) } },
+                    removeQuestion: SignOutQuestion(disconnecting: "@\(account.handle)"), remove: { Task { await model.removeLocal(id: id) } },
                     expandable: true,
                     expanded: expandedAccount == id,
                     toggleExpanded: { withAnimation(Motion.smooth) { expandedAccount = expandedAccount == id ? nil : id } }
@@ -632,12 +632,14 @@ private struct AccountChipView<Details: View>: View {
     let canMoveDown: Bool
     let move: (Int) -> Void
     let drop: (String) -> Void
-    let removeTitle: String
+    /// What the ✕ asks before it does `remove`.
+    let removeQuestion: SignOutQuestion
     let remove: () -> Void
     let expandable: Bool
     let expanded: Bool
     let toggleExpanded: () -> Void
     @ViewBuilder var details: () -> Details
+    @State private var confirmsRemoval = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -671,12 +673,12 @@ private struct AccountChipView<Details: View>: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!expandable)
-                Menu {
-                    Button(removeTitle, role: .destructive, action: remove)
-                } label: {
-                    Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(width: 28, height: 28)
+                Button { confirmsRemoval = true } label: {
+                    Image(systemName: "xmark").font(.footnote.weight(.bold)).frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .accessibilityLabel("\(removeTitle) \(title)")
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(removeQuestion.action) \(title)")
+                .confirmsSignOut(removeQuestion, isPresented: $confirmsRemoval, remove)
             }
             .foregroundStyle(look.onPrimary)
             .padding(8)
