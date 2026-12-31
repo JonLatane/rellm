@@ -265,8 +265,11 @@ private struct MainTabs: View {
         .onChange(of: model.tabItems.map(\.id)) { _, ids in
             // The server changed its navigation and the selected tab is gone.
             if !ids.contains(selection) && selection != AppTabItem.browserID && AppTabItem.screen(id: selection) == nil { selection = "home" }
-            // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root.
-            pushedTabs.formIntersection(ids + AppScreen.allCases.map(AppTabItem.screenID))
+            // A tab that is gone takes its pushed page with it: if it comes back, its page is a fresh root. And its chips, which hold
+            // on to the page's model.
+            let kept = Set(ids + AppScreen.allCases.map(AppTabItem.screenID))
+            pushedTabs.formIntersection(kept)
+            barAccessories = barAccessories.filter { kept.contains($0.key) }
         }
         // The App Store screenshot job opens the app on the tab it wants (`ScreenshotMode`); nothing else sets this.
         .onChange(of: model.tabItems.map(\.id), initial: true) { _, _ in

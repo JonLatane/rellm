@@ -126,6 +126,8 @@ private struct CountabilibarContent: View {
                 .clearingSideColumn()
         }
         .modifier(ReportsChipsUnder(under: $isUnder))
+        // (Only ever as tall as the chips: over the pages it is offered the whole window's height, and would take their touches.)
+        .fixedSize(horizontal: false, vertical: true)
         .overlay(alignment: .leading) { frost(width: bleed.leading, edge: .leading, shown: isUnder.leading) }
         .overlay(alignment: .trailing) { frost(width: bleed.trailing, edge: .trailing, shown: isUnder.trailing) }
         .animation(Motion.smooth(duration: 0.3), value: chips.map(\.id))
