@@ -1056,7 +1056,7 @@ nonisolated struct Rellm_MarkedMedia: @unchecked Sendable {
   /// Clears the value of `media`. Subsequent reads from it will return its default value.
   mutating func clearMedia() {_uniqueStorage()._media = nil}
 
-  /// When the user starred or saved it. Clients list posts and media together by it (see
+  /// When the user starred or saved it, with the fraction of a second. Clients list posts and media together by it (see
   /// [`MarkedPost`](#rellm-MarkedPost)`.marked_at`).
   var markedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
     get {_storage._markedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}

@@ -187,7 +187,7 @@ pub fn marked_media(
         .into_iter()
         .map(|row| {
             let media_id = row.media_id.map(|id| id.to_proto_id()).or(row.federated_media_id).unwrap_or_default();
-            MarkedMedia { media: media.remove(&media_id), media_id, marked_at: Some(row.created_at.to_proto()) }
+            MarkedMedia { media: media.remove(&media_id), media_id, marked_at: Some(row.created_at.to_precise_proto()) }
         })
         .collect();
     Ok((marked, has_next_page))

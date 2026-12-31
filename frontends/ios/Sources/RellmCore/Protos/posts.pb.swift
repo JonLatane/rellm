@@ -845,7 +845,8 @@ nonisolated struct Rellm_MarkedPost: Sendable {
   /// Clears the value of `post`. Subsequent reads from it will return its default value.
   mutating func clearPost() {self._post = nil}
 
-  /// When the user starred or saved it.
+  /// When the user starred or saved it, with the fraction of a second (most times in this API are whole seconds): clients list posts
+  /// and media together by it.
   var markedAt: SwiftProtobuf.Google_Protobuf_Timestamp {
     get {_markedAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
     set {_markedAt = newValue}

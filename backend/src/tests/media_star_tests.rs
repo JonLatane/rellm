@@ -141,7 +141,7 @@ fn lists_mix_servers_newest_first_and_page() {
         let start = SystemTime::now() - Duration::from_secs(10_000);
         let mut expected = vec![];
         for i in 0..102u64 {
-            let at = start + Duration::from_secs(i);
+            let at = start + Duration::from_millis(i * 300);
             if i % 2 == 0 {
                 let item = media(conn, &owner, Visibility::ServerPublic);
                 save_media(named(&item.id.to_proto_id()), &reader, &[], conn)?;
@@ -161,6 +161,9 @@ fn lists_mix_servers_newest_first_and_page() {
         assert_eq!((second.media.len(), second.has_next_page), (2, false));
         let all: Vec<MarkedMedia> = first.media.into_iter().chain(second.media).collect();
         assert_eq!(all.iter().map(|m| m.media_id.clone()).collect::<Vec<_>>(), expected);
+        // `MarkedMedia.marked_at` keeps the fraction of a second, as `MarkedPost`'s does.
+        let times: Vec<_> = all.iter().map(|m| m.marked_at.as_ref().map(|t| (t.seconds, t.nanos)).unwrap()).collect();
+        assert!(times.windows(2).all(|pair| pair[0] > pair[1]), "{times:?}");
         for marked in &all {
             assert_eq!(marked.media.is_some(), !marked.media_id.contains('@'));
             assert!(marked.media.as_ref().is_none_or(|m| m.id == marked.media_id && m.author.is_some()));

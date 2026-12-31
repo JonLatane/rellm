@@ -334,7 +334,8 @@ message MarkedPost {
   // The post, if it is this server's and the user can (still) see it. A federated post is the client's to fetch from its own
   // server. Unset for a post of this server that is no longer visible to the user.
   optional Post post = 2;
-  // When the user starred or saved it.
+  // When the user starred or saved it, with the fraction of a second (most times in this API are whole seconds): clients list posts
+  // and media together by it.
   google.protobuf.Timestamp marked_at = 3;
 }
 

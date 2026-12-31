@@ -301,7 +301,8 @@ fn starred_and_saved_lists_mix_networks_newest_first_and_page() {
         let start = SystemTime::now() - Duration::from_secs(10_000);
         let mut expected = vec![];
         for i in 0..102u64 {
-            let at = start + Duration::from_secs(i);
+            // Several to a second, as a quick reader makes them.
+            let at = start + Duration::from_millis(i * 300);
             if i % 2 == 0 {
                 let post = public_post(conn, &author);
                 save_post(request(&post), &reader, conn)?;
@@ -321,6 +322,9 @@ fn starred_and_saved_lists_mix_networks_newest_first_and_page() {
         assert_eq!((second.posts.len(), second.has_next_page), (2, false));
         let all: Vec<MarkedPost> = first.posts.into_iter().chain(second.posts).collect();
         assert_eq!(all.iter().map(|m| m.post_id.clone()).collect::<Vec<_>>(), expected);
+        // Clients merge these with the starred media by `marked_at`, so two within one second mustn't tie.
+        let times: Vec<_> = all.iter().map(|m| m.marked_at.as_ref().map(|t| (t.seconds, t.nanos)).unwrap()).collect();
+        assert!(times.windows(2).all(|pair| pair[0] > pair[1]), "{times:?}");
         for marked in &all {
             // Only this server's posts come along; the others are the client's to fetch.
             assert_eq!(marked.post.is_some(), !marked.post_id.contains('@'));

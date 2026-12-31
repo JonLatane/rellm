@@ -3839,7 +3839,8 @@ encodeMarkedPost =
 
 ### markedAt
 
- When the user starred or saved it.
+ When the user starred or saved it, with the fraction of a second (most times in this API are whole seconds): clients list posts
+ and media together by it.
 
 
 -}
@@ -14847,7 +14848,7 @@ encodeMarkedMedia =
 
 ### markedAt
 
- When the user starred or saved it. Clients list posts and media together by it (see
+ When the user starred or saved it, with the fraction of a second. Clients list posts and media together by it (see
  [`MarkedPost`](#rellm-MarkedPost)`.marked_at`).
 
 

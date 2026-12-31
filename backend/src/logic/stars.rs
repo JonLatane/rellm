@@ -335,7 +335,7 @@ pub fn marked_posts(
         .into_iter()
         .map(|row| {
             let post_id = row.post_id.map(|id| id.to_proto_id()).or(row.federated_post_id).unwrap_or_default();
-            MarkedPost { post: posts.remove(&post_id), post_id, marked_at: Some(row.created_at.to_proto()) }
+            MarkedPost { post: posts.remove(&post_id), post_id, marked_at: Some(row.created_at.to_precise_proto()) }
         })
         .collect();
     Ok((marked, has_next_page))

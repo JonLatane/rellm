@@ -2775,7 +2775,7 @@ A media item the current user starred or saved -- one of this server&#39;s, or a
 | ----- | ---- | ----- | ----------- |
 | media_id | [string](#string) |  | The plain ID of an item of this server, or a federated media ID (see [`MediaStarRequest`](#rellm-MediaStarRequest)), which always has an `@`. |
 | media | [Media](#rellm-Media) | optional | The item, if it is this server&#39;s and the user can (still) see it. Another server&#39;s is the client&#39;s to fetch from there. |
-| marked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the user starred or saved it. Clients list posts and media together by it (see [`MarkedPost`](#rellm-MarkedPost)`.marked_at`). |
+| marked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the user starred or saved it, with the fraction of a second. Clients list posts and media together by it (see [`MarkedPost`](#rellm-MarkedPost)`.marked_at`). |
 
 
 
@@ -3685,7 +3685,7 @@ A post the current user starred or saved -- one of this server&#39;s, or a feder
 | ----- | ---- | ----- | ----------- |
 | post_id | [string](#string) |  | The plain ID of a post of this server, or a federated post ID (see [`FederatedPostRequest`](#rellm-FederatedPostRequest)), which always has an `@`. |
 | post | [Post](#rellm-Post) | optional | The post, if it is this server&#39;s and the user can (still) see it. A federated post is the client&#39;s to fetch from its own server. Unset for a post of this server that is no longer visible to the user. |
-| marked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the user starred or saved it. |
+| marked_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | When the user starred or saved it, with the fraction of a second (most times in this API are whole seconds): clients list posts and media together by it. |
 
 
 

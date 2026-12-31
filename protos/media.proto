@@ -407,7 +407,7 @@ message MarkedMedia {
   string media_id = 1;
   // The item, if it is this server's and the user can (still) see it. Another server's is the client's to fetch from there.
   optional Media media = 2;
-  // When the user starred or saved it. Clients list posts and media together by it (see
+  // When the user starred or saved it, with the fraction of a second. Clients list posts and media together by it (see
   // [`MarkedPost`](#rellm-MarkedPost)`.marked_at`).
   google.protobuf.Timestamp marked_at = 3;
 }
