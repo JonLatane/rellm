@@ -30,6 +30,7 @@ import Components.AIProviders as AIProviders
 import Components.MediaRenderer as MediaRenderer
 import Components.PostReplies as PostReplies
 import Components.Posts as Posts
+import Components.ShownStars as ShownStars
 import Components.QuotedLink as QuotedLink
 import Components.ServerDependentView as ServerDependentView
 import Components.SyncDestinations as SyncDestinations
@@ -347,7 +348,22 @@ update shared msg model =
                 ( newModel, effect ) =
                     updateInner shared msg model
             in
-            ( newModel, Effect.batch [ effect, quoteRequestEffect shared newModel ] )
+            ( newModel, Effect.batch [ effect, quoteRequestEffect shared newModel, ShownStars.effect shared (shownPosts newModel) ] )
+
+
+{-| The post and its replies, for `Components.ShownStars`.
+-}
+shownPosts : Model -> List ( String, Post )
+shownPosts model =
+    (case model.postStatus of
+        PostLoaded post ->
+            [ post ]
+
+        _ ->
+            []
+    )
+        ++ (model.repliesModel |> Maybe.map PostReplies.shownPosts |> Maybe.withDefault [])
+        |> List.map (Tuple.pair model.targetHost)
 
 
 {-| Asks `Shared.QuoteLinks` for the quoted post of the post being shown, if it quotes one (see
@@ -990,6 +1006,7 @@ view shared model =
                     else
                         div []
                             [ postDetailView shared model post
+                            , StarredPanel.starredByView shared.accounts shared.panels.starredPanel model.targetHost post |> Html.map (Shared.StarredPanelMsg >> SharedMsg)
                             , postActionsView shared model post
                             , repliesView shared model
                             ]
@@ -1012,15 +1029,6 @@ postDetailView shared model post =
         displayPost : Post
         displayPost =
             StarredPanel.freshestPost model.targetHost post shared.panels.starredPanel
-
-        starred : Bool
-        starred =
-            StarredPanel.isStarred model.targetHost displayPost shared.panels.starredPanel
-
-        onStarClicked : Maybe Msg
-        onStarClicked =
-            StarredPanel.toggleStarMsg shared.accounts model.targetHost displayPost
-                |> Maybe.map (Shared.StarredPanelMsg >> SharedMsg)
 
         maybeServer : Maybe RellmServer
         maybeServer =
@@ -1081,8 +1089,7 @@ postDetailView shared model post =
         (MediaEditClicked displayPost)
         onGenerateMediaClicked
         (MediaLayoutChanged displayPost)
-        starred
-        onStarClicked
+        (StarredPanel.starsView shared.accounts shared.panels.starredPanel model.targetHost displayPost |> Posts.mapStarsView (Shared.StarredPanelMsg >> SharedMsg))
         (EditClicked post)
         onQuoteClicked
         (visibilityView maybeAccount model.visibilityEdit displayPost)

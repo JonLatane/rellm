@@ -544,13 +544,13 @@ notifyPageOfSharedMsg sharedMsg shared page url key =
                 ( droppedSharedMsgs, remainingEffect ) =
                     Effect.partitionShared effect
 
-                countabilibarCmds : List (Cmd Msg)
-                countabilibarCmds =
+                reportCmds : List (Cmd Msg)
+                reportCmds =
                     droppedSharedMsgs
-                        |> List.filter Shared.isCountabilibarSync
-                        |> List.map (\countMsg -> Task.perform (\_ -> Shared countMsg) (Task.succeed ()))
+                        |> List.filter Shared.isPageReport
+                        |> List.map (\report -> Task.perform (\_ -> Shared report) (Task.succeed ()))
             in
-            ( newPage, Cmd.batch (Effect.toCmd ( Shared, Page ) remainingEffect :: countabilibarCmds) )
+            ( newPage, Cmd.batch (Effect.toCmd ( Shared, Page ) remainingEffect :: reportCmds) )
 
         _ ->
             ( page, Cmd.none )

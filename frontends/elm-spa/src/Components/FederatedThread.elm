@@ -182,8 +182,5 @@ card config depth post =
         Nothing
         Nothing
         Nothing
-        (StarredPanel.isStarred config.postServerHost displayPost config.starredPanel)
-        (StarredPanel.toggleStarMsg config.accounts config.postServerHost displayPost
-            |> Maybe.map config.onStarredPanelMsg
-        )
+        (StarredPanel.starsView config.accounts config.starredPanel config.postServerHost displayPost |> Posts.mapStarsView config.onStarredPanelMsg)
         displayPost

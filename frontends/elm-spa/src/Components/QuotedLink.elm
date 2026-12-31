@@ -33,7 +33,7 @@ import Dict exposing (Dict)
 import Html exposing (Html, button, div, text)
 import Html.Attributes exposing (class, title)
 import Html.Events exposing (onClick)
-import Proto.Rellm exposing (Event, Occasion, Post)
+import Proto.Rellm exposing (Event, Occasion, Post, defaultPost)
 import Proto.Rellm.PostContext exposing (PostContext(..))
 import Set exposing (Set)
 import Shared.AccountsPanel as AccountsPanel
@@ -332,8 +332,7 @@ eventCard config target event occasion =
         config.mediaPlayState
         config.onMediaPlayClicked
         MediaRenderer.ExtraSmall
-        False
-        Nothing
+        (Posts.readOnlyStars (occasion.post |> Maybe.withDefault defaultPost))
         False
         False
         False

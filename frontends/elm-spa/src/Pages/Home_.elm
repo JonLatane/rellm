@@ -81,6 +81,8 @@ import Components.Pages.EventsPage as EventsPage
 import Components.Pages.PostPage as PostPage
 import Components.Pages.PostsPage as PostsPage
 import Components.PinnedPosts as PinnedPosts
+import Components.Posts as Posts
+import Components.ShownStars as ShownStars
 import Dict exposing (Dict)
 import Effect exposing (Effect)
 import Gen.Params.Home_ exposing (Params)
@@ -387,7 +389,9 @@ update shared req msg model =
                 ( newPinnedPosts, effect ) =
                     PinnedPosts.update shared subMsg model.pinnedPosts
             in
-            ( { model | pinnedPosts = newPinnedPosts }, Effect.map PinnedPostsMsg effect )
+            ( { model | pinnedPosts = newPinnedPosts }
+            , Effect.batch [ Effect.map PinnedPostsMsg effect, ShownStars.effect shared (PinnedPosts.shownPosts newPinnedPosts) ]
+            )
 
         NoOp ->
             ( model, Effect.none )
@@ -508,7 +512,7 @@ updateInner shared req msg content =
                         -- dropped via `Effect.partitionShared` (keeping its other
                         -- effects, e.g. `fetchNewServers`'s own fetch, intact).
                         --
-                        -- Its `Shared.Countabilibar` counts (see `Shared.isCountabilibarSync`) aren't
+                        -- What it reports about itself (see `Shared.isPageReport`) aren't
                         -- echoes of `subMsg`, though, and are kept.
                         ( eventsSharedMsgs, eventsEffect ) =
                             Effect.partitionShared eventsEffectRaw
@@ -517,7 +521,7 @@ updateInner shared req msg content =
                     , Effect.batch
                         [ Effect.map PostsMsg postsEffect
                         , Effect.map EventsMsg eventsEffect
-                        , keepCountabilibarMsgs eventsSharedMsgs
+                        , keepPageReports eventsSharedMsgs
                         ]
                     )
 
@@ -554,7 +558,7 @@ updateInner shared req msg content =
             , Effect.batch
                 [ Effect.map HomePostMsg postEffect
                 , Effect.map HomePostEventsMsg eventsEffect
-                , keepCountabilibarMsgs eventsSharedMsgs
+                , keepPageReports eventsSharedMsgs
                 ]
             )
 
@@ -563,13 +567,13 @@ updateInner shared req msg content =
 
 
 {-| What survives of the `Shared.Msg`s `Effect.partitionShared` pulled out of an embedded page's effect that
-was dropped as a duplicate echo of the incoming message (see the dedup above): the `Shared.Countabilibar`
-counts, which were never echoes.
+was dropped as a duplicate echo of the incoming message (see the dedup above): what the page reports it is showing,
+which was never an echo.
 -}
-keepCountabilibarMsgs : List Shared.Msg -> Effect msg
-keepCountabilibarMsgs sharedMsgs =
+keepPageReports : List Shared.Msg -> Effect msg
+keepPageReports sharedMsgs =
     sharedMsgs
-        |> List.filter Shared.isCountabilibarSync
+        |> List.filter Shared.isPageReport
         |> List.map Effect.fromShared
         |> Effect.batch
 
@@ -679,8 +683,7 @@ pinnedPostsView shared pinnedPosts =
         , viewingServerHost = host
         , maybeServer = RellmServers.rellmServerForHost shared.accounts.servers host
         , maybeAccount = RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts host
-        , isStarred = \post -> StarredPanel.isStarred host post shared.panels.starredPanel
-        , onStarClicked = \post -> StarredPanel.toggleStarMsg shared.accounts host post |> Maybe.map (Shared.StarredPanelMsg >> SharedMsg)
+        , stars = \post -> StarredPanel.starsView shared.accounts shared.panels.starredPanel host post |> Posts.mapStarsView (Shared.StarredPanelMsg >> SharedMsg)
         , onMediaClicked = \post mediaId -> SharedMsg (Shared.MediaViewerPanelMsg (MediaViewerPanel.Open post.media (Just post) mediaId host))
         , mediaPlayState = shared.mediaRenderer
         , onMediaPlayClicked = \mediaId -> SharedMsg (Shared.MediaRendererMsg (MediaRenderer.PlayClicked mediaId))

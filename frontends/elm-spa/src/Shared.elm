@@ -9,7 +9,7 @@ module Shared exposing
     , effectiveDarkMode
     , forcedDarkMode
     , init
-    , isCountabilibarSync
+    , isPageReport
     , notifiesPages
     , subscriptions
     , themePreferenceLabel
@@ -239,7 +239,7 @@ type Msg
       -- What `PostsPage`/`EventsPage` send to keep the counts in step with what they show (see
       -- `Countabilibar.syncMsg`) -- applied exactly like `CountabilibarMsg`, but a separate constructor
       -- because it must never be forwarded back into a page (see `notifiesPages`) or mistaken for an
-      -- echo of one (see `isCountabilibarSync`).
+      -- echo of one (see `isPageReport`).
     | CountabilibarSync Countabilibar.Msg
     | ThemePreferenceClicked
     | SystemPrefersDarkChanged Bool
@@ -1284,16 +1284,19 @@ coverArtFollowUp req msg oldModel newModel =
             ( newModel, Cmd.none )
 
 
-{-| Whether `msg` is a page reporting what it's showing to `Shared.Countabilibar` (see
-`CountabilibarSync`) -- as opposed to an echo of a message that was just delivered to it. `Main` and
+{-| Whether `msg` is a page reporting what it's showing, to `Shared.Countabilibar` (see
+`CountabilibarSync`) or `Shared.StarredPanel` (`PostsShown`) -- as opposed to an echo of a message that was just delivered to it. `Main` and
 `Pages.Home_` drop the latter from a page's effects (see `Main.notifyPageOfSharedMsg`) but must keep
 these: a page updated by a forwarded message (e.g. a server just disabled) may have changed what it
 shows with no later update of its own to report it.
 -}
-isCountabilibarSync : Msg -> Bool
-isCountabilibarSync msg =
+isPageReport : Msg -> Bool
+isPageReport msg =
     case msg of
         CountabilibarSync _ ->
+            True
+
+        StarredPanelMsg (StarredPanel.PostsShown _) ->
             True
 
         _ ->
@@ -1309,6 +1312,9 @@ notifiesPages : Msg -> Bool
 notifiesPages msg =
     case msg of
         CountabilibarSync _ ->
+            False
+
+        StarredPanelMsg (StarredPanel.PostsShown _) ->
             False
 
         PostsCacheMsg _ ->

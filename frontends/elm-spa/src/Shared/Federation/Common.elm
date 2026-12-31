@@ -1,4 +1,4 @@
-module Shared.Federation.Common exposing (BlueskyAuth, Thread, anonymousBlueskyAuth, anonymousSearchHost, blueskyAuthFor, emptyThread, jsonResolver, jsonResolverWithHeaders, maxServerStarPages, maxServerStars, nonEmpty, publicBlueskyAppViewHost, sensitiveMediaHiddenId)
+module Shared.Federation.Common exposing (BlueskyAuth, Thread, anonymousBlueskyAuth, anonymousSearchHost, blueskyAuthFor, emptyResolver, emptyThread, jsonResolver, jsonResolverWithHeaders, maxServerStarPages, maxServerStars, nonEmpty, publicBlueskyAppViewHost, sensitiveMediaHiddenId)
 
 {-| Small helpers shared across Rellm's federation-protocol integrations -- currently
 `Shared.Federation.Mastodon`/`Bluesky`'s own post-fetching, and `Shared.AccountsPanel`'s Mastodon/
@@ -144,6 +144,30 @@ jsonResolverWithHeaders decoder onBadStatus =
 
                 Http.BadStatus_ metadata body ->
                     Err (onBadStatus metadata body)
+
+                Http.NetworkError_ ->
+                    Err Http.NetworkError
+
+                Http.Timeout_ ->
+                    Err Http.Timeout
+
+                Http.BadUrl_ url ->
+                    Err (Http.BadUrl url)
+        )
+
+
+{-| `jsonResolver` for a call that answers with nothing: any good status is success.
+-}
+emptyResolver : Http.Resolver Http.Error ()
+emptyResolver =
+    Http.stringResolver
+        (\response ->
+            case response of
+                Http.GoodStatus_ _ _ ->
+                    Ok ()
+
+                Http.BadStatus_ metadata _ ->
+                    Err (Http.BadStatus metadata.statusCode)
 
                 Http.NetworkError_ ->
                     Err Http.NetworkError

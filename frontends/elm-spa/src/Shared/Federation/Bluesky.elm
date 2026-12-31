@@ -26,7 +26,9 @@ module Shared.Federation.Bluesky exposing
     , fetchAuthorFeed
     , fetchFollowers
     , fetchFollows
+    , fetchBookmarks
     , fetchLikes
+    , setBookmark
     , fetchEmbeddedPost
     , fetchPost
     , fetchPostWithQuotes
@@ -80,7 +82,7 @@ import Proto.Rellm.MediaConversion exposing (MediaConversion(..))
 import Proto.Rellm.PostContext exposing (PostContext(..))
 import Proto.Rellm.Visibility exposing (Visibility(..))
 import Shared.Conversions exposing (int64FromInt, posixToTimestamp)
-import Shared.Federation.Common exposing (BlueskyAuth, Thread, anonymousBlueskyAuth, jsonResolver, maxServerStarPages, maxServerStars, nonEmpty, sensitiveMediaHiddenId)
+import Shared.Federation.Common exposing (BlueskyAuth, Thread, anonymousBlueskyAuth, emptyResolver, jsonResolver, maxServerStarPages, maxServerStars, nonEmpty, sensitiveMediaHiddenId)
 import SocialMediaEmbed
 import Task exposing (Task)
 import Time
@@ -1216,6 +1218,82 @@ cursor is.
 fetchLikes : BlueskyAuth -> String -> Task Http.Error ( List Post, Bool )
 fetchLikes auth actor =
     likesFrom auth actor Nothing [] 1
+
+
+{-| `app.bsky.bookmark.getBookmarks`: the connected account's own saved posts, newest first, paged like `fetchLikes`. Saves are
+private, so only the account itself can read them. One whose post is gone or blocked is left out.
+-}
+fetchBookmarks : BlueskyAuth -> Task Http.Error ( List Post, Bool )
+fetchBookmarks auth =
+    bookmarksFrom auth Nothing [] 1
+
+
+bookmarksFrom : BlueskyAuth -> Maybe String -> List Post -> Int -> Task Http.Error ( List Post, Bool )
+bookmarksFrom auth cursor collected page =
+    Http.task
+        { method = "GET"
+        , headers = readHeaders auth
+        , url = readHost auth ++ "/xrpc/app.bsky.bookmark.getBookmarks?limit=100" ++ cursorParam cursor
+        , body = Http.emptyBody
+        , resolver =
+            jsonResolver
+                (Decode.map2 Tuple.pair
+                    (Decode.field "bookmarks" (Decode.list (Decode.maybe (Decode.field "item" searchDecoder))) |> Decode.map (List.filterMap identity))
+                    (Decode.maybe (Decode.field "cursor" Decode.string) |> Decode.map (Maybe.andThen nonEmpty))
+                )
+                (\metadata _ -> Http.BadStatus metadata.statusCode)
+        , timeout = Just 10000
+        }
+        |> Task.andThen
+            (\( bookmarks, next ) ->
+                let
+                    all : List Post
+                    all =
+                        collected ++ List.map toPost bookmarks
+                in
+                if next == Nothing then
+                    Task.succeed ( List.take maxServerStars all, List.length all > maxServerStars )
+
+                else if List.length all >= maxServerStars || page >= maxServerStarPages then
+                    Task.succeed ( List.take maxServerStars all, True )
+
+                else
+                    -- As `likesFrom`: a later page failing keeps what is loaded.
+                    bookmarksFrom auth next all (page + 1)
+                        |> Task.onError
+                            (\err ->
+                                if isTokenRejection err then
+                                    Task.fail err
+
+                                else
+                                    Task.succeed ( List.take maxServerStars all, True )
+                            )
+            )
+
+
+{-| Saves the post at `uri` for the connected account, or takes it off its saved posts (`app.bsky.bookmark.createBookmark`/
+`deleteBookmark`). Unlike a like this is no record in the account's repository, just the AppView's own private note, so it shows in
+`fetchBookmarks` at once and both are fine to repeat.
+-}
+setBookmark : Bool -> BlueskyAuth -> String -> Task Http.Error ()
+setBookmark save auth uri =
+    let
+        call : String -> List ( String, Encode.Value ) -> Task Http.Error ()
+        call method fields =
+            Http.task
+                { method = "POST"
+                , headers = readHeaders auth
+                , url = readHost auth ++ "/xrpc/app.bsky.bookmark." ++ method
+                , body = Http.jsonBody (Encode.object (( "uri", Encode.string uri ) :: fields))
+                , resolver = emptyResolver
+                , timeout = Just 10000
+                }
+    in
+    if save then
+        fetchPostRef auth uri |> Task.andThen (\ref -> call "createBookmark" [ ( "cid", Encode.string ref.cid ) ])
+
+    else
+        call "deleteBookmark" []
 
 
 likesFrom : BlueskyAuth -> String -> Maybe String -> List Post -> Int -> Task Http.Error ( List Post, Bool )

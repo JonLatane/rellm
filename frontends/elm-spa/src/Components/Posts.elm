@@ -2,6 +2,7 @@ module Components.Posts exposing
     ( ContentCollapse
     , FederatedPostId(..)
     , FeedOrder(..)
+    , StarsView
     , allModerations
     , allowedVisibilities
     , commentCountText
@@ -16,6 +17,8 @@ module Components.Posts exposing
     , hasHiddenSensitiveMedia
     , isAuthor
     , isFederatedHost
+    , mapStarsView
+    , readOnlyStars
     , mediaEditButton
     , tagsEditButton
     , mediaServer
@@ -423,36 +426,101 @@ postSyncDestinationsView availableSyncDestinations isPushing pushError onPush on
     SyncDestinations.syncDestinationsView post.syncDestinations availableSyncDestinations (not (List.isEmpty post.media)) isPushing pushError onPush onDelete
 
 
+{-| A post's star and save buttons as they stand for the viewer -- made by `Shared.StarredPanel.starsView`, which is the one place
+that knows (a star can be on any of the viewer's accounts, and the count adds up several servers').
+-}
+type alias StarsView msg =
+    { count : Int
+    , starred : Bool
+    , onStar : Maybe msg
+    , saved : Bool
+
+    -- `Nothing` where nothing can be saved (no account): then there is no save button.
+    , onSave : Maybe msg
+    }
+
+
+{-| For a page to route the buttons' `Shared.StarredPanel.Msg`s through its own.
+-}
+mapStarsView : (a -> b) -> StarsView a -> StarsView b
+mapStarsView toMsg stars =
+    { count = stars.count
+    , starred = stars.starred
+    , onStar = Maybe.map toMsg stars.onStar
+    , saved = stars.saved
+    , onSave = Maybe.map toMsg stars.onSave
+    }
+
+
+{-| `post`'s stars where it can be neither starred nor saved: a quoted card, a preview.
+-}
+readOnlyStars : Post -> StarsView msg
+readOnlyStars post =
+    { count = postStarCount post, starred = False, onStar = Nothing, saved = False, onSave = Nothing }
+
+
 {-| The "★ N" star button of a post's meta line -- clickable (unless
-`onStarClicked` is `Nothing`, e.g. its server isn't resolvable) to star/unstar
+`onStar` is `Nothing`, e.g. its server isn't resolvable) to star/unstar
 the post (see `Shared.StarredPanel`), filling with `postServerHost`'s
 `primaryAnchorColor` (`.post-star.starred`, see `UI.EmittedStylesheet`) and
-animating the fill via `transition` in `posts.css` when `starred` flips.
-`stopPropagation`/`preventDefault` keep a click here from also following
+animating the fill via `transition` in `posts.css` when `starred` flips -- and the save button beside it, a bookmark that fills
+the same way. `stopPropagation`/`preventDefault` keep a click here from also following
 `postCard`'s enclosing link.
 -}
-starButton : String -> Bool -> Maybe msg -> Post -> Html msg
-starButton postServerHost starred onStarClicked post =
-    span
-        (classes
-            (hostnameToCSSClass postServerHost
-                :: "post-star"
-                :: (if starred then
-                        [ "starred" ]
+starButton : String -> StarsView msg -> Html msg
+starButton postServerHost stars =
+    let
+        mark : String -> String -> Bool -> Maybe msg -> List (Html msg) -> Html msg
+        mark markClass label on maybeMsg =
+            span
+                (classes
+                    (hostnameToCSSClass postServerHost
+                        :: "post-star"
+                        :: markClass
+                        :: (if on then
+                                [ "starred" ]
 
-                    else
-                        []
-                   )
-            )
-            :: (case onStarClicked of
-                    Just msg ->
-                        [ stopPropagationAndPreventDefaultOnClick msg ]
+                            else
+                                []
+                           )
+                    )
+                    :: title label
+                    :: (case maybeMsg of
+                            Just msg ->
+                                [ stopPropagationAndPreventDefaultOnClick msg
+                                , attribute "role" "button"
+                                , attribute "aria-label" label
+                                , attribute "aria-pressed"
+                                    (if on then
+                                        "true"
 
-                    Nothing ->
-                        []
-               )
-        )
-        [ text ("★ " ++ String.fromInt (postStarCount post)) ]
+                                     else
+                                        "false"
+                                    )
+                                ]
+
+                            Nothing ->
+                                []
+                       )
+                )
+
+        labelOf : String -> String -> Bool -> String
+        labelOf add remove on =
+            if on then
+                remove
+
+            else
+                add
+    in
+    span [ class "post-marks" ]
+        [ mark "post-star-count" (labelOf "Star" "Unstar" stars.starred ++ " (" ++ String.fromInt stars.count ++ ")") stars.starred stars.onStar [ text ("★ " ++ String.fromInt stars.count) ]
+        , case stars.onSave of
+            Just _ ->
+                mark "post-save" (labelOf "Save" "Unsave" stars.saved) stars.saved stars.onSave [ span [ class "post-save-icon" ] [] ]
+
+            Nothing ->
+                text ""
+        ]
 
 
 {-| A single `Post` timestamp, formatted the same way
@@ -774,24 +842,24 @@ push/delete controls render nowhere else. Ignored entirely by the `REPLY` fallba
 below -- a reply is never synced to anything.
 
 -}
-postCard : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> Bool -> Bool -> Maybe msg -> Bool -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Html msg -> Post -> Html msg
-postCard time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current starred onStarClicked showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post =
+postCard : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> Bool -> StarsView msg -> Bool -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Html msg -> Post -> Html msg
+postCard time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current stars showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post =
     -- A federated reply still gets the full-card-link `postCardView` (content preview, no title) --
     -- `replyCard` has no card-wide link overlay, which a Starred/feed card needs; only a real thread
     -- (`Components.FederatedThread`) calls `replyCard` directly for federated replies.
     if post.context == REPLY && not (isFederatedHost postServerHost) then
-        replyCard time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked 0 True False False Nothing Nothing Nothing Nothing Nothing starred onStarClicked post
+        replyCard time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked 0 True False False Nothing Nothing Nothing Nothing Nothing stars post
 
     else
-        postCardView time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current starred onStarClicked showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post
+        postCardView time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current stars showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post
 
 
 {-| The plain (non-`REPLY`) rendering `postCard` falls back to -- see its own
 doc comment above for why `REPLY` posts instead defer entirely to
 `replyCard`.
 -}
-postCardView : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> Bool -> Bool -> Maybe msg -> Bool -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Html msg -> Post -> Html msg
-postCardView time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current starred onStarClicked showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post =
+postCardView : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> Bool -> StarsView msg -> Bool -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Html msg -> Post -> Html msg
+postCardView time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked extraSmallMedia current stars showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete quoteView post =
     div
         [ classes
             ([ "post-card"
@@ -905,7 +973,7 @@ postCardView time viewingServerHost postServerHost maybeServer maybeAccount onMe
                 )
             , span [ class "post-meta-right" ]
                 [ timestampsText time post
-                , starButton postServerHost starred onStarClicked post
+                , starButton postServerHost stars
                 , text (commentCountText post)
                 ]
             ]
@@ -1058,11 +1126,10 @@ replyCard :
     -> Maybe msg
     -> Maybe msg
     -> Maybe msg
-    -> Bool
-    -> Maybe msg
+    -> StarsView msg
     -> Post
     -> Html msg
-replyCard time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked depth loaded loading collapsed onReplyClicked onEditClicked onDeleteClicked onLoadRepliesClicked onToggleCollapsedClicked starred onStarClicked post =
+replyCard time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked depth loaded loading collapsed onReplyClicked onEditClicked onDeleteClicked onLoadRepliesClicked onToggleCollapsedClicked stars post =
     div
         [ class "post-reply-item"
         , style "margin-left" (String.fromInt (min depth 8 * 20) ++ "px")
@@ -1111,7 +1178,7 @@ replyCard time viewingServerHost postServerHost maybeServer maybeAccount onMedia
 
                 Nothing ->
                     text ""
-            , starButton postServerHost starred onStarClicked post
+            , starButton postServerHost stars
             , replyStatusButton loaded loading collapsed onLoadRepliesClicked onToggleCollapsedClicked post
             ]
         ]
@@ -1296,8 +1363,8 @@ a Post's own dedicated page) always renders the content in full, with no toggle 
 caller's own measurement, not decided in here.
 
 -}
-postDetail : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> msg -> Maybe msg -> (String -> msg) -> Bool -> Maybe msg -> msg -> Maybe msg -> Html msg -> Html msg -> Html msg -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Maybe (ContentCollapse msg) -> Html msg -> Post -> Html msg
-postDetail time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked readOnly onMediaEditClicked onGenerateMediaClicked onMediaLayoutChanged starred onStarClicked onEditClicked onQuoteClicked visibilityView moderationView tagsEditView availableSyncDestinations isPushing pushError onPush onDelete contentCollapse quoteView post =
+postDetail : SharedTime.Model -> String -> String -> Maybe RellmServer -> Maybe RellmAccount -> (String -> msg) -> MediaRenderer.Model -> (String -> msg) -> Bool -> msg -> Maybe msg -> (String -> msg) -> StarsView msg -> msg -> Maybe msg -> Html msg -> Html msg -> Html msg -> Maybe (List SyncDestination) -> (String -> Bool) -> (String -> Maybe String) -> (String -> msg) -> (String -> String -> msg) -> Maybe (ContentCollapse msg) -> Html msg -> Post -> Html msg
+postDetail time viewingServerHost postServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked readOnly onMediaEditClicked onGenerateMediaClicked onMediaLayoutChanged stars onEditClicked onQuoteClicked visibilityView moderationView tagsEditView availableSyncDestinations isPushing pushError onPush onDelete contentCollapse quoteView post =
     div [ classes [ "post-detail", hostnameToCSSClass postServerHost, "border-color-primary-anchor-50" ] ]
         [ div [ class "post-detail-title-row" ]
             [ if post.context == POST then
@@ -1374,7 +1441,7 @@ postDetail time viewingServerHost postServerHost maybeServer maybeAccount onMedi
                 ]
             , span [ class "post-meta-right" ]
                 [ timestampsText time post
-                , starButton postServerHost starred onStarClicked post
+                , starButton postServerHost stars
                 , quoteButton onQuoteClicked
                 , text (commentCountText post)
                 ]
@@ -2215,14 +2282,12 @@ allowedVisibilities permissions context currentVisibility =
             )
 
 
-{-| A post's star count -- `unauthenticatedStarCount` is a protobuf `int64`,
-which `protoc-gen-elm` represents as `Protobuf.Types.Int64.Int64` rather than
-plain `Int` since it may exceed JS's safe integer range in general; star
-counts never will, so this is a safe, simple conversion for display.
+{-| The stars a post's own server or network says it has: accounts' plus unauthenticated ones (a Mastodon/Bluesky post's are all in
+the latter). `Shared.StarredPanel.starsView` adds other servers'.
 -}
 postStarCount : Post -> Int
 postStarCount post =
-    int64ToInt post.unauthenticatedStarCount
+    int64ToInt post.authenticatedStarCount + int64ToInt post.unauthenticatedStarCount
 
 
 {-| Whether a content preview (this module's own `postCardView`, and `Components.Events.eventCard`, which

@@ -817,8 +817,8 @@ mirroring `Components.Posts.postCard`'s stretched-link-overlay card shape.
 Renders nothing if `event.post` is unset (shouldn't happen in practice --
 every `Event` is created with one -- but the field is optional on the wire).
 
-`starred`/`onStarClicked` drive the bottom-right star button, same as
-`Components.Posts.postCard`'s own -- but keyed on `occasion.post` (the
+`stars` drives the bottom-right star and save buttons, same as
+`Components.Posts.postCard`'s own -- but is of `occasion.post` (the
 `Occasion`'s own `Post`), not `event.post`: an `Event`'s recurring
 occasions each get their own independent star/comment count, the same way
 each one gets its own `Post` row in the database (see `events.proto`'s own
@@ -868,8 +868,7 @@ eventCard :
     -> MediaRenderer.Model
     -> (String -> msg)
     -> MediaRenderer.MediaSize
-    -> Bool
-    -> Maybe msg
+    -> Posts.StarsView msg
     -> Bool
     -> Bool
     -> Bool
@@ -882,7 +881,7 @@ eventCard :
     -> Event
     -> Occasion
     -> Html msg
-eventCard time viewingServerHost eventServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked mediaSizing starred onStarClicked current showSyncSource showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete slots event occasion =
+eventCard time viewingServerHost eventServerHost maybeServer maybeAccount onMediaClicked mediaPlayState onMediaPlayClicked mediaSizing stars current showSyncSource showSyncDestinations availableSyncDestinations isPushing pushError onPush onDelete slots event occasion =
     case event.post of
         Nothing ->
             text ""
@@ -991,7 +990,7 @@ eventCard time viewingServerHost eventServerHost maybeServer maybeAccount onMedi
                     , case occasion.post of
                         Just occasionPost ->
                             span [ class "post-meta-right" ]
-                                [ Posts.starButton eventServerHost starred onStarClicked occasionPost
+                                [ Posts.starButton eventServerHost stars
                                 , text (Posts.commentCountText occasionPost)
                                 ]
 
