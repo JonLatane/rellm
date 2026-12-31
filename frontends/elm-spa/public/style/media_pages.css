@@ -197,6 +197,23 @@
   pointer-events: none;
 }
 
+/* Items just appear and go. (`!important`: `UI.Flip` writes the fade and scale as inline styles.) */
+@media (prefers-reduced-motion: reduce) {
+  .media-feed-items>.flip-animated-item {
+    transition: none;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .media-feed-items>.flip-animated-item.flip-collapsed {
+    grid-template-rows: 1fr;
+  }
+
+  .media-feed-items>.flip-animated-item.is-leaving {
+    display: none;
+  }
+}
+
 /* Video: a responsive grid of cards, each the shape of its video (`MediaRenderer.videoCardShape`). */
 .media-feed-videos .media-feed-items {
   display: grid;

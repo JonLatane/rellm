@@ -5,6 +5,7 @@ module Components.MediaFeed exposing
     , applyEdit
     , creditsLine
     , galleryItems
+    , itemsFrom
     , init
     , mergeByRecency
     , replaceMedia
@@ -652,7 +653,16 @@ updateFeeds shared msg model =
                 items : List FedMedia.Item
                 items =
                     Dict.get key model.federated
-                        |> Maybe.map (.items >> galleryItems itemId)
+                        |> Maybe.map
+                            (.items
+                                >> (if model.kind == Audio then
+                                        itemsFrom itemId
+
+                                    else
+                                        identity
+                                   )
+                                >> galleryItems itemId
+                            )
                         |> Maybe.withDefault []
             in
             case items |> List.filter (\item -> item.id == itemId) |> List.head of
@@ -912,6 +922,23 @@ entries shared model =
                             |> List.map FedEntry
                     )
            )
+
+
+{-| The items from `itemId` on: what the player goes on with after it. Taken before `galleryItems`, so that a track which is there both
+before and after the clicked one is still played after it. Pure so it's unit-testable.
+-}
+itemsFrom : String -> List FedMedia.Item -> List FedMedia.Item
+itemsFrom itemId items =
+    case items of
+        [] ->
+            []
+
+        first :: rest ->
+            if first.id == itemId then
+                items
+
+            else
+                itemsFrom itemId rest
 
 
 {-| The items a viewer or player opened on `itemId` goes through: one for each file, since both go by the file's ID, and two posts can

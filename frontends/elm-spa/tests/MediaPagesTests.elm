@@ -69,8 +69,14 @@ suite =
                     items =
                         [ item "1/a" "a", item "1/b" "b", item "2/a" "a", item "3/c" "c", item "4/b" "b" ]
                 in
-                ( MediaFeed.galleryItems "2/a" items |> List.map .id, MediaFeed.galleryItems "1/a" items |> List.map .id )
-                    |> Expect.equal ( [ "1/b", "2/a", "3/c" ], [ "1/a", "1/b", "3/c" ] )
+                [ MediaFeed.galleryItems "2/a" items
+                , MediaFeed.galleryItems "1/a" items
+
+                -- The player goes on from the clicked track, a repeat of an earlier one included.
+                , MediaFeed.itemsFrom "1/b" items |> MediaFeed.galleryItems "1/b"
+                ]
+                    |> List.map (List.map .id)
+                    |> Expect.equal [ [ "1/b", "2/a", "3/c" ], [ "1/a", "1/b", "3/c" ], [ "1/b", "2/a", "3/c" ] ]
         , describe "MediaFeed.singleReference"
             [ test "keeps exactly the one reference, even when two entries share its id (two posts with the same video)" <|
                 \_ ->
