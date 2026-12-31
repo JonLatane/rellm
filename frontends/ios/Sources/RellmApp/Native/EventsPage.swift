@@ -305,7 +305,7 @@ struct EventsBarAccessory: View {
             toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
             showAll: { model.showAll() },
             failures: model.failures,
-            inset: CountabilibarView.inBar)
+            inBar: true)
     }
 }
 

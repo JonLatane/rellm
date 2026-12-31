@@ -89,7 +89,7 @@ private struct UsersBarAccessory: View {
             toggleSource: { source in Task { await model.toggle(source: source) } }, toggleAuthor: { _ in },
             showAll: { Task { await model.showAll() } },
             failures: model.failures,
-            noun: "people", showsAuthors: false, inset: CountabilibarView.inBar)
+            noun: "people", showsAuthors: false, inBar: true)
     }
 }
 

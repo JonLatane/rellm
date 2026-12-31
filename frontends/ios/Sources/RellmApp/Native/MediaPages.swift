@@ -105,7 +105,7 @@ private struct MediaBarAccessory: View {
     var body: some View {
         CountabilibarView(
             chips: model.chips, hasHidden: model.bar.hasHidden, toggleSource: { model.toggle(source: $0) }, toggleAuthor: { model.toggle(author: $0) },
-            showAll: { model.showAll() }, noun: "items", inset: CountabilibarView.inBar)
+            showAll: { model.showAll() }, noun: "items", inBar: true)
     }
 }
 

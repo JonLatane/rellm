@@ -26,6 +26,11 @@ struct SourceStyle: Equatable {
     var wash: Color { Color(hex: theme.theme.primaryColor).opacity(ServerTheme.cardWashAlpha) }
     /// `text-color-primary-anchor` / `post-star.starred`.
     var anchor: Color { Color(hex: theme.theme.primaryAnchorColor) }
+    /// `text-color-nav-anchor`: the navigation color in the shade that reads on the page.
+    var navAnchor: Color { theme.navAnchor }
+    /// The navigation color as a fill, and what is written on it.
+    var nav: Color { Color(hex: theme.theme.navColor) }
+    var onNav: Color { Color(hex: theme.theme.navTextColor) }
     var primary: Color { theme.bar }
     var onPrimary: Color { theme.onBar }
 
