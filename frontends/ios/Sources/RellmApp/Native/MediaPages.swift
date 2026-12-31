@@ -129,8 +129,10 @@ struct MediaListContent: View {
     /// What the gallery zooms open from and back to (iOS 18+): each photo's tile.
     @Namespace private var zoomSpace
     @State private var searchText = ""
+    @State private var arrivals = Arrivals()
 
     var body: some View {
+        let _ = arrivals.note(model.items.map(\.id))
         LazyVStack(alignment: .leading, spacing: 12) {
             searchField
             if !model.failedHosts.isEmpty {
@@ -140,6 +142,8 @@ struct MediaListContent: View {
             content
             footer
         }
+        // As the posts feed: what lands opens where it belongs, and the rest slides out of its way.
+        .animatedReorder(model.items.map(\.id))
         .padding(.horizontal, 12)
         .task { await model.loadIfNeeded() }
         .fullScreenCover(item: $viewing) { item in
@@ -184,6 +188,7 @@ struct MediaListContent: View {
             VideoColumns(items: model.items) { item in
                 VideoCard(item: item, showsSource: model.sources.count > 1, accountId: model.owner?.accountId, actions: actions(for: item))
                     .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
+                    .arriving(arrivals, item.id)
             }
         case .image?:
             // A photo gallery: square tiles, each captioned with its title, author and (when several servers are merged) server.
@@ -195,6 +200,7 @@ struct MediaListContent: View {
                     }
                         .imageZoomSource(id: item.id, in: zoomSpace)
                         .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
+                        .arriving(arrivals, item.id)
                 }
             }
         default:
@@ -202,6 +208,7 @@ struct MediaListContent: View {
             ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
                 MediaRow(item: item, showsSource: model.owner == nil && model.sources.count > 1, actions: actions(for: item)) { open(item, at: index, from: $0) }
                     .onAppear { Task { await model.loadMoreIfNeeded(after: item) } }
+                    .arriving(arrivals, item.id)
             }
         }
     }
@@ -1097,7 +1104,8 @@ struct MediaDetails: View {
             if let description = item.description, !description.isEmpty { Text(description).font(.subheadline) }
             if let author = item.authorName { row("By", author) }
             if let date = item.createdAt { row("Added", date.formatted(date: .abbreviated, time: .omitted)) }
-            row("Size", ByteFormat.string(item.originalBytes))
+            // (No network says how big its files are.)
+            if item.originalBytes > 0 { row("Size", ByteFormat.string(item.originalBytes)) }
             ForEach(item.credits, id: \.label) { row($0.label, $0.value) }
             row("Server", item.source.host)
         }

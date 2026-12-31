@@ -21,6 +21,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -231,14 +232,17 @@ fun ExportButton(target: org.rellm.core.feed.FeedExportTarget?) {
 @Composable
 private fun EventList(events: EventsModel) {
     val agenda = events.agenda
+    val arrivals = rememberArrivals(agenda.flatMap { (day, list) -> listOf("day:$day") + list.map { "$day:${it.id}" } })
     if (agenda.isEmpty()) { EmptyState(if (events.loading) "Loading events…" else "No upcoming events"); return }
     val format = DateTimeFormatter.ofPattern("EEEE, MMMM d")
     LazyColumn(Modifier.fillMaxSize()) {
         for ((day, list) in agenda) {
-            item("day:$day") { Text(format.format(day), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontWeight = FontWeight.SemiBold, color = LocalAppTheme.current.muted) }
+            item("day:$day") { Text(format.format(day), Modifier.animateItem(null, arrivals.slide(), ArrivalState.fadeOut).arriving(arrivals, "day:$day").padding(horizontal = 16.dp, vertical = 8.dp), fontWeight = FontWeight.SemiBold, color = LocalAppTheme.current.muted) }
             items(list, key = { "$day:${it.id}" }) {
                 // (An event of several days is here once for each, and each has a player of its own.)
-                CompositionLocalProvider(LocalMediaScope provides "${LocalMediaScope.current}/$day") { EventCard(it, events.calendar) }
+                CompositionLocalProvider(LocalMediaScope provides "${LocalMediaScope.current}/$day") {
+                    Box(Modifier.animateItem(null, arrivals.slide(), ArrivalState.fadeOut).arriving(arrivals, "$day:${it.id}")) { EventCard(it, events.calendar) }
+                }
             }
         }
         item("end") { Box(Modifier.padding(32.dp)) }
@@ -248,16 +252,26 @@ private fun EventList(events: EventsModel) {
 @Composable
 private fun EventGrid(events: EventsModel) {
     val list = events.upcoming
+    val arrivals = rememberArrivals(list.map { it.id })
     if (list.isEmpty()) { EmptyState(if (events.loading) "Loading events…" else "No upcoming events"); return }
-    LazyVerticalGrid(GridCells.Adaptive(300.dp), Modifier.fillMaxSize()) { gridItems(list, key = { it.id }) { EventCard(it, events.calendar) } }
+    LazyVerticalGrid(GridCells.Adaptive(300.dp), Modifier.fillMaxSize()) {
+        gridItems(list, key = { it.id }) {
+            Box(Modifier.animateItem(null, arrivals.slide(), ArrivalState.fadeOut).arriving(arrivals, it.id)) { EventCard(it, events.calendar) }
+        }
+    }
 }
 
 @Composable
 private fun EventRow(events: EventsModel) {
     val list = events.upcoming
+    val arrivals = rememberArrivals(list.map { it.id })
     if (list.isEmpty()) { EmptyState(if (events.loading) "Loading events…" else "No upcoming events"); return }
     LazyRow(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
-        items(list, key = { it.id }) { Box(Modifier.width(300.dp)) { EventCard(it, events.calendar, compact = true) } }
+        items(list, key = { it.id }) {
+            Box(Modifier.animateItem(null, arrivals.slide(), ArrivalState.fadeOut).arriving(arrivals, it.id, Orientation.Horizontal).width(300.dp)) {
+                EventCard(it, events.calendar, compact = true)
+            }
+        }
     }
 }
 

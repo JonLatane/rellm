@@ -1,5 +1,9 @@
 package org.rellm.app.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import org.rellm.core.HomeConfig
 import org.rellm.core.NavigationTab
 import org.rellm.core.PredefinedPage
+import org.rellm.core.feed.Arrivals
 import org.rellm.core.feed.EventLayout
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -238,7 +244,15 @@ class PinnedPostsModel(private val app: org.rellm.app.AppModel) {
 @Composable
 private fun PinnedPostsSection(pinned: PinnedPostsModel, modifier: Modifier = Modifier) {
     val model = LocalModel.current
-    if (pinned.posts.isEmpty() && !pinned.loading) return
+    val arrivals = rememberArrivals(pinned.posts.map { it.id })
+    // (Not a lazy list, so the posts just unpinned are kept here until they have faded out.)
+    var settled by remember { mutableStateOf(pinned.posts) }
+    LaunchedEffect(pinned.posts) {
+        delay(Arrivals.DURATION_MILLIS + 100L)
+        settled = pinned.posts
+    }
+    val rows = Arrivals.withLeaving(pinned.posts, settled) { it.id }
+    if (rows.isEmpty() && !pinned.loading) return
     var collapsed by remember { mutableStateOf(model.prefs.homePinnedCollapsed) }
     Column(modifier) {
         Row(
@@ -253,7 +267,15 @@ private fun PinnedPostsSection(pinned: PinnedPostsModel, modifier: Modifier = Mo
         androidx.compose.animation.AnimatedVisibility(!collapsed) {
             Column {
                 if (pinned.loading && pinned.posts.isEmpty()) Loading()
-                CompositionLocalProvider(LocalMediaScope provides "pinned") { for (post in pinned.posts) PostCard(post) }
+                CompositionLocalProvider(LocalMediaScope provides "pinned") {
+                    for (post in rows) key(post.id) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            pinned.posts.any { it.id == post.id },
+                            enter = EnterTransition.None,
+                            exit = shrinkVertically(tween(Arrivals.DURATION_MILLIS)) + fadeOut(ArrivalState.fadeOut),
+                        ) { Box(Modifier.arriving(arrivals, post.id)) { PostCard(post) } }
+                    }
+                }
             }
         }
     }

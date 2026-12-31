@@ -6,13 +6,13 @@ module Shared.Federation.Media exposing
     , plainTitle
     )
 
-{-| The video and audio of Mastodon/Bluesky _posts_, for the Video and Audio pages (`Components.MediaFeed`):
+{-| The videos, audio and images of Mastodon/Bluesky _posts_, for the Video, Audio and Images pages (`Components.MediaFeed`):
 unlike a Rellm server, neither network has a media library to list, so these pages search/scan posts and keep
-the ones that carry a video or an audio file (`itemsOf`). An `Item` is one such attachment together with the
+the ones that carry what the page lists (`itemsOf`). An `Item` is one such attachment together with the
 `Post` it came in, which is where its author, text, date and link live.
 
-Neither network can be asked for "only posts with video/audio" directly (Mastodon's `only_media` includes
-images; Bluesky's search has no media filter at all), so `collect` pages through a source until it has found
+Neither network can be asked for "only posts with video" (or audio, or images) directly (Mastodon's `only_media` means
+any kind; Bluesky's search has no media filter at all), so `collect` pages through a source until it has found
 enough of what it was asked for, or has run out of patience (`maxPages`).
 
 -}
@@ -26,9 +26,10 @@ import Task exposing (Task)
 type Kind
     = VideoKind
     | AudioKind
+    | ImageKind
 
 
-{-| One video or audio attachment. `host` is the `"mastodon:" ++ instance` / `"bluesky:" ++ ...` tag its feed
+{-| One attachment. `host` is the `"mastodon:" ++ instance` / `"bluesky:" ++ ...` tag its feed
 is keyed by (what every card treats as its server). `id` is unique across the feed (`post.id ++ "/" ++
 media.id`), unlike `media.id` alone, which a quote or repost could repeat.
 -}
@@ -48,7 +49,7 @@ wanted =
     12
 
 
-{-| The most source pages one `collect` will read -- a source with very little video/audio mustn't be scanned
+{-| The most source pages one `collect` will read -- a source with very little of it mustn't be scanned
 forever for one load.
 -}
 maxPages : Int
@@ -77,7 +78,7 @@ itemsOf kind host posts =
             )
 
 
-{-| Whether `media` is a video or an audio file, by the content type (`video/*`, `audio/*`) its first size
+{-| Whether `media` is a video, an audio file or an image, by the content type (`video/*`, `audio/*`, `image/*`) its first size
 carries -- see `Shared.Federation.Mastodon.toMediaReference`/`Bluesky.toVideoMediaReference`.
 -}
 kindOf : MediaReference -> Maybe Kind
@@ -89,6 +90,9 @@ kindOf media =
 
             else if String.startsWith "audio/" contentType then
                 Just AudioKind
+
+            else if String.startsWith "image/" contentType then
+                Just ImageKind
 
             else
                 Nothing

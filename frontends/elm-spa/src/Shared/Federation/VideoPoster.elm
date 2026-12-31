@@ -1,4 +1,4 @@
-module Shared.Federation.VideoPoster exposing (posterUrl)
+module Shared.Federation.VideoPoster exposing (imageThumbnailUrl, posterUrl)
 
 {-| The poster frame (still image) of a Mastodon or Bluesky video, worked out from the video's own URL.
 
@@ -6,7 +6,8 @@ A `MediaReference` has no field to carry the thumbnail a network's API gives nex
 `preview_url`, Bluesky's `app.bsky.embed.video#view.thumbnail`), and neither network needs one: both keep the
 thumbnail next to the video at a predictable path. So wherever a federated video is shown -- a post's media
 (`Components.MediaRenderer`), the Video page's cards, My Media's tiles (`Components.FederatedMyMedia`) --
-`posterUrl` finds it from the URL alone, rather than the proto growing a field.
+`posterUrl` finds it from the URL alone, rather than the proto growing a field. The small copy of an _image_
+(`imageThumbnailUrl`, for the Images page's tiles) is found the same way.
 
 -}
 
@@ -89,3 +90,20 @@ hlsPosterUrl videoUrl =
 
     else
         Nothing
+
+
+{-| The small copy of a Mastodon or Bluesky image that both keep beside the full one: Mastodon's `/small/` for its `/original/`,
+Bluesky's `feed_thumbnail` for its `feed_fullsize`. The image itself, if its URL is neither.
+-}
+imageThumbnailUrl : String -> String
+imageThumbnailUrl imageUrl =
+    if String.contains "/media_attachments/files/" imageUrl then
+        case String.split "/original/" imageUrl of
+            [ before, name ] ->
+                before ++ "/small/" ++ name
+
+            _ ->
+                imageUrl
+
+    else
+        String.replace "/img/feed_fullsize/" "/img/feed_thumbnail/" imageUrl
