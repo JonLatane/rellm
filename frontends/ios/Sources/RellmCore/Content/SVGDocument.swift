@@ -3,56 +3,38 @@ import Foundation
 import FoundationXML
 #endif
 
-/// An SVG file read into a tree of elements, for the subset the app draws (the badges and small logos posts embed:
-/// `<rect>`, `<path>`, `<circle>`, `<text>`, `<image>`, gradients, clip paths). Foundation-only so the reading is testable on
-/// Linux; `SVGImageRenderer` (app) draws it.
-public struct SVGElement: Equatable, Sendable {
-    public var name: String
-    /// Attributes, with the declarations of a `style="..."` attribute folded in (they win, as in CSS).
-    public var attributes: [String: String]
-    public var children: [SVGElement]
-    /// The element's own character data (`<text>`).
-    public var text: String
-
-    public init(name: String, attributes: [String: String] = [:], children: [SVGElement] = [], text: String = "") {
-        self.name = name
-        self.attributes = attributes
-        self.children = children
-        self.text = text
-    }
-
-    public subscript(_ attribute: String) -> String? { attributes[attribute] }
-
-    /// Every element in the tree below this one that has an `id`, by id (gradients and clip paths are looked up by it).
-    public func elementsByID() -> [String: SVGElement] {
-        var result: [String: SVGElement] = [:]
-        func visit(_ element: SVGElement) {
-            if let id = element["id"] { result[id] = element }
-            element.children.forEach(visit)
-        }
-        visit(self)
-        return result
-    }
-}
-
+/// What has to be known and changed about an SVG file before SwiftDraw draws it (`SVGImageRenderer`, app): a post's SVG comes
+/// from anyone, so its cost is bounded here, and what SwiftDraw can't read or shouldn't be given is replaced. Foundation-only,
+/// so it is testable on Linux.
 public enum SVGDocument {
-    /// What a document may cost before it is refused: size, number of elements, depth and text -- an SVG comes from anyone who
-    /// can write a post, and small output dimensions say nothing about how much work its tree and paths are.
+    /// What a document may cost before it is refused: size, number of elements, depth and text. (Small output dimensions say
+    /// nothing about how much work its tree and paths are.)
     public static let maxBytes = 512 * 1024
     public static let maxElements = 4000
     public static let maxDepth = 32
     public static let maxPathBytes = 64 * 1024
-    public static let maxTextBytes = 2048
+    public static let maxTextBytes = 16 * 1024
+    /// Images inside the document past this many are left out.
+    public static let maxEmbeddedImages = 16
+    /// Past this many filtered elements, or filter steps, none is applied: each costs bitmaps of its own.
+    public static let maxFilters = 8
+    public static let maxFilterSteps = 32
 
-    /// The root `<svg>` element of `data`, or nil if it isn't SVG (or is too big or too deep to bother with).
-    public static func parse(_ data: Data) -> SVGElement? {
-        guard data.count <= maxBytes else { return nil }
-        let delegate = Builder()
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        parser.shouldResolveExternalEntities = false
-        guard parser.parse(), !delegate.tooBig, let root = delegate.root, root.name == "svg" else { return nil }
-        return root
+    public struct Prepared: Equatable, Sendable {
+        /// The document to draw.
+        public var data: Data
+        /// Whether its `<filter>`s may be applied; else what they are on is drawn without them.
+        public var appliesFilters: Bool
+    }
+
+    /// `data` made ready to draw, or nil if it isn't SVG (or costs too much to bother with).
+    /// - Parameter embedded: what to draw for an image inside the document (a badge's logo), given its media type and bytes:
+    ///   a PNG, JPEG, WebP or AVIF, or nil to leave it out.
+    public static func prepare(
+        _ data: Data, embedded: (_ mediaType: String, _ data: Data) -> (mediaType: String, data: Data)?
+    ) -> Prepared? {
+        guard data.count <= maxBytes, let document = Rewriter.rewrite(data, embedded: embedded) else { return nil }
+        return Prepared(data: Data(document.output.utf8), appliesFilters: document.appliesFilters)
     }
 
     /// Whether `data` looks like an SVG document (for a server that sends it as the wrong type).
@@ -61,197 +43,162 @@ public enum SVGDocument {
         return head.contains("<svg")
     }
 
-    // MARK: Values
-
-    /// A length like `14`, `14px`, `110%` (of `reference`) as a number; nil if it isn't one.
-    public static func length(_ string: String?, reference: Double = 0) -> Double? {
-        guard var text = string?.trimmingCharacters(in: .whitespaces), !text.isEmpty else { return nil }
-        var percent = false
-        for suffix in ["px", "pt", "%"] where text.hasSuffix(suffix) {
-            text.removeLast(suffix.count)
-            percent = suffix == "%"
-            break
-        }
-        guard let value = Double(text) else { return nil }
-        return percent ? value / 100 * reference : value
-    }
-
-    /// The numbers in a list like `0 0 104 20` or `1,2`.
-    public static func numbers(_ string: String?) -> [Double] {
-        guard let string else { return [] }
-        return string.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\n" || $0 == "\t" }).compactMap { Double($0) }
-    }
-
-    public struct Color: Equatable, Sendable {
-        public var red: Double
-        public var green: Double
-        public var blue: Double
-        public var alpha: Double = 1
-    }
-
-    /// A paint: `none`, a color (`#rgb`, `#rrggbb`, `rgb(...)`, a few names), or a reference `url(#id)`.
-    public enum Paint: Equatable, Sendable {
-        case none
-        case color(Color)
-        case reference(String)
-    }
-
-    public static func paint(_ string: String?) -> Paint? {
-        guard let original = string?.trimmingCharacters(in: .whitespaces), !original.isEmpty else { return nil }
-        let text = original.lowercased()
-        if text == "none" || text == "transparent" { return Paint.none }
-        if text.hasPrefix("url(") {
-            // (The id keeps its own spelling: ids are case-sensitive, and `elementsByID()` has them as written.)
-            guard let open = original.firstIndex(of: "#"), let close = original.firstIndex(of: ")"), open < close else { return Paint.none }
-            return .reference(String(original[original.index(after: open)..<close]).trimmingCharacters(in: CharacterSet(charactersIn: "'\" ")))
-        }
-        return color(text).map { .color($0) }
-    }
-
-    public static func color(_ string: String) -> Color? {
-        let text = string.trimmingCharacters(in: .whitespaces).lowercased()
-        if text.hasPrefix("#") {
-            var hex = String(text.dropFirst())
-            if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
-            guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
-            return Color(
-                red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
-        }
-        if text.hasPrefix("rgb") {
-            guard let open = text.firstIndex(of: "("), let close = text.firstIndex(of: ")"), open < close else { return nil }
-            let parts = text[text.index(after: open)..<close].split(whereSeparator: { $0 == "," || $0 == " " || $0 == "/" })
-            let values = parts.compactMap { part -> Double? in
-                part.hasSuffix("%") ? Double(part.dropLast()).map { $0 * 2.55 } : Double(part)
-            }
-            guard values.count >= 3 else { return nil }
-            return Color(red: values[0] / 255, green: values[1] / 255, blue: values[2] / 255, alpha: values.count > 3 ? values[3] : 1)
-        }
-        switch text {
-        case "black": return Color(red: 0, green: 0, blue: 0)
-        case "white": return Color(red: 1, green: 1, blue: 1)
-        case "red": return Color(red: 1, green: 0, blue: 0)
-        case "green": return Color(red: 0, green: 0.5, blue: 0)
-        case "blue": return Color(red: 0, green: 0, blue: 1)
-        case "yellow": return Color(red: 1, green: 1, blue: 0)
-        case "orange": return Color(red: 1, green: 0.647, blue: 0)
-        case "gray", "grey": return Color(red: 0.5, green: 0.5, blue: 0.5)
-        case "lightgray", "lightgrey": return Color(red: 0.827, green: 0.827, blue: 0.827)
-        case "darkgray", "darkgrey": return Color(red: 0.663, green: 0.663, blue: 0.663)
-        case "currentcolor": return Color(red: 0, green: 0, blue: 0)
-        default: return nil
-        }
-    }
-
-    /// A `transform` attribute as one matrix `[a, b, c, d, e, f]` (`translate`, `scale`, `rotate`, `matrix`, in order).
-    public static func transform(_ string: String?) -> [Double] {
-        var result: [Double] = [1, 0, 0, 1, 0, 0]
-        guard let string else { return result }
-        var rest = Substring(string)
-        while let open = rest.firstIndex(of: "("), let close = rest[open...].firstIndex(of: ")") {
-            let name = rest[rest.startIndex..<open].trimmingCharacters(in: CharacterSet(charactersIn: " ,\n\t"))
-            let values = numbers(String(rest[rest.index(after: open)..<close]))
-            var next: [Double]?
-            switch name {
-            case "translate": next = [1, 0, 0, 1, values.first ?? 0, values.count > 1 ? values[1] : 0]
-            case "scale":
-                let sx = values.first ?? 1
-                next = [sx, 0, 0, values.count > 1 ? values[1] : sx, 0, 0]
-            case "rotate":
-                let angle = (values.first ?? 0) * .pi / 180
-                let (c, s) = (cos(angle), sin(angle))
-                var m: [Double] = [c, s, -s, c, 0, 0]
-                if values.count == 3 {
-                    // Rotation about a point: translate there, rotate, translate back.
-                    let (cx, cy) = (values[1], values[2])
-                    m = multiply([1, 0, 0, 1, cx, cy], multiply(m, [1, 0, 0, 1, -cx, -cy]))
-                }
-                next = m
-            case "matrix": if values.count == 6 { next = values }
-            default: break
-            }
-            if let next { result = multiply(result, next) }
-            rest = rest[rest.index(after: close)...]
-        }
-        return result
-    }
-
-    /// `a` then `b` applied to a point (the matrix product `a * b`).
-    public static func multiply(_ a: [Double], _ b: [Double]) -> [Double] {
-        [
-            a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1],
-            a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3],
-            a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5],
-        ]
-    }
-
     /// The bytes of a `data:` URI (base64 or percent-encoded) and its media type.
     public static func dataURI(_ uri: String) -> (mediaType: String, data: Data)? {
-        guard uri.hasPrefix("data:"), let comma = uri.firstIndex(of: ",") else { return nil }
+        guard uri.lowercased().hasPrefix("data:"), let comma = uri.firstIndex(of: ",") else { return nil }
         let header = uri[uri.index(uri.startIndex, offsetBy: 5)..<comma]
         let payload = String(uri[uri.index(after: comma)...])
-        let parts = header.split(separator: ";").map(String.init)
+        let parts = header.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
         let mediaType = parts.first ?? "text/plain"
         if parts.contains("base64") {
-            guard let data = Data(base64Encoded: payload.filter { !$0.isWhitespace }, options: .ignoreUnknownCharacters) else { return nil }
+            let encoded = (payload.removingPercentEncoding ?? payload).filter { !$0.isWhitespace }
+            guard let data = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters) else { return nil }
             return (mediaType, data)
         }
         guard let decoded = payload.removingPercentEncoding else { return nil }
         return (mediaType, Data(decoded.utf8))
     }
 
-    // MARK: Reading
-
-    private final class Builder: NSObject, XMLParserDelegate {
-        var root: SVGElement?
-        var tooBig = false
-        private var stack: [SVGElement] = []
+    /// One pass over the document that checks it against the limits and writes it out again. What is drawn is what was
+    /// written here, never the file's own text, so nothing can be spelled (character references, entities) so that it is
+    /// missed here and read there.
+    private final class Rewriter: NSObject, XMLParserDelegate {
+        private(set) var output = ""
+        private let embedded: (_ mediaType: String, _ data: Data) -> (mediaType: String, data: Data)?
+        private var root: String?
+        private var isRefused = false
         private var elements = 0
+        private var depth = 0
+        private var contentBytes = 0
+        private var textBytes = 0
+        private var textDepth = 0
+        private var styleDepth = 0
+        private var style = ""
+        private var images = 0
+        private var filters = 0
+        private var filterSteps = 0
+        private var drawsThingsAgain = false
+        private var hasCostlyStep = false
+
+        private init(embedded: @escaping (_ mediaType: String, _ data: Data) -> (mediaType: String, data: Data)?) {
+            self.embedded = embedded
+        }
+
+        static func rewrite(
+            _ data: Data, embedded: (_ mediaType: String, _ data: Data) -> (mediaType: String, data: Data)?
+        ) -> (output: String, appliesFilters: Bool)? {
+            withoutActuallyEscaping(embedded) { embedded in
+                let rewriter = Rewriter(embedded: embedded)
+                let parser = XMLParser(data: data)
+                parser.delegate = rewriter
+                parser.shouldResolveExternalEntities = false
+                guard parser.parse(), !rewriter.isRefused, rewriter.root == "svg" else { return nil }
+                return (rewriter.output, rewriter.appliesFilters)
+            }
+        }
+
+        /// (A filter on something drawn many times over, or set from a style sheet, can't be counted.)
+        private var appliesFilters: Bool {
+            filters <= maxFilters && filterSteps <= maxFilterSteps && !drawsThingsAgain && !hasCostlyStep && !Self.maySetFilter(style)
+        }
+
+        /// Whether CSS may set a filter: it names one, or has a comment or an escape that could be splitting the word.
+        private static func maySetFilter(_ css: String) -> Bool {
+            css.range(of: "filter", options: .caseInsensitive) != nil || css.contains("/*") || css.contains("\\")
+        }
+
+        private static func escaped(_ value: String) -> String {
+            var result = ""
+            for character in value.unicodeScalars {
+                switch character {
+                case "&": result += "&amp;"
+                case "<": result += "&lt;"
+                case ">": result += "&gt;"
+                case "\"": result += "&quot;"
+                // (As they are, an attribute's would be read back as spaces.)
+                case "\n", "\r", "\t": result += "&#\(character.value);"
+                default: result.unicodeScalars.append(character)
+                }
+            }
+            return result
+        }
+
+        /// What to write for an address: an image inside the document is replaced or left out. (SwiftDraw reads a `data:`
+        /// wherever it is in the address, so one that only contains it is left out too.)
+        private func address(_ value: String) -> String {
+            guard value.filter({ !$0.isWhitespace }).lowercased().contains("data:") else { return value }
+            images += 1
+            guard images <= maxEmbeddedImages, let image = dataURI(value.trimmingCharacters(in: .whitespacesAndNewlines)),
+                let drawn = embedded(image.mediaType, image.data)
+            else { return "" }
+            return "data:\(drawn.mediaType);base64,\(drawn.data.base64EncodedString())"
+        }
+
+        /// (Entities can unpack to far more than the file's own size.)
+        private func isWithinSize(adding bytes: Int) -> Bool {
+            contentBytes += bytes
+            return contentBytes <= maxBytes
+        }
+
+        private static func localName(_ name: String) -> String { name.split(separator: ":").last.map(String.init) ?? name }
 
         func parser(
             _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?,
-            attributes attributeDict: [String: String]
+            attributes: [String: String]
         ) {
+            let name = Self.localName(elementName)
+            if root == nil { root = name }
             elements += 1
-            if elements > SVGDocument.maxElements || stack.count >= SVGDocument.maxDepth {
-                tooBig = true
-                parser.abortParsing()
-                return
-            }
-            var attributes = attributeDict
-            if let style = attributes["style"] {
-                for declaration in style.split(separator: ";") {
-                    let pair = declaration.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-                    if pair.count == 2 { attributes[pair[0]] = pair[1] }
-                }
-            }
+            depth += 1
             // (A polygon's `points` are geometry as much as a path's `d`.)
-            if let path = attributes["d"], path.utf8.count > SVGDocument.maxPathBytes {
-                tooBig = true
-                parser.abortParsing()
-                return
+            let geometry = max(attributes["d"]?.utf8.count ?? 0, attributes["points"]?.utf8.count ?? 0)
+            if elements > maxElements || depth > maxDepth || geometry > maxPathBytes { return refuse(parser) }
+            if name == "text" || textDepth > 0 { textDepth += 1 }
+            if name == "style" || styleDepth > 0 { styleDepth += 1 }
+            if attributes["filter"] != nil || attributes["style"].map(Self.maySetFilter) == true { filters += 1 }
+            switch name {
+            case "use", "pattern", "marker", "mask", "feImage": drawsThingsAgain = true
+            case "feTurbulence", "feConvolveMatrix": hasCostlyStep = true
+            default: break
             }
-            if let points = attributes["points"], points.utf8.count > SVGDocument.maxPathBytes {
-                tooBig = true
-                parser.abortParsing()
-                return
+            if name.hasPrefix("fe") { filterSteps += 1 }
+            guard isWithinSize(adding: attributes.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count }) else { return refuse(parser) }
+            output += "<\(elementName)"
+            for (key, value) in attributes.sorted(by: { $0.key < $1.key }) {
+                output += " \(key)=\"\(Self.escaped(Self.localName(key) == "href" ? address(value) : value))\""
             }
-            // (`xlink:href` and `href` are the same thing.)
-            if attributes["href"] == nil, let link = attributes["xlink:href"] { attributes["href"] = link }
-            stack.append(SVGElement(name: elementName.split(separator: ":").last.map(String.init) ?? elementName, attributes: attributes))
-        }
-
-        func parser(_ parser: XMLParser, foundCharacters string: String) {
-            // (Only `<text>` has text of its own that is drawn; a long run anywhere else is dropped, not kept.)
-            // A chunk is cut to what is left of the allowance, so one big callback can't carry a label past it.
-            guard !stack.isEmpty else { return }
-            let room = SVGDocument.maxTextBytes - stack[stack.count - 1].text.utf8.count
-            guard room > 0 else { return }
-            stack[stack.count - 1].text += string.utf8.count <= room ? string : String(decoding: string.utf8.prefix(room), as: UTF8.self)
+            output += ">"
         }
 
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-            guard let finished = stack.popLast() else { return }
-            if stack.isEmpty { root = finished } else { stack[stack.count - 1].children.append(finished) }
+            output += "</\(elementName)>"
+            depth -= 1
+            if textDepth > 0 { textDepth -= 1 }
+            if styleDepth > 0 { styleDepth -= 1 }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            guard isWithinSize(adding: string.utf8.count) else { return refuse(parser) }
+            if styleDepth > 0 {
+                style += string
+                // No at-rule is kept. The only one SwiftDraw reads is `@font-face`, and fonts inside the document aren't
+                // loaded, since a small compressed one can unpack to any size: the text is drawn in the next family it names.
+                output += Self.escaped(string.replacingOccurrences(of: "@", with: "@ignored-"))
+            } else {
+                output += Self.escaped(string)
+            }
+            guard textDepth > 0 else { return }
+            textBytes += string.utf8.count
+            if textBytes > maxTextBytes { refuse(parser) }
+        }
+
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            self.parser(parser, foundCharacters: String(decoding: CDATABlock, as: UTF8.self))
+        }
+
+        private func refuse(_ parser: XMLParser) {
+            isRefused = true
+            parser.abortParsing()
         }
     }
 }
