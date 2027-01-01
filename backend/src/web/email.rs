@@ -246,7 +246,14 @@ pub async fn create_email_message(
         .put_object_with_content_type(&email_object_storage_path, &raw_message, "message/rfc822")
         .await
         .map_err(|_| Status::InternalServerError)?;
-    let mut conn = state.pool.get().map_err(|_| Status::InternalServerError)?;
+    let mut conn = match state.pool.get() {
+        Ok(conn) => conn,
+        Err(_) => {
+            // Stalwart's retry uploads under a new name, so nothing would ever reclaim this one. Best-effort.
+            state.bucket.delete_object(&email_object_storage_path).await.ok();
+            return Err(Status::InternalServerError);
+        }
+    };
 
     let new_message = models::NewMessage {
         from_user_id: None,
