@@ -140,7 +140,11 @@ impl InboxDispatcher {
                 }
                 let this = poller.clone();
                 // Diesel is synchronous: never run it on the async executor's own threads.
-                let _ = tokio::task::spawn_blocking(move || this.tick(prune)).await;
+                if tokio::task::spawn_blocking(move || this.tick(prune)).await.is_err() {
+                    // One bad poll is no reason to end the server: the next one makes up for it.
+                    log::error!("An inbox poll panicked.");
+                    poller.forget_dispatched();
+                }
             }
         }));
         dispatcher
@@ -203,6 +207,12 @@ impl InboxDispatcher {
             0 => None,
             m => Some(SystemTime::UNIX_EPOCH + Duration::from_micros(m)),
         }
+    }
+
+    /// After a poll that panicked partway: some of what it noted as dispatched may not have reached its streams, so the next poll
+    /// dispatches all of it again (the watermark hasn't moved, and a change announced twice is only looked at twice).
+    pub(crate) fn forget_dispatched(&self) {
+        self.poll_state.lock().unwrap_or_else(PoisonError::into_inner).recent.clear();
     }
 
     fn tick(&self, prune: bool) {

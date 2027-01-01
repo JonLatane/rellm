@@ -59,7 +59,6 @@ rocket-cache-response = "0.7.0"
 futures = "0.3.34"
 chrono = "0.4.46"
 prost = "0.14.6"
-prost-build = "0.14.6"
 prost-types = { version = "0.14.6", features = ["std"] }
 prost-wkt = "0.7.2"
 prost-wkt-types = "0.7.2"

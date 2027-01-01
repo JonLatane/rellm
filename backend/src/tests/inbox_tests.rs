@@ -912,6 +912,10 @@ mod dispatcher {
             dispatcher.poll(conn)?;
             dispatcher.poll(conn)?;
             assert!(stream.state.drain().is_empty());
+            // After a poll that panicked, what was noted as dispatched may not have been: it is announced again.
+            dispatcher.forget_dispatched();
+            dispatcher.poll(conn)?;
+            assert_eq!(stream.state.drain(), vec![(InboxKind::Message, message.id)]);
 
             // But a *new* change to the same entity is a new event.
             mark_messages_read(
