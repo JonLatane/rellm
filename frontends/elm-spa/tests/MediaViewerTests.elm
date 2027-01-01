@@ -6,7 +6,7 @@ module MediaViewerTests exposing (suite)
 import Dict
 import Expect
 import Html.Attributes as Attributes
-import Json.Encode as Encode
+
 import Proto.Rellm exposing (Media, MediaMetadata, defaultMediaMetadata, defaultMediaSize)
 import Proto.Rellm.MediaConversion exposing (MediaConversion(..))
 import Proto.Rellm.Visibility exposing (Visibility(..))
