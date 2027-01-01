@@ -6,11 +6,11 @@ use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
 
-use super::event_permissions::event_post_id;
+use super::event_permissions::{event_post_id, validate_event_edit_permission};
 
 /// Updates only the `Event`'s top-level details (`info`) and those of its own `Post` -- not any
-/// `Occasion`s or their `Post`s. Ownership/permission checks are enforced by `update_post`
-/// (self-update, or `Admin`/`ModeratePosts`/`ModerateEvents`) on the event's own `Post`.
+/// `Occasion`s or their `Post`s. Who may is checked before anything is written; `update_post` then checks again, for the
+/// event's own `Post`.
 pub(super) fn update_event_details_impl(
     event_id: i64,
     request: &Event,
@@ -18,6 +18,7 @@ pub(super) fn update_event_details_impl(
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
     let mut existing_event = models::get_event(event_id, &Some(current_user), conn)?;
+    validate_event_edit_permission(&existing_event, current_user, conn)?;
 
     existing_event.info = serde_json::to_value(request.info.to_owned()).unwrap();
     diesel::update(&existing_event)
@@ -28,7 +29,6 @@ pub(super) fn update_event_details_impl(
             Status::new(Code::Internal, "failed_to_update_event")
         })?;
 
-    // update_post handles ownership/permission checks.
     match &request.post {
         None => {
             return Err(Status::new(

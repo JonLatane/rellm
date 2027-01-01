@@ -325,6 +325,10 @@ fn upsert_rsvp_impl(
             Ok((rsvp, author).to_proto(true, true, lookup.as_ref()))
         }
         None => {
+            // (Nobody answers for somebody else, the event's owner aside: the same rule as for changing an RSVP.)
+            if !is_own_rsvp && !is_event_owner && !is_anonymous {
+                return Err(Status::new(Code::PermissionDenied, "cannot_create_rsvp"));
+            }
             // Existing RSVPs can still be changed (e.g. to "not going") after RSVPs are switched
             // off; only new ones are refused.
             let (allows_rsvps, allows_anonymous_rsvps) =

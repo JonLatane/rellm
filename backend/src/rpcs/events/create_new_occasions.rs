@@ -89,6 +89,7 @@ pub fn create_occasion(
         })
         .transpose()?
         .unwrap_or_default();
+    let (starts_at, ends_at) = (occasion.starts_at.to_db()?, occasion.ends_at.to_db()?);
     let new_post = occasion.post.as_ref().map_or(
         models::NewPost {
             user_id: Some(user.id),
@@ -125,8 +126,8 @@ pub fn create_occasion(
         .values(&models::NewOccasion {
             event_id: event.post_id,
             post_id: occasion_post.id,
-            starts_at: occasion.starts_at.as_ref().unwrap().to_db(),
-            ends_at: occasion.ends_at.as_ref().unwrap().to_db(),
+            starts_at,
+            ends_at,
             location: occasion
                 .location
                 .as_ref()
