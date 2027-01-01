@@ -1047,3 +1047,37 @@ pub async fn generate_previews_for_post(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn nothing_inside_the_network_is_fetched_however_it_is_named() {
+        for (address, why) in [
+            ("http://127.0.0.1:1/a.png", "non-public address"),
+            ("http://[::1]/a.png", "non-public address"),
+            ("http://[::ffff:10.0.0.1]/a.png", "non-public address"),
+            ("http://169.254.169.254/latest/meta-data", "non-public address"),
+            ("file:///etc/passwd", "non-http(s)"),
+            ("not an address", "relative URL"),
+        ] {
+            let error = download_main_image(address, "https://a.test").await.unwrap_err().to_string();
+            assert!(error.contains(why), "{address}: {error}");
+        }
+        // A name is judged by what it resolves to.
+        let error = find_metadata_image("http://localhost:1/").await.unwrap_err();
+        assert!(format!("{error:?}").contains("localhost resolves to no public addresses"), "{error:?}");
+    }
+
+    #[test]
+    fn an_image_is_known_by_its_first_bytes() {
+        let kind = |bytes: &[u8]| sniff_image_type(bytes).map(|(content_type, _)| content_type);
+        assert_eq!(kind(b"\x89PNG\r\n"), Some("image/png"));
+        assert_eq!(kind(b"\xff\xd8\xff\xe0"), Some("image/jpeg"));
+        assert_eq!(kind(b"GIF89a"), Some("image/gif"));
+        assert_eq!(kind(b"RIFF\x01\x02\x03\x04WEBPVP8 "), Some("image/webp"));
+        assert_eq!(kind(b"RIFF\x01\x02\x03\x04WAVEfmt "), None);
+        assert_eq!(kind(b"<svg/>"), None);
+    }
+}
