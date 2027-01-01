@@ -1661,11 +1661,12 @@ dropTargetAttributes =
 
 
 uploadStatusView :
-    { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool, waitingHere : Int }
+    { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool }
+    , waitingHere : Int
     , failure : Maybe { name : String, reason : String }
     }
     -> Html Msg
-uploadStatusView { uploading, failure } =
+uploadStatusView { uploading, waitingHere, failure } =
     let
         meter : Float -> Html Msg
         meter fraction =
@@ -1679,50 +1680,66 @@ uploadStatusView { uploading, failure } =
         percent : Float -> String
         percent fraction =
             String.fromInt (round (100 * fraction)) ++ "%"
+
+        status : List ( String, Html Msg )
+        status =
+            case ( uploading, failure ) of
+                ( Just { name, fraction, overall }, _ ) ->
+                    [ ( "status"
+                      , span [ class "my-media-panel-upload-status" ]
+                            (text ("Uploading " ++ name ++ "… " ++ percent fraction)
+                                :: meter fraction
+                                :: (case overall of
+                                        Just batch ->
+                                            [ meter batch.fraction
+                                            , text ("Overall " ++ percent batch.fraction ++ " (" ++ String.fromInt batch.waiting ++ " more)")
+                                            ]
+
+                                        Nothing ->
+                                            []
+                                   )
+                            )
+                      )
+                    ]
+
+                ( Nothing, Just { name, reason } ) ->
+                    [ ( "failure"
+                      , span [ classes [ "my-media-panel-upload-status", "my-media-panel-upload-error" ] ]
+                            [ text ("Couldn't upload " ++ name ++ ": " ++ reason) ]
+                      )
+                    ]
+
+                ( Nothing, Nothing ) ->
+                    if waitingHere > 0 then
+                        [ ( "waiting", span [ class "my-media-panel-upload-status" ] [ text "Waiting for an upload to another server…" ] ) ]
+
+                    else
+                        []
+
+        cancelButton : String -> String -> Msg -> ( String, Html Msg )
+        cancelButton key label msg =
+            ( key, button [ class "my-media-panel-upload-cancel", onClick msg ] [ text label ] )
     in
-    case ( uploading, failure ) of
-        ( Just { name, fraction, overall, canCancel, waitingHere }, _ ) ->
-            Html.Keyed.node "span"
-                [ class "my-media-panel-uploading" ]
-                (( "status"
-                  , span [ class "my-media-panel-upload-status" ]
-                        (text ("Uploading " ++ name ++ "… " ++ percent fraction)
-                            :: meter fraction
-                            :: (case overall of
-                                    Just batch ->
-                                        [ meter batch.fraction
-                                        , text ("Overall " ++ percent batch.fraction ++ " (" ++ String.fromInt batch.waiting ++ " more)")
-                                        ]
+    if List.isEmpty status then
+        text ""
 
-                                    Nothing ->
-                                        []
-                               )
-                        )
-                 )
-                    :: (if canCancel then
-                            [ ( "cancel", button [ class "my-media-panel-upload-cancel", onClick CancelUploadClicked ] [ text "Cancel" ] ) ]
+    else
+        Html.Keyed.node "span"
+            [ class "my-media-panel-uploading" ]
+            (status
+                ++ (if Maybe.map .canCancel uploading == Just True then
+                        [ cancelButton "cancel" "Cancel" CancelUploadClicked ]
 
-                        else
-                            []
-                       )
-                    ++ (if waitingHere > 0 then
-                            [ ( "cancel-waiting"
-                              , button [ class "my-media-panel-upload-cancel", onClick CancelWaitingUploadsClicked ]
-                                    [ text ("Cancel " ++ String.fromInt waitingHere ++ " Waiting") ]
-                              )
-                            ]
+                    else
+                        []
+                   )
+                ++ (if waitingHere > 0 then
+                        [ cancelButton "cancel-waiting" ("Cancel " ++ String.fromInt waitingHere ++ " Waiting") CancelWaitingUploadsClicked ]
 
-                        else
-                            []
-                       )
-                )
-
-        ( Nothing, Just { name, reason } ) ->
-            span [ classes [ "my-media-panel-upload-status", "my-media-panel-upload-error" ] ]
-                [ text ("Couldn't upload " ++ name ++ ": " ++ reason) ]
-
-        ( Nothing, Nothing ) ->
-            text ""
+                    else
+                        []
+                   )
+            )
 
 
 {-| `uploadStatusView`'s counterpart for `deleteError` -- deletes don't have

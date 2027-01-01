@@ -12,7 +12,7 @@ const path = require("node:path");
 const g = require("./grpc_web.cjs");
 
 const ELM_URL = process.env.ELM_URL || "http://localhost:1234";
-const HOST = (process.env.HOSTS || "127.0.0.2").split(",")[0];
+const [HOST, OTHER] = (process.env.HOSTS || "127.0.0.2").split(",");
 let failures = 0;
 function check(name, cond, detail = "") {
   console.log(`${cond ? "ok  " : "FAIL"} ${name}${!cond && detail ? ` -- ${detail}` : ""}`);
@@ -41,13 +41,19 @@ async function until(probe, ms = 30000) {
 
   const browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
-  await context.addInitScript((s) => { try { if (!localStorage.getItem("rellmState")) localStorage.setItem("rellmState", JSON.stringify(s)); } catch {} }, {
-    accounts: [{
-      server: HOST, userId: annId, username: `browser_upload_${run}`, enabled: true, needsPassword: false, sortOrder: 0,
+  const bob = OTHER && (await g.createAccountTokens(OTHER, `browser_upload_b_${run}`));
+  const saved = (host, name, made) => ({
+    account: {
+      server: host, userId: g.text(g.decode(made.fields.get(3)[0]), 1), username: name, enabled: true, needsPassword: false, sortOrder: 0,
       avatarMediaId: null, permissions: [], realName: "", mediaStorageBytesUsed: 0, mediaStorageLimitBytes: null,
-      refreshToken: { token: ann.refresh.token, expiresAt: null }, accessToken: { token: ann.access.token, expiresAt: Date.now() + 3600 * 1000 },
-    }],
-    servers: [{ frontendHost: HOST, enabled: true, sortOrder: 0, lastConnection: { backendHost: HOST, port: Number(g.GRPC_PORT), tls: false } }],
+      refreshToken: { token: made.refresh.token, expiresAt: null }, accessToken: { token: made.access.token, expiresAt: Date.now() + 3600 * 1000 },
+    },
+    server: { frontendHost: host, enabled: true, sortOrder: 0, lastConnection: { backendHost: host, port: Number(g.GRPC_PORT), tls: false } },
+  });
+  const reader = [saved(HOST, `browser_upload_${run}`, ann), ...(bob ? [saved(OTHER, `browser_upload_b_${run}`, bob)] : [])];
+  await context.addInitScript((s) => { try { if (!localStorage.getItem("rellmState")) localStorage.setItem("rellmState", JSON.stringify(s)); } catch {} }, {
+    accounts: reader.map((r) => r.account),
+    servers: reader.map((r) => r.server),
   });
   const page = await context.newPage();
   const errors = [];
@@ -132,6 +138,21 @@ async function until(probe, ms = 30000) {
   check("a file waiting behind it has a button of its own", (await status.getByRole("button", { name: "Cancel", exact: true }).count()) === 0);
   await cancelWaiting.click();
   check("which drops only that", await until(async () => (await cancelWaiting.count()) === 0 && (await status.count()) === 1));
+
+  // On another server's My Media, a file waits for that one too.
+  if (OTHER) {
+    const accounts = page.locator(".my-media-page button, .media-page button").filter({ hasText: `browser_upload_b_${run}` });
+    await accounts.first().click();
+    await until(async () => (await status.count()) === 0);
+    await choose(dropped);
+    const text = await status.innerText({ timeout: 10000 }).catch(() => "");
+    check("a file waiting for another server's upload says so", text.includes("Waiting for an upload to another server"), text);
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/other.png` });
+    await cancelWaiting.click();
+    check("and can be canceled", await until(async () => (await status.count()) === 0));
+    await page.locator(".my-media-page button, .media-page button").filter({ hasText: `browser_upload_${run}` }).first().click();
+    await until(async () => (await status.count()) === 1);
+  }
 
   // Meanwhile a post's media chooser is opened, and another file picked there.
   await page.locator(".create-new-button button").first().click();

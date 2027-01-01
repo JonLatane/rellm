@@ -113,7 +113,10 @@ statusFor :
     String
     -> Model
     ->
-        { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool, waitingHere : Int }
+        { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool }
+
+        -- Of this host's files, also while another host's is on its way.
+        , waitingHere : Int
         , failure : Maybe { name : String, reason : String }
         }
 statusFor host model =
@@ -143,9 +146,9 @@ statusFor host model =
                                 , waiting = List.length model.pending
                                 }
                     , canCancel = not (isCommitted current)
-                    , waitingHere = List.length (List.filter (\job -> job.host == host) model.pending)
                     }
                 )
+    , waitingHere = List.length (List.filter (\job -> job.host == host) model.pending)
     , failure =
         model.failure
             |> ofHost (.job >> .host) host
