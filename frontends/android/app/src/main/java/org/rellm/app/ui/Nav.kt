@@ -172,18 +172,19 @@ class Nav(val tabCount: () -> Int) {
 
     /**
      * [account]'s user was deleted: in every tab, the first page that is theirs is closed with every page opened from it, so the reader is where
-     * they would have gone back to from the profile -- or on Home, when the profile is the selected tab's own first page ([isTheirTab]).
+     * they would have gone back to from the profile -- or on Home, when the selected tab is itself the profile ([isTheirTab]).
      */
     fun leavePagesOfDeleted(account: RellmAccount, isTheirTab: (Int) -> Boolean) {
-        for (stack in stacks.values.toList()) {
-            val first = stack.indexOfFirst { it.isPageOf(account, mainHost) }
+        for ((tab, stack) in stacks.toList()) {
+            // (A tab that is their profile is itself the first page that is theirs: everything over it goes.)
+            val first = if (isTheirTab(tab)) 0 else stack.indexOfFirst { it.isPageOf(account, mainHost) }
             if (first < 0) continue
             val closed = stack.drop(first).reversed()
             stack.removeRange(first, stack.size)
             dropOverlays(stack, first)
             closed.forEach { onPageClosed?.invoke(it) }
         }
-        if (current.isEmpty() && isTheirTab(selectedTab)) selectedTab = 0
+        if (isTheirTab(selectedTab)) selectedTab = 0
     }
 
     /** Closes every page pushed over [tab]'s first one. */

@@ -64,4 +64,20 @@ class AppRoutesTest {
         assertEquals(1, nav.selectedTab)
         assertTrue(nav.current.isEmpty())
     }
+
+    @Test fun nothingIsLeftOverATabThatIsTheDeletedProfile() {
+        val post = Route.Post("bullcity.social", "p")
+        val nav = Nav { 3 }.apply { mainHost = "bullcity.social"; selectedTab = 2 }
+        // A post opened from the tab's profile, then the editor opened from the Accounts panel.
+        nav.stack(2).addAll(listOf(post, Route.EditProfile(jon.id)))
+        nav.leavePagesOfDeleted(jon) { it == 2 }
+        assertEquals(0, nav.selectedTab)
+        assertTrue(nav.stack(2).isEmpty())
+        // The same in a tab that isn't the selected one.
+        nav.selectedTab = 1
+        nav.stack(2).add(post)
+        nav.leavePagesOfDeleted(jon) { it == 2 }
+        assertEquals(1, nav.selectedTab)
+        assertTrue(nav.stack(2).isEmpty())
+    }
 }

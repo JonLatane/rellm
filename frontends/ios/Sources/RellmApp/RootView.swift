@@ -919,10 +919,12 @@ private struct TabPage: View {
     /// The reader deleted their account: back to before its profile, or Home when the profile is this tab's own first page.
     private func leavePages(ofDeleted account: RellmAccount?) {
         guard let account else { return }
-        router.path.leavePages(ofDeleted: account, mainHost: session.mainHost)
-        if tabIsSelected, router.path.isEmpty, item.target == .profile, tabProfile.isProfile(of: account, mainHost: session.mainHost) {
-            model.requestedTab = "home"
+        // (Then the tab itself is the first page that is theirs: everything over it was opened from it.)
+        guard item.target == .profile, tabProfile.isProfile(of: account, mainHost: session.mainHost) else {
+            return router.path.leavePages(ofDeleted: account, mainHost: session.mainHost)
         }
+        router.path.removeAll()
+        if tabIsSelected { model.requestedTab = "home" }
     }
 
     /// The person a profile tab shows: its path is their name.
