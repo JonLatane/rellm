@@ -766,6 +766,8 @@ struct MediaAttachSheet: View {
                 }
                 .padding(12)
             }
+            .reportsUploadFailure(of: uploader)
+            .errorPopoverHost()
             .environment(\.mediaAuthorizer, session.mediaAuthorizer(for: account))
             .navigationTitle(choice?.title ?? "Add media")
             .navigationBarTitleDisplayMode(.inline)

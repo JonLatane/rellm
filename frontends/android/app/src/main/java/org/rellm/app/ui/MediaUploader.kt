@@ -7,14 +7,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -111,6 +108,8 @@ class MediaUploader(private val app: AppModel) {
 
     /** Sends one file and answers its media ID. [report] hears how many of its bytes are there. */
     private suspend fun uploadFile(file: Picked, account: RellmAccount, endpoint: ServerEndpoint, report: (Long) -> Unit): String {
+        // Our name for this upload, the same each time we ask to start it: the server doesn't start one twice when its answer is lost.
+        val key = java.util.UUID.randomUUID().toString()
         var underway: ChunkedUpload.Started? = null
         try {
             return ChunkedUpload.run(file.size, started = { underway = it }) { step ->
@@ -126,7 +125,7 @@ class MediaUploader(private val app: AppModel) {
                     if (step == ChunkedUpload.Step.Whole || step == ChunkedUpload.Step.Start) {
                         request.header("Filename", MediaUpload.headerSafe(file.name)).header("Content-Type", file.type)
                     }
-                    if (step == ChunkedUpload.Step.Start) request.header("Upload-Length", file.size.toString())
+                    if (step == ChunkedUpload.Step.Start) request.header("Upload-Length", file.size.toString()).header("Upload-Key", key)
                     client.newCall(request.build()).await().use { ChunkedUpload.Answer(it.code, it.body.string()) }
                         .also { if (it.status == 401) app.accounts.refreshAfterRejection(account.id) }
                 } catch (e: IOException) {
@@ -191,21 +190,18 @@ class MediaUploader(private val app: AppModel) {
     }
 }
 
-/** A determinate progress bar for the uploader's current state ("Uploading photo.jpg (+2 more) · 42%"); nothing when idle. */
+/** A determinate progress bar for the uploader's current state ("Uploading photo.jpg (+2 more) · 42%"); nothing when idle. Why one failed is in the page's error card. */
 @Composable
 fun UploadStatus(uploader: MediaUploader, modifier: Modifier = Modifier) {
+    ReportError((uploader.state as? MediaUploader.State.Failed)?.message, onDismiss = uploader::clear)
     when (val state = uploader.state) {
-        MediaUploader.State.Idle -> {}
+        MediaUploader.State.Idle, is MediaUploader.State.Failed -> {}
         is MediaUploader.State.Uploading -> Column(modifier.fillMaxWidth().semantics { contentDescription = "Uploading ${state.name}, ${UploadProgress.percent(state.fraction)}" }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             LinearProgressIndicator(progress = { state.fraction.toFloat() }, modifier = Modifier.fillMaxWidth())
             Row {
                 Text("Uploading ${state.name}${if (state.remaining > 1) " (+${state.remaining - 1} more)" else ""}", Modifier.weight(1f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = LocalAppTheme.current.muted)
                 Text(UploadProgress.percent(state.fraction), fontSize = 12.sp, color = LocalAppTheme.current.muted)
             }
-        }
-        is MediaUploader.State.Failed -> Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(state.message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-            TextButton(onClick = uploader::clear) { Text("OK") }
         }
     }
 }

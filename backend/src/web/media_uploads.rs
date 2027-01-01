@@ -1,6 +1,7 @@
 //! Uploading a file in chunks; see `logic::chunked_uploads` for why, and `protos/rellm.proto` for the protocol as clients see it:
 //!
-//! 1. `POST /media/uploads` (`Filename`, `Content-Type`, `Upload-Length`) answers the upload's ID and the size of its chunks.
+//! 1. `POST /media/uploads` (`Filename`, `Content-Type`, `Upload-Length`, `Upload-Key`) answers the upload's ID and the size of its
+//!    chunks -- the same upload if asked again with the same key.
 //! 2. `POST /media/uploads/<id>/chunks/<number>`, from 1, in any order; one that failed is simply sent again.
 //! 3. `POST /media/uploads/<id>/finish` answers the new media's ID, as `POST /media` does -- the same one if asked again.
 //!
@@ -57,11 +58,46 @@ impl<'r> FromRequest<'r> for UploadLength {
     }
 }
 
+/// The client's own name for the upload, which makes asking again (its answer was lost) safe.
+pub struct UploadKey<'r>(Option<&'r str>);
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for UploadKey<'r> {
+    type Error = ();
+
+    async fn from_request(req: &'r Request<'_>) -> Outcome<Self, Self::Error> {
+        match req.headers().get_one("Upload-Key") {
+            Some(key) if key.is_empty() || key.len() > 100 => Outcome::Error((Status::BadRequest, ())),
+            key => Outcome::Success(UploadKey(key)),
+        }
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct StartedUpload {
     upload_id: String,
     chunk_bytes: i64,
     chunk_count: i32,
+}
+
+/// What a client is told of an upload it started under a key before, if it did.
+fn started_before(
+    key: &UploadKey<'_>,
+    user_id: i64,
+    total_bytes: i64,
+    conn: &mut PgPooledConnection,
+) -> Result<Option<Json<StartedUpload>>, Refusal> {
+    let Some(key) = key.0 else { return Ok(None) };
+    match find_started_upload(key, user_id, conn).map_err(internal)? {
+        Some(upload) if upload.total_bytes != total_bytes => {
+            Err((Status::BadRequest, "This upload was started with another file.".into()))
+        }
+        upload => Ok(upload.map(told)),
+    }
+}
+
+fn told(upload: MediaUpload) -> Json<StartedUpload> {
+    Json(StartedUpload { chunk_count: upload.chunk_count(), chunk_bytes: upload.chunk_bytes, upload_id: upload.id })
 }
 
 #[rocket::options("/media/uploads")]
@@ -87,6 +123,7 @@ pub async fn start(
     content_type: ContentTypeHeader<'_>,
     file_name: FilenameHeader<'_>,
     length: UploadLength,
+    key: UploadKey<'_>,
     host: &Host<'_>,
 ) -> Result<Json<StartedUpload>, Refusal> {
     let user = get_media_user(None, auth_header, cookies, state).map_err(no_message)?;
@@ -96,6 +133,9 @@ pub async fn start(
     // Said now, rather than after the whole file was sent. Checked again at the end, when other uploads may have come in between.
     let room = {
         let mut conn = connection(state)?;
+        if let Some(started) = started_before(&key, user.id, length.0, &mut conn)? {
+            return Ok(started);
+        }
         if let Some(refusal) = storage_refusal(&user, length.0, &mut conn) {
             return Err((Status::PayloadTooLarge, refusal));
         }
@@ -122,16 +162,19 @@ pub async fn start(
         chunk_bytes: CHUNK_BYTES,
         claimed_at: None,
         media_id: None,
+        start_key: key.0.map(str::to_string),
         created_at: now,
         updated_at: now,
     };
     let inserted = connection(state).and_then(|mut conn| insert_upload(&upload, &mut conn).map_err(internal));
-    if let Err(refusal) = inserted {
+    if !matches!(inserted, Ok(true)) {
         state.bucket.abort_upload(&upload.object_storage_path, &upload.object_storage_upload_id).await.ok();
-        return Err(refusal);
+        inserted?;
+        // The client asked twice at once, and the other request was first.
+        return started_before(&key, user.id, length.0, &mut connection(state)?)?.ok_or_else(unknown_upload);
     }
     log::info!("Started an upload of {} bytes in chunks", upload.total_bytes);
-    Ok(Json(StartedUpload { chunk_count: upload.chunk_count(), chunk_bytes: upload.chunk_bytes, upload_id: upload.id }))
+    Ok(told(upload))
 }
 
 #[rocket::post("/media/uploads/<id>/chunks/<number>", data = "<body>")]
@@ -218,32 +261,32 @@ pub async fn finish(
         (upload, parts)
     };
 
-    if let Some(refusal) = storage_refusal(&user, upload.total_bytes, &mut connection(state)?) {
-        if discard_upload(&upload, &state.bucket).await.is_ok() {
-            forget_upload(&upload.id, &mut *connection(state)?).map_err(internal)?;
-        }
-        return Err((Status::PayloadTooLarge, refusal));
-    }
-
     // In a task of its own, which goes on if the client's connection drops: it asks again, and is told the media's ID.
     let (bucket, pool) = (state.bucket.clone(), state.pool.clone());
     let finishing = crate::failures::spawn(async move {
         let assembled = assemble(&upload, parts, &bucket).await;
-        let mut conn = pool.get().map_err(internal)?;
-        let completed = assembled
-            .map_err(internal)
-            .and_then(|()| complete_upload(&upload, user.id, &mut conn).map_err(internal));
-        match completed {
-            Ok(media) => {
-                count_uploaded_media(user.id, upload.total_bytes, &mut conn);
-                log::info!("Finished an upload of {} bytes in chunks", upload.total_bytes);
-                Ok(media.id.to_proto_id())
+        let refusal = {
+            let mut conn = pool.get().map_err(internal)?;
+            let completed = assembled
+                .map_err(internal)
+                .and_then(|()| complete_upload(&upload, user.id, &mut conn).map_err(internal));
+            match completed {
+                Ok(Stored::Media(media)) => {
+                    log::info!("Finished an upload of {} bytes in chunks", upload.total_bytes);
+                    return Ok(media.id.to_proto_id());
+                }
+                Ok(Stored::Refused(refusal)) => refusal,
+                Err(failure) => {
+                    release_upload(&upload.id, &mut conn).map_err(internal)?;
+                    return Err(failure);
+                }
             }
-            Err(refusal) => {
-                release_upload(&upload.id, &mut conn).map_err(internal)?;
-                Err(refusal)
-            }
+        };
+        // Other uploads took the room meanwhile. (What can't be cleared out now, the sweep takes.)
+        if discard_upload(&upload, &bucket).await.is_ok() {
+            forget_upload(&upload.id, &mut *pool.get().map_err(internal)?).map_err(internal)?;
         }
+        Err((Status::PayloadTooLarge, refusal))
     });
     finishing.await.map_err(internal)?
 }

@@ -14,7 +14,7 @@ use crate::models;
 use crate::protos::{MediaConversion, Visibility};
 use crate::marshaling::ToStringVisibility;
 use crate::rpcs::get_server_configuration_proto;
-use crate::schema::{media, media_upload_chunks, media_uploads};
+use crate::schema::{media, media_upload_chunks, media_uploads, users};
 
 use super::super::{adjust_server_media_usage_bytes, log_redaction::safe_error, update_media_storage_used};
 
@@ -44,6 +44,7 @@ pub struct MediaUpload {
     pub chunk_bytes: i64,
     pub claimed_at: Option<SystemTime>,
     pub media_id: Option<i64>,
+    pub start_key: Option<String>,
     pub created_at: SystemTime,
     pub updated_at: SystemTime,
 }
@@ -107,48 +108,55 @@ fn readable_size(bytes: i64) -> String {
     format!("{} {name}", text.strip_suffix(".0").unwrap_or(&text))
 }
 
-/// Records a newly uploaded object as the user's media and counts its bytes.
-pub fn create_uploaded_media(
+/// What became of a whole file that is in object storage.
+pub enum Stored {
+    Media(models::Media),
+    /// There is no room for it after all; why, in words for the user. The object is the caller's to delete.
+    Refused(String),
+}
+
+/// Records a newly uploaded object as the user's media and counts its bytes, if they fit. One upload at a time does this, and each reads
+/// the counts only then: two that arrive together can't both take the same room.
+pub fn store_uploaded_media(
     user_id: i64,
     file_name: &str,
     content_type: &str,
     object_storage_path: &str,
     bytes: i64,
     conn: &mut PgPooledConnection,
-) -> QueryResult<models::Media> {
-    let metadata = models::MediaMetadata {
-        video_preview_time_ms: content_type.starts_with("video/").then_some(1000),
-        ..Default::default()
-    };
-    let sizes = vec![models::MediaSize {
-        conversion: MediaConversion::Original as i32,
-        object_storage_path: object_storage_path.to_string(),
-        content_type: content_type.to_string(),
-        size_bytes: bytes,
-        aspect_ratio: None,
-    }];
-    insert_into(media::table)
-        .values(&models::NewMedia {
-            user_id: Some(user_id),
-            name: Some(file_name.to_string()),
-            description: None,
-            generated: false,
-            visibility: Visibility::GlobalPublic.to_string_visibility(),
-            metadata: serde_json::to_value(metadata).unwrap(),
-            sizes: serde_json::to_value(sizes).unwrap(),
-        })
-        .get_result::<models::Media>(conn)
-}
-
-/// Brings the user's and the server's storage counts up to date after `create_uploaded_media`. A failure is only logged: the upload stands,
-/// and the periodic recounts put the numbers right.
-pub fn count_uploaded_media(user_id: i64, bytes: i64, conn: &mut PgPooledConnection) {
-    if let Err(e) = update_media_storage_used(user_id, conn) {
-        log::error!("Failed to update media_storage_bytes_used after an upload: {:?}", safe_error(&e));
-    }
-    if let Err(e) = adjust_server_media_usage_bytes(conn, bytes) {
-        log::error!("Failed to adjust server_media_usage_bytes after an upload: {:?}", safe_error(&e));
-    }
+) -> QueryResult<Stored> {
+    conn.transaction(|conn| {
+        sql_query("SELECT pg_advisory_xact_lock(hashtext('media_storage'))").execute(conn)?;
+        let user = users::table.find(user_id).select(models::USER_COLUMNS).first::<models::User>(conn)?;
+        if let Some(refusal) = storage_refusal(&user, bytes, conn) {
+            return Ok(Stored::Refused(refusal));
+        }
+        let metadata = models::MediaMetadata {
+            video_preview_time_ms: content_type.starts_with("video/").then_some(1000),
+            ..Default::default()
+        };
+        let sizes = vec![models::MediaSize {
+            conversion: MediaConversion::Original as i32,
+            object_storage_path: object_storage_path.to_string(),
+            content_type: content_type.to_string(),
+            size_bytes: bytes,
+            aspect_ratio: None,
+        }];
+        let media = insert_into(media::table)
+            .values(&models::NewMedia {
+                user_id: Some(user_id),
+                name: Some(file_name.to_string()),
+                description: None,
+                generated: false,
+                visibility: Visibility::GlobalPublic.to_string_visibility(),
+                metadata: serde_json::to_value(metadata).unwrap(),
+                sizes: serde_json::to_value(sizes).unwrap(),
+            })
+            .get_result::<models::Media>(conn)?;
+        update_media_storage_used(user_id, conn)?;
+        adjust_server_media_usage_bytes(conn, bytes)?;
+        Ok(Stored::Media(media))
+    })
 }
 
 /// What has to go before the user may start another upload, and whether they may.
@@ -179,8 +187,23 @@ fn is_older_than(time: SystemTime, age: Duration) -> bool {
     SystemTime::now().duration_since(time).is_ok_and(|elapsed| elapsed > age)
 }
 
-pub fn insert_upload(upload: &MediaUpload, conn: &mut PgConnection) -> QueryResult<()> {
-    insert_into(media_uploads::table).values(upload).execute(conn).map(|_| ())
+/// `false` if the user already has an upload by its `start_key`.
+pub fn insert_upload(upload: &MediaUpload, conn: &mut PgConnection) -> QueryResult<bool> {
+    insert_into(media_uploads::table)
+        .values(upload)
+        .on_conflict((media_uploads::user_id, media_uploads::start_key))
+        .do_nothing()
+        .execute(conn)
+        .map(|inserted| inserted == 1)
+}
+
+/// The upload the user's client started under this key, if it did.
+pub fn find_started_upload(start_key: &str, user_id: i64, conn: &mut PgConnection) -> QueryResult<Option<MediaUpload>> {
+    media_uploads::table
+        .filter(media_uploads::user_id.eq(user_id))
+        .filter(media_uploads::start_key.eq(start_key))
+        .first::<MediaUpload>(conn)
+        .optional()
 }
 
 /// The user's own upload; nobody else's is ever found.
@@ -281,9 +304,9 @@ pub async fn assemble(upload: &MediaUpload, parts: Vec<Part>, bucket: &Bucket) -
 }
 
 /// Makes the assembled upload the user's media, once: the media and the note of it on the upload are written together.
-pub fn complete_upload(upload: &MediaUpload, user_id: i64, conn: &mut PgPooledConnection) -> QueryResult<models::Media> {
+pub fn complete_upload(upload: &MediaUpload, user_id: i64, conn: &mut PgPooledConnection) -> QueryResult<Stored> {
     conn.transaction(|conn| {
-        let media = create_uploaded_media(
+        let stored = store_uploaded_media(
             user_id,
             &upload.file_name,
             &upload.content_type,
@@ -291,13 +314,15 @@ pub fn complete_upload(upload: &MediaUpload, user_id: i64, conn: &mut PgPooledCo
             upload.total_bytes,
             conn,
         )?;
-        let noted = update(media_uploads::table.find(&upload.id).filter(media_uploads::media_id.is_null()))
-            .set((media_uploads::media_id.eq(media.id), media_uploads::updated_at.eq(SystemTime::now())))
-            .execute(conn)?;
-        if noted == 0 {
-            return Err(diesel::result::Error::NotFound);
+        if let Stored::Media(media) = &stored {
+            let noted = update(media_uploads::table.find(&upload.id).filter(media_uploads::media_id.is_null()))
+                .set((media_uploads::media_id.eq(media.id), media_uploads::updated_at.eq(SystemTime::now())))
+                .execute(conn)?;
+            if noted == 0 {
+                return Err(diesel::result::Error::NotFound);
+            }
         }
-        Ok(media)
+        Ok(stored)
     })
 }
 

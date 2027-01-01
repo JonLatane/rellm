@@ -87,6 +87,7 @@ final class MediaUploader: ObservableObject {
         defer { try? handle.close() }
         let fileBytes = Int64(try handle.seekToEnd())
         let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let key = UUID().uuidString
         var underway: ChunkedUpload.Started?
         do {
             return try await ChunkedUpload.run(fileBytes: fileBytes, started: { underway = $0 }) { step in
@@ -100,7 +101,7 @@ final class MediaUploader: ObservableObject {
                     return .unanswered
                 }
                 guard let request = MediaUpload.request(
-                    step, endpoint: endpoint, token: token, filename: file.lastPathComponent, contentType: type, fileBytes: fileBytes
+                    step, endpoint: endpoint, token: token, filename: file.lastPathComponent, contentType: type, fileBytes: fileBytes, key: key
                 ) else { throw ChunkedUpload.Refused(message: "Sign in again to upload.") }
                 let watcher = UploadWatcher { report(ChunkedUpload.bytesSent(step, fileBytes: fileBytes, sent: $0)) }
                 let chunk = try Self.chunk(of: handle, step: step, fileBytes: fileBytes)
@@ -175,13 +176,26 @@ struct UploadStatusView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Uploading \(name)")
             .accessibilityValue(UploadProgress.percent(fraction))
-        case .failed(let message):
-            HStack {
-                Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
-                Spacer()
-                Button("OK") { uploader.clear() }.font(.footnote)
-            }
+        case .failed:
+            // In the page's error card (`reportsUploadFailure`).
+            EmptyView()
         }
+    }
+}
+
+extension View {
+    /// Shows why an upload failed in the page's (or sheet's) error card.
+    func reportsUploadFailure(of uploader: MediaUploader) -> some View { modifier(UploadFailureReporter(uploader: uploader)) }
+}
+
+private struct UploadFailureReporter: ViewModifier {
+    @ObservedObject var uploader: MediaUploader
+
+    func body(content: Content) -> some View { content.reportsError(failure, onDismiss: { uploader.clear() }) }
+
+    private var failure: String? {
+        if case .failed(let reason) = uploader.state { return reason }
+        return nil
     }
 }
 
@@ -495,6 +509,7 @@ private struct UploadSection: View {
             UploadStatusView(uploader: uploader)
         }
         .padding(.horizontal, 12)
+        .reportsUploadFailure(of: uploader)
     }
 
     private var isUploading: Bool {

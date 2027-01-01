@@ -15,10 +15,13 @@ CREATE TABLE media_uploads (
   claimed_at TIMESTAMP NULL,
   -- The finished upload's media. Not a foreign key: a deleted item must not make its upload look unfinished.
   media_id BIGINT NULL,
+  -- The client's own name for the upload, the same each time it asks to start it: one whose first answer was lost isn't started twice.
+  start_key VARCHAR NULL,
   created_at TIMESTAMP NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_media_uploads_user ON media_uploads(user_id);
+CREATE UNIQUE INDEX idx_media_uploads_start_key ON media_uploads(user_id, start_key);
 CREATE INDEX idx_media_uploads_updated_at ON media_uploads(updated_at);
 
 -- The chunks received. The ETag is object storage's, which it wants back when the upload is put together.

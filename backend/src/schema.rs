@@ -461,6 +461,7 @@ diesel::table! {
         chunk_bytes -> Int8,
         claimed_at -> Nullable<Timestamp>,
         media_id -> Nullable<Int8>,
+        start_key -> Nullable<Varchar>,
         created_at -> Timestamp,
         updated_at -> Timestamp,
     }

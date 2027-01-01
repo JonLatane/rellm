@@ -2152,7 +2152,9 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       <li>
         <code>POST /media/uploads</code>, with <code>Content-Type</code>, <code>Filename</code> and <code>Upload-Length</code> (the file's size in bytes) headers and no body,
         answers <code>{&#x26;#34;upload_id&#x26;#34;: &#x26;#34;...&#x26;#34;, &#x26;#34;chunk_bytes&#x26;#34;: 16777216, &#x26;#34;chunk_count&#x26;#34;: 47}</code>. A file over a storage limit is refused here (<code>413</code>),
-        before any of it is sent; so is a fourth upload at once (<code>429</code>). A <code>404</code> is a server from before this existed.
+        before any of it is sent; so is a fourth upload at once (<code>429</code>). A <code>404</code> is a server from before this existed. An <code>Upload-Key</code>
+        header (at most 100 characters of the client's choosing, new for each upload) makes asking again safe when the answer was lost:
+        the same key gives the same upload.
       </li>
       <li>
         <code>POST /media/uploads/{upload_id}/chunks/{number}</code>, for each <code>number</code> from 1 to <code>chunk_count</code>, in any order, has the chunk as its
@@ -2161,6 +2163,7 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       <li>
         <code>POST /media/uploads/{upload_id}/finish</code> creates the <a href="#rellm-Media"><code>Media</code></a> as <code>POST /media</code> does, and returns its ID as plain
         text. Asked again (say, because the connection dropped), it returns the same ID, or <code>409</code> while the first request is still at it.
+        The storage limits are checked once more: if other uploads took the room meanwhile, this one is refused (<code>413</code>) and dropped.
       </li>
     </ol>
     <p><code>POST /media/uploads/{upload_id}/cancel</code> gives an upload up. One that hears nothing for 6 hours is given up by the server.</p>

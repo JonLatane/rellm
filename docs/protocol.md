@@ -1263,11 +1263,14 @@ an access token that is valid *then*: a large upload outlives one), and a refusa
 
 1. `POST /media/uploads`, with `Content-Type`, `Filename` and `Upload-Length` (the file&#39;s size in bytes) headers and no body,
    answers `{&#34;upload_id&#34;: &#34;...&#34;, &#34;chunk_bytes&#34;: 16777216, &#34;chunk_count&#34;: 47}`. A file over a storage limit is refused here (`413`),
-   before any of it is sent; so is a fourth upload at once (`429`). A `404` is a server from before this existed.
+   before any of it is sent; so is a fourth upload at once (`429`). A `404` is a server from before this existed. An `Upload-Key`
+   header (at most 100 characters of the client&#39;s choosing, new for each upload) makes asking again safe when the answer was lost:
+   the same key gives the same upload.
 2. `POST /media/uploads/{upload_id}/chunks/{number}`, for each `number` from 1 to `chunk_count`, in any order, has the chunk as its
    body: exactly `chunk_bytes` of it, the last one what remains. A chunk that failed is sent again; one that arrived twice counts once.
 3. `POST /media/uploads/{upload_id}/finish` creates the [`Media`](#rellm-Media) as `POST /media` does, and returns its ID as plain
    text. Asked again (say, because the connection dropped), it returns the same ID, or `409` while the first request is still at it.
+   The storage limits are checked once more: if other uploads took the room meanwhile, this one is refused (`413`) and dropped.
 
 `POST /media/uploads/{upload_id}/cancel` gives an upload up. One that hears nothing for 6 hours is given up by the server.
 

@@ -21,6 +21,7 @@ import Shared.AccountsPanel.RellmAccounts as RellmAccounts
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer)
 import Shared.Uploads.Chunks as Chunks exposing (Step)
 import Task
+import Time
 
 
 {-| A file the reader chose or dropped.
@@ -35,6 +36,9 @@ type alias Job =
     { host : String
     , userId : String
     , picked : Picked
+
+    -- The media chooser it was picked in, if any (`MyMediaPanel.Model.opening`): only that one selects it once it is there.
+    , chooser : Maybe Int
     }
 
 
@@ -51,6 +55,9 @@ type alias Current =
 
     -- Where to send the chunk being cut (`Ports.sliceFile`).
     , access : Maybe Access
+
+    -- Our name for this upload, the same each time we ask to start it, so that the server doesn't start one twice when its answer is lost.
+    , key : Maybe String
     }
 
 
@@ -71,8 +78,8 @@ type alias Model =
 
 
 type Msg
-    = Add { host : String, userId : String } (List Picked)
-    | GotCredentials Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, ( RellmServer, String ) ))
+    = Add { host : String, userId : String, chooser : Maybe Int } (List Picked)
+    | GotCredentials Int (Result Grpc.Error ( Time.Posix, ( Maybe AccountsPanel.Msg, ( RellmServer, String ) ) ))
     | GotSlice Decode.Value
     | Progressed Http.Progress
     | GotAnswer Int Chunks.Answer
@@ -80,7 +87,7 @@ type Msg
     | CancelClicked
     | Canceled
       -- A file is in `host`'s media, under this ID. The one message of these that pages hear of (`Shared.notifiesPages`).
-    | Finished { host : String, userId : String } String
+    | Finished { host : String, userId : String, chooser : Maybe Int } String
 
 
 init : Model
@@ -100,7 +107,7 @@ statusFor :
     String
     -> Model
     ->
-        { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int } }
+        { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool }
         , failure : Maybe { name : String, reason : String }
         }
 statusFor host model =
@@ -129,6 +136,7 @@ statusFor host model =
                                 { fraction = (toFloat model.doneBytes + fraction * toFloat bytes) / toFloat model.totalBytes
                                 , waiting = List.length model.pending
                                 }
+                    , canCancel = not (isCommitted current) || not (List.isEmpty model.pending)
                     }
                 )
     , failure =
@@ -188,7 +196,7 @@ update accounts msg model =
                     keep
     in
     case msg of
-        Add { host, userId } files ->
+        Add { host, userId, chooser } files ->
             if List.isEmpty files then
                 keep
 
@@ -203,7 +211,7 @@ update accounts msg model =
                         List.sum (List.map (.file >> File.size) files)
                 in
                 { model
-                    | pending = model.pending ++ List.map (Job host userId) files
+                    | pending = model.pending ++ List.map (\picked -> { host = host, userId = userId, picked = picked, chooser = chooser }) files
                     , failure = Nothing
                     , totalBytes =
                         if isNewBatch then
@@ -224,13 +232,20 @@ update accounts msg model =
             ifCurrent attempt
                 (\current ->
                     case result of
-                        Ok ( accountsMsg, ( server, token ) ) ->
+                        Ok ( now, ( accountsMsg, ( server, token ) ) ) ->
                             let
                                 access : Access
                                 access =
                                     { server = server, token = token }
+
+                                ready : Current
+                                ready =
+                                    { current
+                                        | access = Just access
+                                        , key = Just (Maybe.withDefault (String.fromInt (Time.posixToMillis now)) current.key)
+                                    }
                             in
-                            ( { model | current = Just { current | access = Just access } }, send access current, accountsMsg )
+                            ( { model | current = Just ready }, send access ready, accountsMsg )
 
                         Err Grpc.NetworkError ->
                             afterAnswer accounts Chunks.Unanswered current model
@@ -279,10 +294,15 @@ update accounts msg model =
         CancelClicked ->
             case model.current of
                 Just current ->
-                    ( { model | current = Nothing, pending = [] }
-                    , Cmd.batch [ Http.cancel tracker, cancelOnServer accounts current ]
-                    , Nothing
-                    )
+                    if isCommitted current then
+                        -- Too late for this one: the server goes on with it. Only what is waiting is dropped.
+                        ( { model | pending = [], totalBytes = model.doneBytes + File.size current.job.picked.file }, Cmd.none, Nothing )
+
+                    else
+                        ( { model | current = Nothing, pending = [] }
+                        , Cmd.batch [ Http.cancel tracker, cancelOnServer accounts current ]
+                        , Nothing
+                        )
 
                 Nothing ->
                     keep
@@ -292,6 +312,21 @@ update accounts msg model =
 
         Finished _ _ ->
             keep
+
+
+{-| Whether the server has the whole file by now, and makes it media whatever we do.
+-}
+isCommitted : Current -> Bool
+isCommitted current =
+    case current.step of
+        Chunks.Finish _ ->
+            True
+
+        Chunks.Whole ->
+            current.sent >= 1
+
+        _ ->
+            False
 
 
 {-| Starts the smallest waiting file, unless one is under way.
@@ -307,6 +342,7 @@ takeNext accounts model =
                 , sent = 0
                 , attempt = 0
                 , access = Nothing
+                , key = Nothing
                 }
                 { model | pending = rest }
 
@@ -325,7 +361,7 @@ attemptStep accounts current model =
                 model.attempts + 1
         in
         ( { model | current = Just { current | attempt = attempt, sent = 0, access = Nothing }, attempts = attempt }
-        , credentials accounts current.job |> Task.attempt (GotCredentials attempt)
+        , Task.map2 Tuple.pair Time.now (credentials accounts current.job) |> Task.attempt (GotCredentials attempt)
         , Nothing
         )
 
@@ -387,6 +423,7 @@ request access current body =
                 Chunks.Start ->
                     [ Http.header "Filename" (File.name file)
                     , Http.header "Upload-Length" (String.fromInt (File.size file))
+                    , Http.header "Upload-Key" (Maybe.withDefault "" current.key)
                     , Http.header "Content-Type" (mimeOf file)
                     ]
 
@@ -469,7 +506,7 @@ afterAnswer accounts answer current model =
             in
             ( nextModel
             , Cmd.batch
-                [ Task.perform (Finished { host = current.job.host, userId = current.job.userId }) (Task.succeed mediaId)
+                [ Task.perform (Finished { host = current.job.host, userId = current.job.userId, chooser = current.job.chooser }) (Task.succeed mediaId)
                 , nextCmd
                 ]
             , accountsMsg
@@ -514,9 +551,6 @@ cancelOnServer accounts current =
     in
     case current.step of
         Chunks.Chunk started _ ->
-            cancel started
-
-        Chunks.Finish started ->
             cancel started
 
         _ ->

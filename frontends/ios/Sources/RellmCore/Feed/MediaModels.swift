@@ -317,8 +317,10 @@ struct MediaFeedState: Sendable, Equatable {
 /// The requests of an upload (`ChunkedUpload`): the token goes in `Authorization` as is, and the file's name in `Filename`. The body is
 /// the file, or a chunk of it.
 enum MediaUpload {
+    /// `key`: the client's own name for the upload, the same each time it asks to start it, so that the server doesn't start one twice when
+    /// its answer is lost.
     static func request(
-        _ step: ChunkedUpload.Step = .whole, endpoint: ServerEndpoint, token: String, filename: String, contentType: String, fileBytes: Int64 = 0
+        _ step: ChunkedUpload.Step = .whole, endpoint: ServerEndpoint, token: String, filename: String, contentType: String, fileBytes: Int64 = 0, key: String = ""
     ) -> URLRequest? {
         guard var request = request(path: ChunkedUpload.path(step), endpoint: endpoint, token: token) else { return nil }
         if step == .whole || step == .start {
@@ -327,7 +329,10 @@ enum MediaUpload {
         } else {
             request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         }
-        if step == .start { request.setValue(String(fileBytes), forHTTPHeaderField: "Upload-Length") }
+        if step == .start {
+            request.setValue(String(fileBytes), forHTTPHeaderField: "Upload-Length")
+            if !key.isEmpty { request.setValue(key, forHTTPHeaderField: "Upload-Key") }
+        }
         return request
     }
 

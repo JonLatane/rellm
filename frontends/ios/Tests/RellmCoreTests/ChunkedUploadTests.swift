@@ -80,9 +80,10 @@ final class ChunkedUploadTests: XCTestCase {
 
     func testTheRequestsSayWhatTheServerNeeds() throws {
         let endpoint = try XCTUnwrap(ServerEndpoint("rellm.org"))
-        let start = try XCTUnwrap(MediaUpload.request(.start, endpoint: endpoint, token: "tok", filename: "Trip.mov", contentType: "video/quicktime", fileBytes: 40 * mb))
+        let start = try XCTUnwrap(MediaUpload.request(.start, endpoint: endpoint, token: "tok", filename: "Trip.mov", contentType: "video/quicktime", fileBytes: 40 * mb, key: "k"))
         XCTAssertEqual(start.url?.absoluteString, "https://rellm.org/media/uploads")
         XCTAssertEqual(start.value(forHTTPHeaderField: "Upload-Length"), "41943040")
+        XCTAssertEqual(start.value(forHTTPHeaderField: "Upload-Key"), "k")
         XCTAssertEqual(start.value(forHTTPHeaderField: "Content-Type"), "video/quicktime")
         XCTAssertEqual(MediaUpload.cancelRequest(started, endpoint: endpoint, token: "tok")?.url?.absoluteString, "https://rellm.org/media/uploads/u/cancel")
     }

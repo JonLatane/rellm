@@ -97,13 +97,53 @@ async function until(probe, ms = 30000) {
   await status.getByRole("button", { name: "Cancel" }).click();
   check("canceling tells the server and ends it", (await until(async () => posts.at(-1) === "/media/uploads/ID/cancel" && (await status.count()) === 0)), posts.join());
 
+  // The server starts it, but its answer is lost; then it is held at its end.
+  onChunk = async (route) => route.continue();
+  posts.length = 0;
+  const keys = [], started = [];
+  const startLosingOne = async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    keys.push(route.request().headers()["upload-key"]);
+    const response = await route.fetch();
+    started.push((await response.json()).upload_id);
+    return started.length === 1 ? route.abort("connectionreset") : route.fulfill({ response });
+  };
+  await page.route("**/media/uploads", startLosingOne);
+  let finish;
+  const finishing = new Promise((resolve) => { finish = resolve; });
+  const holdFinish = async (route) => { if (route.request().method() === "POST") await finishing; return route.continue(); };
+  await page.route("**/media/uploads/*/finish", holdFinish);
+  await choose(large(`held-${run}.pdf`));
+  check("it can be canceled on its way", await until(async () => (await status.getByRole("button", { name: "Cancel" }).count()) === 1));
+  check("a start whose answer was lost is asked for again, not made twice", await until(async () => started.length === 2 && started[0] === started[1] && keys[0] && keys[0] === keys[1]), JSON.stringify({ started, keys }));
+  check("but not once the server has all of it", await until(async () => posts.at(-1)?.endsWith("/finish") && (await status.count()) === 1 && (await status.getByRole("button", { name: "Cancel" }).count()) === 0), posts.join());
+
+  // Meanwhile a post's media chooser is opened, and another file picked there.
+  await page.locator(".create-new-button button").first().click();
+  await page.getByRole("button", { name: "+ Add Media" }).click();
+  const chooser = page.locator(".my-media-panel").filter({ has: page.locator(".my-media-panel-multi-select-actions") });
+  const small = path.join(dir, `picked-${run}.pdf`);
+  fs.writeFileSync(small, crypto.randomBytes(1000));
+  await chooser.locator(".my-media-panel-add input").setInputFiles(small);
+  finish();
+  check("both arrive", (await listed(`held-${run}.pdf`)) && (await listed(`picked-${run}.pdf`)));
+  const selected = chooser.locator(".my-media-panel-selected-item-preview");
+  check("the chooser shows both", await until(async () => (await chooser.locator(".my-media-panel-item").count()) >= 3));
+  check("and selects only the one picked in it", await until(async () => (await selected.count()) === 1), String(await selected.count()));
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/chooser.png` });
+  await page.unroute("**/media/uploads", startLosingOne);
+  await page.unroute("**/media/uploads/*/finish", holdFinish);
+  await page.goto(`${ELM_URL}/media?tab=my`);
+  await page.locator(".my-media-page .my-media-panel-add").waitFor({ timeout: 20000 });
+  const beforeOlder = await until(async () => (await tiles.count()) === 3);
+
   onChunk = async (route) => route.continue();
   posts.length = 0;
   await page.route("**/media/uploads", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "<html>" }) : route.continue()));
   await choose(large(`older-${run}.pdf`));
   check("an older server gets the file whole", await listed(`older-${run}.pdf`), posts.join());
   check("in one request", posts.join() === "/media/uploads,/media", posts.join());
-  check("and it joins the grid", before && (await until(async () => (await tiles.count()) === 2)), String(await tiles.count()));
+  check("and it joins the grid", before && beforeOlder && (await until(async () => (await tiles.count()) === 4)), String(await tiles.count()));
 
   await page.unroute("**/media/uploads");
   await page.route("**/media/uploads", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 413, headers: { "access-control-allow-origin": "*" }, body: "This upload (40 MB) would exceed your storage limit (1 GB of 1 GB used)." }) : route.continue()));

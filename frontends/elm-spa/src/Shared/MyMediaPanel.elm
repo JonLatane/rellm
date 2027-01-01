@@ -79,8 +79,9 @@ type alias Model =
     , selectionType : Maybe SelectionType
     , status : FetchStatus
 
-    -- Whether files were added since this was opened as a `MultiSelect`: what then arrives is selected too.
-    , selectsUploads : Bool
+    -- Counts the times this was opened: what is uploaded from a `MultiSelect` is selected by that one alone, not by a chooser opened
+    -- while a large file was still on its way.
+    , opening : Int
 
     -- Whether a drag is currently hovering anywhere over this panel -- see
     -- `view`'s `on "dragenter"`/`"dragleave"`. Purely a CSS hook
@@ -146,15 +147,15 @@ type alias Model =
     -- Drag-to-reorder by the strip items' ◀/▶ arrows -- see `UI.Drag`.
     , selectedMediaDrag : UI.Drag.State
 
-    -- The id of a just-uploaded item awaiting its post-upload refetch, while
+    -- The ids of just-uploaded items awaiting their post-upload refetch, while
     -- `selectionType` is `Just (MultiSelect _)` -- `GotUploadResult` stashes
     -- it here (there's nothing else to key it by, `POST /media`'s response is
     -- just a plaintext id, not a full `Media`/`MediaReference` `view` could
     -- render), and `GotMediaResult` consumes it once the refetch actually
     -- lands (with the full `Media` this id refers to), prepending it to
-    -- `selectedMedia` the same as a tapped grid item. `Nothing` the rest of
+    -- `selectedMedia` the same as a tapped grid item. Empty the rest of
     -- the time, including every upload outside `MultiSelect`.
-    , pendingUploadSelection : Maybe String
+    , pendingUploadSelection : List String
 
     -- The header search box's current text (see `SearchChanged`) -- sent as
     -- `GetMediaRequest.search_text` by every fetch, so it keeps applying across
@@ -234,7 +235,7 @@ type Msg
     | FilesAdded (List Uploads.Picked)
     | CancelUploadClicked
       -- `Shared.Uploads` is done with a file: its host, account and media ID.
-    | Uploaded { host : String, userId : String } String
+    | Uploaded { host : String, userId : String, chooser : Maybe Int } String
     | DragEnter
     | DragLeave
       -- A grid item's "…" button (its DOM id, and the panel's): opens the menu (`menuView`), whose items are the ones below plus
@@ -371,7 +372,7 @@ init =
     { targetHost = ""
     , selectionType = Nothing
     , status = NotFetched
-    , selectsUploads = False
+    , opening = 0
     , isDraggingOver = False
     , deletingIds = Set.empty
     , deleteError = Nothing
@@ -381,7 +382,7 @@ init =
     , selectedMediaAnimations = Dict.empty
     , selectedMediaMoveAnimations = Dict.empty
     , selectedMediaDrag = UI.Drag.init
-    , pendingUploadSelection = Nothing
+    , pendingUploadSelection = []
     , searchText = ""
     , searchVersion = 0
     , menu = Nothing
@@ -472,7 +473,7 @@ update accountsPanelModel msg model =
                 ( FilesAdded files, _ ) ->
                     resolve accountsPanelModel model.targetHost
                         |> Result.toMaybe
-                        |> Maybe.map (\{ account } -> UploadRequest (Uploads.Add { host = model.targetHost, userId = account.userId } files))
+                        |> Maybe.map (\{ account } -> UploadRequest (Uploads.Add { host = model.targetHost, userId = account.userId, chooser = chooser model } files))
 
                 ( CancelUploadClicked, _ ) ->
                     Just (UploadRequest Uploads.CancelClicked)
@@ -615,7 +616,7 @@ sendUpdate accountsPanelModel msg model =
                     { targetHost = host
                     , selectionType = selectionType
                     , status = Fetching
-                    , selectsUploads = False
+                    , opening = model.opening + 1
                     , isDraggingOver = False
                     , deletingIds = Set.empty
                     , deleteError = Nothing
@@ -636,7 +637,7 @@ sendUpdate accountsPanelModel msg model =
                             |> Dict.fromList
                     , selectedMediaMoveAnimations = Dict.empty
                     , selectedMediaDrag = UI.Drag.init
-                    , pendingUploadSelection = Nothing
+                    , pendingUploadSelection = []
                     , searchText = ""
                     , searchVersion = 0
                     , menu = Nothing
@@ -655,7 +656,7 @@ sendUpdate accountsPanelModel msg model =
                     ( { opened | status = FetchFailed err }, Cmd.none, ( Nothing, Nothing ) )
 
         CloseClicked ->
-            ( { init | zoom = model.zoom }, Cmd.none, ( Nothing, Nothing ) )
+            ( closed model, Cmd.none, ( Nothing, Nothing ) )
 
         TabClicked tab ->
             ( { model | tab = tab, menu = Nothing }, Cmd.none, ( Nothing, Nothing ) )
@@ -717,22 +718,7 @@ sendUpdate accountsPanelModel msg model =
                         -- The grid is left to the newer search, but a just-uploaded item this reply happens to hold still
                         -- joins the selection (`pendingUploadSelection`, see `GotUploadResult`) -- the newer search may
                         -- well not list it.
-                        let
-                            selectedModel : Model
-                            selectedModel =
-                                case model.pendingUploadSelection of
-                                    Just uploadedId ->
-                                        case List.filter (\media -> media.id == uploadedId) response.media |> List.head of
-                                            Just media ->
-                                                addSelectedMedia (toMediaReference media) { model | pendingUploadSelection = Nothing }
-
-                                            Nothing ->
-                                                model
-
-                                    Nothing ->
-                                        model
-                        in
-                        ( selectedModel, Cmd.none, ( maybeAccountsPanelMsg, Nothing ) )
+                        ( selectUploaded response.media model, Cmd.none, ( maybeAccountsPanelMsg, Nothing ) )
 
                     Err _ ->
                         ( model, Cmd.none, ( Nothing, Nothing ) )
@@ -755,31 +741,10 @@ sendUpdate accountsPanelModel msg model =
             -- point this panel actually has the full `Media` (name/content
             -- type) that id refers to, needed to prepend it to
             -- `selectedMedia` the same as a tapped grid item.
-            let
-                syncedModel : Model
-                syncedModel =
-                    syncMediaAnimations { model | status = Fetched response.media }
-
-                selectedModel : Model
-                selectedModel =
-                    case syncedModel.pendingUploadSelection of
-                        Just uploadedId ->
-                            let
-                                withoutPending : Model
-                                withoutPending =
-                                    { syncedModel | pendingUploadSelection = Nothing }
-                            in
-                            case List.filter (\media -> media.id == uploadedId) response.media |> List.head of
-                                Just media ->
-                                    addSelectedMedia (toMediaReference media) withoutPending
-
-                                Nothing ->
-                                    withoutPending
-
-                        Nothing ->
-                            syncedModel
-            in
-            ( selectedModel, Cmd.none, ( maybeAccountsPanelMsg, Nothing ) )
+            ( syncMediaAnimations { model | status = Fetched response.media } |> selectUploaded response.media
+            , Cmd.none
+            , ( maybeAccountsPanelMsg, Nothing )
+            )
 
         GotCurrentMediaResult (Err err) ->
             ( { model | status = FetchFailed (AccountsPanel.grpcErrorToString err) }, Cmd.none, ( Nothing, Nothing ) )
@@ -792,7 +757,7 @@ sendUpdate accountsPanelModel msg model =
                     -- whichever page opened this panel (see module doc), so
                     -- all this needs to do is close the panel as the visible
                     -- "selection made" feedback.
-                    ( { init | zoom = model.zoom }, Cmd.none, ( Nothing, Nothing ) )
+                    ( closed model, Cmd.none, ( Nothing, Nothing ) )
 
                 Just (MultiSelect _) ->
                     case Dict.get mediaId model.mediaAnimations of
@@ -805,15 +770,9 @@ sendUpdate accountsPanelModel msg model =
                 Nothing ->
                     ( model, Cmd.none, ( Nothing, Nothing ) )
 
-        FilesAdded files ->
+        FilesAdded _ ->
             -- (`update` passes them on to `Shared.Uploads`.)
-            ( { model
-                | isDraggingOver = False
-                , selectsUploads = model.selectsUploads || (isMultiSelect model.selectionType && not (List.isEmpty files))
-              }
-            , Cmd.none
-            , ( Nothing, Nothing )
-            )
+            ( { model | isDraggingOver = False }, Cmd.none, ( Nothing, Nothing ) )
 
         CancelUploadClicked ->
             ( model, Cmd.none, ( Nothing, Nothing ) )
@@ -824,19 +783,19 @@ sendUpdate accountsPanelModel msg model =
         DragLeave ->
             ( { model | isDraggingOver = False }, Cmd.none, ( Nothing, Nothing ) )
 
-        Uploaded { host, userId } uploadedMediaId ->
+        Uploaded upload uploadedMediaId ->
             -- Fetched again to show the new item: the upload's answer is only its ID. The grid stays as it is meanwhile (see
             -- `GotMediaResult`), which also selects the item once it has it, in a `MultiSelect` it was added from.
             case resolve accountsPanelModel model.targetHost of
                 Ok resolved ->
-                    if host == model.targetHost && resolved.account.userId == userId then
+                    if upload.host == model.targetHost && resolved.account.userId == upload.userId then
                         ( { model
                             | pendingUploadSelection =
-                                if model.selectsUploads then
-                                    Just uploadedMediaId
+                                if upload.chooser /= Nothing && upload.chooser == chooser model then
+                                    uploadedMediaId :: model.pendingUploadSelection
 
                                 else
-                                    Nothing
+                                    model.pendingUploadSelection
                           }
                         , fetchTask accountsPanelModel resolved.account model.searchText |> Task.attempt (GotMediaResult model.searchVersion)
                         , ( Nothing, Nothing )
@@ -1108,7 +1067,7 @@ sendUpdate accountsPanelModel msg model =
             -- (see its own doc) -- nothing here needs it, this just closes
             -- the panel as the visible "saved" feedback, same as
             -- `MediaItemClicked`'s `SingleSelect` branch above.
-            ( { init | zoom = model.zoom }, Cmd.none, ( Nothing, Nothing ) )
+            ( closed model, Cmd.none, ( Nothing, Nothing ) )
 
         NoOp ->
             ( model, Cmd.none, ( Nothing, Nothing ) )
@@ -1132,6 +1091,37 @@ addSelectedMedia mediaRef model =
             | selectedMedia = mediaRef :: model.selectedMedia
             , selectedMediaAnimations = Dict.insert mediaRef.id UI.Flip.enter model.selectedMediaAnimations
         }
+
+
+{-| Selects those of `media` that were uploaded from this chooser (`pendingUploadSelection`).
+-}
+selectUploaded : List Media -> Model -> Model
+selectUploaded media model =
+    let
+        ( found, missing ) =
+            List.partition (\id -> List.any (\item -> item.id == id) media) model.pendingUploadSelection
+    in
+    media
+        |> List.filter (\item -> List.member item.id found)
+        |> List.foldr (toMediaReference >> addSelectedMedia) { model | pendingUploadSelection = missing }
+
+
+{-| This panel as a `MultiSelect`, for its uploads to find their way back to (`Uploads.Job.chooser`).
+-}
+chooser : Model -> Maybe Int
+chooser model =
+    if isMultiSelect model.selectionType then
+        Just model.opening
+
+    else
+        Nothing
+
+
+{-| The panel once it is closed: as it began, but for what outlasts one opening.
+-}
+closed : Model -> Model
+closed model =
+    { init | zoom = model.zoom, opening = model.opening }
 
 
 {-| DOM id for a selected-media strip item (see `selectedMediaItemView`) --
@@ -1664,7 +1654,7 @@ dropTargetAttributes =
 
 
 uploadStatusView :
-    { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int } }
+    { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool }
     , failure : Maybe { name : String, reason : String }
     }
     -> Html Msg
@@ -1684,10 +1674,10 @@ uploadStatusView { uploading, failure } =
             String.fromInt (round (100 * fraction)) ++ "%"
     in
     case ( uploading, failure ) of
-        ( Just { name, fraction, overall }, _ ) ->
+        ( Just { name, fraction, overall, canCancel }, _ ) ->
             Html.Keyed.node "span"
                 [ class "my-media-panel-uploading" ]
-                [ ( "status"
+                (( "status"
                   , span [ class "my-media-panel-upload-status" ]
                         (text ("Uploading " ++ name ++ "… " ++ percent fraction)
                             :: meter fraction
@@ -1701,11 +1691,14 @@ uploadStatusView { uploading, failure } =
                                         []
                                )
                         )
-                  )
-                , ( "cancel"
-                  , button [ class "my-media-panel-upload-cancel", onClick CancelUploadClicked ] [ text "Cancel" ]
-                  )
-                ]
+                 )
+                    :: (if canCancel then
+                            [ ( "cancel", button [ class "my-media-panel-upload-cancel", onClick CancelUploadClicked ] [ text "Cancel" ] ) ]
+
+                        else
+                            []
+                       )
+                )
 
         ( Nothing, Just { name, reason } ) ->
             span [ classes [ "my-media-panel-upload-status", "my-media-panel-upload-error" ] ]

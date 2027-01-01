@@ -32,10 +32,11 @@ fn begin(user: &models::User, total_bytes: i64, conn: &mut PgPooledConnection) -
         chunk_bytes: CHUNK,
         claimed_at: None,
         media_id: None,
+        start_key: None,
         created_at: now,
         updated_at: now,
     };
-    insert_upload(&upload, conn).unwrap();
+    assert!(insert_upload(&upload, conn).unwrap());
     upload
 }
 
@@ -80,7 +81,7 @@ fn chunks_in_any_order_become_one_media_item() {
         assert!(!claim_upload(&upload.id, conn)?, "one request finishes it");
         tb.block_on(assemble(&upload, parts.clone(), tb.bucket)).unwrap();
         tb.block_on(assemble(&upload, parts, tb.bucket)).expect("a second try finds it done");
-        let made = complete_upload(&upload, user.id, conn)?;
+        let Stored::Media(made) = complete_upload(&upload, user.id, conn)? else { panic!("there is room") };
         assert!(!claim_upload(&upload.id, conn)?, "a finished upload can't be taken again");
 
         let item = media::table.find(made.id).first::<models::Media>(conn)?;
@@ -167,6 +168,52 @@ fn a_full_storage_says_so_before_anything_is_sent() {
             storage_refusal(&user, 750 << 20, conn).as_deref(),
             Some("This upload (750 MB) would exceed your storage limit (512 MB of 1 GB used).")
         );
+        Ok(())
+    });
+}
+
+#[test]
+fn starting_again_under_the_same_key_finds_the_first_upload() {
+    test_conn().test_transaction::<_, diesel::result::Error, _>(|conn| {
+        let (ann, bob) = (create_user(conn, "upload_key_ann"), create_user(conn, "upload_key_bob"));
+        let upload = |user: &models::User, id: &str, key: Option<&str>| MediaUpload {
+            id: id.into(),
+            user_id: Some(user.id),
+            object_storage_path: "test-uploads/none".into(),
+            object_storage_upload_id: "none".into(),
+            file_name: "trip.mp4".into(),
+            content_type: "video/mp4".into(),
+            total_bytes: 10,
+            chunk_bytes: CHUNK,
+            claimed_at: None,
+            media_id: None,
+            start_key: key.map(str::to_string),
+            created_at: SystemTime::now(),
+            updated_at: SystemTime::now(),
+        };
+        assert!(insert_upload(&upload(&ann, "first", Some("k")), conn)?);
+        assert!(!insert_upload(&upload(&ann, "second", Some("k")), conn)?);
+        assert_eq!(find_started_upload("k", ann.id, conn)?.unwrap().id, "first");
+        assert!(find_started_upload("k", bob.id, conn)?.is_none(), "a key is its user's own");
+        assert!(insert_upload(&upload(&bob, "bobs", Some("k")), conn)?);
+        assert!(insert_upload(&upload(&ann, "third", None), conn)? && insert_upload(&upload(&ann, "fourth", None), conn)?);
+        Ok(())
+    });
+}
+
+/// Each fits alone; the second is measured against what the first took, not against what its request read when it began.
+#[test]
+fn two_uploads_cannot_take_the_same_room() {
+    test_conn().test_transaction::<_, diesel::result::Error, _>(|conn| {
+        let user = create_user(conn, "upload_room");
+        update(users::table.find(user.id)).set(users::media_storage_limit_bytes.eq(100)).execute(conn)?;
+        let mut store = |bytes| store_uploaded_media(user.id, "a.mp4", "video/mp4", "test-uploads/none", bytes, conn);
+        assert!(matches!(store(60)?, Stored::Media(_)));
+        match store(60)? {
+            Stored::Refused(why) => assert_eq!(why, "This upload (60 bytes) would exceed your storage limit (60 bytes of 100 bytes used)."),
+            Stored::Media(_) => panic!("there is no room left"),
+        }
+        assert!(matches!(store(40)?, Stored::Media(_)));
         Ok(())
     });
 }

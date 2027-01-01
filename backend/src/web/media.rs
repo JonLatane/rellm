@@ -1,7 +1,8 @@
 use std::str::FromStr;
 
 use crate::db_connection::*;
-use crate::logic::chunked_uploads::{count_uploaded_media, create_uploaded_media, storage_refusal};
+use crate::logic::chunked_uploads::{store_uploaded_media, Stored};
+use crate::logic::log_redaction::safe_error;
 use crate::logic::{is_audio_content_type, is_video_content_type, is_version_suffix, object_path_version_base};
 use crate::marshaling::*;
 use crate::models;
@@ -74,29 +75,29 @@ pub async fn create_media(
 
     log::info!("create_media status_code: {:?}, uploaded_bytes: {}", put_response.status_code(), uploaded_bytes);
 
-    let refusal = if uploaded_bytes as u64 > max_bytes.as_u64() {
-        Some(format!("This upload is over {MAX_SINGLE_UPLOAD_MIB} MB, the most this server takes in one piece."))
+    let stored = if uploaded_bytes as u64 > max_bytes.as_u64() {
+        Stored::Refused(format!("This upload is over {MAX_SINGLE_UPLOAD_MIB} MB, the most this server takes in one piece."))
     } else {
-        storage_refusal(&user, uploaded_bytes, &mut state.pool.get().unwrap())
+        store_uploaded_media(
+            user.id,
+            filename_header.0,
+            content_type_header.0,
+            &object_storage_path,
+            uploaded_bytes,
+            &mut state.pool.get().unwrap(),
+        )
+        .map_err(|e| {
+            log::error!("Failed to record an upload: {:?}", safe_error(&e));
+            no_message(Status::InternalServerError)
+        })?
     };
-    if let Some(refusal) = refusal {
-        state.bucket.delete_object(&object_storage_path).await.ok();
-        return Err((Status::PayloadTooLarge, refusal));
+    match stored {
+        Stored::Media(media) => Ok(media.id.to_proto_id()),
+        Stored::Refused(refusal) => {
+            state.bucket.delete_object(&object_storage_path).await.ok();
+            Err((Status::PayloadTooLarge, refusal))
+        }
     }
-
-    let mut conn = state.pool.get().unwrap();
-    let media = create_uploaded_media(
-        user.id,
-        filename_header.0,
-        content_type_header.0,
-        &object_storage_path,
-        uploaded_bytes,
-        &mut conn,
-    )
-    .map_err(|_| no_message(Status::InternalServerError))?;
-    count_uploaded_media(user.id, uploaded_bytes, &mut conn);
-
-    Ok(media.id.to_proto_id())
 }
 
 pub(super) fn no_message(status: Status) -> (Status, String) {
