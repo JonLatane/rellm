@@ -1,0 +1,40 @@
+{
+  "language": "elm",
+  "covered": 12264,
+  "total": 71741,
+  "sources": {
+    "frontends/elm-spa/src": {
+      "covered": 12264,
+      "total": 71741,
+      "directories": {
+        "Components": {
+          "covered": 6343,
+          "total": 40467
+        },
+        ".": {
+          "covered": 58,
+          "total": 5830
+        },
+        "Pages": {
+          "covered": 0,
+          "total": 2830
+        },
+        "Shared": {
+          "covered": 4589,
+          "total": 20335
+        },
+        "SocialMediaEmbed": {
+          "covered": 439,
+          "total": 450
+        },
+        "UI": {
+          "covered": 835,
+          "total": 1829
+        }
+      }
+    }
+  },
+  "commit": "bb02205c26ac046e1bd02e07541c0858a983f323",
+  "run_number": 2393,
+  "date": "2027-01-01"
+}
