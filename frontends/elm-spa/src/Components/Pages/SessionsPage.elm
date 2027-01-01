@@ -3,7 +3,7 @@ module Components.Pages.SessionsPage exposing
     , Card
     , Load(..)
     , Model
-    , Msg
+    , Msg(..)
     , Tab(..)
     , adminHostToShow
     , applyListReply
