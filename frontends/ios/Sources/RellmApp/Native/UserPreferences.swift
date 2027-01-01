@@ -15,6 +15,21 @@ enum DuoOpenLayout: String, CaseIterable, Identifiable {
     }
 }
 
+/// How the tabs look in the iPhone Duo's control strip.
+enum ControlStripStyle: String, CaseIterable, Identifiable {
+    /// Each tab's title under its icon, in a column almost as wide as the strip.
+    case textAndIcon
+    /// Just the icons, in a column as wide as the back button and lined up with it, as other apps do on the Duo.
+    case iconOnly
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .textAndIcon: return "Text and Icon"
+        case .iconOnly: return "Icon Only"
+        }
+    }
+}
+
 /// The reader's own settings, the Accounts panel's Settings and Debug tabs (the web app's `Shared.UserPreferences` and `DebugTab`).
 ///
 /// Settings are kept on the device. The Debug switches are for this run of the app only and start off, as on the web.
@@ -31,6 +46,7 @@ final class UserPreferences: ObservableObject {
     private static let detectLiveActivitiesKey = "rellm.prefs.detectLiveActivities.v2"
     private static let liveActivityGuidesKey = "rellm.prefs.liveActivityGuides.v1"
     private static let duoLayoutKey = "rellm.prefs.duoOpenLayout.v1"
+    private static let controlStripKey = "rellm.prefs.controlStripStyle.v1"
     private static let scrubTabsKey = "rellm.prefs.scrubTabs.v1"
     private static let webSignInKey = "rellm.prefs.signInViaWebView.v1"
     private static let duoStripKey = "rellm.duo.stripWidth.v1"
@@ -88,9 +104,11 @@ final class UserPreferences: ObservableObject {
     /// password in a web view is a bad idea in any app, so it is off until an admin asks for it, and says so where it is switched on.
     @Published private(set) var signsInViaWebView: Bool
 
-    /// "iPhone Duo: Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
+    /// iPhone Duo, "Open Non-Split Navigation Tabs": the open display's navigation when one app has all of it (split between two apps it
     /// always gets the strip). Takes effect at once.
     @Published private(set) var duoOpenLayout: DuoOpenLayout
+    /// iPhone Duo, "Control Strip Navigation Style" (starts as icons only). Takes effect at once.
+    @Published private(set) var controlStripStyle: ControlStripStyle
     /// How wide the Duo's side strip is, as last seen (an inset of at least `NavBarMetrics.sideStripMinInset`): nil until the app has
     /// run on a Duo with the strip showing. It is how the app knows it is on a Duo when it has no strip of its own to see -- the half of a
     /// split screen away from the system's strip has no inset -- and how wide a strip to draw there.
@@ -119,6 +137,7 @@ final class UserPreferences: ObservableObject {
         detectsLiveActivities = defaults.object(forKey: Self.detectLiveActivitiesKey) as? Bool ?? true
         showsLiveActivityGuides = defaults.object(forKey: Self.liveActivityGuidesKey) as? Bool ?? false
         duoOpenLayout = defaults.string(forKey: Self.duoLayoutKey).flatMap(DuoOpenLayout.init(rawValue:)) ?? .bottomAndStrip
+        controlStripStyle = defaults.string(forKey: Self.controlStripKey).flatMap(ControlStripStyle.init(rawValue:)) ?? .iconOnly
         scrubsTabs = defaults.object(forKey: Self.scrubTabsKey) as? Bool ?? true
         signsInViaWebView = defaults.object(forKey: Self.webSignInKey) as? Bool ?? false
         duoStripWidth = (defaults.object(forKey: Self.duoStripKey) as? Double).map { CGFloat($0) }
@@ -158,6 +177,12 @@ final class UserPreferences: ObservableObject {
         guard layout != duoOpenLayout else { return }
         duoOpenLayout = layout
         defaults.set(layout.rawValue, forKey: Self.duoLayoutKey)
+    }
+
+    func setControlStripStyle(_ style: ControlStripStyle) {
+        guard style != controlStripStyle else { return }
+        controlStripStyle = style
+        defaults.set(style.rawValue, forKey: Self.controlStripKey)
     }
 
     /// The window had a side strip this wide (see `duoStripWidth`).

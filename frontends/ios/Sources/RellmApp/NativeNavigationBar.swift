@@ -11,13 +11,12 @@ enum NavBarMetrics {
     /// They touch: the room between their glyphs is what each has around its own.
     static let barAccountsWidth: CGFloat = 42
     static let barExtraWidth: CGFloat = 34
-    /// The Accounts button in the control strip is just the avatars (no label), so it is shorter than a row; as wide as ever, to
-    /// stay an easy target.
+    /// The Accounts button in the control strip is just the avatars (no label), so it is shorter than a row.
     static let stripAccountsHeight: CGFloat = 44
     /// The browser's, Messages' and Starred's buttons in the control strip, stacked right on it.
     static let stripExtraHeight: CGFloat = 36
-    /// The control strip's back button: the size other apps' have there (measured from a screenshot of the Claude app's), narrower
-    /// than the column of tabs below it.
+    /// The control strip's back button: the size other apps' have there (measured from a screenshot of the Claude app's). Without
+    /// titles the column of tabs below it is as wide (`ControlStripStyle.iconOnly`); with them it is wider.
     static let stripBackDiameter: CGFloat = 48
     /// The system centers its clock this much nearer the pages than the column of tabs is centered (measured from screenshots, on
     /// the closed Duo and the open one alike).
@@ -288,20 +287,46 @@ struct NativeSideNavigationBar: View {
     var backShift: CGFloat = 0
     /// Dragging along the column scrubs between tabs (`TabScrub`).
     @ObservedObject var scrub: TabScrub
+    /// "Control Strip Navigation Style". (Observed here: `MainTabs`, which builds this, doesn't watch the preferences.)
+    @ObservedObject var preferences: UserPreferences
+    /// How many accounts' avatars the Accounts button shows.
+    let accountCount: Int
     /// The selected tab's highlight slides to the tab under the finger, and between tabs on a tap.
     @Namespace private var highlightSpace
 
+    /// The most width anything in the strip takes, and the column's own while the tabs have titles.
     private var width: CGFloat { max(0, min(NavBarMetrics.accountsWidth, stripWidth - 8)) }
-    private static let tabHeight = NavBarMetrics.rowHeight - 6
-    private static let tabSpacing: CGFloat = 2
-    private static let columnPadding: CGFloat = 8
+    private var iconOnly: Bool { preferences.controlStripStyle == .iconOnly }
+    /// Icons only: as wide as the back button above, and right under it (`columnShift`).
+    private var columnWidth: CGFloat { iconOnly ? backDiameter : width }
+    private var columnShift: CGFloat { iconOnly ? backShift : 0 }
+    /// (Icons only, the sizes are those of the Claude app's strip, from a screenshot: an icon every 52 pt, a 44 pt circle.)
+    private var tabHeight: CGFloat { iconOnly ? 48 : NavBarMetrics.rowHeight - 6 }
+    private var tabSpacing: CGFloat { iconOnly ? 4 : 2 }
+    private var columnPadding: CGFloat { iconOnly ? 0 : 8 }
+    /// The selected tab's highlight: a circle behind a bare icon.
+    private var highlightSize: CGSize {
+        iconOnly ? CGSize(width: columnWidth - 4, height: columnWidth - 4) : CGSize(width: columnWidth - 8, height: tabHeight)
+    }
+    /// The Accounts button is the column's width, and wider only for more avatars than fit in that.
+    private var accountsWidth: CGFloat {
+        guard iconOnly else { return width }
+        let avatars = AccountsMenuIcon.rowWidth(
+            count: accountCount, avatarSize: AccountsButton.avatarSize, maxShown: AccountsButton.stripMaxShown)
+        return min(width, max(columnWidth, avatars + 10))
+    }
+    /// It lines up with the column too, as far as its width leaves room in the strip for that.
+    private var accountsShift: CGFloat {
+        let room = (width - accountsWidth) / 2
+        return min(max(columnShift, -room), room)
+    }
     /// The tab under the finger while scrubbing, else the selected one.
     private var highlightedID: String { scrub.preview ?? selection }
 
     /// The tabs' height all together, which is what the column takes when it fits.
     private var contentHeight: CGFloat {
         let count = CGFloat(items.count)
-        return count * Self.tabHeight + max(count - 1, 0) * Self.tabSpacing + 2 * Self.columnPadding
+        return count * tabHeight + max(count - 1, 0) * tabSpacing + 2 * columnPadding
     }
     private var showsBack: Bool { back.canGoBack(tab: selection) }
     private var backDiameter: CGFloat { min(NavBarMetrics.stripBackDiameter, width) }
@@ -329,12 +354,12 @@ struct NativeSideNavigationBar: View {
             VStack(spacing: NavBarMetrics.gap) {
                 ScrollViewReader { reader in
                     ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: Self.tabSpacing) {
+                        VStack(spacing: tabSpacing) {
                             ForEach(items) { item in tabButton(item).id(item.id) }
                         }
                         .animation(Motion.smooth(duration: 0.3), value: highlightedID)
-                        .padding(.vertical, Self.columnPadding)
-                        .frame(width: width)
+                        .padding(.vertical, columnPadding)
+                        .frame(width: columnWidth)
                     }
                     // (Nothing to scroll when it all fits.)
                     .scrollBounceBehavior(.basedOnSize, axes: .vertical)
@@ -343,16 +368,17 @@ struct NativeSideNavigationBar: View {
                     .scrollDisabled(scrub.isScrubbing)
                     .tabScrub(
                         scrub, axis: .vertical,
-                        pitch: min(Self.tabHeight + Self.tabSpacing, columnHeight / CGFloat(max(items.count, 1))))
+                        pitch: min(tabHeight + tabSpacing, columnHeight / CGFloat(max(items.count, 1))))
                     // The back button coming in may leave the tabs less room than they need (on the Messages screen, whose own button
                     // is in the strip too). The scroll view isn't resized for it, which stuttered: it keeps the height it has
                     // without the button, only the glass around it closes up, and what that covers is scrollable room at its end.
                     .contentMargins(.bottom, hiddenByBack, for: .scrollContent)
-                    .frame(width: width, height: columnHeight(withBack: false))
+                    .frame(width: columnWidth, height: columnHeight(withBack: false))
                     .frame(height: columnHeight, alignment: .top)
                     .clipShape(Capsule())
                     .contentShape(Capsule())
                     .glassSurface(in: Capsule())
+                    .offset(x: columnShift)
                     .disabled(!tabsEnabled)
                     .accessibilityHidden(!tabsEnabled)
                     // A swipe between pages can select a tab the column has scrolled past: bring it into view.
@@ -380,13 +406,18 @@ struct NativeSideNavigationBar: View {
                 VStack(spacing: 0) {
                     ForEach(extras) { item in
                         ExtraPageButton(
-                            item: item, selection: $selection, scrub: scrub, palette: palette, width: width,
+                            item: item, selection: $selection, scrub: scrub, palette: palette, width: columnWidth,
                             height: NavBarMetrics.stripExtraHeight, onPrimary: true)
+                        .offset(x: columnShift)
                         .disabled(!tabsEnabled)
                         .accessibilityHidden(!tabsEnabled)
                         .transition(.reorderItem)
                     }
-                    AccountsButton(open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: width)
+                    AccountsButton(
+                        open: accountsOpen, signedIn: signedIn, toggle: toggleAccounts, palette: palette, width: accountsWidth,
+                        maxShown: AccountsButton.stripMaxShown)
+                    .offset(x: accountsShift)
+                    .animation(Motion.smooth, value: accountCount)
                 }
                 .frame(maxHeight: .infinity, alignment: .bottom)
             }
@@ -395,6 +426,7 @@ struct NativeSideNavigationBar: View {
         }
         // (The tabs slide down as the button comes in, and back up as it goes.)
         .animation(Motion.smooth, value: showsBack)
+        .animation(Motion.smooth, value: preferences.controlStripStyle)
         .frame(width: width, height: maxHeight, alignment: .top)
     }
 
@@ -425,13 +457,15 @@ struct NativeSideNavigationBar: View {
             VStack(spacing: 2) {
                 TabIconImage(item: item, dark: dark, size: 21)
                     .frame(width: 28, height: 26)
-                Text(item.title)
-                    .font(.caption2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                if !iconOnly {
+                    Text(item.title)
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
             }
             .padding(.horizontal, 4)
-            .frame(width: width - 8, height: Self.tabHeight)
+            .frame(width: highlightSize.width, height: highlightSize.height)
             .background {
                 if highlighted {
                     Capsule().fill(palette.nav.color.opacity(NavBarMetrics.selectedOpacity))
@@ -439,9 +473,11 @@ struct NativeSideNavigationBar: View {
                 }
             }
             .foregroundStyle(highlighted ? palette.onNav.color : Color.primary)
-            .contentShape(Capsule())
+            .frame(width: columnWidth, height: tabHeight)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(item.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -556,6 +592,10 @@ struct TabIconImage: View {
 /// Opens and closes the Accounts panel. Just the avatars (or the person placeholder), with no label and no glass of its own: a
 /// bubble shows behind it only while it is pressed or hovered over, and the tint capsule while its panel is open.
 private struct AccountsButton: View {
+    /// Several avatars' size, and how many the Duo's strip shows.
+    static let avatarSize: CGFloat = 22
+    static let stripMaxShown = 4
+
     let open: Bool
     let signedIn: Bool
     let toggle: () -> Void
@@ -573,7 +613,7 @@ private struct AccountsButton: View {
             toggle()
         } label: {
             // The avatars of the accounts in use (a plain person icon until there are any).
-            AccountsMenuIcon(signedIn: signedIn, symbolSize: 22, avatarSize: 22, singleSize: 30, maxShown: maxShown)
+            AccountsMenuIcon(signedIn: signedIn, symbolSize: 22, avatarSize: Self.avatarSize, singleSize: 30, maxShown: maxShown)
                 .frame(height: 30)
                 // (It sits over the pages in the bottom bar, with nothing behind it: a halo keeps it legible.)
                 .shadow(color: Color(uiColor: .systemBackground).opacity(0.9), radius: 3)

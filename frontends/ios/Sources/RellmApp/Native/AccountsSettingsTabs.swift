@@ -170,12 +170,27 @@ private struct SettingsTab: View {
                         .font(.subheadline)
                     }
                 }
-                // Only on a Duo, known by its strip (`UserPreferences.duoStripWidth`) or its open screen: no one else has the choice.
+                // Only on a Duo, known by its strip (`UserPreferences.duoStripWidth`) or its open screen: no one else has these choices.
                 if preferences.duoStripWidth != nil || statusArea.placement.map({ NavBarMetrics.isOpenDuoScreen($0.screen) }) == true {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("iPhone Duo: Open Non-Split Navigation Tabs").font(.subheadline.weight(.semibold))
+                        Text("iPhone Duo").font(.subheadline.weight(.semibold))
+                        Text("Control Strip Navigation Style").font(.subheadline)
                         Picker(
-                            "iPhone Duo: Open Non-Split Navigation Tabs",
+                            "Control Strip Navigation Style",
+                            selection: Binding(get: { preferences.controlStripStyle }, set: { preferences.setControlStripStyle($0) })
+                        ) {
+                            ForEach(ControlStripStyle.allCases) { style in Text(style.title).tag(style) }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
+                        // (A sideways drag on it is its own, not a tab swipe.)
+                        .blocksTabSwipe()
+                        Text("How the tabs look in the strip at the screen's side edge.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text("Open Non-Split Navigation Tabs").font(.subheadline).padding(.top, 6)
+                        Picker(
+                            "Open Non-Split Navigation Tabs",
                             selection: Binding(get: { preferences.duoOpenLayout }, set: { preferences.setDuoOpenLayout($0) })
                         ) {
                             ForEach(DuoOpenLayout.allCases) { layout in Text(layout.title).tag(layout) }
@@ -241,13 +256,14 @@ private struct DebugTab: View {
                 Toggle("Drag Between Tabs", isOn: Binding(get: { preferences.scrubsTabs }, set: { preferences.setScrubsTabs($0) }))
                 Text("Press and hold on the bottom bar or the Duo's control strip, then slide to change tabs: the pages follow your finger, the highlight hops to the tab it is over, and letting go settles on the nearest one. A quick swipe along the bar still scrolls it. Off, the bars only take taps. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
+                Text(KeyboardObserver.lastReport).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text("iPhone Duo").font(.subheadline.weight(.semibold)).padding(.top, 6)
                 Toggle("Detect Live Activities", isOn: Binding(get: { preferences.detectsLiveActivities }, set: preferences.setDetectsLiveActivities))
-                Text("iPhone Duo only. On: the navigation strip leaves room below the status area only as far as the system says it reaches (the status bar's frame and, from iOS 27.1, the cutout's reserved region), so Live Activities push it down while they show. On (the default). Off: it always leaves room for two. Kept on this device.")
+                Text("On: the navigation strip leaves room below the status area only as far as the system says it reaches (the status bar's frame and, from iOS 27.1, the cutout's reserved region), so Live Activities push it down while they show. On (the default). Off: it always leaves room for two. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Live Activity Guides", isOn: Binding(get: { preferences.showsLiveActivityGuides }, set: preferences.setShowsLiveActivityGuides))
                 Text("Off by default. Draws lines across the page whatever Detect Live Activities says: red where the status bar says the status area ends, purple at the lowest edge of the system's reserved regions, orange where Detect would start the tabs, blue where they start now. With a Live Activity showing, a red or purple line above its lower edge means that reading leaves Live Activities out, and Detect would overlap them. Kept on this device.")
                     .font(.caption).foregroundStyle(.secondary)
-                Text(KeyboardObserver.lastReport).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Text(readout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 Text(placementReadout).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
