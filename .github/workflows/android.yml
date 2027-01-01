@@ -99,6 +99,24 @@ jobs:
       - name: Unit tests
         working-directory: frontends/android
         run: ./gradlew :core:test :app:testDebugUnitTest --console=plain
+      # (Kover, which watches the tests above run: this only writes its reports. The builds and Play uploads wait for this job, so a failure
+      # here doesn't fail it: the `coverage` job does, for want of the reports.)
+      - name: Coverage reports
+        continue-on-error: true
+        working-directory: frontends/android
+        run: |
+          ./gradlew :core:koverXmlReport :app:koverXmlReportDebug --console=plain
+          cp core/build/reports/kover/report.xml core.xml
+          cp app/build/reports/kover/reportDebug.xml app.xml
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: kover-reports
+          path: |
+            frontends/android/core.xml
+            frontends/android/app.xml
+          if-no-files-found: error
+          retention-days: 1
       # The Play upload script's retries, against a fake API.
       - name: Play upload script
         working-directory: frontends/android
@@ -109,6 +127,47 @@ jobs:
         run: |
           python3 -m pip install --quiet pillow
           python3 -m unittest discover -s scripts/store
+
+  # No build or upload waits for it.
+  coverage:
+    name: Test coverage
+    needs: test_core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kover-reports
+      - run: python3 .github/workflows/scripts/coverage.py summarize kotlin --out coverage-kotlin.json core.xml app.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-kotlin
+          path: coverage-kotlin.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # main's coverage numbers, for the README's badges: pushes them to the `coverage-reports` branch (scripts/coverage.py), replacing only
+  # the languages this workflow measures. Nothing waits for it.
+  publish_coverage:
+    name: Publish test coverage
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the coverage-reports branch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage
+          merge-multiple: true
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/workflows/scripts/coverage.py publish \
+            --remote "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" coverage/*.json
 
   # Compiles the whole app (Compose included), lints it, and builds the unsigned release bundle for every brand. Needs no secrets.
   build:

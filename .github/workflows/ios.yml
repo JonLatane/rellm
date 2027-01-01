@@ -97,7 +97,116 @@ jobs:
       - uses: actions/checkout@v7
       - name: swift test
         working-directory: frontends/ios
-        run: swift test
+        run: swift test --enable-code-coverage
+      # (TestFlight waits for this job, so a failure here doesn't fail it: the `coverage` job does, for want of the report.)
+      - name: Coverage report
+        continue-on-error: true
+        run: |
+          build=frontends/ios/.build/debug
+          llvm-cov export -format=lcov -instr-profile "$build/codecov/default.profdata" "$build"/*.xctest | sed "s|^SF:$PWD/|SF:|" > core.lcov
+      - uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: lcov-core
+          path: core.lcov
+          if-no-files-found: error
+          retention-days: 1
+
+  # Opens the app in a simulator and goes through its pages (frontends/ios/UITests), one brand's: they share their code. It reads that
+  # brand's live server, so it doesn't hold up a release (`testflight` doesn't wait for it).
+  ui_tests:
+    name: UI tests
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select Xcode 27
+        run: |
+          xcode="$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1)"
+          [ -n "$xcode" ] || { echo "::error::No Xcode 27 on this runner image"; exit 1; }
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: frontends/ios
+        run: scripts/generate.sh rellm
+      - name: Run the UI tests
+        working-directory: frontends/ios
+        run: |
+          set -euo pipefail
+          # The newest "iPhone N Pro" of the newest iOS that has one.
+          device="$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[]
+            | (.key | capture("iOS-(?<major>[0-9]+)-(?<minor>[0-9]+)") | [(.major | tonumber), (.minor | tonumber)]) as $os
+            | .value[] | select(.name | test("^iPhone [0-9]+ Pro$"))
+            | {udid, name, rank: ($os + [(.name | capture("iPhone (?<n>[0-9]+)").n | tonumber)])}]
+            | sort_by(.rank) | last | "\(.udid) \(.name)"')"
+          echo "Simulator: $device"
+          # (ENABLE_DEBUG_DYLIB=NO keeps the app's code in its own binary, where llvm-cov looks for it below.)
+          xcodebuild test -project Rellm.xcodeproj -scheme RellmUITests -destination "id=${device%% *}" \
+            -derivedDataPath build/ui -resultBundlePath build/ui.xcresult -retry-tests-on-failure -test-iterations 2 \
+            CODE_SIGN_IDENTITY=- ENABLE_DEBUG_DYLIB=NO -quiet
+      # Screenshots and logs of what failed: open it in Xcode.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ui-tests-result
+          path: frontends/ios/build/ui.xcresult
+          retention-days: 7
+      - name: Coverage report
+        run: |
+          set -euo pipefail
+          profile="$(find frontends/ios/build/ui/Build/ProfileData -name Coverage.profdata | head -n 1)"
+          app="$(find frontends/ios/build/ui/Build/Products -maxdepth 2 -name '*.app' ! -name '*-Runner.app')"
+          xcrun llvm-cov export -format=lcov -instr-profile "$profile" "$app/$(basename "$app" .app)" | sed "s|^SF:$PWD/|SF:|" > ui.lcov
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lcov-ui
+          path: ui.lcov
+          if-no-files-found: error
+          retention-days: 1
+
+  # What the two runs above cover together.
+  coverage:
+    name: Test coverage
+    needs: [test_core, ui_tests]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: lcov-*
+          merge-multiple: true
+      - run: python3 .github/workflows/scripts/coverage.py summarize swift --out coverage-swift.json core.lcov ui.lcov
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-swift
+          path: coverage-swift.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # main's coverage numbers, for the README's badges: pushes them to the `coverage-reports` branch (scripts/coverage.py), replacing only
+  # the languages this workflow measures. Nothing waits for it.
+  publish_coverage:
+    name: Publish test coverage
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: coverage
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write # pushes the coverage-reports branch
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-*
+          path: coverage
+          merge-multiple: true
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/workflows/scripts/coverage.py publish \
+            --remote "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" coverage/*.json
 
   # Generates the Xcode project and builds the whole app (SwiftUI included) for the simulator, for every brand.
   # Unsigned: needs no secrets, so it runs on every PR touching the app.

@@ -27,6 +27,22 @@ It is skipped when a push/PR changes only `frontends/ios/**`/`.github/workflows/
 ## Android App
 `android.yml` builds the native Android app in `frontends/android` (only when it, `docs/branding`, `protos` or the workflow changes): the pure-JVM core and the app's unit tests run, then every white-label brand under `frontends/android/brands` is linted and built (debug APK + unsigned release bundle). On `main` (pushes and manual runs of `main` only) a `play` job per brand signs the release bundle with that brand's upload key and uploads it to a Google Play track with `scripts/play_upload.py` (standard library only) -- it logs a notice and skips itself until the `ANDROID_*`/`PLAY_SERVICE_ACCOUNT_JSON` secrets of the brand's `android-<brand>` environment are set (set them only there). See `frontends/android/README.md` for the Play Console and GitHub setup.
 
+## Test coverage
+The README's "Test Coverage" badges are line coverage of each language's tests -- for the native apps, of the core and the UI apart -- measured by the workflow that runs them anyway and counted the same way for all (`scripts/coverage.py`; `LANGUAGES` there says which directories count). No outside service or GitHub App is involved: the numbers live on this repository's `coverage-reports` branch, and shields.io only draws the badges from it.
+
+| Language | Where | With |
+|---|---|---|
+| Elm | `server_ci_cd.yml`, `elm_coverage` | `make coverage` in `frontends/elm-spa`: elm-test-rs on a copy of the code instrumented by `elm-instrument` (`coverage/run.cjs`) |
+| Rust | `server_ci_cd.yml`, `test_rust_binaries` (embedding features), summarized by `rust_coverage` | `cargo llvm-cov` |
+| iOS/Swift | `ios.yml`, `test_core` and `ui_tests`, put together by `coverage` | `swift test --enable-code-coverage` on Linux, and Xcode's coverage of the UI tests (`frontends/ios/UITests`) in a simulator |
+| Android/Kotlin | `android.yml`, `test_core`, summarized by `coverage` | Kover, for `:core` and `:app` (whose UI tests run on the JVM with Robolectric) |
+
+- **On every PR and push**, each measuring job prints its numbers, by directory, on the run's summary page.
+- **On `main`**, each workflow's `publish_coverage` job pushes *its own* languages to the `coverage-reports` branch and remakes the "overall" badge and the branch's README from everything there. So a merge that only runs `ios.yml` changes only the Swift number, and the others stay at their last run (the branch's README says which commit each is from). No build, release or deploy waits for any of it: in a test job that one does wait for, the steps that write a report can't fail the job, and the job that reads the report fails instead. An older run that finishes late doesn't replace a newer one's numbers.
+- **What counts**: lines of our own code with something on them besides punctuation or comments. Left out: generated code (the protos' bindings) and tests. A line that ran in any of a language's test runs ran. The iOS UI tests count for `RellmCore` too; they read a live server, so what they cover can move a little between runs.
+- The end-to-end tests (`make test_e2e`) aren't counted: they run the release builds, which aren't instrumented.
+- shields.io and GitHub cache badges, so a new number can take some minutes to show.
+
 ## Protobuf Consistency Check
 Ideally, this check should build all the protos and docs (i.e. `make` from the root of the repo), and error if any files changed A general protobuf consistency check `proto_consistency.yml` that could use more test coverage.
 

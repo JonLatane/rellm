@@ -42,6 +42,7 @@ downloads the pinned compiler (kept at the version in `protos/PROTOC_VERSION`).
 ```bash
 cd frontends/android
 ./gradlew :core:test                       # unit tests
+./gradlew :app:testDebugUnitTest           # the app's screens, on the JVM (see below)
 ./gradlew :app:installDebug                # the Rellm brand on a connected device/emulator
 ./gradlew :app:installDebug -Pbrand=bullcity
 ./gradlew :app:lintDebug :app:bundleRelease -Pbrand=oakcity
@@ -68,10 +69,17 @@ The CI discovers brands from this directory, so a new one is built (and uploaded
 4. While the app's setup in Play Console is unfinished (store listing, content rating, data safety, target audience...), Play accepts only `draft` releases: the upload script notices that Play refused a `completed` release and sends it again as a `draft` (the run shows a notice). Finish the setup and roll that draft out to Internal testing once in Play Console (*Review release -> Start rollout*).
 5. From then on every push to `main` uploads as `completed` (the default) and the release goes out to the track's testers by itself. Store text for each brand is drafted in `docs/branding/<brand>/store-listing.md`.
 
+### UI tests
+
+`app/src/test/.../ui/` starts the real app on the JVM (Robolectric; no emulator) and uses it as a reader would: every tab, a post and its
+replies, an event, Messages, the composer, the Accounts panel and the pages it opens, signed in and signed out. The server is `FakeServer`, which
+answers from memory and records what it was asked; `AppTest` has the helpers (`openTab`, `openLink`, `tap`, `type`, `see`, `waitForCall`). What
+only a device has (video, Picture in Picture, pushes, how anything looks) isn't tested.
+
 ## CI and Google Play
 
 `.github/workflows/android.yml` runs only when `frontends/android/**`, `docs/branding/**`, `protos/**` (the client is generated from them) or the
-workflow changes: core + app unit tests, lint and a debug build and an unsigned release bundle for **every brand** on each PR; on `main` (a
+workflow changes: core + app tests (the UI's included), lint and a debug build and an unsigned release bundle for **every brand** on each PR; on `main` (a
 push, or a manual run of `main`) it also signs each brand's bundle with that brand's **upload key** and uploads it to Google Play (track
 `internal`, or `alpha`/`beta` from a manual run; production is promoted by hand in Play Console). Other branches and PRs never reach the secrets.
 The **version code** is `1000 + 10 x run number + (attempt - 1)`: it only goes up, a re-run of a run gets a code of its own (Play refuses a

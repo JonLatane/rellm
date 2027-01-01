@@ -99,3 +99,32 @@ targets:
         UIApplicationSupportsIndirectInputEvents: true
         # The app only talks HTTPS (App Transport Security stays on); this is standard TLS, so exempt from export paperwork.
         ITSAppUsesNonExemptEncryption: false
+
+  # Opens the app in a simulator and goes through its pages (UITests/). Only the RellmUITests scheme builds it.
+  RellmUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Rellm
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(BRAND_BUNDLE_ID).uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Rellm
+
+# Both are named here because naming one stops Xcode from making up the other. `Rellm` is what it would make: the app alone.
+schemes:
+  Rellm:
+    build:
+      targets:
+        Rellm: all
+  RellmUITests:
+    build:
+      targets:
+        Rellm: all
+    test:
+      targets: [RellmUITests]
+      gatherCoverageData: true
+      coverageTargets: [Rellm]

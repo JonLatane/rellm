@@ -1,5 +1,14 @@
 # <img src="https://rellm.org/favicon.png" alt="Rellm logo" height="32" align="top"/> Rellm [![Server CI/CD Badge](https://github.com/jonlatane/rellm/actions/workflows/server_ci_cd.yml/badge.svg)](https://github.com/jonlatane/rellm/actions/workflows/server_ci_cd.yml) [![gRPC Docs!](https://img.shields.io/badge/gRPC-protocol%20docs-information?labelColor={}&color=blue)](https://rellm.org/docs) [![iOS Build Status](https://github.com/jonlatane/rellm/actions/workflows/ios.yml/badge.svg)](https://github.com/jonlatane/rellm/actions/workflows/ios.yml) [![Android Build Status](https://github.com/jonlatane/rellm/actions/workflows/android.yml/badge.svg)](https://github.com/jonlatane/rellm/actions/workflows/android.yml)
 
+### Test Coverage
+[![Rust test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Frust.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#rust)
+[![Elm test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Felm.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#elm)
+[![iOS core test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fswift-core.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#iosswift)
+[![iOS UI test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fswift-ui.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#iosswift)
+[![Android core test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fkotlin-core.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#androidkotlin)
+[![Android UI test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fkotlin-ui.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#androidkotlin)
+[![Overall test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Foverall.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#test-coverage)
+
 ### Sites Powered By Rellm
 [![Rellm.org](https://rellm.org/info_shield?b6713cbc8)](https://rellm.org)
 [![OakCity.social](https://oakcity.social/info_shield?b6713cbc8)](https://oakcity.social)

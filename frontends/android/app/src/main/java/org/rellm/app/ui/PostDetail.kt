@@ -125,7 +125,7 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Rel
                     LazyColumn(Modifier.fillMaxSize()) {
                         item("post") {
                             SourceCard(s.value.post.source) { _ ->
-                                Column { PostBody(s.value.post, Int.MAX_VALUE, showActions = false); DetailActions(s.value, viewer, onTags = { tagging = s.value }, onModerate = { status -> actionError = null; scope.launch { try { data.moderate(s.value.id, status); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } } }, onReply = { replyTo = s.value }, onEdit = { editing = s.value }, onDelete = { deleting = s.value }); StarredByList(s.value.post.markable, Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)) }
+                                Column { PostBody(s.value.post, Int.MAX_VALUE, showActions = false); DetailActions(s.value, viewer, onTags = { tagging = s.value }, onModerate = { status -> actionError = null; scope.launch { try { data.moderate(s.value.editable.id, status); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } } }, onReply = { replyTo = s.value }, onEdit = { editing = s.value }, onDelete = { deleting = s.value }); StarredByList(s.value.post.markable, Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)) }
                             }
                         }
                         item("replies-title") { if (s.value.replies.isNotEmpty()) SectionHeader("${s.value.replyTotal} ${if (s.value.replyTotal == 1) "Reply" else "Replies"}") }
@@ -138,7 +138,7 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Rel
         val ready = (state as? Loaded.Ready)?.value
         if (ready != null && account != null) ReplyBox(replyTo ?: ready, ready, onCancel = { replyTo = null }) { text ->
             val target = replyTo ?: ready
-            data.createPost(RellmDataSource.PostDraft(content = text, replyToPostId = target.id, visibility = target.editable.visibility ?: VisibilityModeration.Visibility.GLOBAL_PUBLIC))
+            data.createPost(RellmDataSource.PostDraft(content = text, replyToPostId = target.editable.id, visibility = target.editable.visibility ?: VisibilityModeration.Visibility.GLOBAL_PUBLIC))
             replyTo = null
             load()
         } else if (ready != null) Text("Sign in to reply.", Modifier.fillMaxWidth().padding(12.dp), color = LocalAppTheme.current.muted)
@@ -157,7 +157,7 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Rel
             val tagged = remember(target.id) { androidx.compose.runtime.mutableStateListOf<org.rellm.core.feed.FeedAuthor>().also { list -> list.addAll(target.post.tags.filter { it.status != org.rellm.core.feed.FeedTag.Status.REJECTED }.map { it.user }) } }
             UserPickerDialog(account, setOf(target.editable.authorId), tagged, "Edit Tags", onCancel = { tagging = null }) {
                 tagging = null; actionError = null
-                scope.launch { try { data.setTags(target.id, tagged.map { it.id }); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } }
+                scope.launch { try { data.setTags(target.editable.id, tagged.map { it.id }); load() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) } }
             }
         } else tagging = null
     }
@@ -169,8 +169,12 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Rel
                     deleting = null; actionError = null
                     scope.launch {
                         try {
-                            data.deletePost(target.id)
-                            if (target.id == postId) nav.pop() else load()
+                            data.deletePost(target.editable.id)
+                            if (target.editable.id != postId) load()
+                            // Only this page is closed. A tab that is the post (Home can be one) has nothing to go back to: it shows what the server
+                            // kept, an empty post and its replies.
+                            else if (nav.current.lastOrNull() == Route.Post(host, postId)) nav.pop()
+                            else { state = Loaded.Loading; load() }
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) }
                     }
                 }) { Text("Delete") }
