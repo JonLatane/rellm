@@ -365,7 +365,10 @@ class AccountService(
     private class RefreshAbandoned : Exception("refresh abandoned")
 
     /** Forgets an account whose user was just deleted (there is no session left to sign out of). */
-    fun forgetRellm(accountId: String) = update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
+    fun forgetRellm(accountId: String) {
+        update { it.copy(rellm = it.rellm.filter { a -> a.id != accountId }) }
+        push.noteForgotten(accountId)
+    }
 
     /** The refresh token of the account's current session (null: no such account). */
     fun refreshTokenFor(accountId: String): String? = book.rellm.firstOrNull { it.id == accountId }?.refreshToken

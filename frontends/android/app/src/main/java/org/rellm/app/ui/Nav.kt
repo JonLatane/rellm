@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import org.rellm.core.accounts.NotificationTarget
+import org.rellm.core.accounts.RellmAccount
 import org.rellm.core.content.MediaLink
 import org.rellm.core.content.ProfileRef
 import org.rellm.core.feed.FeedSource
@@ -41,6 +42,14 @@ sealed interface Route {
     /** What anyone may read about a server: the web Server Information page's About, Theme, Settings, Federation and CDN tabs. */
     data class ServerInfo(val host: String) : Route
     data object Settings : Route
+}
+
+/** Whether this page is about [account]'s own user (their profile, its editor, their lists of people). */
+private fun Route.isPageOf(account: RellmAccount, mainHost: String): Boolean = when (this) {
+    is Route.Profile -> ref.isProfileOf(account, mainHost)
+    is Route.EditProfile -> accountId == account.id
+    is Route.UserList -> userId == account.userId && host.equals(account.host, ignoreCase = true)
+    else -> false
 }
 
 enum class UserListKind(val title: String) { FOLLOWERS("Followers"), FOLLOWING("Following"), FRIENDS("Friends"), REQUESTS("Follow Requests") }
@@ -159,6 +168,23 @@ class Nav(val tabCount: () -> Int) {
         stacks.clear()
         stacks.putAll(kept)
         selectedTab = carried.getOrNull(selectedTab)?.takeIf { it >= 0 } ?: 0
+    }
+
+    /**
+     * [account]'s user was deleted: in every tab, the first page that is theirs is closed with every page opened from it, so the reader is where
+     * they would have gone back to from the profile -- or on Home, when the selected tab is itself the profile ([isTheirTab]).
+     */
+    fun leavePagesOfDeleted(account: RellmAccount, isTheirTab: (Int) -> Boolean) {
+        for ((tab, stack) in stacks.toList()) {
+            // (A tab that is their profile is itself the first page that is theirs: everything over it goes.)
+            val first = if (isTheirTab(tab)) 0 else stack.indexOfFirst { it.isPageOf(account, mainHost) }
+            if (first < 0) continue
+            val closed = stack.drop(first).reversed()
+            stack.removeRange(first, stack.size)
+            dropOverlays(stack, first)
+            closed.forEach { onPageClosed?.invoke(it) }
+        }
+        if (isTheirTab(selectedTab)) selectedTab = 0
     }
 
     /** Closes every page pushed over [tab]'s first one. */
