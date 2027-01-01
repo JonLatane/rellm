@@ -88,6 +88,7 @@ mod push_subscription_tests;
 mod stalwart_config_tests;
 mod server_storage_usage_tests;
 mod sync_destination_count_tests;
+mod stream_inbox_tests;
 mod sync_destination_rpc_tests;
 mod sync_networks_tests;
 mod sync_message_tests;

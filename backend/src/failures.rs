@@ -137,6 +137,34 @@ impl Recorder {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn record(&self, kind: Kind, scope: Option<Scope>, component: &str, location: &str, message: &str) {
+        let (source, component) = match (&self.job, scope) {
+            (Some(job), _) => (Source::ServerFailureBackgroundJob, job.clone()),
+            (None, Some(scope)) => (scope.source, scope.component),
+            (None, None) => (Source::ServerFailureServerTask, component.into()),
+        };
+        let now = SystemTime::now();
+        let seen = Seen { message: scrub(message), occurrences: 1, first_at: now, last_at: now };
+        note(&mut self.state().pending, Key { kind, source, component, location: location.to_string() }, seen);
+        self.changed.notify_all();
+        if self.job.is_some() {
+            // A job can end at any moment, without telling anyone.
+            self.flush();
+        }
+    }
+
+    fn flush(&self) {
+        let mut state = self.state();
+        if state.failing {
+            return;
+        }
+        state.flush = true;
+        self.changed.notify_all();
+        let waited =
+            self.changed.wait_timeout_while(state, FLUSH_TIMEOUT, |s| !s.failing && (s.writing || !s.pending.is_empty()));
+        waited.unwrap_or_else(PoisonError::into_inner).0.flush = false;
+    }
 }
 
 /// Starts recording this process's failures. `job` is the name of a background job's (or tool's) process. Does nothing in one
@@ -188,19 +216,8 @@ fn record(kind: Kind, scope: Option<Scope>, component: &str, location: &str, mes
     if let Some(scope) = &scope {
         scope.recorded.store(true, Ordering::Relaxed);
     }
-    let Some(recorder) = RECORDER.get() else { return };
-    let (source, component) = match (&recorder.job, scope) {
-        (Some(job), _) => (Source::ServerFailureBackgroundJob, job.clone()),
-        (None, Some(scope)) => (scope.source, scope.component),
-        (None, None) => (Source::ServerFailureServerTask, component.into()),
-    };
-    let now = SystemTime::now();
-    let seen = Seen { message: scrub(message), occurrences: 1, first_at: now, last_at: now };
-    note(&mut recorder.state().pending, Key { kind, source, component, location: location.to_string() }, seen);
-    recorder.changed.notify_all();
-    if recorder.job.is_some() {
-        // A job can end at any moment, without telling anyone.
-        flush();
+    if let Some(recorder) = RECORDER.get() {
+        recorder.record(kind, scope, component, location, message);
     }
 }
 
@@ -221,17 +238,9 @@ fn note(failures: &mut Failures, key: Key, seen: Seen) {
 /// Waits (not for long, and not at all while the database can't be reached) until what was recorded is written: for a process
 /// about to end.
 pub fn flush() {
-    let Some(recorder) = RECORDER.get() else { return };
-    let mut state = recorder.state();
-    if state.failing {
-        return;
+    if let Some(recorder) = RECORDER.get() {
+        recorder.flush();
     }
-    state.flush = true;
-    recorder.changed.notify_all();
-    let waited = recorder
-        .changed
-        .wait_timeout_while(state, FLUSH_TIMEOUT, |s| !s.failing && (s.writing || !s.pending.is_empty()));
-    waited.unwrap_or_else(PoisonError::into_inner).0.flush = false;
 }
 
 fn write_forever(recorder: &Recorder, database_url: &str) {
@@ -501,6 +510,81 @@ mod tests {
             assert_eq!(stored, 1);
             Ok(())
         });
+    }
+
+    /// A recorder of a process of its own, writing to `database_url`.
+    fn recorder(job: Option<&str>, database_url: String) -> &'static Recorder {
+        let recorder: &Recorder = Box::leak(Box::new(Recorder { job: job.map(Arc::from), state: Mutex::default(), changed: Condvar::new() }));
+        std::thread::spawn(move || write_forever(recorder, &database_url));
+        recorder
+    }
+
+    #[test]
+    fn what_is_recorded_is_written_by_the_time_a_flush_returns() {
+        let mut conn = test_conn();
+        // A table of its own: what the recorder's own connections write isn't rolled back.
+        conn.batch_execute("DROP SCHEMA IF EXISTS recorder_spec CASCADE; CREATE SCHEMA recorder_spec; \
+            CREATE TABLE recorder_spec.server_failures (LIKE public.server_failures INCLUDING ALL); SET search_path = recorder_spec")
+            .unwrap();
+        let url = format!("{}?options=-csearch_path%3Drecorder_spec", std::env::var("TEST_DATABASE_URL").unwrap());
+
+        // A job's is written at once, whatever it was doing.
+        let scope = || Some(Scope::new(Source::ServerFailureRpc, "GetPosts"));
+        recorder(Some("a_job"), url.clone()).record(Kind::ServerFailurePanic, scope(), "main", "a.rs:1", "it broke for \"jon\"");
+        let server = recorder(None, url);
+        server.record(Kind::ServerFailureError, scope(), "", "b.rs:2", "one");
+        server.record(Kind::ServerFailureError, None, "a task", "c.rs:3", "two");
+        server.flush();
+
+        let mut rows: Vec<(String, String, String, String)> = table::server_failures
+            .select((table::component, table::kind, table::source, table::message))
+            .load(&mut conn)
+            .unwrap();
+        rows.sort();
+        let row = |name: &str, kind: Kind, source: Source, message: &str| (name.to_string(), kind.as_str_name().to_string(), source.as_str_name().to_string(), message.to_string());
+        conn.batch_execute("DROP SCHEMA recorder_spec CASCADE").unwrap();
+        assert_eq!(rows, [
+            row("GetPosts", Kind::ServerFailureError, Source::ServerFailureRpc, "one"),
+            row("a task", Kind::ServerFailureError, Source::ServerFailureServerTask, "two"),
+            row("a_job", Kind::ServerFailurePanic, Source::ServerFailureBackgroundJob, "it broke for \"...\""),
+        ]);
+    }
+
+    #[test]
+    fn nothing_waits_for_a_database_that_cannot_be_reached_and_nothing_is_lost() {
+        let started = Instant::now();
+        let job = recorder(Some("job"), "postgres://127.0.0.1:1/rellm?sslmode=disable".to_string());
+        job.record(Kind::ServerFailureError, None, "", "a.rs:1", "one");
+        job.record(Kind::ServerFailureError, None, "", "a.rs:1", "two");
+        assert!(started.elapsed() < FLUSH_TIMEOUT, "it learns that writing fails, and doesn't wait again");
+        let state = job.state();
+        let kept: Vec<_> = state.pending.values().map(|seen| (seen.occurrences, seen.message.as_str())).collect();
+        assert_eq!(kept, [(2, "two")]);
+    }
+
+    #[test]
+    fn only_this_code_bases_errors_are_recorded() {
+        let logger = RecordingLogger(env_logger::Builder::new().filter_level(log::LevelFilter::Off).build());
+        for (target, level, expected) in [
+            ("rellm::web::media", log::Level::Error, true),
+            ("rellm", log::Level::Error, true),
+            ("rellm::web::media", log::Level::Warn, false),
+            ("hyper::proto", log::Level::Error, false),
+        ] {
+            let scope = Scope::new(Source::ServerFailureWeb, "media");
+            let inside = scope.clone();
+            scope.run_sync(|| {
+                use log::Log;
+                let entry = log::Record::builder().target(target).level(level).args(format_args!("oops")).build();
+                assert_eq!(logger.enabled(entry.metadata()), expected);
+                logger.log(&entry);
+                logger.flush();
+            });
+            assert_eq!(inside.recorded(), expected, "{target} {level}");
+        }
+        let quiet = Scope::new(Source::ServerFailureWeb, "quiet");
+        quiet.answered_with_error("500");
+        assert!(quiet.recorded());
     }
 
     #[tokio::test]
