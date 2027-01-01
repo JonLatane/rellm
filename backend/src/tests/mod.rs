@@ -23,6 +23,7 @@ mod configure_server_media_allocation_tests;
 mod custom_css_tests;
 mod configure_server_tests;
 mod contact_integrations_status_tests;
+mod contact_provider_checks_tests;
 mod contact_method_verification_tests;
 mod contact_method_visibility_tests;
 mod create_post_tests;
