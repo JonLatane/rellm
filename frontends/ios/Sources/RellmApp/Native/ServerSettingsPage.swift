@@ -66,6 +66,11 @@ final class ServerSettingsModel: ObservableObject {
 }
 
 extension ServerSettingsModel {
+    func serverFailures() async throws -> ServerFailuresListing {
+        guard let data else { throw AccountError.sessionEnded }
+        return try await data.serverFailures()
+    }
+
     /// Lists the apps the server's App Store Connect key can see (no `bundleId`), or connects the server to one, which changes its
     /// configuration: that is read again, so nothing saved from this page afterwards undoes it.
     func setUpAppStore(bundleId: String, replacing: Bool) async throws -> Rellm_SetUpAppStoreResponse {
@@ -181,6 +186,9 @@ private struct ServerSettingsHome: View {
                 link("Federation", "point.3.connected.trianglepath.dotted") { FederationSettingsForm(model: model) }
                 link("CDN", "network") { CdnSettingsForm(model: model) }
                 link("Cluster", "server.rack") { ClusterSettingsForm(model: model) }
+            }
+            Section("Health") {
+                link("Status", "stethoscope") { ServerStatusPage(model: model) }
             }
         }
         .contentMargins(.bottom, barInset, for: .scrollContent)

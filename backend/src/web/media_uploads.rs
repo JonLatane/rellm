@@ -227,7 +227,7 @@ pub async fn finish(
 
     // In a task of its own, which goes on if the client's connection drops: it asks again, and is told the media's ID.
     let (bucket, pool) = (state.bucket.clone(), state.pool.clone());
-    let finishing = rocket::tokio::spawn(async move {
+    let finishing = crate::failures::spawn(async move {
         let assembled = assemble(&upload, parts, &bucket).await;
         let mut conn = pool.get().map_err(internal)?;
         let completed = assembled

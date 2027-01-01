@@ -29,6 +29,7 @@ extern crate tokio_stream;
 pub mod auth;
 pub mod critical;
 pub mod db_connection;
+pub mod failures;
 pub mod rellm_service;
 pub mod logic;
 pub mod marshaling;
@@ -92,11 +93,13 @@ pub fn init_crypto() {
 
 /// Designed to be called from the main function of a service.
 pub fn init_service_logging() {
-    env_logger::builder()
+    let mut logger = env_logger::builder();
+    logger
         .target(env_logger::Target::Stdout)
         .filter_level(log::LevelFilter::Info)
-        .parse_env("RUST_LOG")
-        .init();
+        .parse_env("RUST_LOG");
+    failures::RecordingLogger(logger.build()).install();
+    failures::start(None);
 }
 
 /// Set (by `background_jobs.sh` / `preview_generator_job.sh`) to a job's name to make
@@ -117,6 +120,14 @@ pub fn init_bin_logging() {
         Ok(job_name) if !job_name.is_empty() => init_job_logging(job_name),
         _ => init_plain_bin_logging(),
     }
+    failures::start(Some(&binary_name()));
+}
+
+/// This process's binary, without the architecture the Linux release adds to its name (`background_jobs.sh`).
+fn binary_name() -> String {
+    let path = env::args_os().next().map(std::path::PathBuf::from).unwrap_or_default();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.trim_end_matches("-amd64").trim_end_matches("-arm64").to_string()
 }
 
 /// `[<UTC timestamp> <LEVEL, padded to 5> <job_name>] <message>`, with the level colored the way
@@ -129,7 +140,8 @@ fn init_job_logging(job_name: String) {
         Some(no_color) if !no_color.is_empty() => env_logger::WriteStyle::Never,
         _ => env_logger::WriteStyle::Always,
     };
-    env_logger::builder()
+    let mut logger = env_logger::builder();
+    logger
         .target(env_logger::Target::Stdout)
         .filter_level(log::LevelFilter::Info)
         .write_style(write_style)
@@ -143,13 +155,14 @@ fn init_job_logging(job_name: String) {
                 args = record.args(),
             )
         })
-        .parse_env("RUST_LOG")
-        .init();
+        .parse_env("RUST_LOG");
+    failures::RecordingLogger(logger.build()).install();
 }
 
 /// Writes to STDOUT without timestamps.
 fn init_plain_bin_logging() {
-    env_logger::builder()
+    let mut logger = env_logger::builder();
+    logger
         .target(env_logger::Target::Stdout)
         .filter_level(log::LevelFilter::Info)
         .format_level(false)
@@ -157,6 +170,6 @@ fn init_plain_bin_logging() {
         .format_module_path(false)
         .format_indent(None)
         .format_timestamp(None)
-        .parse_env("RUST_LOG")
-        .init();
+        .parse_env("RUST_LOG");
+    failures::RecordingLogger(logger.build()).install();
 }

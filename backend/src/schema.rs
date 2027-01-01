@@ -657,6 +657,21 @@ diesel::table! {
 }
 
 diesel::table! {
+    server_failures (id) {
+        id -> Int8,
+        kind -> Varchar,
+        source -> Varchar,
+        component -> Varchar,
+        location -> Varchar,
+        message -> Varchar,
+        server_version -> Varchar,
+        occurrences -> Int8,
+        first_at -> Timestamp,
+        last_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     subdomain_frontend_hosts (host) {
         host -> Varchar,
         user_id -> Int8,
@@ -1021,6 +1036,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     posts,
     push_subscriptions,
     server_configurations,
+    server_failures,
     sign_in_codes,
     subdomain_frontend_hosts,
     sync_destinations,

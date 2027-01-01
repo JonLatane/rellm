@@ -24,7 +24,7 @@ pub async fn exchange_code(
     let Ok(slot) = EXCHANGE_SLOTS.try_acquire() else {
         return Err(Status::new(Code::ResourceExhausted, "too_many_mastodon_sign_ins"));
     };
-    tokio::task::spawn_blocking(move || {
+    crate::failures::spawn_blocking(move || {
         let _slot = slot;
         exchange_code_at(&format!("https://{}", app.domain), &app, &request)
     })

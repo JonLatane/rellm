@@ -18,7 +18,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use tonic::metadata::MetadataValue;
-use tonic::transport::{Channel, Server};
+use tonic::transport::{server::TcpIncoming, Channel, Server};
 use tonic::{Request, Response, Status};
 
 use super::{model_spec, BoxedEmbedder, ModelSpec, TextEmbedder};
@@ -752,19 +752,19 @@ impl EmbeddingService for EmbeddingServiceImpl {
 }
 
 /// Serves `embedder` at `addr` until the process stops.
-pub async fn serve(addr: std::net::SocketAddr, embedder: BoxedEmbedder, secret: Option<String>) -> anyhow::Result<()> {
-    serve_service(addr, EmbeddingServiceImpl::new(embedder, secret)).await
+pub async fn serve(incoming: TcpIncoming, embedder: BoxedEmbedder, secret: Option<String>) -> anyhow::Result<()> {
+    serve_service(incoming, EmbeddingServiceImpl::new(embedder, secret)).await
 }
 
 /// `serve`, with `queries` (a second copy of the same model) answering search queries on its own thread: see
 /// `EmbeddingServiceImpl::with_query_model`.
-pub async fn serve_with_query_model(addr: std::net::SocketAddr, documents: BoxedEmbedder, queries: BoxedEmbedder, secret: Option<String>) -> anyhow::Result<()> {
-    serve_service(addr, EmbeddingServiceImpl::with_query_model(documents, queries, secret)).await
+pub async fn serve_with_query_model(incoming: TcpIncoming, documents: BoxedEmbedder, queries: BoxedEmbedder, secret: Option<String>) -> anyhow::Result<()> {
+    serve_service(incoming, EmbeddingServiceImpl::with_query_model(documents, queries, secret)).await
 }
 
-async fn serve_service(addr: std::net::SocketAddr, service: EmbeddingServiceImpl) -> anyhow::Result<()> {
-    log::info!("Embedding service listening on {} (model {}).", addr, service.spec().id);
-    Server::builder().add_service(EmbeddingServiceServer::new(service)).serve(addr).await?;
+async fn serve_service(incoming: TcpIncoming, service: EmbeddingServiceImpl) -> anyhow::Result<()> {
+    log::info!("Embedding service listening on {} (model {}).", incoming.local_addr()?, service.spec().id);
+    Server::builder().add_service(EmbeddingServiceServer::new(service)).serve_with_incoming(incoming.with_nodelay(Some(true))).await?;
     Ok(())
 }
 

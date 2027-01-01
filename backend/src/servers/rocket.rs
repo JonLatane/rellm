@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::critical::critical;
 use crate::db_connection::PgPool;
+use crate::failures::{Scope, Source};
 use crate::{report_error, web};
 
 use ::log::warn;
@@ -94,7 +95,7 @@ pub fn start_rocket_internal(
             bucket,
             tempdir,
         })
-        .mount("/", (*web::EMAIL_ENDPOINTS).clone());
+        .mount("/", recording_failures((*web::EMAIL_ENDPOINTS).clone()));
 
     rocket::tokio::spawn(critical("The internal mail delivery server", async move {
         match server.launch().await {
@@ -105,6 +106,42 @@ pub fn start_rocket_internal(
             }
         };
     }))
+}
+
+/// A route's handler, whose failures are recorded as that route's (see `failures`), an otherwise unexplained `500` included.
+#[derive(Clone)]
+struct RecordedHandler {
+    /// The route as declared (`GET /media/<id>`), not the path that was asked for.
+    name: String,
+    handler: Box<dyn route::Handler>,
+}
+
+#[rocket::async_trait]
+impl route::Handler for RecordedHandler {
+    async fn handle<'r>(&self, request: &'r Request<'_>, data: Data<'r>) -> route::Outcome<'r> {
+        let scope = Scope::new(Source::ServerFailureWeb, &self.name);
+        let outcome = scope.clone().run(self.handler.handle(request, data)).await;
+        let status = match &outcome {
+            route::Outcome::Success(response) => response.status(),
+            route::Outcome::Error(status) => *status,
+            route::Outcome::Forward(_) => return outcome,
+        };
+        if status == rocket::http::Status::InternalServerError {
+            scope.answered_with_error("Answered 500");
+        }
+        outcome
+    }
+}
+
+fn recording_failures(routes: Vec<Route>) -> Vec<Route> {
+    routes
+        .into_iter()
+        .map(|mut route| {
+            let name = format!("{} {}", route.method, route.uri.path());
+            route.handler = Box::new(RecordedHandler { name, handler: route.handler });
+            route
+        })
+        .collect()
 }
 
 fn create_rocket<T: rocket::figment::Provider>(
@@ -139,7 +176,7 @@ fn create_rocket<T: rocket::figment::Provider>(
             bucket,
             tempdir,
         })
-        .mount("/", routes)
+        .mount("/", recording_failures(routes))
         .register("/", catchers![web::catchers::not_found]);
     // Delete the "false &&" to disable compression in debug mode. Useful for debugging.
     if false && cfg!(debug_assertions) {

@@ -1664,6 +1664,11 @@ service Rellm {
   // not on every page load. Never returns secrets.
   rpc GetContactIntegrationsStatus(google.protobuf.Empty) returns (ContactIntegrationsStatus) {}
 
+  // Lists the panics and errors this server's processes recorded in the last 30 days -- in RPCs, web pages, background jobs and
+  // the server's own tasks (see [`ServerFailureSource`](#rellm-ServerFailureSource)) -- most recently seen first.
+  // *Authenticated.* Requires `ADMIN` permissions.
+  rpc GetServerFailures(GetServerFailuresRequest) returns (GetServerFailuresResponse) {}
+
   // Gets the server's [`CustomCSSConfiguration`](#rellm-CustomCSSConfiguration), including the (potentially large)
   // `custom_css` text -- the only RPC that returns it:
   // [`GetServerConfiguration`](#grpc-api-GetServerConfiguration) carries the rest of the message (media, forced
