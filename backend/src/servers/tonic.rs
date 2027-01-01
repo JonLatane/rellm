@@ -1,10 +1,11 @@
 use std::{convert::Infallible, sync::Arc};
 
 use crate::db_connection::PgPool;
+use crate::failures::{Scope, Source};
 use crate::protos::rellm_server::RellmServer;
 use crate::rellm_service::RellmService;
 
-use tonic::{body::Body, server::NamedService, service::Routes};
+use tonic::{body::Body, server::NamedService, service::Routes, Code};
 use tonic_web::GrpcWebLayer;
 use tower::{util::BoxCloneSyncService, ServiceBuilder};
 use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
@@ -88,15 +89,62 @@ pub fn grpc_service(pool: Arc<PgPool>, bucket: Arc<s3::Bucket>) -> GrpcService {
             .layer(CorsLayer::permissive())
             .layer(GrpcWebLayer::new())
             .map_response(|response: http::Response<_>| response.map(Body::new))
+            .layer(FailureScopeLayer)
             .layer(CatchPanicLayer::custom(panicked))
             .service(routes),
     )
 }
 
+/// Has the failures of an RPC recorded as that RPC's (see `failures`), an otherwise unexplained internal error included.
+#[derive(Clone, Copy)]
+struct FailureScopeLayer;
+
+impl<S> tower::Layer<S> for FailureScopeLayer {
+    type Service = FailureScopeService<S>;
+    fn layer(&self, inner: S) -> Self::Service {
+        FailureScopeService { inner }
+    }
+}
+
+#[derive(Clone)]
+struct FailureScopeService<S> {
+    inner: S,
+}
+
+impl<S, B, R> tower::Service<http::Request<B>> for FailureScopeService<S>
+where
+    S: tower::Service<http::Request<B>, Response = http::Response<R>>,
+    S::Future: Send + 'static,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+    type Future = futures::future::BoxFuture<'static, Result<Self::Response, Self::Error>>;
+
+    fn poll_ready(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: http::Request<B>) -> Self::Future {
+        let rpc = request.uri().path().strip_prefix("/rellm.Rellm/").unwrap_or("Reflection");
+        let scope = Scope::new(Source::ServerFailureRpc, rpc);
+        // (The call itself too, not only its future: a handler may run in either.)
+        let answer = scope.clone().run_sync(|| self.inner.call(request));
+        Box::pin(async move {
+            let response = scope.clone().run(answer).await?;
+            if let Some(status) = tonic::Status::from_header_map(response.headers())
+                && matches!(status.code(), Code::Internal | Code::Unknown | Code::DataLoss)
+            {
+                scope.answered_with_error(&format!("Answered {:?}: {}", status.code(), status.message()));
+            }
+            Ok(response)
+        })
+    }
+}
+
 /// The answer to a call whose handler panicked. Without one the panic would end its whole connection, with every other
 /// call and page sharing it.
 fn panicked(_panic: Box<dyn std::any::Any + Send>) -> http::Response<Body> {
-    log::error!("An RPC panicked.");
+    // (The panic hook has recorded it: see `failures`.)
     tonic::Status::internal("internal_error").into_http()
 }
 

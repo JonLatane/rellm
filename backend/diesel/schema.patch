@@ -292,7 +292,7 @@
      }
  }
  
-@@ -645,6 +632,16 @@
+@@ -660,6 +647,16 @@
  }
  
  diesel::table! {
@@ -309,7 +309,7 @@
      sign_in_codes (id) {
          id -> Int8,
          user_id -> Int8,
-@@ -652,16 +649,6 @@
+@@ -667,16 +664,6 @@
          challenge -> Varchar,
          refresh_token_expires_at -> Nullable<Timestamp>,
          expires_at -> Timestamp,
@@ -326,7 +326,7 @@
      }
  }
  
-@@ -845,7 +832,7 @@
+@@ -860,7 +847,7 @@
  
  diesel::table! {
      use diesel::sql_types::*;
@@ -335,7 +335,7 @@
  
      users (id) {
          id -> Int8,
-@@ -868,7 +855,7 @@
+@@ -883,7 +870,7 @@
          response_count -> Int4,
          created_at -> Timestamp,
          updated_at -> Timestamp,
@@ -344,7 +344,7 @@
          friend_count -> Int4,
          occasion_count -> Int4,
          media_storage_limit_bytes -> Nullable<Int8>,
-@@ -886,6 +873,12 @@
+@@ -901,6 +888,12 @@
  diesel::joinable!(apple_purchase_intents -> market_products (product_id));
  diesel::joinable!(apple_purchase_intents -> market_subscriptions (subscription_id));
  diesel::joinable!(apple_purchase_intents -> users (buyer_id));
@@ -357,7 +357,7 @@
  diesel::joinable!(auth_attempts -> users (user_id));
  diesel::joinable!(contact_consents -> users (user_id));
  diesel::joinable!(event_embeddings -> events (event_id));
-@@ -910,9 +903,6 @@
+@@ -925,9 +918,6 @@
  diesel::joinable!(market_purchases -> users (buyer_id));
  diesel::joinable!(market_subscriptions -> market_products (product_id));
  diesel::joinable!(market_subscriptions -> users (buyer_id));
@@ -367,7 +367,7 @@
  diesel::joinable!(memberships -> groups (group_id));
  diesel::joinable!(memberships -> users (user_id));
  diesel::joinable!(message_reads -> messages (message_id));
-@@ -921,10 +911,6 @@
+@@ -936,10 +926,6 @@
  diesel::joinable!(message_recipients -> users (user_id));
  diesel::joinable!(messages -> messaging_groups (messaging_group_id));
  diesel::joinable!(messages -> users (from_user_id));
@@ -378,7 +378,7 @@
  diesel::joinable!(post_embeddings -> posts (post_id));
  diesel::joinable!(post_sync_destinations -> posts (post_id));
  diesel::joinable!(post_sync_destinations -> sync_destinations (sync_destination_id));
-@@ -933,9 +919,7 @@
+@@ -948,9 +934,7 @@
  diesel::joinable!(posts -> users (user_id));
  diesel::joinable!(push_subscriptions -> user_refresh_tokens (refresh_token_id));
  diesel::joinable!(push_subscriptions -> users (user_id));
@@ -388,7 +388,7 @@
  diesel::joinable!(sync_destinations -> users (user_id));
  diesel::joinable!(sync_sources -> users (user_id));
  diesel::joinable!(user_access_tokens -> user_refresh_tokens (refresh_token_id));
-@@ -968,6 +952,9 @@
+@@ -983,6 +967,9 @@
      apple_purchase_intents,
      apple_renewal_settings,
      apple_revoked_transactions,
@@ -398,7 +398,7 @@
      auth_attempts,
      contact_consents,
      contact_verification_sends,
-@@ -990,6 +977,7 @@
+@@ -1005,6 +992,7 @@
      market_purchases,
      market_subscriptions,
      media,
@@ -406,7 +406,7 @@
      media_embeddings,
      media_licenses,
      memberships,
-@@ -997,15 +985,12 @@
+@@ -1012,15 +1000,12 @@
      message_recipients,
      messages,
      messaging_groups,
@@ -420,5 +420,5 @@
      push_subscriptions,
 -    rsvps,
      server_configurations,
+     server_failures,
      sign_in_codes,
-     subdomain_frontend_hosts,

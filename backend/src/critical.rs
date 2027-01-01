@@ -10,12 +10,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::FutureExt;
 
+use crate::failures::{Scope, Source};
+
 /// The exit code of a process whose critical task panicked: the one Rust gives a panic in `main`.
 const PANICKED: i32 = 101;
 
 /// Runs `future`, ending the process if it panics. `name` is for the log.
 pub async fn critical<T>(name: &'static str, future: impl Future<Output = T>) -> T {
-    match AssertUnwindSafe(future).catch_unwind().await {
+    match AssertUnwindSafe(Scope::new(Source::ServerFailureServerTask, name).run(future)).catch_unwind().await {
         Ok(output) => output,
         Err(panic) => exit(name, panic),
     }
@@ -23,7 +25,7 @@ pub async fn critical<T>(name: &'static str, future: impl Future<Output = T>) ->
 
 /// [`critical`] for the body of a thread.
 pub fn critical_thread<T>(name: &str, body: impl FnOnce() -> T) -> T {
-    match catch_unwind(AssertUnwindSafe(body)) {
+    match catch_unwind(AssertUnwindSafe(|| Scope::new(Source::ServerFailureServerTask, name).run_sync(body))) {
         Ok(output) => output,
         Err(panic) => exit(name, panic),
     }
@@ -31,7 +33,8 @@ pub fn critical_thread<T>(name: &str, body: impl FnOnce() -> T) -> T {
 
 fn exit(name: &str, _panic: Box<dyn Any + Send>) -> ! {
     // (The panic's own message is already on stderr, from the panic hook.)
-    log::error!("{} panicked, and the process can't do without it: exiting.", name);
+    crate::failures::flush();
+    log::warn!("{} panicked, and the process can't do without it: exiting.", name);
     std::process::exit(PANICKED)
 }
 

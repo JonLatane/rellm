@@ -286,6 +286,13 @@ impl Rellm for RellmService {
         authenticated_rpc!(self, rpcs::configure_server, request)
     }
 
+    async fn get_server_failures(
+        &self,
+        request: Request<GetServerFailuresRequest>,
+    ) -> Result<Response<GetServerFailuresResponse>, Status> {
+        authenticated_rpc!(self, rpcs::get_server_failures, request)
+    }
+
     async fn get_contact_integrations_status(
         &self,
         request: Request<()>,

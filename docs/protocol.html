@@ -599,6 +599,12 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
             <p><a href="#rellm-FreeClusterResourcesRequest">FreeClusterResourcesRequest</a></p>
           </li>
           <li>
+            <p><a href="#rellm-GetServerFailuresRequest">GetServerFailuresRequest</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-GetServerFailuresResponse">GetServerFailuresResponse</a></p>
+          </li>
+          <li>
             <p><a href="#rellm-LockClusterResourcesRequest">LockClusterResourcesRequest</a></p>
           </li>
           <li>
@@ -630,6 +636,9 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
           <li>
             <p><a href="#rellm-ServerConfiguration">ServerConfiguration</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ServerFailure">ServerFailure</a></p>
           </li>
           <li>
             <p><a href="#rellm-ServerInfo">ServerInfo</a></p>
@@ -684,6 +693,12 @@ svg { z-index: 99; position: fixed; border: 0px; top: 0px; right: 0; }
           </li>
           <li>
             <p><a href="#rellm-PrivateUserStrategy">PrivateUserStrategy</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ServerFailureKind">ServerFailureKind</a></p>
+          </li>
+          <li>
+            <p><a href="#rellm-ServerFailureSource">ServerFailureSource</a></p>
           </li>
           <li>
             <p><a href="#rellm-WebUserInterface">WebUserInterface</a></p>
@@ -3098,6 +3113,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#google-protobuf-Empty">.google.protobuf.Empty</a></td>
           <td><a href="#rellm-ContactIntegrationsStatus">ContactIntegrationsStatus</a></td>
           <td>Checks the health of every configured SMS and email provider <em>right now</em> by calling their APIs (and, for email, looking up SPF/DKIM/DMARC DNS records) -- see <a href="#rellm-ContactIntegrationsStatus"><code>ContactIntegrationsStatus</code></a>. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions. Slow (several outbound calls, made in parallel), so call it on demand, not on every page load. Never returns secrets.</td>
+        </tr>
+        <tr>
+          <td>GetServerFailures</td>
+          <td><a href="#rellm-GetServerFailuresRequest">GetServerFailuresRequest</a></td>
+          <td><a href="#rellm-GetServerFailuresResponse">GetServerFailuresResponse</a></td>
+          <td>Lists the panics and errors this server's processes recorded in the last 30 days -- in RPCs, web pages, background jobs and the server's own tasks (see <a href="#rellm-ServerFailureSource"><code>ServerFailureSource</code></a>) -- most recently seen first. <em>Authenticated.</em> Requires <code>ADMIN</code> permissions.</td>
         </tr>
         <tr>
           <td>GetCustomCSS</td>
@@ -10328,6 +10349,54 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
         </tr>
       </tbody>
     </table>
+    <p><a name="rellm-GetServerFailuresRequest"></a></p>
+    <h3 id="getserverfailuresrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#getserverfailuresrequest"><span class="octicon octicon-link"></span></a>GetServerFailuresRequest</h3>
+    <p>Request for <code>GetServerFailures</code>.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>limit</td>
+          <td><a href="#uint32">uint32</a></td>
+          <td>optional</td>
+          <td>At most how many failures to return. Default 100; at most 500.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-GetServerFailuresResponse"></a></p>
+    <h3 id="getserverfailuresresponse"><a class="anchor" aria-hidden="true" tabindex="-1" href="#getserverfailuresresponse"><span class="octicon octicon-link"></span></a>GetServerFailuresResponse</h3>
+    <p>Response for <code>GetServerFailures</code>.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>failures</td>
+          <td><a href="#rellm-ServerFailure">ServerFailure</a></td>
+          <td>repeated</td>
+          <td>Most recently seen first.</td>
+        </tr>
+        <tr>
+          <td>has_more</td>
+          <td><a href="#bool">bool</a></td>
+          <td></td>
+          <td>Whether more were recorded than <code>limit</code> allowed (the ones seen longest ago are left out).</td>
+        </tr>
+      </tbody>
+    </table>
     <p><a name="rellm-LockClusterResourcesRequest"></a></p>
     <h3 id="lockclusterresourcesrequest"><a class="anchor" aria-hidden="true" tabindex="-1" href="#lockclusterresourcesrequest"><span class="octicon octicon-link"></span></a>LockClusterResourcesRequest</h3>
     <p>See <a href="#grpc-api-LockClusterResources"><code>LockClusterResources</code></a>.</p>
@@ -11070,6 +11139,85 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
           <td><a href="#rellm-SubdomainSettings">SubdomainSettings</a></td>
           <td>optional</td>
           <td>Set <em>only</em> on the virtual configuration a server returns to requests addressed to a user's Rellm Subdomain (<code>jon.bullcity.social</code> for <code>bullcity.social/jon</code> -- see <a href="#rellm-SubdomainSettings"><code>SubdomainSettings</code></a>). Never stored on a real <code>ServerConfiguration</code> and ignored by <a href="#grpc-api-ConfigureServer"><code>ConfigureServer</code></a>: it is derived from the owner's <a href="#rellm-UserSubdomain"><code>UserSubdomain</code></a> (stored on the user), and edited through <a href="#grpc-api-SaveSubdomainSettings"><code>SaveSubdomainSettings</code></a>. Clients tell a subdomain from a full server by checking <code>subdomain_settings?.subdomain_of</code>.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-ServerFailure"></a></p>
+    <h3 id="serverfailure"><a class="anchor" aria-hidden="true" tabindex="-1" href="#serverfailure"><span class="octicon octicon-link"></span></a>ServerFailure</h3>
+    <p>
+      A panic or error of this server, as often as it happened: failures of the same kind, source, component and location are one.
+      It says what the code was doing, never for whom: no user, address or request is recorded, and what might be personal data is
+      left out of the message.
+    </p>
+    <table>
+      <thead>
+        <tr>
+          <th>Field</th>
+          <th>Type</th>
+          <th>Label</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>id</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>kind</td>
+          <td><a href="#rellm-ServerFailureKind">ServerFailureKind</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>source</td>
+          <td><a href="#rellm-ServerFailureSource">ServerFailureSource</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>component</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>What failed, by <code>source</code>: the RPC (<code>GetPosts</code>), the route (<code>GET /media/&#x26;lt;id&#x26;gt;</code>), the job (<code>sync_sources</code>), or the task or module. May be empty.</td>
+        </tr>
+        <tr>
+          <td>location</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>Where in the server's code, as <code>file:line</code>. Empty when not known.</td>
+        </tr>
+        <tr>
+          <td>message</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The latest one's message.</td>
+        </tr>
+        <tr>
+          <td>server_version</td>
+          <td><a href="#string">string</a></td>
+          <td></td>
+          <td>The version of the server the latest one happened in (see <code>GetServiceVersion</code>).</td>
+        </tr>
+        <tr>
+          <td>occurrences</td>
+          <td><a href="#uint64">uint64</a></td>
+          <td></td>
+          <td>How many times it happened since <code>first_at</code>.</td>
+        </tr>
+        <tr>
+          <td>first_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td></td>
+          <td></td>
+        </tr>
+        <tr>
+          <td>last_at</td>
+          <td><a href="#google-protobuf-Timestamp">google.protobuf.Timestamp</a></td>
+          <td></td>
+          <td></td>
         </tr>
       </tbody>
     </table>
@@ -11968,6 +12116,74 @@ Notifications (version 2)</em> at <code>/webhooks/apple</code> on this server, s
           <td>LET_ME_CREEP_ON_PPL</td>
           <td>2</td>
           <td>Users can see other users they follow, including their <code>PUBLIC_SERVER</code> Posts/Events. Other users can't see them.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-ServerFailureKind"></a></p>
+    <h3 id="serverfailurekind"><a class="anchor" aria-hidden="true" tabindex="-1" href="#serverfailurekind"><span class="octicon octicon-link"></span></a>ServerFailureKind</h3>
+    <p>How one of the server's processes failed.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Number</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>SERVER_FAILURE_KIND_UNKNOWN</td>
+          <td>0</td>
+          <td>A kind this version of the protocol doesn't know.</td>
+        </tr>
+        <tr>
+          <td>SERVER_FAILURE_PANIC</td>
+          <td>1</td>
+          <td>The code panicked: a bug, or something it relies on (say, the database) was missing. What it was doing was abandoned.</td>
+        </tr>
+        <tr>
+          <td>SERVER_FAILURE_ERROR</td>
+          <td>2</td>
+          <td>The code noticed that something went wrong, and logged it as an error or answered with one.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p><a name="rellm-ServerFailureSource"></a></p>
+    <h3 id="serverfailuresource"><a class="anchor" aria-hidden="true" tabindex="-1" href="#serverfailuresource"><span class="octicon octicon-link"></span></a>ServerFailureSource</h3>
+    <p>Which part of the server failed.</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Number</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>SERVER_FAILURE_SOURCE_UNKNOWN</td>
+          <td>0</td>
+          <td>A source this version of the protocol doesn't know.</td>
+        </tr>
+        <tr>
+          <td>SERVER_FAILURE_RPC</td>
+          <td>1</td>
+          <td>An RPC of this API (served by Tonic).</td>
+        </tr>
+        <tr>
+          <td>SERVER_FAILURE_WEB</td>
+          <td>2</td>
+          <td>A page, media file, feed or webhook of the website (served by Rocket).</td>
+        </tr>
+        <tr>
+          <td>SERVER_FAILURE_BACKGROUND_JOB</td>
+          <td>3</td>
+          <td>A background job, or another process of its own such as the embedding service.</td>
+        </tr>
+        <tr>
+          <td>SERVER_FAILURE_SERVER_TASK</td>
+          <td>4</td>
+          <td>Something the server process does by itself, outside any request: following the inbox, sending push notifications, ...</td>
         </tr>
       </tbody>
     </table>

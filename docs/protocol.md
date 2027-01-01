@@ -181,6 +181,8 @@
     - [FcmConfig](#rellm-FcmConfig)
     - [FeatureSettings](#rellm-FeatureSettings)
     - [FreeClusterResourcesRequest](#rellm-FreeClusterResourcesRequest)
+    - [GetServerFailuresRequest](#rellm-GetServerFailuresRequest)
+    - [GetServerFailuresResponse](#rellm-GetServerFailuresResponse)
     - [LockClusterResourcesRequest](#rellm-LockClusterResourcesRequest)
     - [LockClusterResourcesResponse](#rellm-LockClusterResourcesResponse)
     - [MailgunConfig](#rellm-MailgunConfig)
@@ -192,6 +194,7 @@
     - [SendgridConfig](#rellm-SendgridConfig)
     - [ServerColors](#rellm-ServerColors)
     - [ServerConfiguration](#rellm-ServerConfiguration)
+    - [ServerFailure](#rellm-ServerFailure)
     - [ServerInfo](#rellm-ServerInfo)
     - [ServerLogo](#rellm-ServerLogo)
     - [StalwartConfig](#rellm-StalwartConfig)
@@ -211,6 +214,8 @@
     - [NavigationTab](#rellm-NavigationTab)
     - [NavigationTabStyle](#rellm-NavigationTabStyle)
     - [PrivateUserStrategy](#rellm-PrivateUserStrategy)
+    - [ServerFailureKind](#rellm-ServerFailureKind)
+    - [ServerFailureSource](#rellm-ServerFailureSource)
     - [WebUserInterface](#rellm-WebUserInterface)
   
 - [federation.proto](#federation-proto)
@@ -1567,6 +1572,7 @@ that the sign-in was meant for an app, since a web browser holds no secret for i
 | ExchangeMastodonCode | [ExchangeMastodonCodeRequest](#rellm-ExchangeMastodonCodeRequest) | [ExchangeMastodonCodeResponse](#rellm-ExchangeMastodonCodeResponse) | Finishes a sign-in to a Mastodon instance through the app this server&#39;s admin registered there ([`MastodonServer`](#rellm-MastodonServer)): exchanges the authorization code for an access token, adding the app&#39;s secret, which clients never see and Mastodon requires. *Publicly accessible* - connecting a Mastodon account needs no Rellm account - but only for the instances in `mastodon_servers`. Nothing is stored. Fails with `mastodon_server_not_configured` (no app registered for the instance), `mastodon_app_secret_missing`, `mastodon_app_rejected` (the instance refused the app ID/secret), `mastodon_code_rejected` (the code is expired or used, or doesn&#39;t match the verifier or redirect URI), `mastodon_request_failed`, or `too_many_mastodon_sign_ins` (too many at once; try again). |
 | ConfigureServer | [ServerConfiguration](#rellm-ServerConfiguration) | [ServerConfiguration](#rellm-ServerConfiguration) | Configure the server (i.e. the response to [`GetServerConfiguration`](#grpc-api-GetServerConfiguration)). *Authenticated.* Requires `ADMIN` permissions. Editing `cluster_resources` additionally requires `EDIT_CLUSTER_SETTINGS` - see that field&#39;s own doc. Editing [`supported_contact_protocols`](#rellm-ServerConfiguration) is validated, not just stored -- see [`ContactProtocol`](#rellm-ContactProtocol)&#39;s own doc. |
 | GetContactIntegrationsStatus | [.google.protobuf.Empty](#google-protobuf-Empty) | [ContactIntegrationsStatus](#rellm-ContactIntegrationsStatus) | Checks the health of every configured SMS and email provider *right now* by calling their APIs (and, for email, looking up SPF/DKIM/DMARC DNS records) -- see [`ContactIntegrationsStatus`](#rellm-ContactIntegrationsStatus). *Authenticated.* Requires `ADMIN` permissions. Slow (several outbound calls, made in parallel), so call it on demand, not on every page load. Never returns secrets. |
+| GetServerFailures | [GetServerFailuresRequest](#rellm-GetServerFailuresRequest) | [GetServerFailuresResponse](#rellm-GetServerFailuresResponse) | Lists the panics and errors this server&#39;s processes recorded in the last 30 days -- in RPCs, web pages, background jobs and the server&#39;s own tasks (see [`ServerFailureSource`](#rellm-ServerFailureSource)) -- most recently seen first. *Authenticated.* Requires `ADMIN` permissions. |
 | GetCustomCSS | [.google.protobuf.Empty](#google-protobuf-Empty) | [CustomCSSConfiguration](#rellm-CustomCSSConfiguration) | Gets the server&#39;s [`CustomCSSConfiguration`](#rellm-CustomCSSConfiguration), including the (potentially large) `custom_css` text -- the only RPC that returns it: [`GetServerConfiguration`](#grpc-api-GetServerConfiguration) carries the rest of the message (media, forced theme) but never loads the stylesheet. An unset configuration returns an empty one. *Publicly accessible.* |
 | ConfigureCustomCSS | [CustomCSSConfiguration](#rellm-CustomCSSConfiguration) | [CustomCSSConfiguration](#rellm-CustomCSSConfiguration) | Sets the server&#39;s [`CustomCSSConfiguration`](#rellm-CustomCSSConfiguration), creating a new server configuration version (everything else is copied from the current one). Validated: at most 32 `media_ids`, each an existing `GLOBAL_PUBLIC` Media, at most 64 KiB of `custom_css`, and not both `force_light_theme` and `force_dark_theme`. An unset `custom_css` keeps the stored stylesheet. *Authenticated.* Requires `ADMIN` permissions. |
 | DeleteLinkPreviewImages | [.google.protobuf.Empty](#google-protobuf-Empty) | [.google.protobuf.Empty](#google-protobuf-Empty) | Unlinks all generated link preview images (see [`MediaSettings.disable_link_preview_images`](#rellm-MediaSettings)) from their posts and makes every post with a link eligible for preview generation again -- including posts that had given up after repeated failures. The old preview media is orphaned, not deleted: it&#39;s removed from storage by the next [`DeleteUnownedMedia`](#grpc-api-DeleteUnownedMedia) run (the periodic `delete_unowned_media` job, or call it directly). *Authenticated.* Requires `ADMIN` permissions. |
@@ -4883,6 +4889,37 @@ cleanup even if the matching lock attempt itself failed or was never confirmed.
 
 
 
+<a name="rellm-GetServerFailuresRequest"></a>
+
+### GetServerFailuresRequest
+Request for `GetServerFailures`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| limit | [uint32](#uint32) | optional | At most how many failures to return. Default 100; at most 500. |
+
+
+
+
+
+
+<a name="rellm-GetServerFailuresResponse"></a>
+
+### GetServerFailuresResponse
+Response for `GetServerFailures`.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| failures | [ServerFailure](#rellm-ServerFailure) | repeated | Most recently seen first. |
+| has_more | [bool](#bool) |  | Whether more were recorded than `limit` allowed (the ones seen longest ago are left out). |
+
+
+
+
+
+
 <a name="rellm-LockClusterResourcesRequest"></a>
 
 ### LockClusterResourcesRequest
@@ -5138,6 +5175,32 @@ Configuration for a Rellm server instance.
 | apns_config | [ApnsConfig](#rellm-ApnsConfig) | optional | Apple Push Notification service keys, used to push Messages and fulfillment notes to the native app&#39;s devices. See [`ApnsConfig`](#rellm-ApnsConfig). Only serialized for admin users. (With none saved, the server&#39;s `APNS_*` environment variables are used instead.) |
 | fcm_config | [FcmConfig](#rellm-FcmConfig) | optional | The Firebase Cloud Messaging service account, used to push Messages and fulfillment notes to the native Android app&#39;s devices. See [`FcmConfig`](#rellm-FcmConfig). Only serialized for admin users. (With none saved, the server&#39;s `FCM_SERVICE_ACCOUNT_JSON` environment variable is used instead.) |
 | subdomain_settings | [SubdomainSettings](#rellm-SubdomainSettings) | optional | Set *only* on the virtual configuration a server returns to requests addressed to a user&#39;s Rellm Subdomain (`jon.bullcity.social` for `bullcity.social/jon` -- see [`SubdomainSettings`](#rellm-SubdomainSettings)). Never stored on a real `ServerConfiguration` and ignored by [`ConfigureServer`](#grpc-api-ConfigureServer): it is derived from the owner&#39;s [`UserSubdomain`](#rellm-UserSubdomain) (stored on the user), and edited through [`SaveSubdomainSettings`](#grpc-api-SaveSubdomainSettings). Clients tell a subdomain from a full server by checking `subdomain_settings?.subdomain_of`. |
+
+
+
+
+
+
+<a name="rellm-ServerFailure"></a>
+
+### ServerFailure
+A panic or error of this server, as often as it happened: failures of the same kind, source, component and location are one.
+It says what the code was doing, never for whom: no user, address or request is recorded, and what might be personal data is
+left out of the message.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| id | [string](#string) |  |  |
+| kind | [ServerFailureKind](#rellm-ServerFailureKind) |  |  |
+| source | [ServerFailureSource](#rellm-ServerFailureSource) |  |  |
+| component | [string](#string) |  | What failed, by `source`: the RPC (`GetPosts`), the route (`GET /media/&lt;id&gt;`), the job (`sync_sources`), or the task or module. May be empty. |
+| location | [string](#string) |  | Where in the server&#39;s code, as `file:line`. Empty when not known. |
+| message | [string](#string) |  | The latest one&#39;s message. |
+| server_version | [string](#string) |  | The version of the server the latest one happened in (see `GetServiceVersion`). |
+| occurrences | [uint64](#uint64) |  | How many times it happened since `first_at`. |
+| first_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  |  |
+| last_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  |  |
 
 
 
@@ -5495,6 +5558,34 @@ Strategy when a user sets their visibility to `PRIVATE`.
 | ACCOUNT_IS_FROZEN | 0 | `PRIVATE` Users can&#39;t see other Users (only `PUBLIC_GLOBAL` Visilibity Users/Posts/Events). Other users can&#39;t see them. |
 | LIMITED_CREEPINESS | 1 | Users can see other users they follow, but only `PUBLIC_GLOBAL` Visilibity Posts/Events. Other users can&#39;t see them. |
 | LET_ME_CREEP_ON_PPL | 2 | Users can see other users they follow, including their `PUBLIC_SERVER` Posts/Events. Other users can&#39;t see them. |
+
+
+
+<a name="rellm-ServerFailureKind"></a>
+
+### ServerFailureKind
+How one of the server&#39;s processes failed.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| SERVER_FAILURE_KIND_UNKNOWN | 0 | A kind this version of the protocol doesn&#39;t know. |
+| SERVER_FAILURE_PANIC | 1 | The code panicked: a bug, or something it relies on (say, the database) was missing. What it was doing was abandoned. |
+| SERVER_FAILURE_ERROR | 2 | The code noticed that something went wrong, and logged it as an error or answered with one. |
+
+
+
+<a name="rellm-ServerFailureSource"></a>
+
+### ServerFailureSource
+Which part of the server failed.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| SERVER_FAILURE_SOURCE_UNKNOWN | 0 | A source this version of the protocol doesn&#39;t know. |
+| SERVER_FAILURE_RPC | 1 | An RPC of this API (served by Tonic). |
+| SERVER_FAILURE_WEB | 2 | A page, media file, feed or webhook of the website (served by Rocket). |
+| SERVER_FAILURE_BACKGROUND_JOB | 3 | A background job, or another process of its own such as the embedding service. |
+| SERVER_FAILURE_SERVER_TASK | 4 | Something the server process does by itself, outside any request: following the inbox, sending push notifications, ... |
 
 
 

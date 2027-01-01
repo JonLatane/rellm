@@ -35,6 +35,8 @@ extern crate tokio_stream;
 pub mod auth;
 pub mod critical;
 pub mod db_connection;
+/// The library's own, not a second copy: what it records is process-wide, and the library's `init_service_logging` starts it.
+pub use ::rellm::failures;
 pub mod rellm_service;
 pub mod logic;
 pub mod marshaling;
