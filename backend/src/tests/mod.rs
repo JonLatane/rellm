@@ -6,6 +6,7 @@ mod policy_acceptance_tests;
 mod media_star_tests;
 mod star_tests;
 
+mod server_failure_tests;
 mod auth_token_tests;
 mod sign_in_code_tests;
 mod login_throttle_tests;

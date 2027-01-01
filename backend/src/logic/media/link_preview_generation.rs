@@ -29,7 +29,7 @@ use diesel::*;
 use headless_chrome::protocol::cdp::Page::CaptureScreenshotFormatOption::Png;
 use headless_chrome::{protocol::cdp::Target::CreateTarget, Browser};
 use s3::Bucket;
-use tokio::task::spawn_blocking;
+use crate::failures::spawn_blocking;
 use tokio::time::timeout;
 use uuid::Uuid;
 

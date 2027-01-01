@@ -12,11 +12,15 @@ lazy_static! {
     };
 }
 
-pub fn get_service_version() -> Result<GetServiceVersionResponse, Status> {
-    let version: String = match *SHA_HASH {
+pub fn service_version() -> String {
+    match *SHA_HASH {
         Some(ref h) => format!("{}-{}", VERSION, h),
         None => VERSION.to_string(),
-    };
+    }
+}
+
+pub fn get_service_version() -> Result<GetServiceVersionResponse, Status> {
+    let version = service_version();
     log::info!("GetServiceVersion called, returning {}", version);
     Ok(GetServiceVersionResponse { version })
 }

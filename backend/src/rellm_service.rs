@@ -286,6 +286,13 @@ impl Rellm for RellmService {
         authenticated_rpc!(self, rpcs::configure_server, request)
     }
 
+    async fn get_server_failures(
+        &self,
+        request: Request<GetServerFailuresRequest>,
+    ) -> Result<Response<GetServerFailuresResponse>, Status> {
+        authenticated_rpc!(self, rpcs::get_server_failures, request)
+    }
+
     async fn get_contact_integrations_status(
         &self,
         request: Request<()>,
@@ -1035,7 +1042,7 @@ impl Rellm for RellmService {
         };
         // A refused request (not an admin, no key saved, ...) is logged like any other RPC's outcome.
         let result = match planned {
-            Ok(plan) => tokio::task::spawn_blocking(move || rpcs::run_price_plan(&plan))
+            Ok(plan) => crate::failures::spawn_blocking(move || rpcs::run_price_plan(&plan))
                 .await
                 .unwrap_or_else(|_| Err(Status::new(Code::Internal, "app_store_price_failed"))),
             Err(status) => Err(status),
@@ -1058,7 +1065,7 @@ impl Rellm for RellmService {
             (user, planned)
         };
         let applied = match planned {
-            Ok(plan) => tokio::task::spawn_blocking(move || rpcs::run_app_store_plan(&plan))
+            Ok(plan) => crate::failures::spawn_blocking(move || rpcs::run_app_store_plan(&plan))
                 .await
                 .unwrap_or_else(|_| Err(Status::new(Code::Internal, "app_store_setup_failed"))),
             Err(status) => Err(status),
@@ -1081,7 +1088,7 @@ impl Rellm for RellmService {
             (user, planned)
         };
         let applied = match planned {
-            Ok(plan) => tokio::task::spawn_blocking(move || rpcs::run_apple_product_plan(&plan).map(|created| (plan, created)))
+            Ok(plan) => crate::failures::spawn_blocking(move || rpcs::run_apple_product_plan(&plan).map(|created| (plan, created)))
                 .await
                 .unwrap_or_else(|_| Err(Status::new(Code::Internal, "app_store_product_failed"))),
             Err(status) => Err(status),
@@ -1104,7 +1111,7 @@ impl Rellm for RellmService {
             (user, planned)
         };
         let result = match planned {
-            Ok(plan) => tokio::task::spawn_blocking(move || rpcs::run_apple_status_plan(&plan))
+            Ok(plan) => crate::failures::spawn_blocking(move || rpcs::run_apple_status_plan(&plan))
                 .await
                 .unwrap_or_else(|_| Err(Status::new(Code::Internal, "app_store_status_failed"))),
             Err(status) => Err(status),
@@ -1182,7 +1189,7 @@ impl Rellm for RellmService {
         // spawn and channel are required if you want handle "disconnect" functionality
         // the `out_stream` will not be polled after client disconnect
         let (tx, rx) = mpsc::channel(128);
-        tokio::spawn(async move {
+        crate::failures::spawn(async move {
             while let Some(item) = stream.next().await {
                 match tx.send(Result::<_, Status>::Ok(item)).await {
                     Ok(_) => {

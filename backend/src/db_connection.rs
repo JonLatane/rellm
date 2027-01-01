@@ -53,7 +53,8 @@ pub fn establish_connection() -> PgConnection {
     dotenv().ok();
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL must be set");
-    PgConnection::establish(&database_url).expect(&format!("Error connecting to {}", database_url))
+    // (Without the URL, which holds the password.)
+    PgConnection::establish(&database_url).expect("Error connecting to the database")
 }
 
 /// Mirrors `establish_pool`, but points at `TEST_DATABASE_URL` (a separate database, e.g.

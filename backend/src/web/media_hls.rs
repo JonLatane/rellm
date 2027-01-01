@@ -116,7 +116,7 @@ async fn probe_cached(object_storage_path: &str, state: &State<RocketState>) -> 
     }
     let (_, file) = load_media_file(object_storage_path.to_owned(), "video/mp4".to_owned(), state).await?;
     let input = file.path().to_owned();
-    let info = rocket::tokio::task::spawn_blocking(move || hls::probe(&input))
+    let info = crate::failures::spawn_blocking(move || hls::probe(&input))
         .await
         .map_err(internal_error)?
         .map_err(internal_error)?;
@@ -185,7 +185,7 @@ async fn segment_exclusively(
     let out = dir.clone();
     let tmp = PathBuf::from(format!("{}.tmp-{}", dir.display(), Uuid::new_v4()));
     let tmp_for_task = tmp.clone();
-    let result = rocket::tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+    let result = crate::failures::spawn_blocking(move || -> anyhow::Result<()> {
         hls::segment_video(&input, &tmp_for_task)?;
         std::fs::rename(&tmp_for_task, &out)?;
         Ok(())

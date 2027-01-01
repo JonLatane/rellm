@@ -604,6 +604,108 @@ nonisolated enum Rellm_EmailVerificationAPI: SwiftProtobuf.Enum, Swift.CaseItera
 
 }
 
+/// How one of the server's processes failed.
+nonisolated enum Rellm_ServerFailureKind: SwiftProtobuf.Enum, Swift.CaseIterable {
+  typealias RawValue = Int
+
+  /// A kind this version of the protocol doesn't know.
+  case unknown // = 0
+
+  /// The code panicked: a bug, or something it relies on (say, the database) was missing. What it was doing was abandoned.
+  case serverFailurePanic // = 1
+
+  /// The code noticed that something went wrong, and logged it as an error or answered with one.
+  case serverFailureError // = 2
+  case UNRECOGNIZED(Int)
+
+  init() {
+    self = .unknown
+  }
+
+  init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unknown
+    case 1: self = .serverFailurePanic
+    case 2: self = .serverFailureError
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  var rawValue: Int {
+    switch self {
+    case .unknown: return 0
+    case .serverFailurePanic: return 1
+    case .serverFailureError: return 2
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  static let allCases: [Rellm_ServerFailureKind] = [
+    .unknown,
+    .serverFailurePanic,
+    .serverFailureError,
+  ]
+
+}
+
+/// Which part of the server failed.
+nonisolated enum Rellm_ServerFailureSource: SwiftProtobuf.Enum, Swift.CaseIterable {
+  typealias RawValue = Int
+
+  /// A source this version of the protocol doesn't know.
+  case unknown // = 0
+
+  /// An RPC of this API (served by Tonic).
+  case serverFailureRpc // = 1
+
+  /// A page, media file, feed or webhook of the website (served by Rocket).
+  case serverFailureWeb // = 2
+
+  /// A background job, or another process of its own such as the embedding service.
+  case serverFailureBackgroundJob // = 3
+
+  /// Something the server process does by itself, outside any request: following the inbox, sending push notifications, ...
+  case serverFailureServerTask // = 4
+  case UNRECOGNIZED(Int)
+
+  init() {
+    self = .unknown
+  }
+
+  init?(rawValue: Int) {
+    switch rawValue {
+    case 0: self = .unknown
+    case 1: self = .serverFailureRpc
+    case 2: self = .serverFailureWeb
+    case 3: self = .serverFailureBackgroundJob
+    case 4: self = .serverFailureServerTask
+    default: self = .UNRECOGNIZED(rawValue)
+    }
+  }
+
+  var rawValue: Int {
+    switch self {
+    case .unknown: return 0
+    case .serverFailureRpc: return 1
+    case .serverFailureWeb: return 2
+    case .serverFailureBackgroundJob: return 3
+    case .serverFailureServerTask: return 4
+    case .UNRECOGNIZED(let i): return i
+    }
+  }
+
+  // The compiler won't synthesize support with the UNRECOGNIZED case.
+  static let allCases: [Rellm_ServerFailureSource] = [
+    .unknown,
+    .serverFailureRpc,
+    .serverFailureWeb,
+    .serverFailureBackgroundJob,
+    .serverFailureServerTask,
+  ]
+
+}
+
 /// Configuration for a Rellm server instance.
 nonisolated struct Rellm_ServerConfiguration: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -3063,6 +3165,102 @@ nonisolated struct Rellm_StalwartConfig: Sendable {
   init() {}
 }
 
+/// Request for `GetServerFailures`.
+nonisolated struct Rellm_GetServerFailuresRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// At most how many failures to return. Default 100; at most 500.
+  var limit: UInt32 {
+    get {_limit ?? 0}
+    set {_limit = newValue}
+  }
+  /// Returns true if `limit` has been explicitly set.
+  var hasLimit: Bool {self._limit != nil}
+  /// Clears the value of `limit`. Subsequent reads from it will return its default value.
+  mutating func clearLimit() {self._limit = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _limit: UInt32? = nil
+}
+
+/// Response for `GetServerFailures`.
+nonisolated struct Rellm_GetServerFailuresResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Most recently seen first.
+  var failures: [Rellm_ServerFailure] = []
+
+  /// Whether more were recorded than `limit` allowed (the ones seen longest ago are left out).
+  var hasMore_p: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// A panic or error of this server, as often as it happened: failures of the same kind, source, component and location are one.
+/// It says what the code was doing, never for whom: no user, address or request is recorded, and what might be personal data is
+/// left out of the message.
+nonisolated struct Rellm_ServerFailure: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var id: String = String()
+
+  var kind: Rellm_ServerFailureKind = .unknown
+
+  var source: Rellm_ServerFailureSource = .unknown
+
+  /// What failed, by `source`: the RPC (`GetPosts`), the route (`GET /media/<id>`), the job (`sync_sources`), or the task or
+  /// module. May be empty.
+  var component: String = String()
+
+  /// Where in the server's code, as `file:line`. Empty when not known.
+  var location: String = String()
+
+  /// The latest one's message.
+  var message: String = String()
+
+  /// The version of the server the latest one happened in (see `GetServiceVersion`).
+  var serverVersion: String = String()
+
+  /// How many times it happened since `first_at`.
+  var occurrences: UInt64 = 0
+
+  var firstAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_firstAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_firstAt = newValue}
+  }
+  /// Returns true if `firstAt` has been explicitly set.
+  var hasFirstAt: Bool {self._firstAt != nil}
+  /// Clears the value of `firstAt`. Subsequent reads from it will return its default value.
+  mutating func clearFirstAt() {self._firstAt = nil}
+
+  var lastAt: SwiftProtobuf.Google_Protobuf_Timestamp {
+    get {_lastAt ?? SwiftProtobuf.Google_Protobuf_Timestamp()}
+    set {_lastAt = newValue}
+  }
+  /// Returns true if `lastAt` has been explicitly set.
+  var hasLastAt: Bool {self._lastAt != nil}
+  /// Clears the value of `lastAt`. Subsequent reads from it will return its default value.
+  mutating func clearLastAt() {self._lastAt = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _firstAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+  fileprivate var _lastAt: SwiftProtobuf.Google_Protobuf_Timestamp? = nil
+}
+
 // MARK: - Code below here is support for the SwiftProtobuf runtime.
 
 fileprivate nonisolated let _protobuf_package = "rellm"
@@ -3109,6 +3307,14 @@ nonisolated extension Rellm_ContactVerificationAPI: SwiftProtobuf._ProtoNameProv
 
 nonisolated extension Rellm_EmailVerificationAPI: SwiftProtobuf._ProtoNameProviding {
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0EMAIL_VERIFICATION_API_POSTMARK\0\u{1}EMAIL_VERIFICATION_API_SENDGRID\0\u{1}EMAIL_VERIFICATION_API_MAILGUN\0\u{1}EMAIL_VERIFICATION_API_STALWART\0")
+}
+
+nonisolated extension Rellm_ServerFailureKind: SwiftProtobuf._ProtoNameProviding {
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SERVER_FAILURE_KIND_UNKNOWN\0\u{1}SERVER_FAILURE_PANIC\0\u{1}SERVER_FAILURE_ERROR\0")
+}
+
+nonisolated extension Rellm_ServerFailureSource: SwiftProtobuf._ProtoNameProviding {
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0SERVER_FAILURE_SOURCE_UNKNOWN\0\u{1}SERVER_FAILURE_RPC\0\u{1}SERVER_FAILURE_WEB\0\u{1}SERVER_FAILURE_BACKGROUND_JOB\0\u{1}SERVER_FAILURE_SERVER_TASK\0")
 }
 
 nonisolated extension Rellm_ServerConfiguration: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
@@ -5645,6 +5851,154 @@ nonisolated extension Rellm_StalwartConfig: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.stalwartFromName != rhs.stalwartFromName {return false}
     if lhs.stalwartManagementURL != rhs.stalwartManagementURL {return false}
     if lhs.stalwartManagementToken != rhs.stalwartManagementToken {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetServerFailuresRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetServerFailuresRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}limit\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularUInt32Field(value: &self._limit) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._limit {
+      try visitor.visitSingularUInt32Field(value: v, fieldNumber: 1)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetServerFailuresRequest, rhs: Rellm_GetServerFailuresRequest) -> Bool {
+    if lhs._limit != rhs._limit {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_GetServerFailuresResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".GetServerFailuresResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}failures\0\u{3}has_more\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.failures) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.hasMore_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.failures.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.failures, fieldNumber: 1)
+    }
+    if self.hasMore_p != false {
+      try visitor.visitSingularBoolField(value: self.hasMore_p, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_GetServerFailuresResponse, rhs: Rellm_GetServerFailuresResponse) -> Bool {
+    if lhs.failures != rhs.failures {return false}
+    if lhs.hasMore_p != rhs.hasMore_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+nonisolated extension Rellm_ServerFailure: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ServerFailure"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}kind\0\u{1}source\0\u{1}component\0\u{1}location\0\u{1}message\0\u{3}server_version\0\u{1}occurrences\0\u{3}first_at\0\u{3}last_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularEnumField(value: &self.kind) }()
+      case 3: try { try decoder.decodeSingularEnumField(value: &self.source) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.component) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.location) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.message) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.serverVersion) }()
+      case 8: try { try decoder.decodeSingularUInt64Field(value: &self.occurrences) }()
+      case 9: try { try decoder.decodeSingularMessageField(value: &self._firstAt) }()
+      case 10: try { try decoder.decodeSingularMessageField(value: &self._lastAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if self.kind != .unknown {
+      try visitor.visitSingularEnumField(value: self.kind, fieldNumber: 2)
+    }
+    if self.source != .unknown {
+      try visitor.visitSingularEnumField(value: self.source, fieldNumber: 3)
+    }
+    if !self.component.isEmpty {
+      try visitor.visitSingularStringField(value: self.component, fieldNumber: 4)
+    }
+    if !self.location.isEmpty {
+      try visitor.visitSingularStringField(value: self.location, fieldNumber: 5)
+    }
+    if !self.message.isEmpty {
+      try visitor.visitSingularStringField(value: self.message, fieldNumber: 6)
+    }
+    if !self.serverVersion.isEmpty {
+      try visitor.visitSingularStringField(value: self.serverVersion, fieldNumber: 7)
+    }
+    if self.occurrences != 0 {
+      try visitor.visitSingularUInt64Field(value: self.occurrences, fieldNumber: 8)
+    }
+    try { if let v = self._firstAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 9)
+    } }()
+    try { if let v = self._lastAt {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 10)
+    } }()
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Rellm_ServerFailure, rhs: Rellm_ServerFailure) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.kind != rhs.kind {return false}
+    if lhs.source != rhs.source {return false}
+    if lhs.component != rhs.component {return false}
+    if lhs.location != rhs.location {return false}
+    if lhs.message != rhs.message {return false}
+    if lhs.serverVersion != rhs.serverVersion {return false}
+    if lhs.occurrences != rhs.occurrences {return false}
+    if lhs._firstAt != rhs._firstAt {return false}
+    if lhs._lastAt != rhs._lastAt {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
