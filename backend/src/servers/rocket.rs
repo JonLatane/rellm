@@ -89,13 +89,7 @@ pub fn start_rocket_internal(
     let figment = rocket::Config::figment()
         .merge(("port", port))
         .merge(("address", crate::bind_address()));
-    let server = rocket::custom(figment)
-        .manage(web::RocketState {
-            pool,
-            bucket,
-            tempdir,
-        })
-        .mount("/", recording_failures((*web::EMAIL_ENDPOINTS).clone()));
+    let server = create_internal_website(figment, pool, bucket, tempdir);
 
     rocket::tokio::spawn(critical("The internal mail delivery server", async move {
         match server.launch().await {
@@ -106,6 +100,22 @@ pub fn start_rocket_internal(
             }
         };
     }))
+}
+
+/// What answers inside the cluster only (see `web::email`).
+pub(crate) fn create_internal_website<T: rocket::figment::Provider>(
+    figment: T,
+    pool: Arc<PgPool>,
+    bucket: Arc<s3::Bucket>,
+    tempdir: Arc<tempfile::TempDir>,
+) -> rocket::Rocket<rocket::Build> {
+    rocket::custom(figment)
+        .manage(web::RocketState {
+            pool,
+            bucket,
+            tempdir,
+        })
+        .mount("/", recording_failures((*web::EMAIL_ENDPOINTS).clone()))
 }
 
 /// A route's handler, whose failures are recorded as that route's (see `failures`), an otherwise unexplained `500` included.
@@ -209,7 +219,7 @@ pub(crate) fn create_website<T: rocket::figment::Provider>(
     }
 }
 
-fn create_rocket_https_redirect<T: rocket::figment::Provider>(
+pub(crate) fn create_rocket_https_redirect<T: rocket::figment::Provider>(
     figment: T,
     pool: Arc<PgPool>,
     bucket: Arc<s3::Bucket>,

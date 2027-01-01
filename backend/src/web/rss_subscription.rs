@@ -28,6 +28,8 @@ async fn rss_subscription(
     state: &State<RocketState>,
     host: &Host<'_>,
 ) -> CacheResponse<RssResponse> {
+    // Before this request's own connection: it takes one of the pool's few itself.
+    let frontend_domain = configured_frontend_domain(state, host);
     let mut conn = state.pool.get().unwrap();
     // On a Rellm Subdomain the feed is the owner's (plus whatever they share) and is named after them.
     let subdomain = match crate::web::subdomain_web::request_subdomain(&mut conn, host) {
@@ -80,7 +82,7 @@ async fn rss_subscription(
     };
 
     let frontend_domain = crate::web::subdomain_web::feed_frontend_domain(
-        configured_frontend_domain(state, host),
+        frontend_domain,
         host.domain().as_ref(),
         &subdomain,
     );

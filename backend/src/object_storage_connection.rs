@@ -87,7 +87,7 @@ pub async fn get_and_test_bucket() -> Result<Box<Bucket>, S3Error> {
     Ok(bucket)
 }
 
-fn get_bucket() -> Result<Box<Bucket>, S3Error> {
+pub(crate) fn get_bucket() -> Result<Box<Bucket>, S3Error> {
     let object_storage_endpoint = env::var("OBJECT_STORAGE_ENDPOINT").map_err(|_| {
         S3Error::Credentials(awscreds::error::CredentialsError::MissingEnvVar(
             "OBJECT_STORAGE_ENDPOINT".to_string(),

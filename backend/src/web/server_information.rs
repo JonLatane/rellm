@@ -6,7 +6,7 @@ use super::{
     load_media_file_data_preferring, open_named_file,
 };
 use crate::{
-    logic::ImageMagick,
+    logic::{DEFAULT_PRIMARY_COLOR, ImageMagick},
     protos::{MediaConversion, ServerInfo, ServerLogo},
     rpcs::{get_server_configuration_proto, get_service_version},
 };
@@ -51,12 +51,12 @@ async fn info_shield(state: &State<RocketState>) -> Result<CacheResponse<Redirec
 
     let server_configuration =
         get_server_configuration_proto(&mut state.pool.get().unwrap()).unwrap();
-    let server_info = server_configuration.server_info.as_ref().unwrap();
+    let server_info = server_configuration.server_info.clone().unwrap_or_default();
     // The short name when the server has one, else its full name.
     let server_name = server_configuration.short_name();
-    let colors = server_info.colors.as_ref().unwrap();
-    let primary_color_int = colors.primary.unwrap();
-    let nav_color_int = colors.navigation.unwrap();
+    let colors = server_info.colors.unwrap_or_default();
+    let primary_color_int = colors.primary.unwrap_or(DEFAULT_PRIMARY_COLOR);
+    let nav_color_int = colors.navigation.unwrap_or(DEFAULT_PRIMARY_COLOR);
     let mut primary_color = format!("{:x}", primary_color_int);
     while primary_color.len() < 6 {
         primary_color = format!("0{}", primary_color);
@@ -287,8 +287,8 @@ async fn favicon_png<'a>(
             let mut content_type = data.0;
             let mut named_filename = data.1.path().as_os_str().to_str().unwrap().to_string();
 
-            // Convert ICO icons to PNG
-            if content_type.to_string().ends_with("ico") {
+            // Convert ICO icons (`image/x-icon`, `image/vnd.microsoft.icon`) to PNG
+            if content_type.to_string().ends_with("icon") {
                 // Keyed by square_media_id -- see the matching comment in favicon_ico().
                 let png_filename = format!(
                     "{}/{}-favicon.png",

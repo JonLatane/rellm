@@ -9,23 +9,9 @@ use crate::db_connection::PgPooledConnection;
 use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
-use crate::schema::{posts, server_configurations, users};
+use crate::schema::{posts, users};
 use crate::tests::factories::*;
-use crate::tests::server::TestSite;
-
-/// The server's configuration: "Test Town" ("Town" for short), as changed by `change`.
-fn configure(conn: &mut PgPooledConnection, change: impl FnOnce(&mut models::NewServerConfiguration)) {
-    let mut configuration = models::default_server_configuration();
-    configuration.server_info = serde_json::to_value(ServerInfo {
-        name: Some("Test Town".to_string()),
-        short_name: Some("Town".to_string()),
-        ..Default::default()
-    })
-    .unwrap();
-    change(&mut configuration);
-    diesel::update(server_configurations::table).set(server_configurations::active.eq(false)).execute(conn).unwrap();
-    insert_into(server_configurations::table).values(&configuration).execute(conn).unwrap();
-}
+use crate::tests::server::{TestSite, configure};
 
 fn named_site() -> TestSite {
     let site = TestSite::new();

@@ -1,7 +1,10 @@
 pub mod factories;
 pub mod server;
 
+mod web_files_tests;
+mod web_media_tests;
 mod web_pages_tests;
+mod web_webhooks_tests;
 
 mod stripe_refund_tests;
 mod subdomain_tests;

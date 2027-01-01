@@ -96,7 +96,7 @@ async fn stripe_webhook(
         return Status::BadRequest;
     };
 
-    match handle_checkout_session_completed(session, &stripe_config, &mut conn) {
+    match handle_checkout_session_completed(session, &stripe_config, stripe_payments::DEFAULT_BASE_URL, &mut conn) {
         Ok(()) => Status::Ok,
         Err(e) => {
             log::error!("Failed to handle Stripe checkout.session.completed: {:?}", crate::logic::log_redaction::safe_error(&e));
@@ -193,9 +193,10 @@ pub(crate) fn record_refunded_checkout(
 /// One delivery at a time per Checkout Session: a transaction-scoped Postgres advisory lock on the session id is held for
 /// the whole of `process_checkout_session_completed`, so a concurrent redelivery waits, then sees the purchase the first
 /// one recorded (fulfilled *or* refunded -- see the subdomain conflict branch) and does nothing.
-fn handle_checkout_session_completed(
+pub(crate) fn handle_checkout_session_completed(
     session: &Value,
     stripe_config: &crate::protos::StripeConfig,
+    stripe_url: &str,
     conn: &mut PgPooledConnection,
 ) -> Result<(), tonic::Status> {
     let session_id = session
@@ -207,7 +208,7 @@ fn handle_checkout_session_completed(
         diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext($1))")
             .bind::<diesel::sql_types::Text, _>(session_id.clone())
             .execute(conn)?;
-        process_checkout_session_completed(session, stripe_config, conn)?;
+        process_checkout_session_completed(session, stripe_config, stripe_url, conn)?;
         Ok(())
     })
     .map_err(|e| e.0)?;
@@ -220,6 +221,7 @@ fn handle_checkout_session_completed(
 fn process_checkout_session_completed(
     session: &Value,
     stripe_config: &crate::protos::StripeConfig,
+    stripe_url: &str,
     conn: &mut PgPooledConnection,
 ) -> Result<(), tonic::Status> {
     let session_id = session
@@ -300,7 +302,7 @@ fn process_checkout_session_completed(
                     })
                     .and_then(|payment_intent_id| {
                         stripe_payments::refund_payment_intent_at(
-                            stripe_payments::DEFAULT_BASE_URL,
+                            stripe_url,
                             &stripe_config.stripe_secret_key,
                             payment_intent_id,
                             e.message(),
@@ -373,7 +375,7 @@ fn process_checkout_session_completed(
         .map(str::to_string);
     let payment_method = payment_intent_id.as_ref().and_then(|payment_intent_id| {
         stripe_payments::get_payment_intent_payment_method_at(
-            stripe_payments::DEFAULT_BASE_URL,
+            stripe_url,
             &stripe_config.stripe_secret_key,
             payment_intent_id,
         )
@@ -457,7 +459,7 @@ struct WebhookTxError(tonic::Status);
 
 impl From<diesel::result::Error> for WebhookTxError {
     fn from(error: diesel::result::Error) -> Self {
-        log::error!("Stripe checkout transaction failed: {:?}", error);
+        log::error!("Stripe checkout transaction failed: {:?}", crate::logic::log_redaction::safe_error(&error));
         WebhookTxError(tonic::Status::new(tonic::Code::Internal, "db_error"))
     }
 }

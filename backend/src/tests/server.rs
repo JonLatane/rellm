@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use diesel::PgConnection;
+use diesel::prelude::*;
 use diesel::r2d2::{ConnectionManager, Pool, TestCustomizer};
 use rocket::local::blocking::{Client, LocalResponse};
 use tonic::{Request, Status};
@@ -14,8 +14,10 @@ use tonic::{Request, Status};
 use crate::auth::generate_refresh_and_access_token;
 use crate::db_connection::{PgPool, PgPooledConnection};
 use crate::models;
-use crate::protos::rellm_client::RellmClient;
-use crate::servers::{GrpcService, create_website, grpc_service};
+use crate::object_storage_connection::get_bucket;
+use crate::protos::{ServerInfo, rellm_client::RellmClient};
+use crate::schema::server_configurations;
+use crate::servers::{GrpcService, create_internal_website, create_rocket_https_redirect, create_website, grpc_service};
 use crate::tests::factories::{test_bucket, test_pool};
 
 /// The test database through a single connection, whose transaction is rolled back at the end.
@@ -30,6 +32,12 @@ pub fn rolled_back_pool() -> Arc<PgPool> {
             .build(ConnectionManager::<PgConnection>::new(url))
             .expect("connect to the test database"),
     )
+}
+
+/// The test bucket, over connections of this server's own: one left by another server's runtime, which is gone by now, would fail.
+fn own_bucket() -> Arc<s3::Bucket> {
+    test_bucket(); // makes the bucket if need be
+    Arc::new(*get_bucket().expect("the test bucket"))
 }
 
 pub fn access_token(conn: &mut PgPooledConnection, user: &models::User) -> String {
@@ -49,6 +57,20 @@ pub fn refusal<T: std::fmt::Debug>(result: Result<T, Status>) -> (tonic::Code, S
     (status.code(), status.message().to_string())
 }
 
+/// The server's configuration: "Test Town" ("Town" for short), as changed by `change`.
+pub fn configure(conn: &mut PgPooledConnection, change: impl FnOnce(&mut models::NewServerConfiguration)) {
+    let mut configuration = models::default_server_configuration();
+    configuration.server_info = serde_json::to_value(ServerInfo {
+        name: Some("Test Town".to_string()),
+        short_name: Some("Town".to_string()),
+        ..Default::default()
+    })
+    .unwrap();
+    change(&mut configuration);
+    diesel::update(server_configurations::table).set(server_configurations::active.eq(false)).execute(conn).unwrap();
+    diesel::insert_into(server_configurations::table).values(&configuration).execute(conn).unwrap();
+}
+
 pub struct TestApi {
     pub pool: Arc<PgPool>,
     pub client: RellmClient<GrpcService>,
@@ -59,8 +81,8 @@ impl TestApi {
     pub fn new() -> TestApi {
         let pool = rolled_back_pool();
         crate::init_crypto();
-        // The bucket is set up on a runtime of its own, which can't be waited for from inside this one.
-        let bucket = std::thread::spawn(|| Arc::new(test_bucket().bucket.clone())).join().unwrap();
+        // (`test_bucket` has a runtime of its own, which can't be waited for from inside this one.)
+        let bucket = std::thread::spawn(own_bucket).join().unwrap();
         // (A `https` origin is what lets the client send its requests without a connection to take one from.)
         let client = RellmClient::with_origin(grpc_service(pool.clone(), bucket), "https://rellm.test".parse().unwrap());
         TestApi { pool, client }
@@ -71,6 +93,8 @@ impl TestApi {
     }
 }
 
+type Server = fn(rocket::figment::Figment, Arc<PgPool>, Arc<s3::Bucket>, Arc<tempfile::TempDir>) -> rocket::Rocket<rocket::Build>;
+
 pub struct TestSite {
     pub pool: Arc<PgPool>,
     pub client: Client,
@@ -78,15 +102,29 @@ pub struct TestSite {
 
 impl TestSite {
     pub fn new() -> TestSite {
+        TestSite::serving(create_website)
+    }
+
+    /// Only what the mail server talks to, inside the cluster.
+    pub fn internal() -> TestSite {
+        TestSite::serving(create_internal_website)
+    }
+
+    /// What answers on port 80 once there is TLS.
+    pub fn redirecting() -> TestSite {
+        TestSite::serving(create_rocket_https_redirect)
+    }
+
+    fn serving(create: Server) -> TestSite {
         let pool = rolled_back_pool();
         crate::init_crypto();
-        let website = create_website(
+        let server = create(
             rocket::Config::figment().merge(("log_level", "off")),
             pool.clone(),
-            Arc::new(test_bucket().bucket.clone()),
+            own_bucket(),
             Arc::new(tempfile::tempdir().unwrap()),
         );
-        TestSite { pool, client: Client::untracked(website).expect("the website starts") }
+        TestSite { pool, client: Client::untracked(server).expect("the website starts") }
     }
 
     pub fn conn(&self) -> PgPooledConnection {
