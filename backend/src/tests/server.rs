@@ -79,7 +79,10 @@ pub struct TestApi {
 impl TestApi {
     /// Needs a multi-threaded Tokio runtime, like the server.
     pub fn new() -> TestApi {
-        let pool = rolled_back_pool();
+        TestApi::with(rolled_back_pool())
+    }
+
+    pub fn with(pool: Arc<PgPool>) -> TestApi {
         crate::init_crypto();
         // (`test_bucket` has a runtime of its own, which can't be waited for from inside this one.)
         let bucket = std::thread::spawn(own_bucket).join().unwrap();

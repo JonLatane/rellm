@@ -53,7 +53,6 @@ pub mod web_push;
 use ::rellm::{bind_address, env_var, init_crypto, init_service_logging, report_error};
 use diesel::*;
 use futures::future::join_all;
-use marshaling::ToProtoServerConfiguration;
 use servers::{public_ports, start_public_servers, start_rocket_internal};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
@@ -153,21 +152,21 @@ Supported flags:
     let mut conn = pool
         .get()
         .expect("Failed to get connection trying to load server configuration");
-    let server_configuration_model: models::ServerConfiguration =
+    let server_configuration: models::ServerConfiguration =
         rpcs::get_server_configuration_model(&mut conn)
             .or_else(|_| {
                 log::warn!("Failed to load server configuration, regenerating...");
                 rpcs::create_default_server_configuration(&mut conn)
             })
             .expect("Failed to load or regenerate server configuration");
-    let server_configuration: protos::ServerConfiguration = server_configuration_model.to_proto();
 
     // Start loading (downloading, the first time) the embedding model for semantic search now, on a
     // background thread, so the first search doesn't have to wait for it -- see
     // `logic::embeddings::server_embedder`. Searches are full-text until it's ready.
     logic::embeddings::apply_semantic_search_setting(&mut conn);
 
-    log::info!("Loaded server configuration: {:?}", &server_configuration);
+    // (Never the configuration itself: it holds the server's keys and passwords.)
+    log::info!("Loaded server configuration {}", server_configuration.id);
 
     // Port 443 (once there is a certificate), 80 and (unless --no-port-8000) 8000: the website and gRPC on each. See `servers::front`.
     let mut handles: Vec<JoinHandle<()>> = vec![

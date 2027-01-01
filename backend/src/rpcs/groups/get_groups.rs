@@ -48,7 +48,7 @@ pub fn get_groups(
     ) {
         //TODO: Implement other listing types. For now this can be done in the UI.
         (Some(InvitedGroups), _, _, _) => get_all_groups(request.to_owned(), user, conn),
-        (_, Some(_), _, _) => get_by_id(request.to_owned(), user, conn),
+        (_, Some(id), _, _) => get_by_id(id.to_db_id_or_err("group_id")?, request.page, user, conn),
         (_, _, Some(_), _) => get_by_name(request.to_owned(), user, conn),
         (_, _, _, Some(_)) => get_by_shortname(request.to_owned(), user, conn),
         _ => get_all_groups(request.to_owned(), user, conn),
@@ -135,7 +135,8 @@ fn get_by_shortname(
 }
 
 fn get_by_id(
-    request: GetGroupsRequest,
+    group_id: i64,
+    page: Option<i32>,
     user: &Option<&models::User>,
     conn: &mut PgPooledConnection,
 ) -> GetGroupsResponse {
@@ -146,17 +147,11 @@ fn get_by_id(
     .iter()
     .map(|v| v.as_str_name())
     .collect::<Vec<&str>>();
-    let offset = page_offset(request.page);
+    let offset = page_offset(page);
     let groups = groups::table
         .select(groups::all_columns)
         .filter(groups::visibility.eq_any(visibilities))
-        .filter(
-            groups::id.eq(request
-                .group_id
-                .unwrap()
-                .to_db_id_or_err("group_id")
-                .unwrap()),
-        )
+        .filter(groups::id.eq(group_id))
         .order((groups::created_at.desc(), groups::id.desc()))
         .limit(PAGE_SIZE + 1)
         .offset(offset)

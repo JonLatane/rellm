@@ -1966,3 +1966,8 @@ pub fn serve_nominatim_api(result: Option<(&str, &str)>) -> String {
     });
     format!("http://127.0.0.1:{port}")
 }
+
+/// A well-formed ID that nothing has.
+pub fn nobody_id() -> String {
+    999_999_999_i64.to_proto_id()
+}
