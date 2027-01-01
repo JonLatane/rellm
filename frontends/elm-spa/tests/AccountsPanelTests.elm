@@ -492,24 +492,56 @@ contactTests =
             in
             { ada | email = Just (method "mailto:ada@example.test") }
 
+        verified : ContactMethod -> ContactMethod
+        verified contact =
+            { contact | verifiedAt = Just (World.timestamp (World.days -1)) }
+
+        both : User
+        both =
+            withPhone (verified (method "tel:+19195550100")) |> (\user -> { user | email = withEmail.email |> Maybe.map verified })
+
+        refusal : Result Grpc.Error a
+        refusal =
+            Err (World.refused "not today")
+
+        phoneAnswers : (ContactMethod -> ContactMethod) -> ( Shared.Msg, Shared.Msg )
+        phoneAnswers change =
+            ( Shared.GotContactMethodPhoneConsentTaskResult (Ok ( Nothing, { both | phone = Maybe.map change both.phone } )), Shared.GotContactMethodPhoneConsentTaskResult refusal )
+
+        emailAnswers : (ContactMethod -> ContactMethod) -> ( Shared.Msg, Shared.Msg )
+        emailAnswers change =
+            ( Shared.GotContactMethodEmailConsentTaskResult (Ok ( Nothing, { both | email = Maybe.map change both.email } )), Shared.GotContactMethodEmailConsentTaskResult refusal )
+
+        menu : Selector
+        menu =
+            Selector.class "account-avatar-menu-contact-methods"
+
+        ticked : Int -> App -> Expect.Expectation
+        ticked count =
+            if count == 0 then
+                panel.lacks [ menu, Selector.containing [ Selector.tag "input", Selector.checked True ] ]
+
+            else
+                panel.sees [ menu, Selector.containing [ Selector.tag "input", Selector.checked True ] ]
+
         focused : App
         focused =
             opened Ada |> sendAll [ AccountAvatarClicked (World.accountOf World.ada World.mainHost), ContactMethodsMenuToggled ]
 
         withUser : User -> App -> App
         withUser user =
-            send (GotContactMethodPhoneSaveResult (Ok user))
+            App.shared (Shared.GotContactMethodPhoneSaveTaskResult (Ok ( Nothing, user )))
     in
     [ test "a phone number is typed, and saved" <|
         \_ ->
             focused
                 |> panel.clickText "Edit Phone"
-                |> send (ContactMethodPhoneInputChanged "+19195551234")
+                |> send (ContactMethodPhoneInputChanged "+19195550100")
                 |> Expect.all
-                    [ panel.sees [ Selector.attribute (Attributes.value "+19195551234") ]
-                    , send ContactMethodPhoneCancelClicked >> panel.lacks [ Selector.attribute (Attributes.value "+19195551234") ]
-                    , App.shared Shared.ContactMethodPhoneSaveClicked >> send (GotContactMethodPhoneSaveResult (Err (World.refused "not today"))) >> panel.shows [ "not today" ]
-                    , withUser (withPhone (method "tel:+19195551234")) >> panel.shows [ "+19195551234" ]
+                    [ panel.sees [ Selector.attribute (Attributes.value "+19195550100") ]
+                    , send ContactMethodPhoneCancelClicked >> panel.lacks [ Selector.attribute (Attributes.value "+19195550100") ]
+                    , App.shared Shared.ContactMethodPhoneSaveClicked >> App.shared (Shared.GotContactMethodPhoneSaveTaskResult (Err (World.refused "not today"))) >> panel.shows [ "not today" ]
+                    , withUser (withPhone (method "tel:+19195550100")) >> panel.shows [ "+19195550100" ]
                     ]
     , test "an email address is typed, and saved" <|
         \_ ->
@@ -519,11 +551,11 @@ contactTests =
                 |> Expect.all
                     [ panel.sees [ Selector.attribute (Attributes.value "ada@example.test") ]
                     , send ContactMethodEmailCancelClicked >> panel.lacks [ Selector.attribute (Attributes.value "ada@example.test") ]
-                    , App.shared Shared.ContactMethodEmailSaveClicked >> send (GotContactMethodEmailSaveResult (Err (World.refused "not today"))) >> panel.shows [ "not today" ]
-                    , send (GotContactMethodEmailSaveResult (Ok withEmail)) >> panel.shows [ "ada@example.test" ]
+                    , App.shared Shared.ContactMethodEmailSaveClicked >> App.shared (Shared.GotContactMethodEmailSaveTaskResult (Err (World.refused "not today"))) >> panel.shows [ "not today" ]
+                    , App.shared (Shared.GotContactMethodEmailSaveTaskResult (Ok ( Nothing, withEmail ))) >> panel.shows [ "ada@example.test" ]
                     ]
     , test "verifying a phone number needs consent to texts first" <|
-        \_ -> focused |> withUser (withPhone (method "tel:+19195551234")) |> panel.shows [ "Not Verified", "Grant SMS consent above to verify your phone number" ]
+        \_ -> focused |> withUser (withPhone (method "tel:+19195550100")) |> panel.shows [ "Not Verified", "Grant SMS consent above to verify your phone number" ]
     , test "a code is sent and typed in" <|
         \_ ->
             let
@@ -532,7 +564,7 @@ contactTests =
                     let
                         phone : ContactMethod
                         phone =
-                            method "tel:+19195551234"
+                            method "tel:+19195550100"
                     in
                     { phone | consentState = CONTACTCONSENTGRANTED }
             in
@@ -541,13 +573,47 @@ contactTests =
                 |> panel.clickText "Start Verification"
                 |> Expect.all
                     [ panel.shows [ "Sending code…" ]
-                    , send (GotContactMethodStartPhoneVerificationResult (Err (World.refused "not today"))) >> panel.shows [ "not today" ]
-                    , sendAll [ GotContactMethodStartPhoneVerificationResult (Ok agreed), ContactMethodPhoneVerificationCodeChanged "123456" ]
+                    , App.shared (Shared.GotContactMethodStartPhoneVerificationTaskResult (Err (World.refused "not today"))) >> panel.shows [ "not today" ]
+                    , App.shared (Shared.GotContactMethodStartPhoneVerificationTaskResult (Ok ( Nothing, agreed )))
+                        >> send (ContactMethodPhoneVerificationCodeChanged "123456")
                         >> Expect.all
                             [ panel.sees [ Selector.attribute (Attributes.value "123456") ]
-                            , send (GotContactMethodVerifyPhoneCodeResult (Err (World.refused "incorrect_code"))) >> panel.shows [ "That code isn't right" ]
-                            , send (GotContactMethodVerifyPhoneCodeResult (Ok { agreed | verifiedAt = Just (World.timestamp 0) })) >> panel.shows [ "✓ Verified" ]
+                            , App.shared (Shared.GotContactMethodVerifyPhoneCodeTaskResult (Err (World.refused "incorrect_code"))) >> panel.shows [ "That code isn't right" ]
+                            , panel.clickText "Verify" >> App.shared (Shared.GotContactMethodVerifyPhoneCodeTaskResult (Ok ( Nothing, { agreed | verifiedAt = Just (World.timestamp 0) } ))) >> panel.shows [ "✓ Verified" ]
                             ]
+                    ]
+    , describe "agreeing to be contacted, and signing in that way, are kept once the server has them"
+        (List.map
+            (\( name, toggle, ( answered, refused ) ) ->
+                test name <|
+                    \_ ->
+                        focused
+                            |> withUser both
+                            |> App.shared toggle
+                            |> Expect.all
+                                [ App.shared answered >> ticked 1
+                                , App.shared refused >> Expect.all [ ticked 0, panel.shows [ "not today" ] ]
+                                ]
+            )
+            [ ( "texts", Shared.ContactMethodPhoneConsentToggled, phoneAnswers (\phone -> { phone | consentState = CONTACTCONSENTGRANTED }) )
+            , ( "emails", Shared.ContactMethodEmailConsentToggled, emailAnswers (\email -> { email | consentState = CONTACTCONSENTGRANTED }) )
+            , ( "signing in by phone", Shared.ContactMethodPhoneSignInToggled, phoneAnswers (\phone -> { phone | useForSignIn = Just True }) )
+            , ( "signing in by email", Shared.ContactMethodEmailSignInToggled, emailAnswers (\email -> { email | useForSignIn = Just True }) )
+            ]
+        )
+    , test "each can be deleted, once asked" <|
+        \_ ->
+            focused
+                |> withUser both
+                |> Expect.all
+                    [ panel.clickText "Delete Phone"
+                        >> App.shared Shared.ConfirmDelete
+                        >> App.shared (Shared.GotPhoneDeleteResult World.mainHost (Ok ( Nothing, { both | phone = Nothing } )))
+                        >> Expect.all [ panel.hides [ "+19195550100" ], panel.shows [ "ada@example.test" ] ]
+                    , panel.clickText "Delete Email"
+                        >> App.shared Shared.ConfirmDelete
+                        >> App.shared (Shared.GotEmailDeleteResult World.mainHost (Ok ( Nothing, { both | email = Nothing } )))
+                        >> Expect.all [ panel.hides [ "ada@example.test" ], panel.shows [ "+19195550100" ] ]
                     ]
     ]
 

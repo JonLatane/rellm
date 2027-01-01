@@ -3556,8 +3556,8 @@ sharedUpdate req msg model =
             in
             ( { model | accounts = accountsPanelModel }, Cmd.map AccountsPanelMsg accountsPanelCmd )
 
-        GotSyncSourceDeleteResult (Err _) ->
-            ( model, Cmd.none )
+        GotSyncSourceDeleteResult (Err err) ->
+            ( deleteFailed "Couldn't Delete Sync Source" err model, Cmd.none )
 
         GotLinkPreviewImagesDeleteResult (Ok ( maybeAccountsPanelMsg, _ )) ->
             let
@@ -3586,8 +3586,8 @@ sharedUpdate req msg model =
             in
             ( { model | accounts = accountsPanelModel }, Cmd.map AccountsPanelMsg accountsPanelCmd )
 
-        GotOccasionSyncDestinationDeleteResult _ (Err _) ->
-            ( model, Cmd.none )
+        GotOccasionSyncDestinationDeleteResult _ (Err err) ->
+            ( deleteFailed "Couldn't Delete Sync" err model, Cmd.none )
 
         -- Purely a page-level signal (see `ConfirmNewAnonymousRsvp`) -- nothing for Shared itself to do.
         NewAnonymousRsvpConfirmed _ _ ->
@@ -3608,8 +3608,8 @@ sharedUpdate req msg model =
             in
             ( { model | accounts = accountsPanelModel }, Cmd.map AccountsPanelMsg accountsPanelCmd )
 
-        GotPostSyncDestinationDeleteResult _ (Err _) ->
-            ( model, Cmd.none )
+        GotPostSyncDestinationDeleteResult _ (Err err) ->
+            ( deleteFailed "Couldn't Delete Sync" err model, Cmd.none )
 
         GotPostDeleteResult (Ok ( maybeAccountsPanelMsg, _ )) ->
             let
@@ -3623,8 +3623,8 @@ sharedUpdate req msg model =
             in
             ( { model | accounts = accountsPanelModel }, Cmd.map AccountsPanelMsg accountsPanelCmd )
 
-        GotPostDeleteResult (Err _) ->
-            ( model, Cmd.none )
+        GotPostDeleteResult (Err err) ->
+            ( deleteFailed "Couldn't Delete Post" err model, Cmd.none )
 
         GotFederatedPostDeleteResult (Ok maybeAccountsPanelMsg) ->
             let
@@ -3653,8 +3653,8 @@ sharedUpdate req msg model =
             in
             ( { model | accounts = accountsPanelModel }, Cmd.map AccountsPanelMsg accountsPanelCmd )
 
-        GotEventDeleteResult (Err _) ->
-            ( model, Cmd.none )
+        GotEventDeleteResult (Err err) ->
+            ( deleteFailed "Couldn't Delete Event" err model, Cmd.none )
 
         GotOccasionDeleteResult (Ok ( maybeAccountsPanelMsg, _ )) ->
             let
@@ -3791,8 +3791,8 @@ sharedUpdate req msg model =
             , Cmd.map AccountsPanelMsg refreshCmd
             )
 
-        GotPhoneDeleteResult _ (Err _) ->
-            ( model, Cmd.none )
+        GotPhoneDeleteResult _ (Err err) ->
+            ( deleteFailed "Couldn't Delete Phone Number" err model, Cmd.none )
 
         GotEmailDeleteResult host (Ok ( maybeAccountsPanelMsg, updatedUser )) ->
             let
@@ -3830,8 +3830,8 @@ sharedUpdate req msg model =
             , Cmd.map AccountsPanelMsg refreshCmd
             )
 
-        GotEmailDeleteResult _ (Err _) ->
-            ( model, Cmd.none )
+        GotEmailDeleteResult _ (Err err) ->
+            ( deleteFailed "Couldn't Delete Email Address" err model, Cmd.none )
 
         ShowScrollPreserver ->
             ( { model | scrollPreserverVisible = True }
@@ -4182,6 +4182,18 @@ starredPostsRefreshHosts before after =
             )
     in
     hosts |> List.filter (\host -> identity before host /= identity after host)
+
+
+{-| The confirmation dialog closes before the request it made is answered, so a refusal has to be told (see `DeleteFailed`).
+-}
+deleteFailed : String -> Grpc.Error -> Model -> Model
+deleteFailed heading err model =
+    let
+        panels : Panels
+        panels =
+            model.panels
+    in
+    { model | panels = { panels | confirmingDeleteFor = Just (DeleteFailed heading (endWithPeriod (AccountsPanel.grpcErrorToString err))) } }
 
 
 {-| `text` trimmed, with a final period if it doesn't end in sentence punctuation already (error messages come both ways).

@@ -19,6 +19,7 @@ module Support.World exposing
     , mona
     , networks
     , now
+    , occasion
     , otherHost
     , message
     , post
