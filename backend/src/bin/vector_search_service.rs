@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use rellm::logic::embeddings::vector_service::{run_indexer, serve, VectorIndexes};
 use rellm::logic::embeddings::{cluster_model_blocking, default_model, embedding_service_configured, model_spec};
-use rellm::{db_connection, init_bin_logging, init_crypto};
+use rellm::{critical::critical_thread, db_connection, init_bin_logging, init_crypto};
 
 #[tokio::main]
 async fn main() {
@@ -56,7 +56,7 @@ async fn main() {
         let indexes = indexes.clone();
         std::thread::Builder::new()
             .name("vector-indexer".to_string())
-            .spawn(move || run_indexer(indexes, pool, follow_cluster_model))
+            .spawn(move || critical_thread("The indexer", || run_indexer(indexes, pool, follow_cluster_model)))
             .expect("failed to start the indexer thread");
     }
     serve(addr, indexes, secret).await.expect("vector search service failed");

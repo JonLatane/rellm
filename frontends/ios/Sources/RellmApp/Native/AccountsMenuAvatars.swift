@@ -23,7 +23,15 @@ struct AccountsMenuIcon: View {
     var singleSize: CGFloat = 32
     /// How many avatars fit side by side; the rest are counted ("+2").
     var maxShown = 4
+    /// How much of an avatar the next one covers.
+    private static let overlap: CGFloat = 0.35
     @EnvironmentObject private var session: NativeSession
+
+    /// How wide the avatars of `count` accounts are, the "+2" included (several at once; a lone one is `singleSize`).
+    static func rowWidth(count: Int, avatarSize: CGFloat, maxShown: Int) -> CGFloat {
+        let circles = CGFloat(min(count, maxShown) + (count > maxShown ? 1 : 0))
+        return circles * avatarSize - max(circles - 1, 0) * avatarSize * overlap
+    }
 
     var body: some View {
         Content(
@@ -65,7 +73,7 @@ struct AccountsMenuIcon: View {
             let size = single ? singleSize : avatarSize
             let shown = Array(entries.prefix(maxShown))
             let extra = entries.count - shown.count
-            return HStack(spacing: -size * 0.35) {
+            return HStack(spacing: -size * AccountsMenuIcon.overlap) {
                 ForEach(shown) { entry in
                     AvatarView(url: entry.url, name: entry.name, size: size)
                         .overlay(Circle().strokeBorder(entry.border ?? .clear, lineWidth: 2))

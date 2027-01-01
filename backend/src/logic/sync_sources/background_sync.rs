@@ -29,6 +29,7 @@ use super::stellarwp_sync::{
     fetch_stellarwp_pages, is_stellarwp_source, sync_source_stellarwp_fetched, MAX_PAGES,
 };
 use super::sync_source;
+use crate::critical::ClearOnDrop;
 use crate::db_connection::{self, PgPool, PgPooledConnection};
 use crate::models;
 
@@ -104,8 +105,8 @@ fn ensure_worker() {
     let spawned = std::thread::Builder::new()
         .name("sync-source-worker".to_string())
         .spawn(|| {
+            let _running = ClearOnDrop(&WORKER_RUNNING);
             worker_loop();
-            WORKER_RUNNING.store(false, Ordering::SeqCst);
         });
     if let Err(e) = spawned {
         WORKER_RUNNING.store(false, Ordering::SeqCst);

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use ::log::{info, warn};
 
-use crate::env_var;
+use crate::{critical::critical, env_var};
 
 /// How often the mounted files are checked. The kubelet itself takes up to a minute or so to propagate a
 /// changed Secret into a mounted volume, so polling much faster than this buys nothing.
@@ -152,10 +152,10 @@ pub async fn shutdown_requested() {
 /// already true), so a stop that races a re-launch can't leave a listener nobody will ever stop.
 pub fn watch_for_shutdown() -> tokio::sync::watch::Receiver<bool> {
     let (stopping, observer) = tokio::sync::watch::channel(false);
-    tokio::spawn(async move {
+    tokio::spawn(critical("The shutdown watcher", async move {
         shutdown_requested().await;
         stopping.send_replace(true);
-    });
+    }));
     observer
 }
 
