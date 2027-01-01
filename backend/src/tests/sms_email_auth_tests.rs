@@ -41,6 +41,7 @@ type Captured = Arc<Mutex<Vec<String>>>;
 
 /// Twilio configured as the SMS provider, `features` enabled, and email capture started.
 fn setup(conn: &mut crate::db_connection::PgPooledConnection, features: &[AuthenticationFeature]) {
+    crate::tests::factories::lock_verification_sends(conn);
     let mut config = models::default_server_configuration();
     config.twilio_config = Some(
         serde_json::to_value(TwilioConfig {

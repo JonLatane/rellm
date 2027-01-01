@@ -34,20 +34,27 @@ import Task
 
 type alias Model =
     { response : Maybe GetServerFailuresResponse
-    , fetching : Bool
+    , fetching : Maybe Request
     , error : Maybe String
     }
+
+
+{-| Whom the failures are asked of (the host), and as which of its users. An answer for another one than the request under way
+is dropped: a page for another server may have taken this one's place, and is handed its answers.
+-}
+type alias Request =
+    ( String, String )
 
 
 type Msg
     = Activated
     | RefreshClicked
-    | GotFailures (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetServerFailuresResponse ))
+    | GotFailures Request (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetServerFailuresResponse ))
 
 
 init : Model
 init =
-    { response = Nothing, fetching = False, error = Nothing }
+    { response = Nothing, fetching = Nothing, error = Nothing }
 
 
 activated : Msg
@@ -72,33 +79,47 @@ update shared targetHost msg model =
         RefreshClicked ->
             fetch shared targetHost model
 
-        GotFailures (Ok ( maybeAccountsPanelMsg, response )) ->
-            ( { model | response = Just response, fetching = False, error = Nothing }
+        GotFailures request (Ok ( maybeAccountsPanelMsg, response )) ->
+            ( if model.fetching == Just request then
+                { model | response = Just response, fetching = Nothing, error = Nothing }
+
+              else
+                model
             , Common.accountsPanelEffect maybeAccountsPanelMsg
             )
 
-        GotFailures (Err err) ->
-            ( { model | fetching = False, error = Just (errorText err) }, Effect.none )
+        GotFailures request (Err err) ->
+            ( if model.fetching == Just request then
+                { model | fetching = Nothing, error = Just (errorText err) }
+
+              else
+                model
+            , Effect.none
+            )
 
 
 fetch : Shared.Model -> String -> Model -> ( Model, Effect Msg )
 fetch shared targetHost model =
-    case ( model.fetching, Common.adminAccountFor shared targetHost ) of
-        ( False, Just account ) ->
-            ( { model | fetching = True }
-            , AccountsPanel.performWithAccountServer shared.accounts
-                ( Just account.userId, targetHost )
-                (\server token ->
-                    Grpc.new Rellm.getServerFailures { limit = Nothing }
-                        |> Grpc.setHost (RellmServers.rellmServerUrl server)
-                        |> RellmServers.withAccessToken (Just token)
-                        |> Grpc.toTask
-                )
-                |> Task.attempt GotFailures
-                |> Effect.fromCmd
-            )
+    case Common.adminAccountFor shared targetHost |> Maybe.map (\account -> ( targetHost, account.userId )) of
+        Just (( _, userId ) as request) ->
+            if model.fetching == Just request then
+                ( model, Effect.none )
 
-        _ ->
+            else
+                ( { model | fetching = Just request }
+                , AccountsPanel.performWithAccountServer shared.accounts
+                    ( Just userId, targetHost )
+                    (\server token ->
+                        Grpc.new Rellm.getServerFailures { limit = Nothing }
+                            |> Grpc.setHost (RellmServers.rellmServerUrl server)
+                            |> RellmServers.withAccessToken (Just token)
+                            |> Grpc.toTask
+                    )
+                    |> Task.attempt (GotFailures request)
+                    |> Effect.fromCmd
+                )
+
+        Nothing ->
             ( model, Effect.none )
 
 
@@ -125,9 +146,9 @@ view time model =
     div [ class "server-details-tab-content server-status" ]
         [ div [ class "server-status-header" ]
             [ p [] [ text "Panics and errors this server recorded in the last 30 days." ]
-            , button [ class "server-details-rename-button", disabled model.fetching, onClick RefreshClicked ]
+            , button [ class "server-details-rename-button", disabled (model.fetching /= Nothing), onClick RefreshClicked ]
                 [ text
-                    (if model.fetching then
+                    (if model.fetching /= Nothing then
                         "Loading…"
 
                      else

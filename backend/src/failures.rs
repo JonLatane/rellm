@@ -15,8 +15,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
+use diesel::connection::SimpleConnection;
+use diesel::dsl::case_when;
 use diesel::prelude::*;
 use diesel::upsert::excluded;
+use tokio::task::JoinHandle;
 
 pub use crate::protos::{ServerFailureKind as Kind, ServerFailureSource as Source};
 use crate::schema::server_failures::dsl as table;
@@ -31,6 +34,8 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Distinct failures kept in memory while they can't be written.
 const MAX_PENDING: usize = 200;
 const MAX_MESSAGE_CHARS: usize = 500;
+/// How long connecting, or any one statement, may take: the one thread that writes must always get to try again.
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What the code running now belongs to.
 #[derive(Clone)]
@@ -55,9 +60,14 @@ impl Scope {
         SCOPE.sync_scope(self, body)
     }
 
+    /// Whether a failure was recorded in this scope.
+    pub fn recorded(&self) -> bool {
+        self.recorded.load(Ordering::Relaxed)
+    }
+
     /// Records that this scope's request was answered with an internal error, unless what caused it is recorded already.
     pub fn answered_with_error(&self, message: &str) {
-        if !self.recorded.load(Ordering::Relaxed) {
+        if !self.recorded() {
             record(Kind::ServerFailureError, Some(self.clone()), "", "", message);
         }
     }
@@ -65,6 +75,23 @@ impl Scope {
 
 tokio::task_local! {
     static SCOPE: Scope;
+}
+
+/// `tokio::spawn` for work that belongs to the scope it is started in, which a new task would otherwise not have.
+pub fn spawn<T: Send + 'static>(future: impl Future<Output = T> + Send + 'static) -> JoinHandle<T> {
+    match SCOPE.try_with(Scope::clone) {
+        Ok(scope) => tokio::spawn(scope.run(future)),
+        Err(_) => tokio::spawn(future),
+    }
+}
+
+/// `tokio::task::spawn_blocking`, likewise.
+pub fn spawn_blocking<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
+    let scope = SCOPE.try_with(Scope::clone).ok();
+    tokio::task::spawn_blocking(move || match scope {
+        Some(scope) => scope.run_sync(body),
+        None => body(),
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -155,11 +182,11 @@ fn short_path(file: &str) -> &str {
 
 /// Notes a failure. `component` is for one outside any [`Scope`].
 fn record(kind: Kind, scope: Option<Scope>, component: &str, location: &str, message: &str) {
-    let Some(recorder) = RECORDER.get() else { return };
     let scope = scope.or_else(|| SCOPE.try_with(Scope::clone).ok());
     if let Some(scope) = &scope {
         scope.recorded.store(true, Ordering::Relaxed);
     }
+    let Some(recorder) = RECORDER.get() else { return };
     let (source, component) = match (&recorder.job, scope) {
         (Some(job), _) => (Source::ServerFailureBackgroundJob, job.clone()),
         (None, Some(scope)) => (scope.source, scope.component),
@@ -216,7 +243,7 @@ fn write_forever(recorder: &Recorder, database_url: &str) {
         drop(state);
 
         // (Nothing here may use `log::error!` or panic: it would be recording its own failure to record.)
-        let written = PgConnection::establish(database_url).is_ok_and(|mut conn| write(&failures, &mut conn).is_ok());
+        let written = connect(database_url, ATTEMPT_TIMEOUT).is_ok_and(|mut conn| write(&failures, &mut conn).is_ok());
 
         let mut state = recorder.state();
         state.writing = false;
@@ -237,12 +264,40 @@ fn write_forever(recorder: &Recorder, database_url: &str) {
     }
 }
 
+/// A connection that gives up rather than wait: for a server that doesn't answer, one that is gone, or a lock.
+fn connect(database_url: &str, timeout: Duration) -> Result<PgConnection, Box<dyn std::error::Error>> {
+    let seconds = timeout.as_secs();
+    let limits = [
+        ("connect_timeout", seconds),
+        ("tcp_user_timeout", seconds * 1000),
+        ("keepalives_idle", seconds),
+        ("keepalives_interval", 1),
+        ("keepalives_count", 3),
+    ];
+    // (A URL, or `key=value` pairs; in both a later value wins.)
+    let mut separator = match (database_url.contains("://"), database_url.contains('?')) {
+        (true, false) => '?',
+        (true, true) => '&',
+        (false, _) => ' ',
+    };
+    let mut url = database_url.to_string();
+    for (name, value) in limits {
+        url.push_str(&format!("{separator}{name}={value}"));
+        separator = if separator == ' ' { ' ' } else { '&' };
+    }
+    let mut conn = PgConnection::establish(&url)?;
+    conn.batch_execute(&format!("SET statement_timeout = '{seconds}s'"))?;
+    Ok(conn)
+}
+
+/// Adds `failures` to what is stored. Another process may have stored later ones already, this one having had to retry.
 fn write(failures: &Failures, conn: &mut PgConnection) -> QueryResult<()> {
     conn.transaction(|conn| {
         // In one order everywhere, so that two processes writing the same ones can't deadlock.
         let mut failures: Vec<_> = failures.iter().collect();
         failures.sort_by_key(|(key, _)| (key.kind as i32, key.source as i32, key.component.clone(), key.location.clone()));
         for (key, seen) in failures {
+            let newer = || excluded(table::last_at).ge(table::last_at);
             diesel::insert_into(table::server_failures)
                 .values((
                     table::kind.eq(key.kind.as_str_name()),
@@ -258,10 +313,12 @@ fn write(failures: &Failures, conn: &mut PgConnection) -> QueryResult<()> {
                 .on_conflict((table::kind, table::source, table::component, table::location))
                 .do_update()
                 .set((
-                    table::message.eq(excluded(table::message)),
-                    table::server_version.eq(excluded(table::server_version)),
+                    table::message.eq(case_when(newer(), excluded(table::message)).otherwise(table::message)),
+                    table::server_version.eq(case_when(newer(), excluded(table::server_version)).otherwise(table::server_version)),
                     table::occurrences.eq(table::occurrences + excluded(table::occurrences)),
-                    table::last_at.eq(excluded(table::last_at)),
+                    table::first_at.eq(case_when(excluded(table::first_at).lt(table::first_at), excluded(table::first_at))
+                        .otherwise(table::first_at)),
+                    table::last_at.eq(case_when(newer(), excluded(table::last_at)).otherwise(table::last_at)),
                 ))
                 .execute(conn)?;
         }
@@ -278,16 +335,18 @@ pub fn prune(conn: &mut PgConnection) -> QueryResult<usize> {
 /// error with the row it is about, slicing a string prints the string.
 fn scrub(message: &str) -> String {
     lazy_static! {
-        static ref QUOTED: regex::Regex = regex::Regex::new(r#"(?s)"(?:[^"\\]|\\.)*("|$)"#).unwrap();
-        static ref URL: regex::Regex = regex::Regex::new(r"[A-Za-z][A-Za-z0-9+.-]*://\S+").unwrap();
+        static ref QUOTED_OR_URL: regex::Regex =
+            regex::Regex::new(r#"(?s)"(?:[^"\\]|\\.)*(?:"|$)|([A-Za-z][A-Za-z0-9+.-]*://[^\s"]*)(".*)?"#).unwrap();
         static ref CODE: regex::Regex = regex::Regex::new(r"^`(?:[A-Z][a-z]+::[a-z_]+\(\)|Err|None|Ok|Some)`").unwrap();
     }
-    // URLs first: a connection string's password can hold any character but a space. (`scrub_text` does the web's.)
-    let message = URL.replace_all(message, |url: &regex::Captures<'_>| match &url[0] {
-        web if web.starts_with("http") => web.to_string(),
-        _ => "<url>".to_string(),
+    // Both in one pass, so that neither takes the other's quotes. A quote right after a URL may be part of it (a connection
+    // string's password can hold any) or start a value: nothing after it can be told apart. (`scrub_text` does the web's URLs.)
+    let message = QUOTED_OR_URL.replace_all(message, |found: &regex::Captures<'_>| match (found.get(1), found.get(2)) {
+        (None, _) => "\"...\"".to_string(),
+        (Some(web), None) if web.as_str().starts_with("http") => web.as_str().to_string(),
+        (Some(_), None) => "<url>".to_string(),
+        (Some(_), Some(_)) => "<url><redacted>".to_string(),
     });
-    let message = QUOTED.replace_all(&message, "\"...\"");
     // `Option::unwrap()` is code; any other backtick starts a quoted value, which may hold backticks itself.
     let value = message.match_indices('`').step_by(2).find(|(at, _)| !CODE.is_match(&message[*at..])).map(|(at, _)| at);
     let message = value.map_or_else(|| message.to_string(), |at| format!("{}<redacted>", &message[..at]));
@@ -349,7 +408,10 @@ mod tests {
                 "byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of `my `secret` diary`",
                 "byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of <redacted>",
             ),
-            ("Error connecting to postgres://jon:p`w\"d@db/rellm", "Error connecting to <url>"),
+            ("Error connecting to postgres://jon:p`w\"d@db/rellm", "Error connecting to <url><redacted>"),
+            ("Error connecting to postgres://jon:pw@db/rellm now", "Error connecting to <url> now"),
+            (r#"Row { url: "ftp://host/a", name: "jon", real_name: "Jon L" }"#, r#"Row { url: "...", name: "...", real_name: "..." }"#),
+            (r#"from s3://media,"jon doe" and "jane""#, "from <url><redacted>"),
             ("no such user:\n  jon@example.com", "no such user: <redacted>"),
             ("unterminated \"secret", "unterminated \"...\""),
         ] {
@@ -393,13 +455,38 @@ mod tests {
             let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
             write(&Failures::from([(key("written"), seen("first", now - 100))]), conn)?;
             write(&Failures::from([(key("written"), seen("second", now)), (key("ancient"), seen("", 5))]), conn)?;
+            // Another process's, which it couldn't write until now.
+            write(&Failures::from([(key("written"), seen("late", now - 200))]), conn)?;
             prune(conn)?;
-            let rows: Vec<(String, String, i64)> = table::server_failures
+            let rows: Vec<(String, String, i64, SystemTime, SystemTime)> = table::server_failures
                 .filter(table::component.eq_any(["written", "ancient"]))
-                .select((table::component, table::message, table::occurrences))
+                .select((table::component, table::message, table::occurrences, table::first_at, table::last_at))
                 .load(conn)?;
-            assert_eq!(rows, vec![("written".to_string(), "second".to_string(), 2)]);
+            let (first, last) = (seen("", now - 200).first_at, seen("", now).last_at);
+            assert_eq!(rows, vec![("written".to_string(), "second".to_string(), 3, first, last)]);
             Ok(())
         });
+    }
+
+    #[test]
+    fn writing_gives_up_on_a_lock() {
+        dotenvy::dotenv().ok();
+        test_conn().test_transaction::<_, diesel::result::Error, _>(|conn| {
+            let failures = Failures::from([(key("locked"), seen("", 5))]);
+            write(&failures, conn)?;
+            let mut other = connect(&std::env::var("TEST_DATABASE_URL").unwrap(), Duration::from_secs(1)).unwrap();
+            assert!(write(&failures, &mut other).is_err());
+            Ok(())
+        });
+    }
+
+    #[tokio::test]
+    async fn work_started_in_a_scope_belongs_to_it() {
+        let scope = Scope::new(Source::ServerFailureRpc, "StreamInbox");
+        let current = || SCOPE.try_with(|s| s.component.to_string()).ok();
+        let started = async { (spawn(async move { current() }).await.unwrap(), spawn_blocking(current).await.unwrap()) };
+        let expected = Some("StreamInbox".to_string());
+        assert_eq!(scope.run(started).await, (expected.clone(), expected));
+        assert_eq!(spawn_blocking(current).await.unwrap(), None);
     }
 }

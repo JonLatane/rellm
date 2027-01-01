@@ -88,7 +88,6 @@ pub fn grpc_service(pool: Arc<PgPool>, bucket: Arc<s3::Bucket>) -> GrpcService {
             .layer(RequestHostLayer)
             .layer(CorsLayer::permissive())
             .layer(GrpcWebLayer::new())
-            .map_response(|response: http::Response<_>| response.map(Body::new))
             .layer(FailureScopeLayer)
             .layer(CatchPanicLayer::custom(panicked))
             .service(routes),
@@ -115,8 +114,10 @@ impl<S, B, R> tower::Service<http::Request<B>> for FailureScopeService<S>
 where
     S: tower::Service<http::Request<B>, Response = http::Response<R>>,
     S::Future: Send + 'static,
+    R: hyper::body::Body<Data = bytes::Bytes> + Send + 'static,
+    R::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    type Response = S::Response;
+    type Response = http::Response<Body>;
     type Error = S::Error;
     type Future = futures::future::BoxFuture<'static, Result<Self::Response, Self::Error>>;
 
@@ -131,13 +132,52 @@ where
         let answer = scope.clone().run_sync(|| self.inner.call(request));
         Box::pin(async move {
             let response = scope.clone().run(answer).await?;
-            if let Some(status) = tonic::Status::from_header_map(response.headers())
-                && matches!(status.code(), Code::Internal | Code::Unknown | Code::DataLoss)
-            {
-                scope.answered_with_error(&format!("Answered {:?}: {}", status.code(), status.message()));
-            }
-            Ok(response)
+            note_status(&scope, response.headers());
+            Ok(response.map(|body| Body::new(ScopedBody { inner: Body::new(body), scope })))
         })
+    }
+}
+
+/// Records the status an RPC ended with, if it is a failure of ours that nothing recorded yet.
+fn note_status(scope: &Scope, headers: &http::HeaderMap) {
+    if let Some(status) = tonic::Status::from_header_map(headers)
+        && matches!(status.code(), Code::Internal | Code::Unknown | Code::DataLoss)
+    {
+        scope.answered_with_error(&format!("Answered {:?}: {}", status.code(), status.message()));
+    }
+}
+
+/// An answer's messages, still in its RPC's scope, and the status after them (its trailers): where a stream, already answered,
+/// says that it failed.
+struct ScopedBody {
+    inner: Body,
+    scope: Scope,
+}
+
+impl hyper::body::Body for ScopedBody {
+    type Data = bytes::Bytes;
+    type Error = tonic::Status;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        let scope = self.scope.clone();
+        let frame = scope.clone().run_sync(|| std::pin::Pin::new(&mut self.inner).poll_frame(cx));
+        if let std::task::Poll::Ready(Some(Ok(frame))) = &frame
+            && let Some(trailers) = frame.trailers_ref()
+        {
+            note_status(&scope, trailers);
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
     }
 }
 
@@ -183,6 +223,20 @@ mod tests {
             request = request.header("content-type", content_type);
         }
         is_grpc(&request.body(()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_fails_after_its_answer_is_recorded() {
+        for (code, recorded) in [(Code::Internal, true), (Code::Unauthenticated, false), (Code::Ok, false)] {
+            let mut trailers = http::HeaderMap::new();
+            tonic::Status::new(code, "x").add_header(&mut trailers).unwrap();
+            let messages = http_body_util::Full::new(bytes::Bytes::from_static(b"message"));
+            let inner = Body::new(http_body_util::BodyExt::with_trailers(messages, async { Some(Ok(trailers)) }));
+            let scope = Scope::new(Source::ServerFailureRpc, "StreamInbox");
+            let body = ScopedBody { inner, scope: scope.clone() };
+            http_body_util::BodyExt::collect(body).await.unwrap();
+            assert_eq!(scope.recorded(), recorded, "{code:?}");
+        }
     }
 
     #[tokio::test]
