@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::critical::critical;
 use crate::db_connection::PgPool;
 use crate::{report_error, web};
 
@@ -57,7 +58,7 @@ async fn launch_on_loopback(
         .ignite()
         .await?;
     let shutdown = server.shutdown();
-    let task = rocket::tokio::spawn(async move {
+    let task = rocket::tokio::spawn(critical("The website's server", async move {
         match server.launch().await {
             // "Outstanding background I/O": the server did stop, with a connection still open. That is a finished shutdown.
             Err(e) if !matches!(e.kind(), rocket::error::ErrorKind::Shutdown(_, None)) => {
@@ -66,7 +67,7 @@ async fn launch_on_loopback(
             }
             _ => (),
         }
-    });
+    }));
     // (The sender goes away, ending the wait, if the launch fails.)
     let port = *port.wait_for(|port| *port != 0).await.map_err(|_| "the website's server did not start")?;
     Ok((port, (shutdown, task)))
@@ -95,7 +96,7 @@ pub fn start_rocket_internal(
         })
         .mount("/", (*web::EMAIL_ENDPOINTS).clone());
 
-    rocket::tokio::spawn(async move {
+    rocket::tokio::spawn(critical("The internal mail delivery server", async move {
         match server.launch().await {
             Ok(_) => (),
             Err(e) => {
@@ -103,8 +104,7 @@ pub fn start_rocket_internal(
                 report_error(e);
             }
         };
-        ()
-    })
+    }))
 }
 
 fn create_rocket<T: rocket::figment::Provider>(

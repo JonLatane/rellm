@@ -27,6 +27,7 @@ extern crate tempfile;
 extern crate tokio_stream;
 
 pub mod auth;
+pub mod critical;
 pub mod db_connection;
 pub mod rellm_service;
 pub mod logic;

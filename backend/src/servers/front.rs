@@ -45,6 +45,7 @@ use tokio::{
 };
 use tokio_rustls::{
     rustls::{
+        crypto::CryptoProvider,
         pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer},
         server::{danger::ClientCertVerifier, WebPkiClientVerifier},
         RootCertStore, ServerConfig,
@@ -59,7 +60,7 @@ use super::{
     tls_reload::{self, TlsMaterial},
     tonic::{grpc_service, is_grpc, request_host, GrpcService},
 };
-use crate::{db_connection::PgPool, env_var, logic::log_redaction::safe_error, report_error};
+use crate::{critical::critical, db_connection::PgPool, env_var, logic::log_redaction::safe_error, report_error};
 
 /// How long a client has to complete its TLS handshake.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -123,21 +124,21 @@ pub async fn start_public_servers(
 
     let stopping = tls_reload::watch_for_shutdown();
     // Latches: a server that has ever been secure never serves port 80 in the clear again.
-    let secure_watcher = tokio::spawn(async move {
+    let secure_watcher = tokio::spawn(critical("The TLS watcher", async move {
         tls_reload::wait_until_secure().await;
         if !redirect_only.swap(true, Ordering::SeqCst) {
             info!("TLS is now configured; port 80 switches to redirecting to HTTPS.");
         }
-    });
+    }));
     let mut listeners = JoinSet::new();
     for &(port, mode) in ports {
         let (site, stopping) = (site.clone(), stopping.clone());
-        listeners.spawn(async move {
+        listeners.spawn(critical("A public port's listener", async move {
             if let Err(e) = serve_port(port, mode, site, stopping).await {
                 warn!("Unable to serve port {}", port);
                 report_error(e);
             }
-        });
+        }));
     }
     // Aborting the returned task (tests do) drops the `JoinSet`s, which stops the listeners and their connections.
     Ok(tokio::spawn(async move {
@@ -535,10 +536,15 @@ impl Drop for ReloadingTls {
     }
 }
 
+/// The one `init_crypto` installed.
+fn crypto_provider() -> Result<Arc<CryptoProvider>, &'static str> {
+    CryptoProvider::get_default().cloned().ok_or("no crypto provider is installed")
+}
+
 fn server_config(material: &TlsMaterial) -> Result<ServerConfig, Box<dyn std::error::Error + Send + Sync>> {
     let chain = CertificateDer::pem_slice_iter(material.cert.as_bytes()).collect::<Result<Vec<_>, _>>()?;
     let key = PrivateKeyDer::from_pem_slice(material.key.as_bytes())?;
-    let builder = ServerConfig::builder();
+    let builder = ServerConfig::builder_with_provider(crypto_provider()?).with_safe_default_protocol_versions()?;
     let builder = match env_var("CA_CERT").map(|ca_cert| client_verifier(&ca_cert)) {
         Some(Ok(verifier)) => builder.with_client_cert_verifier(verifier),
         // The website doesn't need the CA, so it stays up. With no verifier no client can present a certificate, so
@@ -561,7 +567,7 @@ fn client_verifier(ca_cert: &str) -> Result<Arc<dyn ClientCertVerifier>, Box<dyn
     for certificate in CertificateDer::pem_slice_iter(ca_cert.as_bytes()) {
         roots.add(certificate?)?;
     }
-    Ok(WebPkiClientVerifier::builder(Arc::new(roots)).allow_unauthenticated().build()?)
+    Ok(WebPkiClientVerifier::builder_with_provider(Arc::new(roots), crypto_provider()?).allow_unauthenticated().build()?)
 }
 
 #[cfg(test)]

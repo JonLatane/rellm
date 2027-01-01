@@ -4,7 +4,7 @@ extern crate rellm;
 use diesel::*;
 use rellm::models::{EmailHeaders, Message, MESSAGE_COLUMNS};
 use rellm::schema::messages;
-use rellm::web::email::{collect_addresses, display_address, sanitize_header_value};
+use rellm::web::email::{collect_addresses, display_address, raw_header, sanitize_header_value};
 use rellm::{db_connection, init_bin_logging, init_crypto, object_storage_connection};
 
 /// TODO(2026-08-18): temporary, one-off migration. Once this has been run against every deployed
@@ -99,9 +99,9 @@ async fn main() {
             to: collect_addresses(parsed.to()),
             cc: collect_addresses(parsed.cc()),
             bcc: vec![],
-            date: parsed.header_raw("Date").map(sanitize_header_value),
+            date: raw_header(&parsed, "Date").as_deref().map(sanitize_header_value),
             message_id: parsed.message_id().map(|id| id.to_string()),
-            x_mailer: parsed.header_raw("X-Mailer").map(sanitize_header_value),
+            x_mailer: raw_header(&parsed, "X-Mailer").as_deref().map(sanitize_header_value),
         };
         let subject = parsed.subject().map(|subject| subject.to_string());
         let body_text = parsed.body_text(0).map(|body| body.to_string());
@@ -331,7 +331,7 @@ mod tests {
             .expect("repaired bytes should parse");
 
         assert_eq!(
-            parsed.header_raw("Received").map(str::trim),
+            raw_header(&parsed, "Received").as_deref().map(str::trim),
             Some("from foo by bar")
         );
         assert_eq!(parsed.subject(), Some("Test"));

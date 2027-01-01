@@ -10,7 +10,7 @@
 //! `RELLM_VECTOR_SERVICE_SECRET` is sent as `x-rellm-internal-secret`. Calls go through one dedicated thread that
 //! owns a small async runtime and the gRPC channel, so this works from any synchronous context.
 use std::sync::mpsc;
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tonic::metadata::MetadataValue;
@@ -18,6 +18,7 @@ use tonic::transport::Channel;
 use tonic::Request;
 
 use super::index::{IndexQuery, SemanticIndex};
+use crate::critical::critical_thread;
 use crate::db_connection::PgPooledConnection;
 use crate::internal_protos::vector_search_service_client::VectorSearchServiceClient;
 use crate::internal_protos::{VectorSearchRequest, VectorSearchResponse};
@@ -55,7 +56,7 @@ impl RemoteIndex {
         let (jobs, job_rx) = mpsc::channel::<Job>();
         let (ready_tx, ready_rx) = mpsc::channel::<anyhow::Result<()>>();
         let url = url.to_string();
-        std::thread::Builder::new().name("vector-service-client".to_string()).spawn(move || {
+        std::thread::Builder::new().name("vector-service-client".to_string()).spawn(move || critical_thread("The vector search service's client", || {
             let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 Ok(r) => r,
                 Err(e) => return drop(ready_tx.send(Err(e.into()))),
@@ -84,18 +85,18 @@ impl RemoteIndex {
                 });
                 let _ = reply.send(result);
             }
-        })?;
+        }))?;
         ready_rx.recv().map_err(|_| anyhow::anyhow!("the vector client thread died"))??;
         Ok(RemoteIndex { jobs: Mutex::new(jobs), skip_until: Mutex::new(None) })
     }
 
     /// Whether the breaker is open (the service failed or was still building a moment ago).
     fn skipping(&self) -> bool {
-        self.skip_until.lock().unwrap().map_or(false, |until| Instant::now() < until)
+        self.skip_until.lock().unwrap_or_else(PoisonError::into_inner).map_or(false, |until| Instant::now() < until)
     }
 
     fn skip_for(&self, how_long: Duration) {
-        *self.skip_until.lock().unwrap() = Some(Instant::now() + how_long);
+        *self.skip_until.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now() + how_long);
     }
 }
 

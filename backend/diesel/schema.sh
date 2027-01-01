@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Keeps src/schema.rs and diesel/schema.patch honest. Needs `diesel_cli` ~2.3 (it must match the `diesel` crate -- the 2.4 CLI
-# prints different code, e.g. generated enum types) and a database with every migration applied (the test DB after a
+# Keeps src/schema.rs and diesel/schema.patch honest. Needs `diesel_cli` ~2.4 (it must match the `diesel` crate: other
+# versions print different code, e.g. 2.3 no generated enum types) and a database with every migration applied (the test DB after a
 # `cargo test` run, or `diesel migration run`).
 #
 #   diesel/schema.sh check          print the schema with the patch applied and require it to equal src/schema.rs

@@ -21,11 +21,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use tokio::sync::Notify;
 
+use crate::critical::critical;
 use crate::db_connection::{PgPool, PgPooledConnection};
 use crate::models::{self, InboxKind};
 
@@ -62,13 +63,13 @@ impl StreamState {
     }
 
     fn push(&self, change: Change) {
-        self.pending.lock().unwrap().insert(change);
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner).insert(change);
         self.notify.notify_one();
     }
 
     /// Everything that changed since the last call.
     pub fn drain(&self) -> Vec<Change> {
-        std::mem::take(&mut *self.pending.lock().unwrap()).into_iter().collect()
+        std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner)).into_iter().collect()
     }
 
     /// Resolves when something has been pushed since the stream last waited (a permit is kept if it arrived in between).
@@ -129,7 +130,7 @@ impl InboxDispatcher {
     pub fn start(pool: Arc<PgPool>) -> Arc<InboxDispatcher> {
         let dispatcher = Arc::new(InboxDispatcher::new(pool));
         let poller = dispatcher.clone();
-        tokio::spawn(async move {
+        tokio::spawn(critical("The inbox poller", async move {
             let mut last_prune = std::time::Instant::now();
             loop {
                 tokio::time::sleep(POLL_INTERVAL).await;
@@ -139,9 +140,13 @@ impl InboxDispatcher {
                 }
                 let this = poller.clone();
                 // Diesel is synchronous: never run it on the async executor's own threads.
-                let _ = tokio::task::spawn_blocking(move || this.tick(prune)).await;
+                if tokio::task::spawn_blocking(move || this.tick(prune)).await.is_err() {
+                    // One bad poll is no reason to end the server: the next one makes up for it.
+                    log::error!("An inbox poll panicked.");
+                    poller.forget_dispatched();
+                }
             }
-        });
+        }));
         dispatcher
     }
 
@@ -158,7 +163,7 @@ impl InboxDispatcher {
 
     /// Registers a stream for `user_id`, or `None` if that user (or the process) is already at its limit.
     pub fn register(self: &Arc<Self>, user_id: i64) -> Option<StreamRegistration> {
-        let mut registry = self.registry.lock().unwrap();
+        let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
         if registry.total >= MAX_STREAMS || registry.by_user.get(&user_id).map_or(0, Vec::len) >= MAX_STREAMS_PER_USER {
             return None;
         }
@@ -178,7 +183,7 @@ impl InboxDispatcher {
     }
 
     fn deregister(&self, user_id: i64, stream_id: u64) {
-        let mut registry = self.registry.lock().unwrap();
+        let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(streams) = registry.by_user.get_mut(&user_id) {
             let before = streams.len();
             streams.retain(|s| s.stream_id != stream_id);
@@ -192,7 +197,7 @@ impl InboxDispatcher {
 
     /// How many streams are registered (for specs and logs).
     pub fn stream_count(&self) -> usize {
-        self.registry.lock().unwrap().total
+        self.registry.lock().unwrap_or_else(PoisonError::into_inner).total
     }
 
     /// The database time up to which the poller has dispatched everything (see `InboxFrame.cursor`); `None` before its first poll with
@@ -204,10 +209,16 @@ impl InboxDispatcher {
         }
     }
 
+    /// After a poll that panicked partway: some of what it noted as dispatched may not have reached its streams, so the next poll
+    /// dispatches all of it again (the watermark hasn't moved, and a change announced twice is only looked at twice).
+    pub(crate) fn forget_dispatched(&self) {
+        self.poll_state.lock().unwrap_or_else(PoisonError::into_inner).recent.clear();
+    }
+
     fn tick(&self, prune: bool) {
         // No streams and nothing to prune: don't even take a connection from the pool.
         if !prune && self.stream_count() == 0 {
-            let mut state = self.poll_state.lock().unwrap();
+            let mut state = self.poll_state.lock().unwrap_or_else(PoisonError::into_inner);
             state.watermark = None;
             state.recent.clear();
             return;
@@ -229,10 +240,10 @@ impl InboxDispatcher {
     /// One poll: dispatches the new events of every registered user to their streams. Does nothing (and queries nothing) when no
     /// stream is registered.
     pub fn poll(&self, conn: &mut PgPooledConnection) -> Result<(), tonic::Status> {
-        let user_ids: Vec<i64> = self.registry.lock().unwrap().by_user.keys().copied().collect();
+        let user_ids: Vec<i64> = self.registry.lock().unwrap_or_else(PoisonError::into_inner).by_user.keys().copied().collect();
         if user_ids.is_empty() {
             // The next poll starts afresh: nobody was listening, so there is nothing to catch up on.
-            let mut state = self.poll_state.lock().unwrap();
+            let mut state = self.poll_state.lock().unwrap_or_else(PoisonError::into_inner);
             state.watermark = None;
             state.recent.clear();
             return Ok(());
@@ -240,14 +251,14 @@ impl InboxDispatcher {
         // Read the clock *before* the events: a row that commits in between is then simply re-read by the next poll's overlap.
         let now = models::database_now(conn)?;
         let since = {
-            let state = self.poll_state.lock().unwrap();
+            let state = self.poll_state.lock().unwrap_or_else(PoisonError::into_inner);
             state.watermark.unwrap_or(now).checked_sub(OVERLAP).unwrap_or(SystemTime::UNIX_EPOCH)
         };
         let events = models::inbox_events_since(&user_ids, since, conn)?;
 
-        let mut state = self.poll_state.lock().unwrap();
+        let mut state = self.poll_state.lock().unwrap_or_else(PoisonError::into_inner);
         state.recent.retain(|_, created_at| *created_at > since);
-        let registry = self.registry.lock().unwrap();
+        let registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
         for event in events {
             if state.recent.insert(event.id, event.created_at).is_some() {
                 continue;

@@ -7,7 +7,7 @@ use crate::rellm_service::RellmService;
 use tonic::{body::Body, server::NamedService, service::Routes};
 use tonic_web::GrpcWebLayer;
 use tower::{util::BoxCloneSyncService, ServiceBuilder};
-use tower_http::cors::CorsLayer;
+use tower_http::{catch_panic::CatchPanicLayer, cors::CorsLayer};
 
 /// Copies each request's host (`:authority` for HTTP/2, `Host` for HTTP/1.1 gRPC-Web) into the request's
 /// extensions as a [`RequestHost`], which Tonic hands on to the RPC (`request.extensions()`) -- how
@@ -88,8 +88,16 @@ pub fn grpc_service(pool: Arc<PgPool>, bucket: Arc<s3::Bucket>) -> GrpcService {
             .layer(CorsLayer::permissive())
             .layer(GrpcWebLayer::new())
             .map_response(|response: http::Response<_>| response.map(Body::new))
+            .layer(CatchPanicLayer::custom(panicked))
             .service(routes),
     )
+}
+
+/// The answer to a call whose handler panicked. Without one the panic would end its whole connection, with every other
+/// call and page sharing it.
+fn panicked(_panic: Box<dyn std::any::Any + Send>) -> http::Response<Body> {
+    log::error!("An RPC panicked.");
+    tonic::Status::internal("internal_error").into_http()
 }
 
 /// Whether a request on a shared port is gRPC's rather than the website's.
@@ -127,6 +135,20 @@ mod tests {
             request = request.header("content-type", content_type);
         }
         is_grpc(&request.body(()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_panicking_rpc_is_answered() {
+        let service = ServiceBuilder::new()
+            .layer(CatchPanicLayer::custom(panicked))
+            .service_fn(|_: http::Request<Body>| async {
+                if true {
+                    panic!("expected by this test");
+                }
+                Ok::<_, Infallible>(http::Response::new(Body::empty()))
+            });
+        let response = tower::ServiceExt::oneshot(service, http::Request::new(Body::empty())).await.unwrap();
+        assert_eq!(response.headers()["grpc-status"], "13");
     }
 
     #[test]

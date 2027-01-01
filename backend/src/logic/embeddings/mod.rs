@@ -21,12 +21,13 @@
 //     searches are plain full-text.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use diesel::sql_types::{BigInt, Binary, Nullable, Text};
 use diesel::*;
 
+use crate::critical::ClearOnDrop;
 use crate::db_connection::PgPooledConnection;
 
 mod embedder;
@@ -333,16 +334,16 @@ const RETRY_LOAD_AFTER: Duration = Duration::from_secs(600);
 /// so a search never waits on it: it's just full-text until then. An embedder for a *different* model is dropped (the
 /// service switched models). A failed connection is retried at most every ten minutes.
 pub fn server_embedder(spec: &'static ModelSpec) -> Option<Arc<Mutex<BoxedEmbedder>>> {
-    if let Some((model_id, embedder)) = SERVER_EMBEDDER.read().unwrap().as_ref() {
+    if let Some((model_id, embedder)) = SERVER_EMBEDDER.read().unwrap_or_else(PoisonError::into_inner).as_ref() {
         if *model_id == spec.id {
             return Some(embedder.clone());
         }
     }
     // Loaded, but for another model: free it and load the right one.
-    if SERVER_EMBEDDER.read().unwrap().is_some() {
+    if SERVER_EMBEDDER.read().unwrap_or_else(PoisonError::into_inner).is_some() {
         unload_server_embedder();
     }
-    if let Some((failed_model, failed_at)) = *LAST_LOAD_FAILURE.lock().unwrap() {
+    if let Some((failed_model, failed_at)) = *LAST_LOAD_FAILURE.lock().unwrap_or_else(PoisonError::into_inner) {
         if failed_model == spec.id && failed_at.elapsed() < RETRY_LOAD_AFTER {
             return None;
         }
@@ -352,23 +353,23 @@ pub fn server_embedder(spec: &'static ModelSpec) -> Option<Arc<Mutex<BoxedEmbedd
     }
     if !LOADING.swap(true, Ordering::SeqCst) {
         std::thread::spawn(move || {
+            let _loading = ClearOnDrop(&LOADING);
             log::info!("Connecting to the embedding service for semantic search...");
             match load_embedder() {
                 Ok(embedder)
                     if LAST_KNOWN_ENABLED.load(Ordering::SeqCst)
-                        && *LAST_KNOWN_MODEL_ID.lock().unwrap() == spec.id =>
+                        && *LAST_KNOWN_MODEL_ID.lock().unwrap_or_else(PoisonError::into_inner) == spec.id =>
                 {
                     install_server_embedder(embedder);
-                    *LAST_LOAD_FAILURE.lock().unwrap() = None;
+                    *LAST_LOAD_FAILURE.lock().unwrap_or_else(PoisonError::into_inner) = None;
                     log::info!("Connected to the embedding service (model {}); semantic search is active.", spec.id);
                 }
                 Ok(_) => log::info!("Semantic search was turned off or the model changed while connecting; dropping the connection."),
                 Err(e) => {
                     log::warn!("Couldn't reach the embedding service; search stays full-text only: {}", crate::logic::log_redaction::safe_error_line(&e));
-                    *LAST_LOAD_FAILURE.lock().unwrap() = Some((spec.id, Instant::now()));
+                    *LAST_LOAD_FAILURE.lock().unwrap_or_else(PoisonError::into_inner) = Some((spec.id, Instant::now()));
                 }
             }
-            LOADING.store(false, Ordering::SeqCst);
         });
     }
     None
@@ -379,13 +380,13 @@ pub fn server_embedder(spec: &'static ModelSpec) -> Option<Arc<Mutex<BoxedEmbedd
 /// or a deterministic fake in tests. It is used for as long as its `spec()` is the configured model.
 pub fn install_server_embedder(embedder: BoxedEmbedder) {
     let model_id = embedder.spec().id;
-    *SERVER_EMBEDDER.write().unwrap() = Some((model_id, Arc::new(Mutex::new(embedder))));
+    *SERVER_EMBEDDER.write().unwrap_or_else(PoisonError::into_inner) = Some((model_id, Arc::new(Mutex::new(embedder))));
 }
 
 /// Drops the server's embedder (the setting was turned off, or the model changed). A search already using it
 /// finishes first.
 pub fn unload_server_embedder() {
-    *SERVER_EMBEDDER.write().unwrap() = None;
+    *SERVER_EMBEDDER.write().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
 /// Brings the server's embedder in line with the settings: connects to the embedding service when semantic search is on,
@@ -434,7 +435,7 @@ fn search_configuration(conn: &mut PgPooledConnection) -> (bool, &'static ModelS
     // stands in; nothing can be embedded then anyway, so search stays full-text.
     let spec = cluster_model().unwrap_or_else(default_model);
     LAST_KNOWN_ENABLED.store(enabled, Ordering::SeqCst);
-    *LAST_KNOWN_MODEL_ID.lock().unwrap() = spec.id;
+    *LAST_KNOWN_MODEL_ID.lock().unwrap_or_else(PoisonError::into_inner) = spec.id;
     (enabled, spec)
 }
 
@@ -496,7 +497,7 @@ pub fn semantic_ranking(
 /// noted beside it, so a slow embed can be told from a queue of searches in this server.
 fn embed_search_query(embedder: &Arc<Mutex<BoxedEmbedder>>, text: &str) -> Option<Vec<f32>> {
     let started = Instant::now();
-    let mut embedder = embedder.lock().ok()?;
+    let mut embedder = embedder.lock().unwrap_or_else(PoisonError::into_inner);
     let waited = started.elapsed();
     let result = embedder
         .embed_query(text)
