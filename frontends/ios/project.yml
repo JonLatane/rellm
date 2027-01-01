@@ -19,6 +19,10 @@ packages:
   SwiftProtobuf:
     url: https://github.com/apple/swift-protobuf.git
     exactVersion: 1.42.1
+  # Reads and draws the SVG images posts embed (badges, logos; zlib license). Only `SVGImageRenderer` uses it.
+  SwiftDraw:
+    url: https://github.com/swhitty/SwiftDraw.git
+    exactVersion: 0.31.0
 
 settings:
   base:
@@ -33,6 +37,7 @@ targets:
     platform: iOS
     dependencies:
       - package: SwiftProtobuf
+      - package: SwiftDraw
     sources:
       # The same Foundation-only core `Package.swift` builds and tests, plus the SwiftUI app.
       - path: Sources/RellmCore

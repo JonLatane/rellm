@@ -50,6 +50,9 @@ final class NativeSession: ObservableObject {
     /// A page for the selected tab to push (what a popover's "maximize" or a tap inside it asks for).
     @Published var pendingRoute: AppRoute? { didSet { if pendingRoute != nil { noteNavigation() } } }
 
+    /// The account whose user the reader just deleted: every tab closes the pages that were theirs (`TabPage`).
+    @Published var deletedAccount: RellmAccount?
+
     /// Opens `route` on the selected tab from a player over the pages, putting away the panels that would be over it.
     func showOverPages(_ route: AppRoute) {
         accountsOpen = false
