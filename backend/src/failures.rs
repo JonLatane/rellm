@@ -38,8 +38,6 @@ const MAX_MESSAGE_CHARS: usize = 500;
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long one turn of writing may go on; what is left waits for the next.
 const TURN_TIMEOUT: Duration = Duration::from_secs(30);
-/// A failure the database refused this often is given up on.
-const MAX_REFUSALS: u8 = 10;
 
 /// What the code running now belongs to.
 #[derive(Clone)]
@@ -112,8 +110,6 @@ struct Seen {
     occurrences: i64,
     first_at: SystemTime,
     last_at: SystemTime,
-    /// How often the database wouldn't take it.
-    refusals: u8,
 }
 
 type Failures = HashMap<Key, Seen>;
@@ -131,7 +127,7 @@ struct State {
     writing: bool,
     /// Someone is waiting for everything to be written.
     flush: bool,
-    /// The last turn could write nothing.
+    /// The last turn couldn't write everything.
     failing: bool,
 }
 
@@ -199,7 +195,7 @@ fn record(kind: Kind, scope: Option<Scope>, component: &str, location: &str, mes
         (None, None) => (Source::ServerFailureServerTask, component.into()),
     };
     let now = SystemTime::now();
-    let seen = Seen { message: scrub(message), occurrences: 1, first_at: now, last_at: now, refusals: 0 };
+    let seen = Seen { message: scrub(message), occurrences: 1, first_at: now, last_at: now };
     note(&mut recorder.state().pending, Key { kind, source, component, location: location.to_string() }, seen);
     recorder.changed.notify_all();
     if recorder.job.is_some() {
@@ -212,7 +208,6 @@ fn record(kind: Kind, scope: Option<Scope>, component: &str, location: &str, mes
 fn note(failures: &mut Failures, key: Key, seen: Seen) {
     if let Some(known) = failures.get_mut(&key) {
         known.occurrences += seen.occurrences;
-        known.refusals = known.refusals.max(seen.refusals);
         known.first_at = known.first_at.min(seen.first_at);
         if seen.last_at >= known.last_at {
             known.last_at = seen.last_at;
@@ -250,7 +245,6 @@ fn write_forever(recorder: &Recorder, database_url: &str) {
         drop(state);
 
         // (Nothing here may use `log::error!` or panic: it would be recording its own failure to record.)
-        let count = failures.len();
         let left = match connect(database_url, ATTEMPT_TIMEOUT) {
             Ok(mut conn) => write(failures, &mut conn),
             Err(_) => failures,
@@ -258,7 +252,7 @@ fn write_forever(recorder: &Recorder, database_url: &str) {
 
         let mut state = recorder.state();
         state.writing = false;
-        state.failing = left.len() == count;
+        state.failing = !left.is_empty();
         for (key, seen) in left {
             note(&mut state.pending, key, seen);
         }
@@ -304,14 +298,8 @@ fn connect(database_url: &str, timeout: Duration) -> Result<PgConnection, Box<dy
 fn write(failures: Failures, conn: &mut PgConnection) -> Failures {
     let deadline = Instant::now() + TURN_TIMEOUT;
     let mut left = Failures::new();
-    for (key, mut seen) in failures {
-        if Instant::now() < deadline {
-            if write_one(&key, &seen, conn).is_ok() {
-                continue;
-            }
-            seen.refusals += 1;
-        }
-        if seen.refusals < MAX_REFUSALS {
+    for (key, seen) in failures {
+        if Instant::now() >= deadline || write_one(&key, &seen, conn).is_err() {
             left.insert(key, seen);
         }
     }
@@ -452,7 +440,7 @@ mod tests {
 
     fn seen(message: &str, at: u64) -> Seen {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
-        Seen { message: message.to_string(), occurrences: 1, first_at: at, last_at: at, refusals: 0 }
+        Seen { message: message.to_string(), occurrences: 1, first_at: at, last_at: at }
     }
 
     fn key(component: &str) -> Key {
@@ -504,18 +492,13 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_the_database_refuses_keeps_no_other_out_and_is_given_up_on() {
+    fn a_failure_the_database_refuses_is_kept_and_keeps_no_other_out() {
         test_conn().test_transaction::<_, diesel::result::Error, _>(|conn| {
-            let mut left = Failures::from([(key("refused"), seen("a\0b", 5)), (key("fine"), seen("", 5))]);
-            left = write(left, conn);
+            let failures = Failures::from([(key("refused"), seen("a\0b", 5)), (key("fine"), seen("", 5))]);
+            let left = write(failures, conn);
             assert_eq!(left.keys().collect::<Vec<_>>(), [&key("refused")]);
             let stored: i64 = table::server_failures.filter(table::component.eq("fine")).count().get_result(conn)?;
             assert_eq!(stored, 1);
-            for _ in 1..MAX_REFUSALS {
-                assert!(!left.is_empty());
-                left = write(left, conn);
-            }
-            assert!(left.is_empty());
             Ok(())
         });
     }
