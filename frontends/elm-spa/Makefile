@@ -1,12 +1,16 @@
 .NOTPARALLEL:
 # .DEFAULT_GOAL := default
 # default: protos docs graphs
-.PHONY: server stop_background_servers build review review_fix gen setup_proto_build protos
+.PHONY: server stop_background_servers build review review_fix gen setup_proto_build protos coverage
 
 run: server
 
 test: review
 	npx elm-test-rs
+
+# The same tests, with an LCOV report of the lines they ran in .coverage/lcov.info (see coverage/run.cjs).
+coverage: gen
+	node coverage/run.cjs
 
 server:
 	npx elm-spa server

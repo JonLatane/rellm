@@ -116,6 +116,8 @@ jobs:
       - uses: actions/checkout@v7
       # No cluster needed: the tests run the deploys/ Makefiles and scripts against stub kubectl/tmux.
       - run: make -C deploys test
+      # The script behind the test coverage numbers (every workflow's), against made-up reports and a local repository.
+      - run: python3 -m unittest discover -s .github/workflows/scripts -p 'test_*.py'
 
   build_elm_ui:
     name: Test & Build Elm SPA Web UI
@@ -161,6 +163,36 @@ jobs:
           name: elm-web-build
           path: frontends/elm-spa/public
           include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # The Elm tests once more, on an instrumented copy of the code (frontends/elm-spa/coverage/run.cjs), to see which lines they run.
+  # A job of its own, which no build or deploy waits for: the tests that count are build_elm_ui's.
+  elm_coverage:
+    name: Elm Test Coverage
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.x
+      - name: Restore Elm packages
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.elm
+          key: rellm-elm-build-${{ runner.os }}-${{ hashFiles('frontends/elm-spa/elm.json') }}
+          restore-keys: |
+            rellm-elm-build-${{ runner.os }}-
+      - working-directory: frontends/elm-spa
+        run: npm ci
+      - working-directory: frontends/elm-spa
+        run: make coverage
+      - run: python3 .github/workflows/scripts/coverage.py summarize elm --out coverage-elm.json frontends/elm-spa/.coverage/lcov.info
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-elm
+          path: coverage-elm.json
           if-no-files-found: error
           retention-days: 1
 
@@ -423,7 +455,8 @@ jobs:
   test_rust_binaries:
     # Two parallel legs (each with its own Postgres/object storage and cache): the default-feature
     # suite, and the suite with the rellm_embeddings features (model service, USearch vector
-    # service) on. Downstream jobs `needs:` this id, so they wait for both.
+    # service) on. Downstream jobs `needs:` this id, so they wait for both. The second leg, which compiles all of the code, also
+    # measures test coverage: `cargo llvm-cov` is `cargo test` with an instrumented build of this crate.
     name: Test Rust Binaries (${{ matrix.name }})
     runs-on: ubuntu-26.04
     # Legs take 4-5 min with a warm cache; cap a hung test well short of the 6 h default.
@@ -434,10 +467,11 @@ jobs:
         include:
           - name: default features
             slug: default
-            cargo_args: ""
+            command: cargo test
           - name: embedding features
-            slug: embeddings
-            cargo_args: "--features embedding-service,vector-service"
+            slug: embeddings-coverage
+            command: cargo llvm-cov --features embedding-service,vector-service --lcov --output-path target/lcov.info
+            coverage: true
     # Backs the DB-backed specs under backend/src/tests/ (see src/tests/factories.rs), which run
     # against TEST_DATABASE_URL - a dedicated `rellm_test` DB, analogous to a Rails dev/test
     # split, kept separate from the `rellm_dev` DB used by a real running server. Migrations are
@@ -515,10 +549,49 @@ jobs:
           # The rellm crate itself is recompiled every run no matter what (its source changed), so
           # caching its artifacts only adds bytes to restore. Dependencies are what's worth caching.
           cache-workspace-crates: false
+      - name: Install cargo-llvm-cov
+        if: matrix.coverage
+        run: |
+          rustup component add llvm-tools
+          cargo install cargo-llvm-cov --version 0.9.4 --locked # (kept by the cache: then this does nothing)
       - working-directory: backend
-        run: cargo test ${{ matrix.cargo_args }}
+        run: ${{ matrix.command }}
       # No separate `cargo build` here: the release jobs above already compile every binary, and a
       # debug build of the same code cost ~2.5 minutes (a third full compile of the rellm crate).
+      - name: Summarize coverage
+        if: matrix.coverage
+        run: python3 .github/workflows/scripts/coverage.py summarize rust --out coverage-rust.json backend/target/lcov.info
+      - uses: actions/upload-artifact@v7
+        if: matrix.coverage
+        with:
+          name: coverage-rust
+          path: coverage-rust.json
+          if-no-files-found: error
+          retention-days: 1
+
+  # main's coverage numbers, for the README's badges: pushes them to the `coverage-reports` branch (scripts/coverage.py), replacing only
+  # the languages this workflow measures. Nothing waits for it.
+  publish_coverage:
+    name: Publish test coverage
+    # Also when one of the two failed: the other's numbers are still good (a failed one leaves no summary behind).
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    needs: [elm_coverage, test_rust_binaries]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write # pushes the coverage-reports branch
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: coverage-*
+          path: coverage
+          merge-multiple: true
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/workflows/scripts/coverage.py publish \
+            --remote "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" coverage/*.json
 
   # Full-stack end-to-end test (e2e/README.md): two real servers, each with its own Postgres database and Silo bucket,
   # plus the real Elm SPA in headless Chromium. Runs the *same release binary and Elm build that get deployed* (the

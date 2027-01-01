@@ -99,6 +99,18 @@ jobs:
       - name: Unit tests
         working-directory: frontends/android
         run: ./gradlew :core:test :app:testDebugUnitTest --console=plain
+      # (Kover, which watches the tests above run: this only writes its reports.)
+      - name: Test coverage
+        run: |
+          (cd frontends/android && ./gradlew :core:koverXmlReport :app:koverXmlReportDebug --console=plain)
+          python3 .github/workflows/scripts/coverage.py summarize kotlin --out coverage-kotlin.json \
+            frontends/android/core/build/reports/kover/report.xml frontends/android/app/build/reports/kover/reportDebug.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-kotlin
+          path: coverage-kotlin.json
+          if-no-files-found: error
+          retention-days: 1
       # The Play upload script's retries, against a fake API.
       - name: Play upload script
         working-directory: frontends/android
@@ -109,6 +121,29 @@ jobs:
         run: |
           python3 -m pip install --quiet pillow
           python3 -m unittest discover -s scripts/store
+
+  # main's coverage numbers, for the README's badges: pushes them to the `coverage-reports` branch (scripts/coverage.py), replacing only
+  # the languages this workflow measures. Nothing waits for it.
+  publish_coverage:
+    name: Publish test coverage
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test_core
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the coverage-reports branch
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage
+          merge-multiple: true
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/workflows/scripts/coverage.py publish \
+            --remote "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" coverage/*.json
 
   # Compiles the whole app (Compose included), lints it, and builds the unsigned release bundle for every brand. Needs no secrets.
   build:
