@@ -1,11 +1,11 @@
 {
   "language": "rust",
-  "covered": 24692,
-  "total": 36019,
+  "covered": 24886,
+  "total": 36352,
   "sources": {
     "backend/src": {
-      "covered": 24692,
-      "total": 36019,
+      "covered": 24886,
+      "total": 36352,
       "directories": {
         "auth": {
           "covered": 103,
@@ -13,15 +13,15 @@
         },
         "bin": {
           "covered": 89,
-          "total": 1102
+          "total": 1106
         },
         ".": {
           "covered": 265,
           "total": 720
         },
         "logic": {
-          "covered": 10300,
-          "total": 14154
+          "covered": 10493,
+          "total": 14352
         },
         "marshaling": {
           "covered": 1963,
@@ -36,12 +36,12 @@
           "total": 10163
         },
         "servers": {
-          "covered": 720,
-          "total": 767
+          "covered": 721,
+          "total": 768
         },
         "web": {
           "covered": 1419,
-          "total": 3532
+          "total": 3662
         },
         "web_push": {
           "covered": 942,
@@ -50,7 +50,7 @@
       }
     }
   },
-  "commit": "bb02205c26ac046e1bd02e07541c0858a983f323",
-  "run_number": 2393,
+  "commit": "a90660f79336fa0dde36773ad76566e9a38c4d46",
+  "run_number": 2394,
   "date": "2027-01-01"
 }
