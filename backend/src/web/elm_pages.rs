@@ -53,6 +53,10 @@ lazy_static! {
         user_friends,
         user_followers,
         user_following,
+        user_id_posts,
+        user_id_friends,
+        user_id_followers,
+        user_id_following,
         people,
         messages,
         sessions,
@@ -710,8 +714,12 @@ pub(crate) fn post_summary(
     let (title, description, image) = match post {
         Some(post) if post.visibility() == Visibility::GlobalPublic => {
             let mut ancestor_post = post.clone();
-            while let Some(parent_id) = ancestor_post.reply_to_post_id {
-                ancestor_post = get_post(parent_id, connection).unwrap();
+            while let Some(parent_id) = ancestor_post.reply_to_post_id.clone() {
+                match get_post(parent_id, connection) {
+                    Some(parent) => ancestor_post = parent,
+                    // A public reply to something the public can't see: as far up as can be shown.
+                    None => break,
+                }
             }
             if ancestor_post.context() == PostContext::Occasion {
                 let event = get_event_from_post(&ancestor_post.id, connection);

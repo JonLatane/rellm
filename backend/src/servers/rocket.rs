@@ -26,7 +26,7 @@ pub async fn launch_website(
     bucket: Arc<s3::Bucket>,
     tempdir: Arc<tempfile::TempDir>,
 ) -> Result<Website, Box<dyn std::error::Error + Send + Sync>> {
-    let app = create_rocket(loopback_figment(), pool.clone(), bucket.clone(), tempdir.clone());
+    let app = create_website(loopback_figment(), pool.clone(), bucket.clone(), tempdir.clone());
     let redirect = create_rocket_https_redirect(loopback_figment(), pool, bucket, tempdir);
     let (app_port, app) = launch_on_loopback(app).await?;
     let (redirect_port, redirect) = launch_on_loopback(redirect).await?;
@@ -144,7 +144,8 @@ fn recording_failures(routes: Vec<Route>) -> Vec<Route> {
         .collect()
 }
 
-fn create_rocket<T: rocket::figment::Provider>(
+/// The website itself: every route it answers.
+pub(crate) fn create_website<T: rocket::figment::Provider>(
     figment: T,
     pool: Arc<PgPool>,
     bucket: Arc<s3::Bucket>,
