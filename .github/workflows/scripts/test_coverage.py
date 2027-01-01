@@ -45,6 +45,12 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(self.counts(summary), (2, 2))
         self.assertEqual(summary["sources"]["backend/src"]["directories"], {"logic": {"covered": 2, "total": 2}})
 
+    def test_an_app_has_a_badge_for_its_core_and_one_for_its_ui(self):
+        core, ui = coverage.LANGUAGES["swift"]["sources"]
+        summary = {"language": "swift", "covered": 95, "total": 200, "sources": {core: {"covered": 90, "total": 100}, ui: {"covered": 5, "total": 100}}}
+        badges = {name: (badge["label"], badge["message"]) for name, badge in coverage.badges_of(summary).items()}
+        self.assertEqual(badges, {"swift-core": ("iOS core", "90.0%"), "swift-ui": ("iOS UI", "5.0%")})
+
     def test_uncompiled_code_counts_as_never_run(self):
         core = self.write("frontends/ios/Sources/RellmCore/A.swift", "a()\n")
         self.write("frontends/ios/Sources/RellmApp/Native/B.swift", "import SwiftUI\n\n// A view\nstruct B {\n    var b = 1\n}\n")
@@ -75,9 +81,8 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(coverage.badge("Rust", {"covered": 75, "total": 100})["color"], "green")
 
     def summary(self, language, covered, run_number, total=100):
-        source = coverage.LANGUAGES[language]["sources"][0]
         count = {"covered": covered, "total": total}
-        content = {"language": language, **count, "sources": {source: {**count, "directories": {"a": count}}}}
+        content = {"language": language, **count, "sources": {source: {**count, "directories": {"a": count}} for source in coverage.LANGUAGES[language]["sources"]}}
         content.update(commit="0123456789", run_number=run_number, date="2027-01-01")
         return self.write(f"{language}-{covered}.json", json.dumps(content))
 
@@ -92,8 +97,8 @@ class CoverageTests(unittest.TestCase):
         coverage.publish(remote, [self.summary("kotlin", 50, 3)])
         coverage.publish(remote, [self.summary("rust", 90, 8)])
         coverage.publish(remote, [self.summary("rust", 10, 6)])  # an older run, finishing late
-        messages = {name: json.loads(self.published(remote, f"badges/{name}.json"))["message"] for name in ("elm", "rust", "kotlin", "overall")}
-        self.assertEqual(messages, {"elm": "20.0%", "rust": "90.0%", "kotlin": "50.0%", "overall": "53.3%"})
+        messages = {name: json.loads(self.published(remote, f"badges/{name}.json"))["message"] for name in ("elm", "rust", "kotlin-core", "kotlin-ui", "overall")}
+        self.assertEqual(messages, {"elm": "20.0%", "rust": "90.0%", "kotlin-core": "50.0%", "kotlin-ui": "50.0%", "overall": "53.3%"})
         self.assertIn("## Android/Kotlin", self.published(remote, "README.md"))
         log = subprocess.run(["git", "-C", remote, "rev-list", "--count", coverage.BRANCH], capture_output=True, text=True)
         self.assertEqual(log.stdout.strip(), "3")

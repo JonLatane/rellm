@@ -565,6 +565,7 @@ private struct TabStrip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("tab-\(item.id)") // (the UI tests find the tabs by it)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

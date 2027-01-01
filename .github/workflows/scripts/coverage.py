@@ -10,7 +10,7 @@ main, publishes only that: a language whose workflow didn't run keeps the number
 
 What is counted, for every language: lines of our own code (LANGUAGES says where it is; generated code and tests are left out) that can
 run, and how many of them ran. The tools disagree about braces, blank lines and comments, so a line only counts if it has a letter or a
-digit outside of a comment. Code that the tests' build doesn't even compile (`uncompiled`) counts as never run.
+digit outside of a comment. Code that no report knows (`uncompiled`) counts as never run.
 
 Standard library only; tested by test_coverage.py.
 """
@@ -31,7 +31,8 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 BRANCH = "coverage-reports"
 
 # In the order they are listed. `sources`: the directories whose code counts, each a row of its own in the report. `exclude`: what in
-# them doesn't. `uncompiled`: the `sources` that no test run compiles, with the extension of their files.
+# them doesn't. `uncompiled`: the `sources` of which the reports may lack whole files, with the extension of their files.
+# `badges`: a badge (file name, label) for each of the `sources`, in place of one for the language.
 LANGUAGES = {
     "elm": {
         "name": "Elm",
@@ -47,13 +48,21 @@ LANGUAGES = {
         "name": "iOS/Swift",
         "sources": ["frontends/ios/Sources/RellmCore", "frontends/ios/Sources/RellmApp"],
         "exclude": ["frontends/ios/Sources/RellmCore/Protos"],
-        # SwiftUI: built by Xcode only, and has no tests.
+        "badges": {
+            "frontends/ios/Sources/RellmCore": ("swift-core", "iOS core"),
+            "frontends/ios/Sources/RellmApp": ("swift-ui", "iOS UI"),
+        },
+        # SwiftUI: built by Xcode only. Counted from its source where no report has it (a file the UI tests' build leaves out).
         "uncompiled": {"frontends/ios/Sources/RellmApp": ".swift"},
     },
     "kotlin": {
         "name": "Android/Kotlin",
         "sources": ["frontends/android/core/src/main/kotlin/org/rellm/core", "frontends/android/app/src/main/java/org/rellm/app"],
         "exclude": [],
+        "badges": {
+            "frontends/android/core/src/main/kotlin/org/rellm/core": ("kotlin-core", "Android core"),
+            "frontends/android/app/src/main/java/org/rellm/app": ("kotlin-ui", "Android UI"),
+        },
         # Where the packages start, since a JaCoCo report names files by package.
         "package_roots": ["frontends/android/core/src/main/kotlin", "frontends/android/app/src/main/java"],
     },
@@ -174,6 +183,14 @@ def badge(label, count):
     return {"schemaVersion": 1, "label": label, "message": percent(count), "color": color}
 
 
+def badges_of(summary):
+    """{file name: badge} of a language."""
+    language = LANGUAGES[summary["language"]]
+    if "badges" not in language:
+        return {summary["language"]: badge(language["name"], summary)}
+    return {name: badge(label, summary["sources"][source]) for source, (name, label) in language["badges"].items()}
+
+
 def table_row(name, count):
     return f"| {name} | {percent(count) if count['total'] else '-'} | {count['covered']:,} | {count['total']:,} |"
 
@@ -193,8 +210,7 @@ def report_page(summaries, overall):
         "# Test coverage",
         "Written by CI on every merge to `main` (`.github/workflows/scripts/coverage.py`); don't edit it. Each language is measured by its "
         "own workflow, which runs only when something it builds changes, so each says which commit it was last measured at. This "
-        "branch's history is the history of these numbers. Generated code isn't counted; the user interfaces are, though few tests touch them "
-        "(the native apps' tests are of their cores: `RellmCore` and `core`).",
+        "branch's history is the history of these numbers. Generated code isn't counted; the user interfaces are.",
         "| | Coverage | Lines run | Lines | Measured |\n|---|---:|---:|---:|---|",
     ]
     for summary in summaries:
@@ -217,7 +233,7 @@ def update_branch_files(directory, new_summaries):
         path.write_text(json.dumps(summary, indent=2) + "\n")
     summaries = [json.loads(path.read_text()) for path in (Path(directory, f"{language}.json") for language in LANGUAGES) if path.exists()]
     overall = {key: sum(summary[key] for summary in summaries) for key in ("covered", "total")}
-    badges = {summary["language"]: badge(LANGUAGES[summary["language"]]["name"], summary) for summary in summaries}
+    badges = {name: content for summary in summaries for name, content in badges_of(summary).items()}
     badges["overall"] = badge("overall", overall)
     Path(directory, "badges").mkdir(exist_ok=True)
     for name, content in badges.items():

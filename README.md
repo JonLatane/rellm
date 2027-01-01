@@ -3,8 +3,10 @@
 ### Test Coverage
 [![Rust test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Frust.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#rust)
 [![Elm test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Felm.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#elm)
-[![iOS/Swift test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fswift.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#iosswift)
-[![Android/Kotlin test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fkotlin.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#androidkotlin)
+[![iOS core test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fswift-core.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#iosswift)
+[![iOS UI test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fswift-ui.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#iosswift)
+[![Android core test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fkotlin-core.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#androidkotlin)
+[![Android UI test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Fkotlin-ui.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#androidkotlin)
 [![Overall test coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FJonLatane%2Frellm%2Fcoverage-reports%2Fbadges%2Foverall.json)](https://github.com/JonLatane/rellm/blob/coverage-reports/README.md#test-coverage)
 
 ### Sites Powered By Rellm

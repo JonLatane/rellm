@@ -262,6 +262,10 @@ raster) -- the app asks for the server's `large` converted size and shows the bu
 `.github/workflows/ios.yml` (only runs when `frontends/ios/**` or `docs/branding/**` changes):
 
 * **Test core (Linux)** -- `swift test` in a `swift:6.2` container.
+* **UI tests** -- opens the app in an iPhone simulator and goes through its tabs, the Accounts panel, Messages, Starred and the
+  composer (`UITests/`, scheme `RellmUITests`), on the made-up accounts and the Rellm brand's live server. They check the app's own
+  controls, never what the server has to show. TestFlight uploads don't wait for it. On a Mac:
+  `scripts/generate.sh && xcodebuild test -project Rellm.xcodeproj -scheme RellmUITests -destination 'platform=iOS Simulator,name=<an iPhone>'`.
 * **Build `<brand>`** (the `xcode-27` runner image: macOS 27, Xcode 27) -- generates the project, runs the tests, builds unsigned for the iOS
   Simulator and for the Mac (Catalyst). Needs no secrets; runs on PRs.
 * **TestFlight `<brand>`** -- on pushes to `main` and manual runs (`Actions -> iOS -> Run workflow`, optionally one
