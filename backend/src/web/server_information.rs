@@ -49,8 +49,8 @@ lazy_static! {
 async fn info_shield(state: &State<RocketState>) -> Result<CacheResponse<Redirect>, Status> {
     let service_version = get_service_version().unwrap().version;
 
-    let mut conn = state.pool.get().unwrap();
-    let server_configuration = get_server_configuration_proto(&mut conn).unwrap();
+    let server_configuration =
+        get_server_configuration_proto(&mut state.pool.get().unwrap()).unwrap();
     let server_info = server_configuration.server_info.as_ref().unwrap();
     // The short name when the server has one, else its full name.
     let server_name = server_configuration.short_name();
@@ -168,9 +168,8 @@ async fn favicon_ico<'a>(
     state: &State<RocketState>,
     host: &rocket::http::uri::Host<'_>,
 ) -> Result<CacheResponse<(ContentType, NamedFile)>, Status> {
-    let mut conn = state.pool.get().unwrap();
     // A subdomain has its own logo (or none) -- never the parent server's.
-    let configuration = crate::web::subdomain_web::request_configuration(&mut conn, host);
+    let configuration = crate::web::subdomain_web::request_configuration(&mut state.pool.get().unwrap(), host);
     let logo = configuration
         .server_info
         .unwrap_or(ServerInfo {
@@ -247,9 +246,8 @@ async fn favicon_png<'a>(
     state: &State<RocketState>,
     host: &rocket::http::uri::Host<'_>,
 ) -> Result<CacheResponse<(ContentType, NamedFile)>, Status> {
-    let mut conn = state.pool.get().unwrap();
     // A subdomain has its own logo (or none) -- never the parent server's.
-    let configuration = crate::web::subdomain_web::request_configuration(&mut conn, host);
+    let configuration = crate::web::subdomain_web::request_configuration(&mut state.pool.get().unwrap(), host);
     let logo = configuration
         .server_info
         .unwrap_or(ServerInfo {

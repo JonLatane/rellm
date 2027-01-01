@@ -140,8 +140,11 @@ pub async fn create_email_message(
     body: Data<'_>,
     state: &State<RocketState>,
 ) -> Result<RawJson<String>, Status> {
-    let mut conn = state.pool.get().map_err(|_| Status::InternalServerError)?;
-    if !stalwart_receiving_enabled(&mut conn) {
+    // A connection is never held across an `.await` here: see `RocketState::pool`.
+    let receiving_enabled = stalwart_receiving_enabled(
+        &mut state.pool.get().map_err(|_| Status::InternalServerError)?,
+    );
+    if !receiving_enabled {
         return Ok(receiving_disabled_response());
     }
 
@@ -169,6 +172,7 @@ pub async fn create_email_message(
         .map(|id| id.to_string())
         .unwrap_or_else(|| format!("<generated-{}@rellm.internal>", Uuid::new_v4()));
 
+    let mut conn = state.pool.get().map_err(|_| Status::InternalServerError)?;
     let mut recipients: Vec<(i64, models::RecipientType)> = vec![];
     for address in payload
         .envelope
@@ -234,12 +238,22 @@ pub async fn create_email_message(
     let messaging_group_id = find_or_create_messaging_group(group_user_ids, &mut conn)
         .map_err(|_| Status::InternalServerError)?;
 
+    drop(conn);
+
     let email_object_storage_path = format!("email/{}.eml", Uuid::new_v4());
     state
         .bucket
         .put_object_with_content_type(&email_object_storage_path, &raw_message, "message/rfc822")
         .await
         .map_err(|_| Status::InternalServerError)?;
+    let mut conn = match state.pool.get() {
+        Ok(conn) => conn,
+        Err(_) => {
+            // Stalwart's retry uploads under a new name, so nothing would ever reclaim this one. Best-effort.
+            state.bucket.delete_object(&email_object_storage_path).await.ok();
+            return Err(Status::InternalServerError);
+        }
+    };
 
     let new_message = models::NewMessage {
         from_user_id: None,

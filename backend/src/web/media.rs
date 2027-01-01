@@ -96,8 +96,9 @@ pub async fn create_media(
     // total (see `logic::server_storage_usage`'s own doc), not necessarily perfectly fresh, but
     // close enough to gate uploads on without an expensive full recompute on every request.
     {
-        let mut config_conn = state.pool.get().unwrap();
-        if let Ok(server_configuration) = get_server_configuration_proto(&mut config_conn) {
+        let server_configuration =
+            get_server_configuration_proto(&mut state.pool.get().unwrap());
+        if let Ok(server_configuration) = server_configuration {
             if let Some(media_settings) = server_configuration.media_settings {
                 let server_usage = media_settings.server_media_usage_bytes as i64;
                 let server_limit = media_settings.server_media_allocation_bytes as i64;

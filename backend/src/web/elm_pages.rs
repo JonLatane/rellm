@@ -12,7 +12,7 @@ use rocket::{
 use rocket_cache_response::CacheResponse;
 
 use crate::{
-    db_connection::PgPooledConnection,
+    db_connection::{PgPool, PgPooledConnection},
     protos::{Event, GetPostsRequest, MediaReference, PostContext, Visibility},
     rpcs,
     web::RocketState,
@@ -267,18 +267,18 @@ pub async fn post(
     origin: &Origin<'_>,
     host: &rocket::http::uri::Host<'_>,
 ) -> CacheResponse<Result<RellmResponder, Status>> {
-    let mut connection = state.pool.get().unwrap();
-    let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
+    // No connection is held across an `.await` here: see `RocketState::pool`.
+    let configuration = crate::web::subdomain_web::request_configuration(&mut state.pool.get().unwrap(), host);
     let context = PreviewContext::new(host, origin.path().as_str(), &configuration.display_name());
     let path = origin.path().as_str().to_string();
-    let summary = post_page_summary(&path, &configuration, &mut connection).await;
+    let summary = post_page_summary(&path, &configuration, &state.pool).await;
     render_elm_index(summary, &context).await
 }
 
 async fn post_page_summary(
     path: &str,
     configuration: &ServerConfiguration,
-    connection: &mut PgPooledConnection,
+    pool: &PgPool,
 ) -> Option<RellmSummary> {
     if let Some(federated) = path_component(path, 2).and_then(|id| parse_federated_id(&id)) {
         return Some(
@@ -286,6 +286,7 @@ async fn post_page_summary(
                 .await,
         );
     }
+    let connection = &mut pool.get().unwrap();
     let post = match federated_path_component(path, 2) {
         Some(FederatedId::Local(post_id)) => get_post(post_id, connection),
         // A post on some other Rellm server: not one this server can look up.

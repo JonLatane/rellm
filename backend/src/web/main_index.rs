@@ -9,8 +9,7 @@ pub async fn main_index(
     state: &State<RocketState>,
     host: &rocket::http::uri::Host<'_>,
 ) -> CacheResponse<Result<RellmResponder, Status>> {
-    let mut connection = state.pool.get().unwrap();
-    let configuration = crate::web::subdomain_web::request_configuration(&mut connection, host);
+    let configuration = crate::web::subdomain_web::request_configuration(&mut state.pool.get().unwrap(), host);
     let server_info = configuration.server_info.unwrap_or_default();
     let server_name = server_info.name.clone().unwrap_or("Rellm".to_string());
     let server_logo = server_info

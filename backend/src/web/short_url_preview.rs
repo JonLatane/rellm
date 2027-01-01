@@ -4,7 +4,7 @@
 //! username-profile summary for them ("Profile - Server"), whatever the link actually pointed at.
 
 use crate::{
-    db_connection::PgPooledConnection,
+    db_connection::{PgPool, PgPooledConnection},
     protos::{PostContext, ServerConfiguration},
 };
 
@@ -31,7 +31,7 @@ pub fn is_short_url_segment(segment: &str) -> bool {
 pub async fn short_url_summary(
     segment: &str,
     configuration: &ServerConfiguration,
-    connection: &mut PgPooledConnection,
+    pool: &PgPool,
 ) -> Option<RellmSummary> {
     let id: String = segment.chars().skip(1).collect();
     if id.is_empty() {
@@ -47,7 +47,8 @@ pub async fn short_url_summary(
             .await,
         );
     }
-    rellm_short_url_summary(&id, configuration, connection)
+    // Only now: a connection must never be held across the lookup above.
+    rellm_short_url_summary(&id, configuration, &mut pool.get().unwrap())
 }
 
 /// The Rellm half of `short_url_summary`, which only touches the database: the Post/Event `id` names, as
