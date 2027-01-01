@@ -39,6 +39,26 @@ final class AppRouteTests: XCTestCase {
         XCTAssertEqual(path, [thread])
     }
 
+    func testDeletingAnAccountGoesBackToBeforeItsProfile() {
+        let jon = RellmAccount(host: "rellm.org", userId: "u1", username: "jon", refreshToken: "r")
+        let post = AppRoute.post(host: "rellm.org", id: "p")
+        let edit = AppRoute.editProfile(accountId: jon.id)
+        let namesake = AppRoute.profile(.rellm(username: "jon", host: "other.example"))
+        func left(_ path: [AppRoute]) -> [AppRoute] {
+            var path = path
+            path.leavePages(ofDeleted: jon, mainHost: "rellm.org")
+            return path
+        }
+        let byId = AppRoute.profile(.rellmUser(id: "u1", host: "Rellm.org"))
+        XCTAssertEqual(left([post, byId, edit]), [post])
+        XCTAssertEqual(left([.profile(.rellm(username: "Jon", host: nil)), edit]), [])
+        XCTAssertEqual(left([edit]), [])
+        // Back to before the *first* time it was opened: nothing under it can lead to the deleted profile.
+        XCTAssertEqual(left([post, byId, post, byId, edit]), [post])
+        XCTAssertEqual(left([namesake, .userList(host: "rellm.org", userId: "u1", kind: .followers)]), [namesake])
+        XCTAssertEqual(left([post, namesake]), [post, namesake])
+    }
+
     func testOtherHostsAndOtherPathsAreLeftToTheBrowser() {
         XCTAssertNil(route("https://evil.example/post/abc"))
         XCTAssertNil(route("https://rellm.org/about"))
