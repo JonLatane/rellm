@@ -1,11 +1,11 @@
 module Support.App exposing
     ( App
-    , click
     , clickIn
     , clickNth
     , clickText
     , clickTitled
     , fill
+    , editor
     , flip
     , hides
     , holds
@@ -17,6 +17,7 @@ module Support.App exposing
     , page
     , settingIsOn
     , setup
+    , reads
     , sees
     , Setup
     , shared
@@ -49,6 +50,7 @@ import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts
 import Support.FakeKey as FakeKey
 import Support.World as World exposing (Viewer(..))
+import Test exposing (Test, test)
 import Test.Html.Event as Event
 import Test.Html.Query as Query
 import Test.Html.Selector as Selector exposing (Selector)
@@ -380,3 +382,39 @@ settingIsOn label =
         (\model ->
             (html model |> settingsRow (featureRow label) "input" |> Query.has [ Selector.checked True ]) == Expect.pass
         )
+
+
+{-| A Markdown text is on the page (an element of its own draws it, so it isn't text in the page).
+-}
+reads : String -> App -> Expectation
+reads markdown =
+    sees [ Selector.tag "main", Selector.containing [ Selector.attribute (Attributes.property "content" (Encode.string markdown)) ] ]
+
+
+{-| The life of a small editor on a page: what it shows once opened (and typed in), that Cancel puts it away, that a save
+refused with "not today" says so, and what the page shows after one that is accepted.
+-}
+editor :
+    { start : () -> App
+    , edit : App -> App
+    , editing : App -> Expectation
+    , refuse : App -> App
+    , accept : App -> App
+    , accepted : App -> Expectation
+    }
+    -> String
+    -> Test
+editor config name =
+    test name <|
+        \_ ->
+            config.start ()
+                |> config.edit
+                |> Expect.all
+                    [ config.editing
+                    , clickText "Cancel" >> lacks [ Selector.tag "main", Selector.containing [ Selector.tag "button", Selector.containing [ Selector.text "Cancel" ] ] ]
+                    , clickText "Save"
+                        >> Expect.all
+                            [ config.refuse >> shows [ "not today" ]
+                            , config.accept >> config.accepted
+                            ]
+                    ]

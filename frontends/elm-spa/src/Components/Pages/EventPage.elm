@@ -1,6 +1,7 @@
 module Components.Pages.EventPage exposing
     ( Model
-    , Msg
+    , Msg(..)
+    , RsvpSettingEdit(..)
     , fromShared
     , init
     , occasionUrlChanged

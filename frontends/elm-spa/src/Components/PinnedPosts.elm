@@ -1,4 +1,4 @@
-module Components.PinnedPosts exposing (Model, Msg, init, shownPosts, subscriptions, syncIds, update, view)
+module Components.PinnedPosts exposing (Model, Msg(..), init, shownPosts, subscriptions, syncIds, update, view)
 
 {-| Fetches and renders `CustomHomePage.pinned_post_ids` -- the Posts `mainFrontendHost`'s admin has
 pinned to the top of the Home page, above whatever `Pages.Home_`'s `home.target` otherwise renders

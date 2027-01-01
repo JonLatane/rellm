@@ -1,4 +1,4 @@
-module Pages.Home_ exposing (Model, Msg, fromShared, page)
+module Pages.Home_ exposing (Model, Msg(..), fromShared, page)
 
 {-| `/` -- upcoming events plus recent posts from every enabled server (the `Feed` variant), unless
 `mainFrontendHost`'s own `ServerConfiguration.customTabs.home` overrides Home (`UI.CustomNav.homeConfig`,

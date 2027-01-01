@@ -1,6 +1,6 @@
 module Components.Rsvps exposing
     ( Model
-    , Msg
+    , Msg(..)
     , Outcome
     , ViewConfig
     , init

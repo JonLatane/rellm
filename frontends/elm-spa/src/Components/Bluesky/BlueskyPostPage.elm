@@ -1,4 +1,4 @@
-module Components.Bluesky.BlueskyPostPage exposing (Model, Msg, fromShared, init, subscriptions, title, update, view)
+module Components.Bluesky.BlueskyPostPage exposing (Model, Msg(..), fromShared, init, subscriptions, title, update, view)
 
 {-| A single Bluesky post. No visibility/moderation/sync-destination affordances (none of that makes sense for
 a post Rellm doesn't own), but with a connected Bluesky account the viewer can reply to it and to any post in

@@ -15,8 +15,8 @@ module Support.World exposing
     , media
     , mediaReference
     , mona
+    , networks
     , now
-    , occasion
     , otherHost
     , post
     , postsResponse
@@ -297,6 +297,52 @@ event id by title starts =
 eventsResponse : List Event -> GetEventsResponse
 eventsResponse events =
     { events = events, hasNextPage = Just False }
+
+
+{-| What the browser also keeps when the viewer has connected their Bluesky (`ada.sky.test`) and Mastodon (`ada@masto.test`) accounts.
+-}
+networks : List ( String, Encode.Value )
+networks =
+    [ ( "blueskyAccounts"
+      , Encode.object
+            [ ( "accounts"
+              , Encode.list identity
+                    [ Encode.object
+                        [ ( "handle", Encode.string "ada.sky.test" )
+                        , ( "accessToken", Encode.string "sky-access" )
+                        , ( "refreshToken", Encode.string "sky-refresh" )
+                        , ( "enabled", Encode.bool True )
+                        , ( "displayName", Encode.string "Ada of the Sky" )
+                        , ( "sortOrder", Encode.int 0 )
+                        , ( "pdsHost", Encode.string "pds.sky.test" )
+                        ]
+                    ]
+              )
+            , ( "appViews", Encode.list identity [] )
+            ]
+      )
+    , ( "mastodonAccountsAndServers"
+      , Encode.object
+            [ ( "accounts"
+              , Encode.list identity
+                    [ Encode.object
+                        [ ( "instanceHost", Encode.string "masto.test" )
+                        , ( "accessToken", Encode.string "masto-access" )
+                        , ( "clientId", Encode.string "client" )
+                        , ( "username", Encode.string "ada" )
+                        , ( "sortOrder", Encode.int 1 )
+                        ]
+                    ]
+              )
+            , ( "browsedInstances"
+              , Encode.list identity
+                    [ Encode.object
+                        [ ( "host", Encode.string "toot.test" ), ( "enabled", Encode.bool True ), ( "displayName", Encode.string "Toot Town" ), ( "sortOrder", Encode.int 2 ) ]
+                    ]
+              )
+            ]
+      )
+    ]
 
 
 {-| A file of `by`'s, e.g. `media "m1" ada "image/png"`.

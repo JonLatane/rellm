@@ -1,6 +1,6 @@
 module Components.Pages.PostPage exposing
     ( Model
-    , Msg
+    , Msg(..)
     , fromShared
     , init
     , loadedEventPost

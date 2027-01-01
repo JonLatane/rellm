@@ -1,7 +1,10 @@
 module Components.Pages.PostsPage exposing
-    ( FeedSource(..)
+    ( FeedResult(..)
+    , FeedSource(..)
     , Model
-    , Msg
+    , Msg(..)
+    , PostsSort(..)
+    , PostsTab(..)
     , exportButtonView
     , sortHeadingView
     , federatedAuthorsChanged
