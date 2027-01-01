@@ -144,7 +144,7 @@ pub fn create_uploaded_media(
 /// and the periodic recounts put the numbers right.
 pub fn count_uploaded_media(user_id: i64, bytes: i64, conn: &mut PgPooledConnection) {
     if let Err(e) = update_media_storage_used(user_id, conn) {
-        log::error!("Failed to update media_storage_bytes_used for user {user_id}: {:?}", safe_error(&e));
+        log::error!("Failed to update media_storage_bytes_used after an upload: {:?}", safe_error(&e));
     }
     if let Err(e) = adjust_server_media_usage_bytes(conn, bytes) {
         log::error!("Failed to adjust server_media_usage_bytes after an upload: {:?}", safe_error(&e));
