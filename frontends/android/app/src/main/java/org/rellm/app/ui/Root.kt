@@ -114,6 +114,7 @@ import org.rellm.core.NavigationTab
 import org.rellm.core.PredefinedPage
 import org.rellm.core.ServerBranding
 import org.rellm.core.TabLinks
+import org.rellm.core.content.ProfileRef
 
 /** One entry of the tab bar: the always-first Home, then the server's own tabs. */
 data class AppTab(val id: String, val title: String, val target: NavigationTab.Target?, val tab: NavigationTab?, val icon: ImageVector) {
@@ -130,6 +131,9 @@ data class AppTab(val id: String, val title: String, val target: NavigationTab.T
             NavigationTab.Target.Profile -> "profile"
             null -> "other"
         }
+
+    /** The person a profile tab shows (its path is their name), on the app's own server; null for any other tab. */
+    fun profile(mainHost: String): ProfileRef? = if (target == NavigationTab.Target.Profile) ProfileRef.Rellm(tab?.path.orEmpty().trim('/'), mainHost) else null
 }
 
 /** The test tag of the Accounts button (the app bar's, or the sidebar's): how the Play Store images job (`scripts/store/capture.py`) finds it. */

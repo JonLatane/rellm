@@ -718,9 +718,10 @@ private struct EditProfileForm: View {
                             guard let data = session.dataSource(host: model.account.host, account: model.account.id) else { return }
                             do {
                                 try await data.deleteAccount(userId: model.account.userId)
-                                await session.accounts.remove(accountId: model.account.id)
+                                // Back past the profile, which is gone too (`TabPage` closes this page with it), before the account goes.
+                                session.deletedAccount = model.account
+                                await session.accounts.forgetDeleted(accountId: model.account.id)
                                 await session.reload()
-                                dismiss()
                             } catch {
                                 model.error = WriteFailure.message(for: error)
                             }

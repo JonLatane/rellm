@@ -577,6 +577,13 @@ actor AccountService {
         update { $0.setEnabled(enabled, accountId: accountId) }
     }
 
+    /// Forgets a Rellm account whose user was just deleted (its sessions went with it, so there is nothing to sign out of).
+    func forgetDeleted(accountId: String) {
+        update { $0.rellm.removeAll { $0.id == accountId } }
+        notePushForgotten(accountId)
+    }
+
+    /// Takes a Mastodon or Bluesky account off this device. (A Rellm account is signed out instead: `signOut`.)
     func remove(accountId: String) {
         update { book in
             book.mastodon.removeAll { $0.id == accountId }

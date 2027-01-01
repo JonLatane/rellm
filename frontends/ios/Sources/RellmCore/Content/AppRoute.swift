@@ -124,4 +124,36 @@ extension [AppRoute] {
         removeLast()
         return true
     }
+
+    /// `account`'s user was deleted: closes the first page that is theirs and every page opened from it, so the stack shows what the
+    /// reader would have gone back to from the profile. A stack with no page of theirs is left as it is.
+    mutating func leavePages(ofDeleted account: RellmAccount, mainHost: String) {
+        guard let first = firstIndex(where: { $0.isPage(of: account, mainHost: mainHost) }) else { return }
+        removeSubrange(first...)
+    }
+}
+
+extension AppRoute {
+    /// Whether this page is about `account`'s own user (their profile, its editor, their lists of people).
+    func isPage(of account: RellmAccount, mainHost: String) -> Bool {
+        switch self {
+        case .profile(let ref): return ref.isProfile(of: account, mainHost: mainHost)
+        case .editProfile(let accountId): return accountId == account.id
+        case .userList(let host, let userId, _): return userId == account.userId && host.caseInsensitiveCompare(account.host) == .orderedSame
+        default: return false
+        }
+    }
+}
+
+extension ProfileRef {
+    /// Whether this names `account`'s own user. (`mainHost`: the server a name with no host is on.)
+    func isProfile(of account: RellmAccount, mainHost: String) -> Bool {
+        switch self {
+        case .rellm(let username, let host):
+            return username.caseInsensitiveCompare(account.username) == .orderedSame
+                && (host ?? mainHost).caseInsensitiveCompare(account.host) == .orderedSame
+        case .rellmUser(let id, let host, _): return id == account.userId && host.caseInsensitiveCompare(account.host) == .orderedSame
+        case .mastodon, .bluesky: return false
+        }
+    }
 }
