@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use diesel::sql_types::{BigInt, Binary, Text, Timestamp};
 use diesel::*;
-use tonic::transport::Server;
+use tonic::transport::{server::TcpIncoming, Server};
 use tonic::{Request, Response, Status};
 use usearch::ffi::{IndexOptions, MetricKind, ScalarKind};
 use usearch::{new_index, Index};
@@ -357,11 +357,11 @@ impl VectorSearchService for VectorSearchServiceImpl {
     }
 }
 
-pub async fn serve(addr: std::net::SocketAddr, indexes: Arc<VectorIndexes>, secret: Option<String>) -> anyhow::Result<()> {
-    log::info!("Vector search service listening on {} (model {}).", addr, indexes.spec().id);
+pub async fn serve(incoming: TcpIncoming, indexes: Arc<VectorIndexes>, secret: Option<String>) -> anyhow::Result<()> {
+    log::info!("Vector search service listening on {} (model {}).", incoming.local_addr()?, indexes.spec().id);
     Server::builder()
         .add_service(VectorSearchServiceServer::new(VectorSearchServiceImpl::new(indexes, secret)))
-        .serve(addr)
+        .serve_with_incoming(incoming.with_nodelay(Some(true)))
         .await?;
     Ok(())
 }

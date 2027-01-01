@@ -50,7 +50,7 @@ async fn main() {
         .expect("model loading task")
         .expect("failed to load the embedding model");
     if query_threads == 0 {
-        model_service::serve(addr, embedder, secret).await.expect("embedding service failed");
+        model_service::serve(listen(addr), embedder, secret).await.expect("embedding service failed");
         return;
     }
     // A second copy for search queries (the weights are a mapped file, so they are not held twice).
@@ -58,5 +58,9 @@ async fn main() {
         .await
         .expect("model loading task")
         .expect("failed to load the embedding model for queries");
-    model_service::serve_with_query_model(addr, embedder, queries, secret).await.expect("embedding service failed");
+    model_service::serve_with_query_model(listen(addr), embedder, queries, secret).await.expect("embedding service failed");
+}
+
+fn listen(addr: std::net::SocketAddr) -> tonic::transport::server::TcpIncoming {
+    tonic::transport::server::TcpIncoming::bind(addr).expect("RELLM_EMBEDDING_SERVICE_ADDR can't be listened on")
 }

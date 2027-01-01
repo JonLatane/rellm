@@ -59,5 +59,6 @@ async fn main() {
             .spawn(move || critical_thread("The indexer", || run_indexer(indexes, pool, follow_cluster_model)))
             .expect("failed to start the indexer thread");
     }
-    serve(addr, indexes, secret).await.expect("vector search service failed");
+    let incoming = tonic::transport::server::TcpIncoming::bind(addr).expect("vector search service can't listen");
+    serve(incoming, indexes, secret).await.expect("vector search service failed");
 }
