@@ -34,10 +34,10 @@ pub async fn elm_username_or_custom_tab(
 ) -> CacheResponse<Result<RellmResponder, Status>> {
     // (Not logged: a path like `/username` names a person.)
     // TODO: Preload social link data (i.e., <meta property="og:title" ... />) for this user.
-    let mut connection = state.pool.get().unwrap();
     // Subdomain-aware, like every other preview route: the site being shared, not its parent.
+    // No connection is held across an `.await` here: see `RocketState::pool`.
     let configuration =
-        crate::web::subdomain_web::request_configuration(&mut connection, host);
+        crate::web::subdomain_web::request_configuration(&mut state.pool.get().unwrap(), host);
     let server_info = configuration.server_info.clone().unwrap_or_default();
     let short_name = configuration.short_name();
     let context = PreviewContext::new(
@@ -76,11 +76,12 @@ pub async fn elm_username_or_custom_tab(
     // points at (see `short_url_preview`), not a "Profile".
     if matched_tab.is_none() && is_short_url_segment(&path_segment) {
         let summary =
-            short_url_summary(&path_segment, &configuration, &mut connection)
+            short_url_summary(&path_segment, &configuration, &state.pool)
                 .await;
         return render_elm_index(summary, &context).await;
     }
 
+    let mut connection = state.pool.get().unwrap();
     let (page_title, description, avatar) = match matched_tab
         .and_then(|ct| ct.target.as_ref())
     {
@@ -228,6 +229,8 @@ pub async fn elm_username_or_custom_tab(
             }
         }
     };
+
+    drop(connection);
 
     let title = Some(format!("{} - {}", page_title, server_name));
 

@@ -4,7 +4,8 @@
 
 use std::time::{Duration, Instant};
 
-use diesel::Connection;
+use diesel::r2d2::{ConnectionManager, Pool};
+use diesel::{Connection, PgConnection};
 use serde_json::json;
 
 use crate::protos::*;
@@ -340,13 +341,19 @@ async fn short_url_summary_sends_federated_ids_to_the_federated_previews_and_ign
 {
     // No database access on these paths (and `get_server_configuration_proto` would *create* a configuration row
     // outside a transaction, leaking state into other specs), so an in-memory configuration is all this needs.
-    let mut conn = test_conn();
+    // A pool with nothing to give (never connected), so a lookup that asked it for a connection would panic: the
+    // federated previews must not hold -- or even take -- one while they wait on another network.
+    let pool = Pool::builder()
+        .connection_timeout(Duration::from_millis(1))
+        .build_unchecked(ConnectionManager::<PgConnection>::new(
+            "postgres://127.0.0.1:1/none",
+        ));
     let configuration = ServerConfiguration::default();
     // Mastodon is never looked up, so this needs no network either.
     let summary = short_url_summary(
         "~117462924798124768@mastodon:mastodon.world",
         &configuration,
-        &mut conn,
+        &pool,
     )
     .await
     .expect("a summary");
@@ -359,7 +366,7 @@ async fn short_url_summary_sends_federated_ids_to_the_federated_previews_and_ign
     assert_eq!(summary.description, None);
 
     assert!(
-        short_url_summary("~", &configuration, &mut conn)
+        short_url_summary("~", &configuration, &pool)
             .await
             .is_none()
     );
