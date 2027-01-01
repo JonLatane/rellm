@@ -3,103 +3,124 @@ import XCTest
 @testable import RellmCore
 
 final class SVGDocumentTests: XCTestCase {
-    private let badge = """
-        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="104" height="20" role="img" aria-label="license: MIT">\
-        <title>license: MIT</title><linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1" stop-opacity=".1"/></linearGradient>\
-        <clipPath id="r"><rect width="104" height="20" rx="3" fill="#fff"/></clipPath>\
-        <g clip-path="url(#r)"><rect width="51" height="20" fill="#555"/><rect x="51" width="53" height="20" fill="#97ca00"/><rect width="104" height="20" fill="url(#s)"/></g>\
-        <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110"><text x="265" y="140" transform="scale(.1)" fill="#fff" textLength="410">license</text>\
-        <image x="5" y="3" width="14" height="14" xlink:href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/></g></svg>
-        """
+    private func prepare(_ svg: String) -> SVGDocument.Prepared? {
+        SVGDocument.prepare(Data(svg.utf8)) { _, data in ("image/png", data) }
+    }
 
-    func testReadsABadge() throws {
-        let root = try XCTUnwrap(SVGDocument.parse(Data(badge.utf8)))
-        XCTAssertEqual(root.name, "svg")
-        XCTAssertEqual(root["width"], "104")
-        XCTAssertEqual(root.children.map(\.name), ["title", "linearGradient", "clipPath", "g", "g"])
-        let ids = root.elementsByID()
-        XCTAssertEqual(ids["s"]?.children.count, 2)
-        XCTAssertEqual(ids["r"]?.children.first?["rx"], "3")
-        let text = try XCTUnwrap(root.children[4].children.first)
-        XCTAssertEqual(text.name, "text")
-        XCTAssertEqual(text.text, "license")
-        // `xlink:href` reads as `href`.
-        XCTAssertEqual(root.children[4].children[1]["href"]?.hasPrefix("data:image/svg+xml"), true)
+    private func text(_ svg: String) throws -> String {
+        String(decoding: try XCTUnwrap(prepare(svg)).data, as: UTF8.self)
+    }
+
+    /// GitHub's workflow badges: the words are in `<tspan>`s, which the app's first reader left out.
+    func testAGitHubBadgeKeepsItsWords() throws {
+        let badge = """
+            <svg xmlns="http://www.w3.org/2000/svg" width="156" height="20"><g fill="none" font-family="&#39;DejaVu Sans&#39;,Verdana" font-size="11">
+            <text fill="#FFFFFF">
+              <tspan x="22.1981982" y="14">Server CI/CD &amp; more</tspan>
+            </text></g></svg>
+            """
+        let prepared = try text(badge)
+        XCTAssertTrue(prepared.hasPrefix(#"<svg height="20" width="156" xmlns="http://www.w3.org/2000/svg"><g fill="none" font-family="'DejaVu Sans',Verdana" font-size="11">"#), prepared)
+        XCTAssertTrue(prepared.contains(#"<tspan x="22.1981982" y="14">Server CI/CD &amp; more</tspan>"#), prepared)
+        XCTAssertEqual(prepare(badge)?.appliesFilters, true)
+    }
+
+    func testEmbeddedImagesAreReplaced() throws {
+        var types: [String] = []
+        let svg = """
+            <svg><image xlink:href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/><image href='data:image/svg+xml,%3Csvg/%3E'/>\
+            <image href="data:image/gif;base64,QUJD"/><a href="https://example.com"/></svg>
+            """
+        let prepared = try XCTUnwrap(
+            SVGDocument.prepare(Data(svg.utf8)) { type, data in
+                types.append("\(type) \(String(decoding: data, as: UTF8.self))")
+                return type == "image/gif" ? nil : ("image/png", Data("png".utf8))
+            })
+        XCTAssertEqual(types, ["image/svg+xml <svg></svg>", "image/svg+xml <svg/>", "image/gif ABC"])
+        XCTAssertEqual(
+            String(decoding: prepared.data, as: UTF8.self),
+            """
+            <svg><image xlink:href="data:image/png;base64,cG5n"></image><image href="data:image/png;base64,cG5n"></image>\
+            <image href=""></image><a href="https://example.com"></a></svg>
+            """)
+    }
+
+    func testOnlySoManyEmbeddedImagesAreDrawn() throws {
+        let images = String(repeating: #"<image href="data:image/png;base64,QUJD"/>"#, count: SVGDocument.maxEmbeddedImages + 5)
+        XCTAssertEqual(try text("<svg>\(images)</svg>").components(separatedBy: #"href="""#).count - 1, 5)
+    }
+
+    /// However its address is spelled, an image inside the document is checked before it is handed over.
+    func testAnEmbeddedImageCannotBeHidden() throws {
+        let declared = #"<!DOCTYPE svg [<!ENTITY x "data:image/png;base64,QUJD">]>"#
+        for hidden in [
+            #"<svg><image href="&#100;ata:image/png;base64,QUJD"/></svg>"#, #"<svg><image xlink:href="data&#x3A;image/png;base64,QUJD"/></svg>"#,
+            #"<svg><image href="&#10;DATA:image/png;base64,QUJD"/></svg>"#, #"<svg><image href="https://x.org/#data:image/png;base64,QUJD"/></svg>"#,
+            declared + #"<svg><image href="&x;"/></svg>"#,
+        ] {
+            let prepared = SVGDocument.prepare(Data(hidden.utf8)) { _, _ in nil }
+            XCTAssertFalse(String(decoding: try XCTUnwrap(prepared, hidden).data, as: UTF8.self).contains("QUJD"), hidden)
+        }
+        // Illustrator declares entities for its namespaces.
+        XCTAssertTrue(try text(#"<!DOCTYPE svg [<!ENTITY ns "http://www.w3.org/2000/svg">]><svg xmlns="&ns;"/>"#).contains(#"xmlns="http://www.w3.org/2000/svg""#))
+    }
+
+    func testWhatIsWrittenReadsBackTheSame() throws {
+        let svg = ##"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text a="1&#10;2 &quot;&lt;">a &lt;b&gt; &amp;amp; <![CDATA[<c>]]></text><use xlink:href="#d"/></svg>"##
+        let once = try text(svg)
+        XCTAssertEqual(
+            once,
+            ##"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text a="1&#10;2 &quot;&lt;">a &lt;b&gt; &amp;amp; &lt;c&gt;</text><use xlink:href="#d"></use></svg>"##)
+        XCTAssertEqual(try text(once), once)
     }
 
     func testRefusesWhatIsNotSVG() {
-        XCTAssertNil(SVGDocument.parse(Data("<html></html>".utf8)))
-        XCTAssertNil(SVGDocument.parse(Data("not xml".utf8)))
-        XCTAssertTrue(SVGDocument.looksLikeSVG(Data(badge.utf8)))
+        XCTAssertNil(prepare("<html></html>"))
+        XCTAssertNil(prepare("not xml"))
+        XCTAssertTrue(SVGDocument.looksLikeSVG(Data("<?xml version=\"1.0\"?><svg/>".utf8)))
         XCTAssertFalse(SVGDocument.looksLikeSVG(Data([0x89, 0x50, 0x4E, 0x47])))
     }
 
-    func testStyleAttributeWinsOverAttributes() throws {
-        let root = try XCTUnwrap(SVGDocument.parse(Data(#"<svg><rect fill="red" style="fill:#00ff00; opacity: .5"/></svg>"#.utf8)))
-        XCTAssertEqual(root.children[0]["fill"], "#00ff00")
-        XCTAssertEqual(root.children[0]["opacity"], ".5")
+    func testCostlyDocumentsAreRefused() {
+        XCTAssertNil(prepare("<svg>" + String(repeating: "<g/>", count: SVGDocument.maxElements) + "</svg>"))
+        XCTAssertNil(
+            prepare(
+                "<svg>" + String(repeating: "<g>", count: SVGDocument.maxDepth) + String(repeating: "</g>", count: SVGDocument.maxDepth)
+                    + "</svg>"))
+        let long = String(repeating: "1 ", count: SVGDocument.maxPathBytes)
+        XCTAssertNil(prepare("<svg><path d=\"\(long)\"/></svg>"))
+        XCTAssertNil(prepare("<svg><polygon points=\"\(long)\"/></svg>"))
+        // However many spans the text is cut into.
+        let span = "<tspan>" + String(repeating: "a", count: 1000) + "</tspan>"
+        XCTAssertNil(prepare("<svg><text>" + String(repeating: span, count: 20) + "</text></svg>"))
+        XCTAssertNil(prepare("<svg><!--" + String(repeating: "x", count: SVGDocument.maxBytes) + "--></svg>"))
     }
 
-    func testLengthsAndPaints() {
-        XCTAssertEqual(SVGDocument.length("14px"), 14)
-        XCTAssertEqual(SVGDocument.length("50%", reference: 200), 100)
-        XCTAssertNil(SVGDocument.length("auto"))
-        XCTAssertEqual(SVGDocument.numbers("0 0,104 20"), [0, 0, 104, 20])
-        XCTAssertEqual(SVGDocument.paint("none"), SVGDocument.Paint.none)
-        XCTAssertEqual(SVGDocument.paint("url(#s)"), .reference("s"))
-        XCTAssertEqual(SVGDocument.paint("#fff"), .color(.init(red: 1, green: 1, blue: 1)))
-        XCTAssertEqual(SVGDocument.paint("#97ca00"), .color(.init(red: 151.0 / 255, green: 202.0 / 255, blue: 0)))
-        XCTAssertEqual(SVGDocument.paint("rgb(255, 0, 0)"), .color(.init(red: 1, green: 0, blue: 0)))
-        XCTAssertNil(SVGDocument.paint("no-such-color"))
+    func testFiltersAreAppliedOnlyWhereTheirCostIsBounded() {
+        let shadow = #"<filter id="f"><feDropShadow/></filter>"#
+        let filtered = #"<rect filter="url(#f)"/>"#
+        XCTAssertEqual(prepare("<svg>\(shadow)\(filtered)</svg>")?.appliesFilters, true)
+        XCTAssertEqual(prepare("<svg>\(shadow)\(String(repeating: filtered, count: 9))</svg>")?.appliesFilters, false)
+        XCTAssertEqual(prepare("<svg>\(shadow)\(filtered)<use href=\"#a\"/></svg>")?.appliesFilters, false)
+        XCTAssertEqual(prepare("<svg><filter><feTurbulence/></filter>\(filtered)</svg>")?.appliesFilters, false)
+        XCTAssertEqual(prepare("<svg><style>rect { filter: url(#f) }</style>\(shadow)</svg>")?.appliesFilters, false)
+        XCTAssertEqual(prepare("<svg><style>rect { fil/**/ter: url(#f) }</style>\(shadow)</svg>")?.appliesFilters, false)
+        XCTAssertEqual(prepare("<svg><style><![CDATA[rect { filter: blur(2px) }]]></style></svg>")?.appliesFilters, false)
     }
 
-    func testTransforms() {
-        XCTAssertEqual(SVGDocument.transform("scale(.1)"), [0.1, 0, 0, 0.1, 0, 0])
-        XCTAssertEqual(SVGDocument.transform("translate(5 3)"), [1, 0, 0, 1, 5, 3])
-        // Applied left to right: translate, then scale (so the translation is scaled too).
-        XCTAssertEqual(SVGDocument.transform("scale(2) translate(5 3)"), [2, 0, 0, 2, 10, 6])
-        XCTAssertEqual(SVGDocument.transform(nil), [1, 0, 0, 1, 0, 0])
+    func testEmbeddedFontsAreNotLoaded() throws {
+        for rule in ["@Font-Face", "&#64;font-face", "@/**/font-face", "<![CDATA[@font-face]]>"] {
+            let prepared = try text("<svg><style>\(rule) { src: url(data:font/woff2;base64,QUJD) }</style></svg>")
+            XCTAssertTrue(prepared.contains("<style>@ignored-"), prepared)
+        }
     }
 
     func testDataURIs() throws {
         let svg = try XCTUnwrap(SVGDocument.dataURI("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="))
         XCTAssertEqual(svg.mediaType, "image/svg+xml")
         XCTAssertEqual(String(decoding: svg.data, as: UTF8.self), "<svg></svg>")
-        let plain = try XCTUnwrap(SVGDocument.dataURI("data:image/svg+xml,%3Csvg%2F%3E"))
+        let plain = try XCTUnwrap(SVGDocument.dataURI("data:image/svg+xml;utf8,%3Csvg%2F%3E"))
         XCTAssertEqual(String(decoding: plain.data, as: UTF8.self), "<svg/>")
         XCTAssertNil(SVGDocument.dataURI("https://example.com/a.svg"))
-    }
-
-    func testMalformedColorsAreRefusedNotTrapped() {
-        XCTAssertNil(SVGDocument.color("rgb)1,2,3("))
-        XCTAssertNil(SVGDocument.color("rgb(1,2"))
-        XCTAssertNil(SVGDocument.color("rgb(1,2)"))
-        XCTAssertEqual(SVGDocument.color("rgb(0, 128, 255)"), .init(red: 0, green: 128.0 / 255, blue: 1))
-        XCTAssertNil(SVGDocument.paint("url)#a("))
-    }
-
-    func testReferenceIDsKeepTheirCase() throws {
-        XCTAssertEqual(SVGDocument.paint("url(#MyGradient)"), .reference("MyGradient"))
-        let root = try XCTUnwrap(SVGDocument.parse(Data(#"<svg><linearGradient id="MyGradient"/></svg>"#.utf8)))
-        XCTAssertNotNil(root.elementsByID()["MyGradient"])
-    }
-
-    func testTooBigOrTooDeepDocumentsAreRefused() {
-        let many = "<svg>" + String(repeating: "<rect/>", count: SVGDocument.maxElements + 1) + "</svg>"
-        XCTAssertNil(SVGDocument.parse(Data(many.utf8)))
-        let deep = "<svg>" + String(repeating: "<g>", count: SVGDocument.maxDepth + 1) + String(repeating: "</g>", count: SVGDocument.maxDepth + 1) + "</svg>"
-        XCTAssertNil(SVGDocument.parse(Data(deep.utf8)))
-        let bigPath = "<svg><path d=\"" + String(repeating: "M0 0 ", count: SVGDocument.maxPathBytes) + "\"/></svg>"
-        XCTAssertNil(SVGDocument.parse(Data(bigPath.utf8)))
-        XCTAssertNil(SVGDocument.parse(Data(repeating: 0x20, count: SVGDocument.maxBytes + 1)))
-        XCTAssertNotNil(SVGDocument.parse(Data("<svg><g><rect/></g></svg>".utf8)))
-    }
-
-    func testPointsAndTextAreBounded() throws {
-        let points = "<svg><polygon points=\"" + String(repeating: "0,0 ", count: SVGDocument.maxPathBytes) + "\"/></svg>"
-        XCTAssertNil(SVGDocument.parse(Data(points.utf8)))
-        let label = String(repeating: "x", count: SVGDocument.maxTextBytes * 3)
-        let root = try XCTUnwrap(SVGDocument.parse(Data("<svg><text>\(label)</text></svg>".utf8)))
-        XCTAssertLessThanOrEqual(root.children[0].text.utf8.count, SVGDocument.maxTextBytes)
     }
 }
