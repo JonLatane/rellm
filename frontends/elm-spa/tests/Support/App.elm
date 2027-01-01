@@ -1,5 +1,6 @@
 module Support.App exposing
     ( App
+    , Area
     , clickIn
     , clickNth
     , clickText
@@ -27,6 +28,7 @@ module Support.App exposing
     , title
     , typeNth
     , type_
+    , within
     )
 
 {-| Runs the whole app (`Main`) in a test: open an address, click and type, hand it what the servers answer, and look at the page.
@@ -343,6 +345,55 @@ lacks selectors app =
 
         Err problem ->
             Expect.fail problem
+
+
+{-| What a test can do with one part of the page that isn't the page itself: a panel, a dialog, the navigation.
+-}
+type alias Area =
+    { shows : List String -> App -> Expectation
+    , hides : List String -> App -> Expectation
+    , sees : List Selector -> App -> Expectation
+    , lacks : List Selector -> App -> Expectation
+    , clickText : String -> App -> App
+    , click : List Selector -> App -> App
+    , type_ : String -> List Selector -> App -> App
+    , change : Encode.Value -> List Selector -> App -> App
+    }
+
+
+within : List Selector -> Area
+within container =
+    let
+        found : Query.Single Main.Msg -> Query.Single Main.Msg
+        found =
+            Query.findAll container >> Query.first
+
+        expect : (Query.Single Main.Msg -> Expectation) -> App -> Expectation
+        expect expectation app =
+            case app of
+                Ok model ->
+                    expectation (found (html model))
+
+                Err problem ->
+                    Expect.fail problem
+
+        texts : (List Selector -> Query.Single Main.Msg -> Expectation) -> List String -> App -> Expectation
+        texts expectation wanted =
+            expect (Expect.all (List.map (\text -> expectation [ Selector.text text ]) wanted))
+
+        act : ( String, Encode.Value ) -> List Selector -> App -> App
+        act event selectors =
+            simulate event (found >> Query.findAll selectors >> Query.first)
+    in
+    { shows = texts Query.has
+    , hides = texts Query.hasNot
+    , sees = Query.has >> expect
+    , lacks = Query.hasNot >> expect
+    , clickText = \text -> act Event.click [ Selector.tag "button", Selector.containing [ Selector.text text ] ]
+    , click = act Event.click
+    , type_ = \text -> act (Event.input text)
+    , change = \value -> act (Event.custom "change" (Encode.object [ ( "target", value ) ]))
+    }
 
 
 {-| Every one of these texts is on the page itself (its `main`, without the panels around it).

@@ -1,6 +1,7 @@
 module Support.World exposing
     ( Viewer(..)
     , account
+    , accountOf
     , ada
     , admin
     , configuration
@@ -22,6 +23,7 @@ module Support.World exposing
     , postsResponse
     , refused
     , serverPermissions
+    , signedOut
     , timestamp
     , user
     )
@@ -185,40 +187,45 @@ author { id, username, realName, permissions } =
 -}
 account : Viewer -> String -> Maybe RellmAccount
 account viewer host =
-    let
-        of_ : User -> RellmAccount
-        of_ { id, username, realName, permissions } =
-            { server = host
-            , userId = id
-            , username = username
-            , refreshToken = { token = "refresh-" ++ id, expiresAt = Nothing }
-            , accessToken = { token = "access-" ++ id, expiresAt = Just (Time.millisToPosix (now + hours 1)) }
-            , enabled = True
-            , avatarMediaId = Nothing
-            , permissions = permissions
-            , realName = realName
-            , needsPassword = False
-            , sortOrder = 0
-            , syncDestinations = []
-            , syncSources = []
-            , aiModels = []
-            , marketSubscriptions = []
-            , mediaStorageBytesUsed = 1024 * 1024
-            , mediaStorageLimitBytes = Just (1024 * 1024 * 1024)
-            , phone = Nothing
-            , email = Nothing
-            , hasPassword = True
-            }
-    in
     case viewer of
         Guest ->
             Nothing
 
         Ada ->
-            Just (of_ ada)
+            Just (accountOf ada host)
 
         Admin ->
-            Just (of_ admin)
+            Just (accountOf admin host)
+
+
+accountOf : User -> String -> RellmAccount
+accountOf { id, username, realName, permissions } host =
+    { server = host
+    , userId = id
+    , username = username
+    , refreshToken = { token = "refresh-" ++ id, expiresAt = Nothing }
+    , accessToken = { token = "access-" ++ id, expiresAt = Just (Time.millisToPosix (now + hours 1)) }
+    , enabled = True
+    , avatarMediaId = Nothing
+    , permissions = permissions
+    , realName = realName
+    , needsPassword = False
+    , sortOrder =
+        if host == mainHost then
+            0
+
+        else
+            1
+    , syncDestinations = []
+    , syncSources = []
+    , aiModels = []
+    , marketSubscriptions = []
+    , mediaStorageBytesUsed = 1024 * 1024
+    , mediaStorageLimitBytes = Just (1024 * 1024 * 1024)
+    , phone = Nothing
+    , email = Nothing
+    , hasPassword = True
+    }
 
 
 {-| What the page finds in the browser's storage: both servers, and the viewer's account on each; `more` is anything else.
@@ -313,7 +320,7 @@ networks =
                         , ( "refreshToken", Encode.string "sky-refresh" )
                         , ( "enabled", Encode.bool True )
                         , ( "displayName", Encode.string "Ada of the Sky" )
-                        , ( "sortOrder", Encode.int 0 )
+                        , ( "sortOrder", Encode.int 2 )
                         , ( "pdsHost", Encode.string "pds.sky.test" )
                         ]
                     ]
@@ -330,14 +337,14 @@ networks =
                         , ( "accessToken", Encode.string "masto-access" )
                         , ( "clientId", Encode.string "client" )
                         , ( "username", Encode.string "ada" )
-                        , ( "sortOrder", Encode.int 1 )
+                        , ( "sortOrder", Encode.int 3 )
                         ]
                     ]
               )
             , ( "browsedInstances"
               , Encode.list identity
                     [ Encode.object
-                        [ ( "host", Encode.string "toot.test" ), ( "enabled", Encode.bool True ), ( "displayName", Encode.string "Toot Town" ), ( "sortOrder", Encode.int 2 ) ]
+                        [ ( "host", Encode.string "toot.test" ), ( "enabled", Encode.bool True ), ( "displayName", Encode.string "Toot Town" ), ( "sortOrder", Encode.int 4 ) ]
                     ]
               )
             ]
@@ -387,3 +394,15 @@ refused code =
         , errMessage = code
         , status = Grpc.InvalidArgument
         }
+
+
+{-| The answer to a session that has ended (signed out elsewhere, or its password reset).
+-}
+signedOut : Grpc.Error
+signedOut =
+    case refused "not_authorized" of
+        Grpc.BadStatus reply ->
+            Grpc.BadStatus { reply | status = Grpc.Unauthenticated }
+
+        other ->
+            other
