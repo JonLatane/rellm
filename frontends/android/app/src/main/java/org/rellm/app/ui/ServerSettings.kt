@@ -103,6 +103,7 @@ private sealed interface SettingsSection {
     data object Federation : SettingsSection
     data object Cdn : SettingsSection
     data object Cluster : SettingsSection
+    data object Status : SettingsSection
 }
 
 /**
@@ -165,6 +166,7 @@ fun ServerSettingsPage(host: String, accountId: String) {
                     SettingsSection.Federation -> FederationForm(current, saving, notice) { edit -> save(edit) }
                     SettingsSection.Cdn -> CdnForm(current, saving, notice) { edit -> save(edit) }
                     SettingsSection.Cluster -> ClusterForm(current, saving, notice) { edit -> save(edit) }
+                    SettingsSection.Status -> ServerStatus { data.serverFailures() }
                     is SettingsSection.Feature -> FeatureForm(current, s.kind, saving, notice) { edit -> save(edit) }
                     SettingsSection.Permissions -> {
                         Text("What each kind of visitor can do before an admin changes it for one person.", color = LocalAppTheme.current.muted, fontSize = 13.sp)
@@ -206,6 +208,8 @@ private fun SettingsHome(open: (SettingsSection) -> Unit) {
     row("Federation", SettingsSection.Federation)
     row("CDN", SettingsSection.Cdn)
     row("Cluster", SettingsSection.Cluster)
+    SectionHeader("Health", Modifier)
+    row("Status", SettingsSection.Status)
 }
 
 /** What the last save said, and the Save button. */

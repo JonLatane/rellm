@@ -54,6 +54,7 @@ import Components.Pages.ServerInformationPage.Common as Common
 import Components.Pages.ServerInformationPage.SignInAndContactTab as SignInAndContactTab
 import Components.Pages.ServerInformationPage.FederationTab as FederationTab
 import Components.Pages.ServerInformationPage.MarketTab as MarketTab
+import Components.Pages.ServerInformationPage.ServerStatusTab as ServerStatusTab
 import Components.Pages.ServerInformationPage.SettingsTab as SettingsTab
 import Components.Pages.ServerInformationPage.ThemeTab as ThemeTab
 import Dict exposing (Dict)
@@ -108,6 +109,7 @@ type alias Model =
     , signInAndContactTab : SignInAndContactTab.Model
     , marketTab : MarketTab.Model
     , clusterTab : ClusterTab.Model
+    , serverStatusTab : ServerStatusTab.Model
     }
 
 
@@ -126,6 +128,7 @@ type Msg
     | SignInAndContactTabMsg SignInAndContactTab.Msg
     | MarketTabMsg MarketTab.Msg
     | ClusterTabMsg ClusterTab.Msg
+    | ServerStatusTabMsg ServerStatusTab.Msg
     | SharedMsg Shared.Msg
 
 
@@ -142,6 +145,7 @@ type Tab
     | TabSignInAndContact
     | TabMarket
     | TabCluster
+    | TabStatus
 
 
 {-| `Tab`'s URL-facing form for the `tab` query param (see `pushTabUrl`) -- lowercase, mirroring
@@ -174,6 +178,9 @@ tabParam tab =
 
         TabCluster ->
             "cluster"
+
+        TabStatus ->
+            "status"
 
 
 {-| Case-insensitive inverse of `tabParam`, mirroring
@@ -210,6 +217,9 @@ tabFromParam param =
 
         "cluster" ->
             Just TabCluster
+
+        "status" ->
+            Just TabStatus
 
         _ ->
             Nothing
@@ -261,6 +271,7 @@ init shared pageIsSecure targetHost navKey path query =
             , signInAndContactTab = SignInAndContactTab.init
             , marketTab = MarketTab.init
             , clusterTab = ClusterTab.init
+            , serverStatusTab = ServerStatusTab.init
             }
 
         ( fetchedModel, fetchEffect ) =
@@ -279,9 +290,12 @@ init shared pageIsSecure targetHost navKey path query =
 
                         ( marketTabModel, marketTabEffect ) =
                             activateMarketTab shared newModel
+
+                        ( serverStatusTabModel, serverStatusTabEffect ) =
+                            activateServerStatusTab shared newModel
                     in
-                    ( { newModel | clusterTab = clusterTabModel, signInAndContactTab = signInAndContactTabModel, marketTab = marketTabModel }
-                    , Effect.batch [ fetchAdmins server, fetchVersion server, Effect.map ThemeTabMsg (ThemeTab.fetchCustomCss server), clusterTabEffect, signInAndContactTabEffect, marketTabEffect ]
+                    ( { newModel | clusterTab = clusterTabModel, signInAndContactTab = signInAndContactTabModel, marketTab = marketTabModel, serverStatusTab = serverStatusTabModel }
+                    , Effect.batch [ fetchAdmins server, fetchVersion server, Effect.map ThemeTabMsg (ThemeTab.fetchCustomCss server), clusterTabEffect, signInAndContactTabEffect, marketTabEffect, serverStatusTabEffect ]
                     )
 
                 Nothing ->
@@ -380,13 +394,17 @@ updateInner shared msg model =
 
                 ( marketTabModel, marketTabEffect ) =
                     activateMarketTab shared newModel
+
+                ( serverStatusTabModel, serverStatusTabEffect ) =
+                    activateServerStatusTab shared newModel
             in
-            ( { newModel | clusterTab = clusterTabModel, signInAndContactTab = signInAndContactTabModel, marketTab = marketTabModel }
+            ( { newModel | clusterTab = clusterTabModel, signInAndContactTab = signInAndContactTabModel, marketTab = marketTabModel, serverStatusTab = serverStatusTabModel }
             , Effect.batch
                 [ pushTabUrl newModel
                 , clusterTabEffect
                 , signInAndContactTabEffect
                 , marketTabEffect
+                , serverStatusTabEffect
                 , if newModel.tabSwitchSeq /= model.tabSwitchSeq then
                     Process.sleep 260
                         |> Task.perform (\_ -> TabTransitionFinished newModel.tabSwitchSeq)
@@ -411,9 +429,12 @@ updateInner shared msg model =
 
                 ( marketTabModel, marketTabEffect ) =
                     activateMarketTab shared newModel
+
+                ( serverStatusTabModel, serverStatusTabEffect ) =
+                    activateServerStatusTab shared newModel
             in
-            ( { newModel | clusterTab = clusterTabModel, signInAndContactTab = signInAndContactTabModel, marketTab = marketTabModel }
-            , Effect.batch [ fetchAdmins server, fetchVersion server, Effect.map ThemeTabMsg (ThemeTab.fetchCustomCss server), clusterTabEffect, signInAndContactTabEffect, marketTabEffect ]
+            ( { newModel | clusterTab = clusterTabModel, signInAndContactTab = signInAndContactTabModel, marketTab = marketTabModel, serverStatusTab = serverStatusTabModel }
+            , Effect.batch [ fetchAdmins server, fetchVersion server, Effect.map ThemeTabMsg (ThemeTab.fetchCustomCss server), clusterTabEffect, signInAndContactTabEffect, marketTabEffect, serverStatusTabEffect ]
             )
 
         GotOwnServerResult (Err err) ->
@@ -476,6 +497,11 @@ updateInner shared msg model =
                 |> Tuple.mapFirst (\subModel -> { model | clusterTab = subModel })
                 |> Tuple.mapSecond (Effect.map ClusterTabMsg)
 
+        ServerStatusTabMsg subMsg ->
+            ServerStatusTab.update shared model.targetHost subMsg model.serverStatusTab
+                |> Tuple.mapFirst (\subModel -> { model | serverStatusTab = subModel })
+                |> Tuple.mapSecond (Effect.map ServerStatusTabMsg)
+
         SharedMsg subMsg ->
             let
                 newModel : Model
@@ -494,9 +520,12 @@ updateInner shared msg model =
 
                 ( marketTabModel, marketTabEffect ) =
                     activateMarketTab shared newModel
+
+                ( serverStatusTabModel, serverStatusTabEffect ) =
+                    activateServerStatusTab shared newModel
             in
-            ( { newModel | clusterTab = clusterTabModel, signInAndContactTab = signInAndContactTabModel, marketTab = marketTabModel }
-            , Effect.batch [ Effect.fromShared subMsg, ThemeTab.customCssPreviewEffect model.themeTab newModel.themeTab, clusterTabEffect, signInAndContactTabEffect, marketTabEffect ]
+            ( { newModel | clusterTab = clusterTabModel, signInAndContactTab = signInAndContactTabModel, marketTab = marketTabModel, serverStatusTab = serverStatusTabModel }
+            , Effect.batch [ Effect.fromShared subMsg, ThemeTab.customCssPreviewEffect model.themeTab newModel.themeTab, clusterTabEffect, signInAndContactTabEffect, marketTabEffect, serverStatusTabEffect ]
             )
 
 
@@ -577,6 +606,18 @@ activateMarketTab shared model =
 
     else
         ( model.marketTab, Effect.none )
+
+
+{-| Same as `activateClusterTab`, for `ServerStatusTab.activated`.
+-}
+activateServerStatusTab : Shared.Model -> Model -> ( ServerStatusTab.Model, Effect Msg )
+activateServerStatusTab shared model =
+    if model.activeTab == TabStatus then
+        ServerStatusTab.update shared model.targetHost ServerStatusTab.activated model.serverStatusTab
+            |> Tuple.mapSecond (Effect.map ServerStatusTabMsg)
+
+    else
+        ( model.serverStatusTab, Effect.none )
 
 
 isKnownServer : Shared.Model -> Model -> Bool
@@ -707,7 +748,7 @@ addServerButton shared model server =
             ]
 
 
-{-| `TabCluster` only appears for a logged-in admin -- `cluster_resources` is stripped from
+{-| `TabStatus` and `TabCluster` only appear for a logged-in admin -- `cluster_resources` is stripped from
 `GetServerConfiguration` entirely for anyone else (see `ClusterTab`'s own doc), so there'd be
 nothing to show a non-admin there.
 -}
@@ -727,7 +768,7 @@ tabBar shared model =
                 , ( TabFederation, "Federation" )
                 ]
                     ++ (if Common.adminAccountFor shared model.targetHost /= Nothing then
-                            [ ( TabMarket, "Market" ), ( TabSignInAndContact, "Sign In & Contact" ), ( TabCdn, "CDN" ), ( TabCluster, "Cluster" ) ]
+                            [ ( TabMarket, "Market" ), ( TabSignInAndContact, "Sign In & Contact" ), ( TabCdn, "CDN" ), ( TabCluster, "Cluster" ), ( TabStatus, "Status" ) ]
 
                         else
                             [ ( TabCdn, "CDN" ) ]
@@ -828,6 +869,9 @@ tabIndex tab =
         TabCluster ->
             7
 
+        TabStatus ->
+            8
+
 
 tabContent : Shared.Model -> Model -> RellmServer -> Tab -> Html Msg
 tabContent shared model server tab =
@@ -860,3 +904,10 @@ tabContent shared model server tab =
 
         TabCluster ->
             Html.map ClusterTabMsg (ClusterTab.view shared server maybeAdminAccount model.clusterTab)
+
+        TabStatus ->
+            if maybeAdminAccount == Nothing then
+                p [] [ text "Only this server's admins can see its status." ]
+
+            else
+                Html.map ServerStatusTabMsg (ServerStatusTab.view shared.time model.serverStatusTab)

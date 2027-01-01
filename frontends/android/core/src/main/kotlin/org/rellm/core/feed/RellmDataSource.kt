@@ -1033,6 +1033,12 @@ class RellmDataSource(
         )
     }
 
+    /** Admins only: the panics and errors the server recorded. */
+    suspend fun serverFailures(): ServerFailuresListing {
+        val response = call("GetServerFailures", ServerConfigurationOuterClass.GetServerFailuresRequest.getDefaultInstance()) { ServerConfigurationOuterClass.GetServerFailuresResponse.parseFrom(it) }
+        return ServerFailuresListing(response.failuresList.map(ServerFailureItem::of), response.hasMore)
+    }
+
     suspend fun signOutSession(id: Long) = signOutSessions(listOf(id))
 
     private suspend fun signOutSessions(ids: List<Long>) {
