@@ -20,8 +20,7 @@ pub fn get_tags(
         .filter(post_tags::tagged_user_id.eq(user.id))
         .into_boxed();
     if let Some(moderation) = request.moderation {
-        // `moderation` is an arbitrary integer off the wire: convert it with the checked `TryFrom` (the
-        // `ToProtoModeration for i32` transmutes) and only accept what a tag can actually be.
+        // `moderation` is an arbitrary integer off the wire: only accept what a tag can actually be.
         match Moderation::try_from(moderation) {
             Ok(m @ (Moderation::Pending | Moderation::Approved | Moderation::Rejected)) => {
                 query = query.filter(post_tags::moderation.eq(m.to_string_moderation()));

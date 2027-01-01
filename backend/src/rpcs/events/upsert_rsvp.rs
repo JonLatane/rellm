@@ -298,7 +298,7 @@ fn upsert_rsvp_impl(
                     .map_err(|_e| Status::new(Code::InvalidArgument, "invalid_number_of_guests"))?;
                 rsvp.public_note = request.public_note;
                 rsvp.private_note = request.private_note;
-                rsvp.status = request.status.to_string_rsvp_status();
+                rsvp.status = request.status.to_proto_rsvp_status().unwrap_or(RsvpStatus::Interested).to_string_rsvp_status();
             }
 
             // Only an RSVP that newly counts (or grows) is checked, so an unrelated edit (a note)

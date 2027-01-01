@@ -2,7 +2,6 @@
 //! `visibility_moderation_marshaling`'s `ToProtoVisibility`/`ToStringVisibility` pattern exactly
 //! (stored as `as_str_name()`, e.g. `"PURCHASE_TYPE_MEDIA_STORAGE"`).
 
-use std::mem::transmute;
 
 use crate::protos::*;
 
@@ -29,7 +28,7 @@ impl ToProtoPurchaseType for String {
 }
 impl ToProtoPurchaseType for i32 {
     fn to_proto_purchase_type(&self) -> Option<PurchaseType> {
-        Some(unsafe { transmute::<i32, PurchaseType>(*self) })
+        PurchaseType::try_from(*self).ok()
     }
 }
 
@@ -70,7 +69,7 @@ impl ToProtoPurchasePeriod for String {
 }
 impl ToProtoPurchasePeriod for i32 {
     fn to_proto_purchase_period(&self) -> Option<PurchasePeriod> {
-        Some(unsafe { transmute::<i32, PurchasePeriod>(*self) })
+        PurchasePeriod::try_from(*self).ok()
     }
 }
 

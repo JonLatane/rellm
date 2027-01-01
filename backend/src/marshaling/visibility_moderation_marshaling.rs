@@ -1,4 +1,3 @@
-use std::mem::transmute;
 
 use crate::protos::*;
 
@@ -27,7 +26,7 @@ impl ToProtoVisibility for String {
 }
 impl ToProtoVisibility for i32 {
     fn to_proto_visibility(&self) -> Option<Visibility> {
-        Some(unsafe { transmute::<i32, Visibility>(*self) })
+        Visibility::try_from(*self).ok()
     }
 }
 pub trait ToStringVisibility {
@@ -87,7 +86,7 @@ impl ToProtoModeration for String {
 }
 impl ToProtoModeration for i32 {
     fn to_proto_moderation(&self) -> Option<Moderation> {
-        Some(unsafe { transmute::<i32, Moderation>(*self) })
+        Moderation::try_from(*self).ok()
     }
 }
 

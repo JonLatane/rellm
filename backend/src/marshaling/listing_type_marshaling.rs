@@ -1,4 +1,3 @@
-use std::mem::transmute;
 
 use crate::protos::*;
 
@@ -39,7 +38,7 @@ impl ToProtoGroupListingType for String {
 }
 impl ToProtoGroupListingType for i32 {
     fn to_proto_group_listing_type(&self) -> Option<GroupListingType> {
-        Some(unsafe { transmute::<i32, GroupListingType>(*self) })
+        GroupListingType::try_from(*self).ok()
     }
 }
 
@@ -58,7 +57,7 @@ impl ToProtoUserListingType for String {
 }
 impl ToProtoUserListingType for i32 {
     fn to_proto_user_listing_type(&self) -> Option<UserListingType> {
-        Some(unsafe { transmute::<i32, UserListingType>(*self) })
+        UserListingType::try_from(*self).ok()
     }
 }
 
@@ -77,6 +76,6 @@ impl ToProtoPostListingType for String {
 }
 impl ToProtoPostListingType for i32 {
     fn to_proto_post_listing_type(&self) -> Option<PostListingType> {
-        Some(unsafe { transmute::<i32, PostListingType>(*self) })
+        PostListingType::try_from(*self).ok()
     }
 }

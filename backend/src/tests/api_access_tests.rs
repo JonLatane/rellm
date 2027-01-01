@@ -114,3 +114,40 @@ async fn a_server_without_its_database_says_so() {
     let refused = refusal(api.client.get_posts(crate::protos::GetPostsRequest::default()).await);
     assert_eq!(refused, (Code::DataLoss, "database_connection_failure".to_string()));
 }
+
+/// A number that names nothing (a newer client's, or a made-up one) used to be taken for a value all the same, which could end the
+/// whole server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_or_answer_this_server_does_not_know_harms_nothing() {
+    use crate::marshaling::*;
+    use crate::protos::*;
+
+    for unknown in [-1, 123456] {
+        assert_eq!(unknown.to_proto_visibility(), None);
+        assert_eq!(unknown.to_proto_moderation(), None);
+        assert_eq!(unknown.to_proto_permission(), None);
+        assert_eq!(unknown.to_proto_post_context(), None);
+        assert_eq!(unknown.to_proto_rsvp_status(), None);
+        assert_eq!(unknown.to_proto_user_listing_type(), None);
+        assert_eq!(unknown.to_proto_group_listing_type(), None);
+        assert_eq!(unknown.to_proto_post_listing_type(), None);
+        assert_eq!(unknown.to_proto_purchase_type(), None);
+        assert_eq!(unknown.to_proto_purchase_period(), None);
+        assert_eq!(unknown.to_proto_private_user_strategy(), None);
+        assert_eq!(unknown.to_proto_authentication_feature(), None);
+    }
+
+    let mut api = TestApi::new();
+    let token = {
+        let conn = &mut api.conn();
+        let user = create_user(conn, "api_unknown_enums");
+        access_token(conn, &user)
+    };
+    // (Listed as if nothing in particular had been asked for.)
+    let users = |listing_type| GetUsersRequest { listing_type, ..Default::default() };
+    let expected = api.client.get_users(with_token(&token, users(0))).await.unwrap().into_inner();
+    assert_eq!(api.client.get_users(with_token(&token, users(123456))).await.unwrap().into_inner().users.len(), expected.users.len());
+    let groups = |listing_type| GetGroupsRequest { listing_type, ..Default::default() };
+    let expected = api.client.get_groups(with_token(&token, groups(0))).await.unwrap().into_inner();
+    assert_eq!(api.client.get_groups(with_token(&token, groups(123456))).await.unwrap().into_inner(), expected);
+}

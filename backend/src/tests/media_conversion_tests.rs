@@ -365,7 +365,7 @@ fn the_conversion_job_converts_what_it_has_the_tools_for() {
     let (mut conn, dir, bucket) = (test_conn(), Scratch::new(), test_bucket());
     conn.test_transaction::<_, Status, _>(|conn| {
         let imagemagick = ImageMagick::detect();
-        let mut run = |conn: &mut PgPooledConnection| bucket.block_on(jobs::convert_media_sizes::run(imagemagick.as_ref(), None, conn));
+        let run = |conn: &mut PgPooledConnection| bucket.block_on(jobs::convert_media_sizes::run(imagemagick.as_ref(), None, conn));
         assert_eq!(run(conn), 0);
         let picture = dir.make(magick, &["-size", "400x400", "xc:red"], "red.png");
         let image = upload(conn, "mct_job", "image/png", json!({}), &picture);

@@ -1,4 +1,3 @@
-use std::mem::transmute;
 
 use itertools::Itertools;
 
@@ -28,7 +27,7 @@ impl ToProtoPrivateUserStrategy for String {
 }
 impl ToProtoPrivateUserStrategy for i32 {
     fn to_proto_private_user_strategy(&self) -> Option<PrivateUserStrategy> {
-        Some(unsafe { transmute::<i32, PrivateUserStrategy>(*self) })
+        PrivateUserStrategy::try_from(*self).ok()
     }
 }
 pub trait ToStringPrivateUserStrategy {
@@ -84,7 +83,7 @@ impl ToProtoAuthenticationFeature for String {
 }
 impl ToProtoAuthenticationFeature for i32 {
     fn to_proto_authentication_feature(&self) -> Option<AuthenticationFeature> {
-        Some(unsafe { transmute::<i32, AuthenticationFeature>(*self) })
+        AuthenticationFeature::try_from(*self).ok()
     }
 }
 

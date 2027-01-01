@@ -1,4 +1,3 @@
-use std::mem::transmute;
 
 use crate::itertools::Itertools;
 use crate::protos::Permission::*;
@@ -78,7 +77,7 @@ impl ToProtoPermission for String {
 }
 impl ToProtoPermission for i32 {
     fn to_proto_permission(&self) -> Option<Permission> {
-        Some(unsafe { transmute::<i32, Permission>(*self) })
+        Permission::try_from(*self).ok()
     }
 }
 pub trait ToStringPermission {
