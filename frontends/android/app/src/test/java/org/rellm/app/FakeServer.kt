@@ -86,7 +86,7 @@ class FakeServer : HttpTransport {
         "UpdateUser" -> Users.User.parseFrom(call.body)
         "GetPosts" -> {
             val asked = Posts.GetPostsRequest.parseFrom(call.body)
-            val posts = if (!asked.hasPostId()) listOf(post, picturePost) else if (asked.replyDepth > 0) listOf(reply) else listOf(post, picturePost, event.post).filter { it.id == asked.postId }
+            val posts = if (!asked.hasPostId()) listOf(post, picturePost) else if (asked.replyDepth > 0) listOf(reply) else listOf(post, picturePost, tabPost, event.post).filter { it.id == asked.postId }
             Posts.GetPostsResponse.newBuilder().setHasNextPage(false).addAllPosts(posts).build()
         }
         "CreatePost" -> Posts.Post.parseFrom(call.body).toBuilder().setId("created").setAuthor(author(reader)).setCreatedAt(at(0)).build()
@@ -134,6 +134,8 @@ class FakeServer : HttpTransport {
             "post", "Bass lines", "# The *low* end\n\nSome **bold** words, `code` and [a link](https://example.com).\n\n- one\n- two\n\n> Quoted\n\n| a | b |\n|---|---|\n| 1 | 2 |",
         ).setResponseCount(1).setReplyCount(1).build()
         val picturePost: Posts.Post = postOf("pictures", "Two pictures", "From last night.").addMedia(image("image")).addMedia(image("image2")).build()
+        /** The one a tab of the server's shows. */
+        val tabPost: Posts.Post = postOf("tab", "House rules", "Shoes off.").build()
         val reply: Posts.Post = postOf("reply", "", "Nice one!").clearTitle().setReplyToPostId("post").setContext(Posts.PostContext.REPLY).build()
         val event: Events.Event = Events.Event.newBuilder()
             .setPost(postOf("event", "Jazz night", "Bring a chair.").setContext(Posts.PostContext.EVENT))
@@ -166,7 +168,7 @@ class FakeServer : HttpTransport {
             Authentication.RefreshTokenMetadata.newBuilder().setId(2).setDeviceName("Old laptop").setCreatedAt(at(-90_000)).setLastActiveAt(at(-80_000)).build(),
         )
 
-        /** Every page the app has is a tab of this server. */
+        /** Every page the app has is a tab of this server, and so is a post. */
         val configuration: ServerConfigurationOuterClass.ServerConfiguration = ServerConfigurationOuterClass.ServerConfiguration.newBuilder()
             .setServerInfo(
                 ServerConfigurationOuterClass.ServerInfo.newBuilder().setName("The Test Server").setShortName("Test Server").setDescription("A server for **tests**.")
@@ -180,7 +182,8 @@ class FakeServer : HttpTransport {
                         NavigationTab.EVENTS_TAB to "events", NavigationTab.POSTS_TAB to "posts", NavigationTab.PEOPLE_TAB to "people", NavigationTab.ABOUT_TAB to "about",
                         NavigationTab.MARKET_TAB to "market", NavigationTab.MEDIA_TAB to "media", NavigationTab.VIDEO_TAB to "video", NavigationTab.AUDIO_TAB to "audio",
                         NavigationTab.IMAGES_TAB to "images",
-                    ).map { (tab, path) -> CustomNavigationTab.newBuilder().setTab(tab).setPath(path).build() },
+                    ).map { (tab, path) -> CustomNavigationTab.newBuilder().setTab(tab).setPath(path).build() } +
+                        CustomNavigationTab.newBuilder().setPostId(tabPost.id).setTitle("Rules").setPath("rules").build(),
                 ),
             ).build()
     }

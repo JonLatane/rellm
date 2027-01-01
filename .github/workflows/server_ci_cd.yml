@@ -456,7 +456,8 @@ jobs:
     # Two parallel legs (each with its own Postgres/object storage and cache): the default-feature
     # suite, and the suite with the rellm_embeddings features (model service, USearch vector
     # service) on. Downstream jobs `needs:` this id, so they wait for both. The second leg, which compiles all of the code, also
-    # measures test coverage: `cargo llvm-cov` is `cargo test` with an instrumented build of this crate.
+    # measures test coverage: `cargo llvm-cov` is `cargo test` with an instrumented build of this crate. Deploys wait for the tests
+    # alone: without the tool they run uninstrumented, and a report that can't be made fails only the `rust_coverage` job.
     name: Test Rust Binaries (${{ matrix.name }})
     runs-on: ubuntu-26.04
     # Legs take 4-5 min with a warm cache; cap a hung test well short of the 6 h default.
@@ -470,7 +471,8 @@ jobs:
             command: cargo test
           - name: embedding features
             slug: embeddings-coverage
-            command: cargo llvm-cov --features embedding-service,vector-service --lcov --output-path target/lcov.info
+            command: cargo test --features embedding-service,vector-service
+            measured_command: cargo llvm-cov --no-report --features embedding-service,vector-service
             coverage: true
     # Backs the DB-backed specs under backend/src/tests/ (see src/tests/factories.rs), which run
     # against TEST_DATABASE_URL - a dedicated `rellm_test` DB, analogous to a Rails dev/test
@@ -550,19 +552,43 @@ jobs:
           # caching its artifacts only adds bytes to restore. Dependencies are what's worth caching.
           cache-workspace-crates: false
       - name: Install cargo-llvm-cov
+        id: llvm_cov
         if: matrix.coverage
+        continue-on-error: true
         run: |
           rustup component add llvm-tools
           cargo install cargo-llvm-cov --version 0.9.4 --locked # (kept by the cache: then this does nothing)
       - working-directory: backend
-        run: ${{ matrix.command }}
+        run: ${{ steps.llvm_cov.outcome == 'success' && matrix.measured_command || matrix.command }}
       # No separate `cargo build` here: the release jobs above already compile every binary, and a
       # debug build of the same code cost ~2.5 minutes (a third full compile of the rellm crate).
-      - name: Summarize coverage
+      - name: Coverage report
         if: matrix.coverage
-        run: python3 .github/workflows/scripts/coverage.py summarize rust --out coverage-rust.json backend/target/lcov.info
+        continue-on-error: true
+        working-directory: backend
+        shell: bash # (with pipefail)
+        run: cargo llvm-cov report --lcov | sed "s|^SF:$GITHUB_WORKSPACE/|SF:|" > target/rust.lcov
       - uses: actions/upload-artifact@v7
         if: matrix.coverage
+        continue-on-error: true
+        with:
+          name: lcov-rust
+          path: backend/target/rust.lcov
+          if-no-files-found: error
+          retention-days: 1
+
+  # No build or deploy waits for it.
+  rust_coverage:
+    name: Rust test coverage
+    needs: test_rust_binaries
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: lcov-rust
+      - run: python3 .github/workflows/scripts/coverage.py summarize rust --out coverage-rust.json rust.lcov
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-rust
           path: coverage-rust.json
@@ -575,7 +601,7 @@ jobs:
     name: Publish test coverage
     # Also when one of the two failed: the other's numbers are still good (a failed one leaves no summary behind).
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
-    needs: [elm_coverage, test_rust_binaries]
+    needs: [elm_coverage, rust_coverage]
     runs-on: ubuntu-26.04
     permissions:
       contents: write # pushes the coverage-reports branch

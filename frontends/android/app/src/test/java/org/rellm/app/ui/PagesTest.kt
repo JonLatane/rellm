@@ -1,5 +1,6 @@
 package org.rellm.app.ui
 
+import androidx.compose.ui.test.hasTestTag
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import rellm.Events
@@ -47,6 +48,20 @@ class PagesTest : AppTest() {
         see("This can't be undone.")
         tap("Delete")
         assertEquals("post", Posts.Post.parseFrom(waitForCall("DeletePost").body).id)
+        dontSee("This can't be undone.")
+        find(hasTestTag("tab-home"))
+        dontSee("Nice one!")
+    }
+
+    @Test fun aDeletedPostThatIsATabIsGoneFromIt() {
+        openTab("post")
+        see("Shoes off.")
+        tap("More")
+        tap("Delete")
+        see("This can't be undone.")
+        tap("Delete")
+        assertEquals("tab", Posts.Post.parseFrom(waitForCall("DeletePost").body).id)
+        see("Post not found")
     }
 
     @Test fun anEventIsReadAndRsvpedTo() {

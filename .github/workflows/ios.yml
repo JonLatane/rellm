@@ -98,11 +98,14 @@ jobs:
       - name: swift test
         working-directory: frontends/ios
         run: swift test --enable-code-coverage
+      # (TestFlight waits for this job, so a failure here doesn't fail it: the `coverage` job does, for want of the report.)
       - name: Coverage report
+        continue-on-error: true
         run: |
           build=frontends/ios/.build/debug
           llvm-cov export -format=lcov -instr-profile "$build/codecov/default.profdata" "$build"/*.xctest | sed "s|^SF:$PWD/|SF:|" > core.lcov
       - uses: actions/upload-artifact@v7
+        continue-on-error: true
         with:
           name: lcov-core
           path: core.lcov
