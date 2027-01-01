@@ -234,6 +234,7 @@ type Msg
       -- Files chosen with the header's "Add" button (a file input) or dropped anywhere on this panel: `Shared.Uploads`' to send.
     | FilesAdded (List Uploads.Picked)
     | CancelUploadClicked
+    | CancelWaitingUploadsClicked
       -- `Shared.Uploads` is done with a file: its host, account and media ID.
     | Uploaded { host : String, userId : String, chooser : Maybe Int } String
     | DragEnter
@@ -477,6 +478,9 @@ update accountsPanelModel msg model =
 
                 ( CancelUploadClicked, _ ) ->
                     Just (UploadRequest Uploads.CancelClicked)
+
+                ( CancelWaitingUploadsClicked, _ ) ->
+                    Just (UploadRequest (Uploads.CancelWaitingClicked model.targetHost))
 
                 ( MenuQueueClicked placement media, _ ) ->
                     fromMenu media (queueMsg accountsPanelModel model.targetHost placement media |> Maybe.map PlayerRequest)
@@ -775,6 +779,9 @@ sendUpdate accountsPanelModel msg model =
             ( { model | isDraggingOver = False }, Cmd.none, ( Nothing, Nothing ) )
 
         CancelUploadClicked ->
+            ( model, Cmd.none, ( Nothing, Nothing ) )
+
+        CancelWaitingUploadsClicked ->
             ( model, Cmd.none, ( Nothing, Nothing ) )
 
         DragEnter ->
@@ -1654,7 +1661,7 @@ dropTargetAttributes =
 
 
 uploadStatusView :
-    { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool }
+    { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool, waitingHere : Int }
     , failure : Maybe { name : String, reason : String }
     }
     -> Html Msg
@@ -1674,7 +1681,7 @@ uploadStatusView { uploading, failure } =
             String.fromInt (round (100 * fraction)) ++ "%"
     in
     case ( uploading, failure ) of
-        ( Just { name, fraction, overall, canCancel }, _ ) ->
+        ( Just { name, fraction, overall, canCancel, waitingHere }, _ ) ->
             Html.Keyed.node "span"
                 [ class "my-media-panel-uploading" ]
                 (( "status"
@@ -1694,6 +1701,16 @@ uploadStatusView { uploading, failure } =
                  )
                     :: (if canCancel then
                             [ ( "cancel", button [ class "my-media-panel-upload-cancel", onClick CancelUploadClicked ] [ text "Cancel" ] ) ]
+
+                        else
+                            []
+                       )
+                    ++ (if waitingHere > 0 then
+                            [ ( "cancel-waiting"
+                              , button [ class "my-media-panel-upload-cancel", onClick CancelWaitingUploadsClicked ]
+                                    [ text ("Cancel " ++ String.fromInt waitingHere ++ " Waiting") ]
+                              )
+                            ]
 
                         else
                             []

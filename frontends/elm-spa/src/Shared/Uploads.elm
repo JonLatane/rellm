@@ -21,7 +21,6 @@ import Shared.AccountsPanel.RellmAccounts as RellmAccounts
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer)
 import Shared.Uploads.Chunks as Chunks exposing (Step)
 import Task
-import Time
 
 
 {-| A file the reader chose or dropped.
@@ -74,30 +73,37 @@ type alias Model =
     , doneBytes : Int
     , failure : Maybe { job : Job, reason : String }
     , attempts : Int
+
+    -- Random for each page load (`public/index.html`), which makes `Current.key` ours alone, also among an account's tabs and devices.
+    , pageId : String
     }
 
 
 type Msg
     = Add { host : String, userId : String, chooser : Maybe Int } (List Picked)
-    | GotCredentials Int (Result Grpc.Error ( Time.Posix, ( Maybe AccountsPanel.Msg, ( RellmServer, String ) ) ))
+    | GotCredentials Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, ( RellmServer, String ) ))
     | GotSlice Decode.Value
     | Progressed Http.Progress
     | GotAnswer Int Chunks.Answer
     | RetryDue Int
+      -- Only the file on its way; those waiting go on.
     | CancelClicked
+      -- This host's waiting files.
+    | CancelWaitingClicked String
     | Canceled
       -- A file is in `host`'s media, under this ID. The one message of these that pages hear of (`Shared.notifiesPages`).
     | Finished { host : String, userId : String, chooser : Maybe Int } String
 
 
-init : Model
-init =
+init : Decode.Value -> Model
+init flags =
     { current = Nothing
     , pending = []
     , totalBytes = 0
     , doneBytes = 0
     , failure = Nothing
     , attempts = 0
+    , pageId = Decode.decodeValue (Decode.field "pageId" Decode.string) flags |> Result.withDefault ""
     }
 
 
@@ -107,7 +113,7 @@ statusFor :
     String
     -> Model
     ->
-        { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool }
+        { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int }, canCancel : Bool, waitingHere : Int }
         , failure : Maybe { name : String, reason : String }
         }
 statusFor host model =
@@ -136,7 +142,8 @@ statusFor host model =
                                 { fraction = (toFloat model.doneBytes + fraction * toFloat bytes) / toFloat model.totalBytes
                                 , waiting = List.length model.pending
                                 }
-                    , canCancel = not (isCommitted current) || not (List.isEmpty model.pending)
+                    , canCancel = not (isCommitted current)
+                    , waitingHere = List.length (List.filter (\job -> job.host == host) model.pending)
                     }
                 )
     , failure =
@@ -232,7 +239,7 @@ update accounts msg model =
             ifCurrent attempt
                 (\current ->
                     case result of
-                        Ok ( now, ( accountsMsg, ( server, token ) ) ) ->
+                        Ok ( accountsMsg, ( server, token ) ) ->
                             let
                                 access : Access
                                 access =
@@ -242,7 +249,7 @@ update accounts msg model =
                                 ready =
                                     { current
                                         | access = Just access
-                                        , key = Just (Maybe.withDefault (String.fromInt (Time.posixToMillis now)) current.key)
+                                        , key = Just (Maybe.withDefault (model.pageId ++ "-" ++ String.fromInt attempt) current.key)
                                     }
                             in
                             ( { model | current = Just ready }, send access ready, accountsMsg )
@@ -295,17 +302,29 @@ update accounts msg model =
             case model.current of
                 Just current ->
                     if isCommitted current then
-                        -- Too late for this one: the server goes on with it. Only what is waiting is dropped.
-                        ( { model | pending = [], totalBytes = model.doneBytes + File.size current.job.picked.file }, Cmd.none, Nothing )
+                        -- Too late: the server goes on with it.
+                        keep
 
                     else
-                        ( { model | current = Nothing, pending = [] }
-                        , Cmd.batch [ Http.cancel tracker, cancelOnServer accounts current ]
-                        , Nothing
-                        )
+                        let
+                            ( next, cmd, accountsMsg ) =
+                                { model | current = Nothing, totalBytes = model.totalBytes - File.size current.job.picked.file }
+                                    |> takeNext accounts
+                        in
+                        ( next, Cmd.batch [ Http.cancel tracker, cancelOnServer accounts current, cmd ], accountsMsg )
 
                 Nothing ->
                     keep
+
+        CancelWaitingClicked host ->
+            let
+                ( dropped, kept ) =
+                    List.partition (\job -> job.host == host) model.pending
+            in
+            ( { model | pending = kept, totalBytes = model.totalBytes - List.sum (List.map (.picked >> .file >> File.size) dropped) }
+            , Cmd.none
+            , Nothing
+            )
 
         Canceled ->
             keep
@@ -361,7 +380,7 @@ attemptStep accounts current model =
                 model.attempts + 1
         in
         ( { model | current = Just { current | attempt = attempt, sent = 0, access = Nothing }, attempts = attempt }
-        , Task.map2 Tuple.pair Time.now (credentials accounts current.job) |> Task.attempt (GotCredentials attempt)
+        , credentials accounts current.job |> Task.attempt (GotCredentials attempt)
         , Nothing
         )
 

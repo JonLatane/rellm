@@ -540,6 +540,11 @@
       });
     }
 
+    // `Shared.Uploads` names its uploads with it. (`crypto.randomUUID` is only there over https.)
+    function randomPageId() {
+      return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (byte) { return byte.toString(16).padStart(2, "0"); }).join("");
+    }
+
     var app = Elm.Main.init({
       flags: {
         state: storedState,
@@ -551,6 +556,7 @@
         starredPosts: storedStarredPosts,
         federatedAuthKeyPair: storedFederatedAuthKeyPair,
         federatedAuthAvailable: subtleCryptoAvailable(),
+        pageId: randomPageId(),
         userPreferences: storedUserPreferences,
         blueskyAccounts: storedBlueskyAccounts,
         mastodonAccountsAndServers: storedMastodonAccountsAndServers

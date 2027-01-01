@@ -92,10 +92,16 @@ async function until(probe, ms = 30000) {
   const before = await until(async () => (await tiles.count()) === 1);
   posts.length = 0;
   onChunk = async (route) => { await new Promise((r) => setTimeout(r, 1500)); return route.continue().catch(() => {}); };
+  const waiting = path.join(dir, `waiting-${run}.pdf`);
+  fs.writeFileSync(waiting, crypto.randomBytes(2000));
   await choose(large(`canceled-${run}.pdf`));
   await until(async () => posts.at(-1)?.includes("/chunks/"));
-  await status.getByRole("button", { name: "Cancel" }).click();
-  check("canceling tells the server and ends it", (await until(async () => posts.at(-1) === "/media/uploads/ID/cancel" && (await status.count()) === 0)), posts.join());
+  await choose(waiting);
+  await status.getByRole("button", { name: "Cancel 1 Waiting" }).waitFor();
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/waiting.png` });
+  await status.getByRole("button", { name: "Cancel", exact: true }).click();
+  check("canceling tells the server and ends it", await until(async () => posts.includes("/media/uploads/ID/cancel") && (await status.count()) === 0), posts.join());
+  check("the file waiting behind it still goes", await listed(`waiting-${run}.pdf`));
 
   // The server starts it, but its answer is lost; then it is held at its end.
   onChunk = async (route) => route.continue();
@@ -114,9 +120,18 @@ async function until(probe, ms = 30000) {
   const holdFinish = async (route) => { if (route.request().method() === "POST") await finishing; return route.continue(); };
   await page.route("**/media/uploads/*/finish", holdFinish);
   await choose(large(`held-${run}.pdf`));
-  check("it can be canceled on its way", await until(async () => (await status.getByRole("button", { name: "Cancel" }).count()) === 1));
-  check("a start whose answer was lost is asked for again, not made twice", await until(async () => started.length === 2 && started[0] === started[1] && keys[0] && keys[0] === keys[1]), JSON.stringify({ started, keys }));
+  check("it can be canceled on its way", await until(async () => (await status.getByRole("button", { name: "Cancel", exact: true }).count()) === 1));
+  check("a start whose answer was lost is asked for again, not made twice", await until(async () => started.length === 2 && started[0] === started[1] && /^[0-9a-f]{32}-\d+$/.test(keys[0]) && keys[0] === keys[1]), JSON.stringify({ started, keys }));
   check("but not once the server has all of it", await until(async () => posts.at(-1)?.endsWith("/finish") && (await status.count()) === 1 && (await status.getByRole("button", { name: "Cancel" }).count()) === 0), posts.join());
+
+  const dropped = path.join(dir, `dropped-${run}.pdf`);
+  fs.writeFileSync(dropped, crypto.randomBytes(2000));
+  await choose(dropped);
+  const cancelWaiting = status.getByRole("button", { name: "Cancel 1 Waiting" });
+  await cancelWaiting.waitFor();
+  check("a file waiting behind it has a button of its own", (await status.getByRole("button", { name: "Cancel", exact: true }).count()) === 0);
+  await cancelWaiting.click();
+  check("which drops only that", await until(async () => (await cancelWaiting.count()) === 0 && (await status.count()) === 1));
 
   // Meanwhile a post's media chooser is opened, and another file picked there.
   await page.locator(".create-new-button button").first().click();
@@ -135,7 +150,7 @@ async function until(probe, ms = 30000) {
   await page.unroute("**/media/uploads/*/finish", holdFinish);
   await page.goto(`${ELM_URL}/media?tab=my`);
   await page.locator(".my-media-page .my-media-panel-add").waitFor({ timeout: 20000 });
-  const beforeOlder = await until(async () => (await tiles.count()) === 3);
+  const beforeOlder = await until(async () => (await tiles.count()) === 4);
 
   onChunk = async (route) => route.continue();
   posts.length = 0;
@@ -143,7 +158,7 @@ async function until(probe, ms = 30000) {
   await choose(large(`older-${run}.pdf`));
   check("an older server gets the file whole", await listed(`older-${run}.pdf`), posts.join());
   check("in one request", posts.join() === "/media/uploads,/media", posts.join());
-  check("and it joins the grid", before && beforeOlder && (await until(async () => (await tiles.count()) === 4)), String(await tiles.count()));
+  check("and it joins the grid", before && beforeOlder && (await until(async () => (await tiles.count()) === 5)), String(await tiles.count()));
 
   await page.unroute("**/media/uploads");
   await page.route("**/media/uploads", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 413, headers: { "access-control-allow-origin": "*" }, body: "This upload (40 MB) would exceed your storage limit (1 GB of 1 GB used)." }) : route.continue()));

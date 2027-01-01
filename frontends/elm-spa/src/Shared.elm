@@ -638,7 +638,7 @@ init req flags =
                     }
                 , videoPlayerPanel = VideoPlayerPanel.init
                 , myMediaPanel = MyMediaPanel.init
-                , uploads = Uploads.init
+                , uploads = Uploads.init flags
                 , createNewPanel = CreateNewPanel.init
                 , messagingPanel = MessagingPanel.init
                 , confirmingDeleteFor = Nothing
