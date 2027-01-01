@@ -1432,3 +1432,63 @@ message StalwartConfig {
   // API key/bearer token for the management API (Stalwart "API key" principal). Write-only.
   string stalwart_management_token = 10;
 }
+
+// Request for `GetServerFailures`.
+message GetServerFailuresRequest {
+  // At most how many failures to return. Default 100; at most 500.
+  optional uint32 limit = 1;
+}
+
+// Response for `GetServerFailures`.
+message GetServerFailuresResponse {
+  // Most recently seen first.
+  repeated ServerFailure failures = 1;
+  // Whether more were recorded than `limit` allowed (the ones seen longest ago are left out).
+  bool has_more = 2;
+}
+
+// How one of the server's processes failed.
+enum ServerFailureKind {
+  // A kind this version of the protocol doesn't know.
+  SERVER_FAILURE_KIND_UNKNOWN = 0;
+  // The code panicked: a bug, or something it relies on (say, the database) was missing. What it was doing was abandoned.
+  SERVER_FAILURE_PANIC = 1;
+  // The code noticed that something went wrong, and logged it as an error or answered with one.
+  SERVER_FAILURE_ERROR = 2;
+}
+
+// Which part of the server failed.
+enum ServerFailureSource {
+  // A source this version of the protocol doesn't know.
+  SERVER_FAILURE_SOURCE_UNKNOWN = 0;
+  // An RPC of this API (served by Tonic).
+  SERVER_FAILURE_RPC = 1;
+  // A page, media file, feed or webhook of the website (served by Rocket).
+  SERVER_FAILURE_WEB = 2;
+  // A background job, or another process of its own such as the embedding service.
+  SERVER_FAILURE_BACKGROUND_JOB = 3;
+  // Something the server process does by itself, outside any request: following the inbox, sending push notifications, ...
+  SERVER_FAILURE_SERVER_TASK = 4;
+}
+
+// A panic or error of this server, as often as it happened: failures of the same kind, source, component and location are one.
+// It says what the code was doing, never for whom: no user, address or request is recorded, and what might be personal data is
+// left out of the message.
+message ServerFailure {
+  string id = 1;
+  ServerFailureKind kind = 2;
+  ServerFailureSource source = 3;
+  // What failed, by `source`: the RPC (`GetPosts`), the route (`GET /media/<id>`), the job (`sync_sources`), or the task or
+  // module. May be empty.
+  string component = 4;
+  // Where in the server's code, as `file:line`. Empty when not known.
+  string location = 5;
+  // The latest one's message.
+  string message = 6;
+  // The version of the server the latest one happened in (see `GetServiceVersion`).
+  string server_version = 7;
+  // How many times it happened since `first_at`.
+  uint64 occurrences = 8;
+  google.protobuf.Timestamp first_at = 9;
+  google.protobuf.Timestamp last_at = 10;
+}

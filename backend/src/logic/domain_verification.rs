@@ -59,7 +59,7 @@ pub async fn prove(host: &str, token: &str) -> Result<bool, tonic::Status> {
     // *into* that thread's closure: a request cancelled while waiting (a client that hangs up) drops this future, but the
     // lookup keeps running, so the slot must stay taken until it actually finishes -- else cancelling and retrying would
     // run more than `MAX_CONCURRENT_LOOKUPS` at once.
-    tokio::task::spawn_blocking(move || {
+    crate::failures::spawn_blocking(move || {
         let _slot = slot;
         is_proven(&DnsTxtLookup, &host, &token)
     })

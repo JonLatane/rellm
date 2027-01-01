@@ -1062,6 +1062,12 @@ pub fn without_saved_connect_credentials(conn: &mut PgPooledConnection) {
     diesel::delete(crate::schema::app_store_connect_credentials::table).execute(conn).unwrap();
 }
 
+/// Starts a spec that sends verification codes, holding the lock their sends share. A spec is one transaction, so it keeps the
+/// locks of every contact it sends to, where a request lets go of them each time: two beside each other would deadlock.
+pub fn lock_verification_sends(conn: &mut PgPooledConnection) {
+    diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext('contact-verification-global-sends'))").execute(conn).unwrap();
+}
+
 /// Turns the App Store on for Market (`market_settings.apple_config`) with `bundle_id` -- after `configure_market`, which
 /// replaces `market_settings` whole.
 pub fn configure_apple(conn: &mut PgPooledConnection, bundle_id: &str, allow_sandbox: bool) {

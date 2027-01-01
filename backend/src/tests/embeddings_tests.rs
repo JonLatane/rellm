@@ -828,26 +828,28 @@ fn start_model_service_with(embedder: embeddings::BoxedEmbedder, secret: Option<
 
 /// `start_model_service_with`, optionally with a second model that answers the search queries.
 fn start_model_service_with_models(embedder: embeddings::BoxedEmbedder, queries: Option<embeddings::BoxedEmbedder>, secret: Option<&str>) -> String {
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let secret = secret.map(str::to_string);
-    std::thread::spawn(move || {
-        let addr = format!("127.0.0.1:{}", port).parse().unwrap();
-        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    start_service(move |incoming| async move {
         match queries {
-            Some(queries) => runtime.block_on(embeddings::model_service::serve_with_query_model(addr, embedder, queries, secret)),
-            None => runtime.block_on(embeddings::model_service::serve(addr, embedder, secret)),
+            Some(queries) => embeddings::model_service::serve_with_query_model(incoming, embedder, queries, secret).await,
+            None => embeddings::model_service::serve(incoming, embedder, secret).await,
         }
-        .unwrap();
+    })
+}
+
+/// Runs `serve` on a free port for the life of the test process, on its own thread and runtime, and returns its URL. The port
+/// is open when this returns: a call made before the service is up waits for it.
+fn start_service<F: Future<Output = anyhow::Result<()>>>(
+    serve: impl FnOnce(tonic::transport::server::TcpIncoming) -> F + Send + 'static,
+) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        runtime.block_on(async { serve(tokio::net::TcpListener::from_std(listener).unwrap().into()).await }).unwrap();
     });
-    let url = format!("http://127.0.0.1:{}", port);
-    // Wait for it to accept connections.
-    for _ in 0..100 {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return url;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    panic!("the model service didn't start");
+    url
 }
 
 /// A model that takes `delay` per text and remembers every text it embedded, in order.
@@ -950,25 +952,13 @@ fn the_client_splits_documents_into_short_calls_and_keeps_their_order() {
     assert!(TEXTS_PER_CALL <= embeddings::MAX_TEXTS_PER_REQUEST, "what a client sends must be acceptable to the service");
 
     let sizes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let service = RecordingService(sizes.clone());
-    std::thread::spawn(move || {
-        tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async move {
-            tonic::transport::Server::builder()
-                .add_service(crate::internal_protos::embedding_service_server::EmbeddingServiceServer::new(service))
-                .serve(format!("127.0.0.1:{}", port).parse().unwrap())
-                .await
-                .unwrap();
-        });
+    let url = start_service(|incoming| async {
+        let service = crate::internal_protos::embedding_service_server::EmbeddingServiceServer::new(service);
+        Ok(tonic::transport::Server::builder().add_service(service).serve_with_incoming(incoming).await?)
     });
-    for _ in 0..100 {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
 
-    let mut remote = embeddings::RemoteEmbedder::connect(&format!("http://127.0.0.1:{}", port), None).expect("connects");
+    let mut remote = embeddings::RemoteEmbedder::connect(&url, None).expect("connects");
     let texts = labelled("doc ", TEXTS_PER_CALL * 2 + 3);
     let vectors = remote.embed_documents(&texts).unwrap();
     assert_eq!(*sizes.lock().unwrap(), vec![TEXTS_PER_CALL, TEXTS_PER_CALL, 3], "documents go out in short calls");
@@ -1196,26 +1186,7 @@ impl TextEmbedder for SwitchableFake {
 }
 
 fn start_switchable_model_service(fake: SwitchableFake) -> String {
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(embeddings::model_service::serve(
-                format!("127.0.0.1:{}", port).parse().unwrap(),
-                Box::new(fake),
-                None,
-            ))
-            .unwrap();
-    });
-    for _ in 0..100 {
-        if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return format!("http://127.0.0.1:{}", port);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    panic!("the model service didn't start");
+    start_service(|incoming| embeddings::model_service::serve(incoming, Box::new(fake), None))
 }
 
 fn gemma() -> &'static embeddings::ModelSpec {
@@ -1815,23 +1786,8 @@ mod vector_service_tests {
     }
 
     fn start_vector_service(indexes: std::sync::Arc<VectorIndexes>, secret: Option<&str>) -> String {
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let secret = secret.map(str::to_string);
-        std::thread::spawn(move || {
-            tokio::runtime::Builder::new_multi_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(serve(format!("127.0.0.1:{}", port).parse().unwrap(), indexes, secret))
-                .unwrap();
-        });
-        for _ in 0..100 {
-            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
-                return format!("http://127.0.0.1:{}", port);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        panic!("the vector service didn't start");
+        start_service(|incoming| serve(incoming, indexes, secret))
     }
 
     #[test]

@@ -307,6 +307,54 @@
   word-break: break-all;
 }
 
+.server-status-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.server-status-header button {
+  flex-shrink: 0;
+}
+
+.server-status-error,
+.server-status-kind.is-panic {
+  color: var(--danger);
+}
+
+.server-status-failures {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.server-status-failure {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.server-status-failure code {
+  white-space: pre-wrap;
+}
+
+.server-status-kind {
+  font-weight: 700;
+  margin-right: 0.5rem;
+}
+
+.server-status-failure-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1rem;
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
 .server-details-webhook-signing-key-warning {
   cursor: help;
 }

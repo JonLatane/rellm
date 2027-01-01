@@ -55,7 +55,7 @@ pub async fn stream_inbox(
 
     let auth_pool = pool.clone();
     let token_for_auth = access_token.clone();
-    let (user, remaining) = tokio::task::spawn_blocking(move || {
+    let (user, remaining) = crate::failures::spawn_blocking(move || {
         let mut conn = auth_pool.get().map_err(|_| unavailable())?;
         auth::user_and_session_lifetime(&token_for_auth, &mut conn)
     })
@@ -67,7 +67,7 @@ pub async fn stream_inbox(
         "too_many_streams",
     ))?;
     let (tx, rx) = mpsc::channel(FRAME_BUFFER);
-    tokio::spawn(run_stream(
+    crate::failures::spawn(run_stream(
         user,
         access_token,
         registration,
@@ -148,7 +148,7 @@ fn wants_snapshot(
 async fn current_user(access_token: &str, pool: &Arc<PgPool>) -> Result<models::User, Status> {
     let token = access_token.to_owned();
     let pool = pool.clone();
-    tokio::task::spawn_blocking(move || {
+    crate::failures::spawn_blocking(move || {
         let mut conn = pool.get().map_err(|_| unavailable())?;
         auth::user_and_session_lifetime(&token, &mut conn).map(|(user, _)| user)
     })
@@ -160,7 +160,7 @@ async fn current_user(access_token: &str, pool: &Arc<PgPool>) -> Result<models::
 async fn snapshot_for(user: &Arc<models::User>, pool: &Arc<PgPool>) -> Result<Inbox, Status> {
     let user = user.clone();
     let pool = pool.clone();
-    tokio::task::spawn_blocking(move || {
+    crate::failures::spawn_blocking(move || {
         let mut conn = pool.get().map_err(|_| unavailable())?;
         inbox::snapshot(&user, &mut conn)
     })
@@ -227,7 +227,7 @@ async fn stream_until_over(
     // Everything below holds a database connection only inside `spawn_blocking`, and only for as long as one read takes.
     let user_for_start = user.clone();
     let start_pool = pool.clone();
-    let started = tokio::task::spawn_blocking(move || {
+    let started = crate::failures::spawn_blocking(move || {
         let mut conn = start_pool.get().map_err(|_| unavailable())?;
         begin(&user_for_start, resume_from, &mut conn)
     })
@@ -290,7 +290,7 @@ async fn stream_until_over(
             let change_set: BTreeSet<Change> = changes.iter().cloned().collect();
             let check_user = user.clone();
             let check_pool = pool.clone();
-            let snapshot_wanted = tokio::task::spawn_blocking(move || {
+            let snapshot_wanted = crate::failures::spawn_blocking(move || {
                 let mut conn = check_pool.get().map_err(|_| unavailable())?;
                 wants_snapshot(&check_user, &change_set, &mut conn)
             })
@@ -352,7 +352,7 @@ async fn send_events(
     }
     let user = user.clone();
     let pool = pool.clone();
-    let events = match tokio::task::spawn_blocking(move || events_for(&user, changes, &pool)).await {
+    let events = match crate::failures::spawn_blocking(move || events_for(&user, changes, &pool)).await {
         Ok(Ok(events)) => events,
         Ok(Err(status)) => {
             log::warn!("Inbox stream could not read a change: {}", status.message());

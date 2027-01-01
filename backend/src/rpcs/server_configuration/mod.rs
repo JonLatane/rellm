@@ -1,5 +1,8 @@
 mod get_service_version;
-pub use get_service_version::get_service_version;
+pub use get_service_version::{get_service_version, service_version};
+
+mod get_server_failures;
+pub use get_server_failures::get_server_failures;
 
 mod get_server_configuration;
 pub use get_server_configuration::get_server_configuration;
