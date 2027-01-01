@@ -1,0 +1,62 @@
+{
+  "language": "kotlin",
+  "covered": 8998,
+  "total": 15634,
+  "sources": {
+    "frontends/android/core/src/main/kotlin/org/rellm/core": {
+      "covered": 4659,
+      "total": 6470,
+      "directories": {
+        "accounts": {
+          "covered": 760,
+          "total": 957
+        },
+        "feed": {
+          "covered": 2572,
+          "total": 3582
+        },
+        "content": {
+          "covered": 308,
+          "total": 569
+        },
+        ".": {
+          "covered": 691,
+          "total": 844
+        },
+        "browser": {
+          "covered": 68,
+          "total": 71
+        },
+        "federation": {
+          "covered": 260,
+          "total": 447
+        }
+      }
+    },
+    "frontends/android/app/src/main/java/org/rellm/app": {
+      "covered": 4339,
+      "total": 9164,
+      "directories": {
+        "ui": {
+          "covered": 4032,
+          "total": 8286
+        },
+        ".": {
+          "covered": 214,
+          "total": 376
+        },
+        "media": {
+          "covered": 79,
+          "total": 408
+        },
+        "push": {
+          "covered": 14,
+          "total": 94
+        }
+      }
+    }
+  },
+  "commit": "bb02205c26ac046e1bd02e07541c0858a983f323",
+  "run_number": 361,
+  "date": "2027-01-01"
+}
