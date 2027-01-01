@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage exposing (Model, Msg, fromShared, init, subscriptions, titleFor, update, view)
+module Components.Pages.ServerInformationPage exposing (Model, Msg(..), fromShared, init, subscriptions, titleFor, update, view)
 
 {-| The shared guts of a read-only Rellm server detail page -- reused by
 `Pages.Server.ServerIdentifier_` (`/server/[http|https]:hostname`, an

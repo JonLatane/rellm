@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.ThemeTab exposing (Model, Msg, applySharedMsg, customCssPreviewEffect, fetchCustomCss, init, subscriptions, update, view)
+module Components.Pages.ServerInformationPage.ThemeTab exposing (Model, Msg(..), ServerColorField(..), applySharedMsg, customCssPreviewEffect, fetchCustomCss, init, subscriptions, update, view)
 
 {-| The Theme tab of `Components.Pages.ServerInformationPage` -- the server's square logo and its
 Primary/Navigation colors (editable by an admin, via `AccountsPanel.updateServerConfig`'s own

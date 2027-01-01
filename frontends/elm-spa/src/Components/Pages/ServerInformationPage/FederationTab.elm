@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.FederationTab exposing (Model, Msg, init, subscriptions, update, view)
+module Components.Pages.ServerInformationPage.FederationTab exposing (Model, Msg(..), init, subscriptions, update, view)
 
 {-| The Federation tab of `Components.Pages.ServerInformationPage` -- the server's federated-server
 chip strip (add/remove/reorder-animated via `UI.Flip`, see `FederationEdit`'s own doc), and the

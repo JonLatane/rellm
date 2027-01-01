@@ -1,0 +1,382 @@
+module Support.App exposing
+    ( App
+    , click
+    , clickIn
+    , clickNth
+    , clickText
+    , clickTitled
+    , fill
+    , flip
+    , hides
+    , holds
+    , goTo
+    , html
+    , lacks
+    , open
+    , openWith
+    , page
+    , settingIsOn
+    , setup
+    , sees
+    , Setup
+    , shared
+    , shows
+    , simulate
+    , state
+    , title
+    , typeNth
+    , type_
+    )
+
+{-| Runs the whole app (`Main`) in a test: open an address, click and type, hand it what the servers answer, and look at the page.
+Nothing leaves the test -- no `Cmd` is run -- so an answer is the message the request would have been turned into.
+
+An `App` is a `Result`, so steps can be piped: a click on something that isn't there makes every later step, and the
+expectation at the end, fail with what was wrong.
+
+-}
+
+import Browser
+import Expect exposing (Expectation)
+import Gen.Msg
+import Html
+import Html.Attributes as Attributes
+import Json.Encode as Encode
+import Main
+import Proto.Rellm exposing (ServerConfiguration, User)
+import Shared
+import Shared.AccountsPanel as AccountsPanel
+import Shared.AccountsPanel.RellmAccounts as RellmAccounts
+import Support.FakeKey as FakeKey
+import Support.World as World exposing (Viewer(..))
+import Test.Html.Event as Event
+import Test.Html.Query as Query
+import Test.Html.Selector as Selector exposing (Selector)
+import Time
+import Url exposing (Url)
+
+
+type alias App =
+    Result String Main.Model
+
+
+{-| What a test may want different from `Support.World`: the main server's settings, and what the viewer's own server says of them.
+-}
+type alias Setup =
+    { viewer : Viewer
+    , configure : ServerConfiguration -> ServerConfiguration
+    , me : User -> User
+    , stored : List ( String, Encode.Value )
+    }
+
+
+setup : Viewer -> Setup
+setup viewer =
+    { viewer = viewer, configure = identity, me = identity, stored = [] }
+
+
+{-| The app as `viewer` sees it at `path`, once both servers have answered.
+-}
+open : Viewer -> String -> App
+open viewer =
+    openWith (setup viewer)
+
+
+openWith : Setup -> String -> App
+openWith { viewer, configure, me, stored } path =
+    let
+        accountsPanel : AccountsPanel.Msg -> App -> App
+        accountsPanel =
+            Shared.AccountsPanelMsg >> shared
+
+        connect : String -> App -> App
+        connect host =
+            accountsPanel
+                (AccountsPanel.GotReconnectResult host
+                    True
+                    False
+                    (Ok
+                        ( World.connection host
+                        , if host == World.mainHost then
+                            configure (World.configuration host)
+
+                          else
+                            World.configuration host
+                        )
+                    )
+                )
+
+        -- What the server says of the account, asked as soon as it is reached.
+        refresh : String -> App -> App
+        refresh host =
+            case ( World.account viewer host, viewerUser viewer ) of
+                ( Just account, Just user ) ->
+                    accountsPanel (AccountsPanel.GotPermissionsRefresh (RellmAccounts.rellmAccountId account) (Ok ( account, me user )))
+
+                _ ->
+                    identity
+    in
+    Main.init (World.flags viewer stored) (url path) FakeKey.key
+        |> Tuple.first
+        |> Ok
+        |> shared (Shared.GotNow (Time.millisToPosix World.now))
+        |> shared (Shared.GotTimeZone "UTC" Time.utc)
+        |> connect World.mainHost
+        |> connect World.otherHost
+        |> refresh World.mainHost
+        |> refresh World.otherHost
+
+
+viewerUser : Viewer -> Maybe User
+viewerUser viewer =
+    case viewer of
+        Guest ->
+            Nothing
+
+        Ada ->
+            Just World.ada
+
+        Admin ->
+            Just World.admin
+
+
+url : String -> Url
+url path =
+    Url.fromString ("https://" ++ World.mainHost ++ path)
+        |> Maybe.withDefault { protocol = Url.Https, host = World.mainHost, port_ = Nothing, path = path, query = Nothing, fragment = Nothing }
+
+
+update : Main.Msg -> App -> App
+update msg =
+    Result.map (Main.update msg >> Tuple.first)
+
+
+{-| Follows a link to `path` of this site.
+-}
+goTo : String -> App -> App
+goTo path =
+    update (Main.ClickedLink (Browser.Internal (url path))) >> update (Main.ChangedUrl (url path))
+
+
+shared : Shared.Msg -> App -> App
+shared msg =
+    update (Main.Shared msg)
+
+
+page : Gen.Msg.Msg -> App -> App
+page msg =
+    update (Main.Page msg)
+
+
+{-| Everything on screen, for a query of your own.
+-}
+html : Main.Model -> Query.Single Main.Msg
+html model =
+    Query.fromHtml (Html.div [] (Main.view model).body)
+
+
+title : App -> Result String String
+title =
+    Result.map (Main.view >> .title)
+
+
+{-| The shared state, for what no page shows.
+-}
+state : App -> Result String Shared.Model
+state =
+    Result.map .shared
+
+
+{-| Clicks the one element that matches.
+-}
+click : List Selector -> App -> App
+click selectors =
+    simulate Event.click (Query.find selectors)
+
+
+{-| Clicks the first element that matches inside the first one that matches `container`.
+-}
+clickIn : List Selector -> List Selector -> App -> App
+clickIn container selectors =
+    simulate Event.click (Query.findAll container >> Query.first >> Query.findAll selectors >> Query.first)
+
+
+{-| Clicks the page's first button with this text.
+-}
+clickText : String -> App -> App
+clickText =
+    clickNth 0
+
+
+{-| Clicks the page's button with this text that so many others come before.
+-}
+clickNth : Int -> String -> App -> App
+clickNth index text =
+    simulate Event.click (Query.find [ Selector.tag "main" ] >> Query.findAll [ Selector.tag "button", Selector.containing [ Selector.text text ] ] >> Query.index index)
+
+
+{-| Clicks the page's button that says this only as its tooltip or label.
+-}
+clickTitled : String -> App -> App
+clickTitled text =
+    simulate Event.click (Query.find [ Selector.tag "main" ] >> Query.findAll [ Selector.tag "button", Selector.attribute (Attributes.title text) ] >> Query.first)
+
+
+{-| Types into the one field that matches.
+-}
+type_ : String -> List Selector -> App -> App
+type_ text selectors =
+    simulate (Event.input text) (Query.find selectors)
+
+
+{-| Types into the page's field that so many other matching ones come before.
+-}
+typeNth : Int -> String -> List Selector -> App -> App
+typeNth index text selectors =
+    simulate (Event.input text) (Query.find [ Selector.tag "main" ] >> Query.findAll selectors >> Query.index index)
+
+
+{-| Types `text` into the settings row with this label (its text field, text area or select).
+-}
+fill : String -> String -> App -> App
+fill label text app =
+    let
+        into : List ( List Selector, String ) -> App
+        into places =
+            case places of
+                [] ->
+                    Err ("Nothing to type into for " ++ label)
+
+                ( row, tag ) :: others ->
+                    case simulate (Event.input text) (settingsRow row tag >> Query.find [ Selector.tag tag ]) app of
+                        Ok filled ->
+                            Ok filled
+
+                        Err _ ->
+                            into others
+    in
+    app |> Result.andThen (\_ -> into (List.concatMap (\tag -> List.map (\row -> ( row, tag )) (rowsLabelled label)) [ "input", "textarea", "select" ]))
+
+
+{-| Flips the switch of the settings row with this label.
+-}
+flip : String -> App -> App
+flip label =
+    simulate Event.click (settingsRow (featureRow label) "input" >> Query.find [ Selector.tag "input" ])
+
+
+{-| The text field of the settings row with this label holds `text`.
+-}
+holds : String -> String -> App -> Expectation
+holds label text =
+    let
+        inOneOf : List (List Selector) -> Query.Single Main.Msg -> Expectation
+        inOneOf rows main_ =
+            case rows of
+                [] ->
+                    Expect.fail (label ++ " does not hold " ++ text)
+
+                row :: others ->
+                    if Query.has (row ++ [ Selector.containing [ Selector.attribute (Attributes.value text) ] ]) main_ == Expect.pass then
+                        Expect.pass
+
+                    else
+                        inOneOf others main_
+    in
+    onMain (inOneOf (rowsLabelled label))
+
+
+{-| The first such row of the page with such a field.
+-}
+settingsRow : List Selector -> String -> Query.Single Main.Msg -> Query.Single Main.Msg
+settingsRow row tag =
+    Query.find [ Selector.tag "main" ]
+        >> Query.findAll (row ++ [ Selector.containing [ Selector.tag tag ] ])
+        >> Query.first
+
+
+{-| The kinds of row a labelled field can be in.
+-}
+rowsLabelled : String -> List (List Selector)
+rowsLabelled label =
+    [ featureRow label
+    , [ Selector.class "server-details-color-row", Selector.containing [ Selector.class "server-details-color-label", Selector.exactText label ] ]
+    ]
+
+
+featureRow : String -> List Selector
+featureRow label =
+    [ Selector.class "server-details-feature-settings-row"
+    , Selector.containing [ Selector.class "server-details-feature-settings-label", Selector.exactText label ]
+    ]
+
+
+simulate : ( String, Encode.Value ) -> (Query.Single Main.Msg -> Query.Single Main.Msg) -> App -> App
+simulate event find =
+    Result.andThen
+        (\model ->
+            html model
+                |> find
+                |> Event.simulate event
+                |> Event.toResult
+                |> Result.map (\msg -> Main.update msg model |> Tuple.first)
+        )
+
+
+sees : List Selector -> App -> Expectation
+sees selectors app =
+    case app of
+        Ok model ->
+            html model |> Query.has selectors
+
+        Err problem ->
+            Expect.fail problem
+
+
+lacks : List Selector -> App -> Expectation
+lacks selectors app =
+    case app of
+        Ok model ->
+            html model |> Query.hasNot selectors
+
+        Err problem ->
+            Expect.fail problem
+
+
+{-| Every one of these texts is on the page itself (its `main`, without the panels around it).
+-}
+shows : List String -> App -> Expectation
+shows =
+    onPage Query.has
+
+
+{-| None of these texts is on the page itself.
+-}
+hides : List String -> App -> Expectation
+hides =
+    onPage Query.hasNot
+
+
+onPage : (List Selector -> Query.Single Main.Msg -> Expectation) -> List String -> App -> Expectation
+onPage expectation texts =
+    onMain (Expect.all (List.map (\text -> expectation [ Selector.text text ]) texts))
+
+
+onMain : (Query.Single Main.Msg -> Expectation) -> App -> Expectation
+onMain expectation app =
+    case app of
+        Ok model ->
+            html model |> Query.find [ Selector.tag "main" ] |> expectation
+
+        Err problem ->
+            Expect.fail problem
+
+
+{-| Whether the switch of the settings row with this label is on.
+-}
+settingIsOn : String -> App -> Result String Bool
+settingIsOn label =
+    Result.map
+        (\model ->
+            (html model |> settingsRow (featureRow label) "input" |> Query.has [ Selector.checked True ]) == Expect.pass
+        )

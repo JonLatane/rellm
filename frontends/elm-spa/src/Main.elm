@@ -1,4 +1,4 @@
-module Main exposing (main)
+module Main exposing (Model, Msg(..), init, main, update, view)
 
 {-| Customized from `elm-spa`'s generated default (see `.elm-spa/defaults/Main.elm`,
 which this was copied from and now overrides -- `.elm-spa/` itself is
