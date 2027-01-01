@@ -33,14 +33,8 @@ public enum SVGDocument {
     public static func prepare(
         _ data: Data, embedded: (_ mediaType: String, _ data: Data) -> (mediaType: String, data: Data)?
     ) -> Prepared? {
-        guard data.count <= maxBytes, let source = String(data: data, encoding: .utf8), let survey = Survey.of(data) else { return nil }
-        // (An address made of entities would get past `replacingImages`.)
-        if survey.hasEmbeddedImages, source.range(of: "<!ENTITY", options: .caseInsensitive) != nil { return nil }
-        // Fonts inside the document aren't loaded, since a small compressed one can unpack to any size: the text is drawn in
-        // the next family it names.
-        let text = replacingImages(in: source, embedded: embedded)
-            .replacingOccurrences(of: "@font-face", with: "@ignored-font-face", options: .caseInsensitive)
-        return Prepared(data: Data(text.utf8), appliesFilters: survey.appliesFilters)
+        guard data.count <= maxBytes, let document = Rewriter.rewrite(data, embedded: embedded) else { return nil }
+        return Prepared(data: Data(document.output.utf8), appliesFilters: document.appliesFilters)
     }
 
     /// Whether `data` looks like an SVG document (for a server that sends it as the wrong type).
@@ -65,68 +59,85 @@ public enum SVGDocument {
         return (mediaType, Data(decoded.utf8))
     }
 
-    /// A `data:` address of an image (`href` or `xlink:href`), in either kind of quotes.
-    private static let embeddedImage = try! NSRegularExpression(
-        pattern: #"href\s*+=\s*+(?:"(\s*+data:[^"]*+)"|'(\s*+data:[^']*+)')"#, options: .caseInsensitive)
-
-    private static func replacingImages(
-        in source: String, embedded: (_ mediaType: String, _ data: Data) -> (mediaType: String, data: Data)?
-    ) -> String {
-        let whole = source as NSString
-        var result = ""
-        var end = 0
-        var count = 0
-        for match in embeddedImage.matches(in: source, range: NSRange(location: 0, length: whole.length)) {
-            result += whole.substring(with: NSRange(location: end, length: match.range.location - end))
-            end = match.range.location + match.range.length
-            count += 1
-            let value = match.range(at: match.range(at: 1).location != NSNotFound ? 1 : 2)
-            let address = unescaped(whole.substring(with: value)).trimmingCharacters(in: .whitespacesAndNewlines)
-            if count <= maxEmbeddedImages, let image = dataURI(address), let drawn = embedded(image.mediaType, image.data) {
-                result += "href=\"data:\(drawn.mediaType);base64,\(drawn.data.base64EncodedString())\""
-            } else {
-                result += "href=\"\""
-            }
-        }
-        return result + whole.substring(from: end)
-    }
-
-    /// An attribute's value with XML's own entities read (an address percent-encoded by hand often has quotes as `&quot;`).
-    private static func unescaped(_ value: String) -> String {
-        guard value.contains("&") else { return value }
-        return [("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"), ("&#34;", "\""), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")]
-            .reduce(value) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
-    }
-
-    /// One pass over the document: is it SVG within the limits, and what does it use?
-    private final class Survey: NSObject, XMLParserDelegate {
-        private(set) var hasEmbeddedImages = false
+    /// One pass over the document that checks it against the limits and writes it out again. What is drawn is what was
+    /// written here, never the file's own text, so nothing can be spelled (character references, entities) so that it is
+    /// missed here and read there.
+    private final class Rewriter: NSObject, XMLParserDelegate {
+        private(set) var output = ""
+        private let embedded: (_ mediaType: String, _ data: Data) -> (mediaType: String, data: Data)?
         private var root: String?
         private var isRefused = false
         private var elements = 0
         private var depth = 0
+        private var contentBytes = 0
         private var textBytes = 0
         private var textDepth = 0
         private var styleDepth = 0
         private var style = ""
+        private var images = 0
         private var filters = 0
         private var filterSteps = 0
         private var drawsThingsAgain = false
         private var hasCostlyStep = false
 
-        static func of(_ data: Data) -> Survey? {
-            let survey = Survey()
-            let parser = XMLParser(data: data)
-            parser.delegate = survey
-            parser.shouldResolveExternalEntities = false
-            guard parser.parse(), !survey.isRefused, survey.root == "svg" else { return nil }
-            return survey
+        private init(embedded: @escaping (_ mediaType: String, _ data: Data) -> (mediaType: String, data: Data)?) {
+            self.embedded = embedded
+        }
+
+        static func rewrite(
+            _ data: Data, embedded: (_ mediaType: String, _ data: Data) -> (mediaType: String, data: Data)?
+        ) -> (output: String, appliesFilters: Bool)? {
+            withoutActuallyEscaping(embedded) { embedded in
+                let rewriter = Rewriter(embedded: embedded)
+                let parser = XMLParser(data: data)
+                parser.delegate = rewriter
+                parser.shouldResolveExternalEntities = false
+                guard parser.parse(), !rewriter.isRefused, rewriter.root == "svg" else { return nil }
+                return (rewriter.output, rewriter.appliesFilters)
+            }
         }
 
         /// (A filter on something drawn many times over, or set from a style sheet, can't be counted.)
-        var appliesFilters: Bool {
-            filters <= maxFilters && filterSteps <= maxFilterSteps && !drawsThingsAgain && !hasCostlyStep
-                && style.range(of: "filter", options: .caseInsensitive) == nil
+        private var appliesFilters: Bool {
+            filters <= maxFilters && filterSteps <= maxFilterSteps && !drawsThingsAgain && !hasCostlyStep && !Self.maySetFilter(style)
+        }
+
+        /// Whether CSS may set a filter: it names one, or has a comment or an escape that could be splitting the word.
+        private static func maySetFilter(_ css: String) -> Bool {
+            css.range(of: "filter", options: .caseInsensitive) != nil || css.contains("/*") || css.contains("\\")
+        }
+
+        private static func escaped(_ value: String) -> String {
+            var result = ""
+            for character in value.unicodeScalars {
+                switch character {
+                case "&": result += "&amp;"
+                case "<": result += "&lt;"
+                case ">": result += "&gt;"
+                case "\"": result += "&quot;"
+                // (As they are, an attribute's would be read back as spaces.)
+                case "\n", "\r", "\t": result += "&#\(character.value);"
+                default: result.unicodeScalars.append(character)
+                }
+            }
+            return result
+        }
+
+        /// What to write for an address: an image inside the document is replaced or left out. (SwiftDraw reads a `data:`
+        /// wherever it is in the address, so one that only contains it is left out too.)
+        private func address(_ value: String) -> String {
+            guard value.filter({ !$0.isWhitespace }).lowercased().contains("data:") else { return value }
+            images += 1
+            guard images <= maxEmbeddedImages, let image = dataURI(value.trimmingCharacters(in: .whitespacesAndNewlines)),
+                let drawn = embedded(image.mediaType, image.data)
+            else { return "" }
+            return "data:\(drawn.mediaType);base64,\(drawn.data.base64EncodedString())"
+        }
+
+        /// (Entities can unpack to far more than the file's own size.)
+        private func isWithinSize(adding bytes: Int) -> Bool {
+            contentBytes += bytes
+            return contentBytes <= maxBytes
         }
 
         private static func localName(_ name: String) -> String { name.split(separator: ":").last.map(String.init) ?? name }
@@ -144,28 +155,38 @@ public enum SVGDocument {
             if elements > maxElements || depth > maxDepth || geometry > maxPathBytes { return refuse(parser) }
             if name == "text" || textDepth > 0 { textDepth += 1 }
             if name == "style" || styleDepth > 0 { styleDepth += 1 }
-            if attributes["filter"] != nil || attributes["style"]?.lowercased().contains("filter") == true { filters += 1 }
+            if attributes["filter"] != nil || attributes["style"].map(Self.maySetFilter) == true { filters += 1 }
             switch name {
             case "use", "pattern", "marker", "mask", "feImage": drawsThingsAgain = true
             case "feTurbulence", "feConvolveMatrix": hasCostlyStep = true
             default: break
             }
             if name.hasPrefix("fe") { filterSteps += 1 }
-            if let address = attributes["href"] ?? attributes["xlink:href"],
-                address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("data:")
-            {
-                hasEmbeddedImages = true
+            guard isWithinSize(adding: attributes.reduce(0) { $0 + $1.key.utf8.count + $1.value.utf8.count }) else { return refuse(parser) }
+            output += "<\(elementName)"
+            for (key, value) in attributes.sorted(by: { $0.key < $1.key }) {
+                output += " \(key)=\"\(Self.escaped(Self.localName(key) == "href" ? address(value) : value))\""
             }
+            output += ">"
         }
 
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+            output += "</\(elementName)>"
             depth -= 1
             if textDepth > 0 { textDepth -= 1 }
             if styleDepth > 0 { styleDepth -= 1 }
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            if styleDepth > 0 { style += string }
+            guard isWithinSize(adding: string.utf8.count) else { return refuse(parser) }
+            if styleDepth > 0 {
+                style += string
+                // No at-rule is kept. The only one SwiftDraw reads is `@font-face`, and fonts inside the document aren't
+                // loaded, since a small compressed one can unpack to any size: the text is drawn in the next family it names.
+                output += Self.escaped(string.replacingOccurrences(of: "@", with: "@ignored-"))
+            } else {
+                output += Self.escaped(string)
+            }
             guard textDepth > 0 else { return }
             textBytes += string.utf8.count
             if textBytes > maxTextBytes { refuse(parser) }

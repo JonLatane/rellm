@@ -12,14 +12,16 @@ final class SVGDocumentTests: XCTestCase {
     }
 
     /// GitHub's workflow badges: the words are in `<tspan>`s, which the app's first reader left out.
-    func testAGitHubBadgeIsHandedOverAsItIs() throws {
+    func testAGitHubBadgeKeepsItsWords() throws {
         let badge = """
-            <svg xmlns="http://www.w3.org/2000/svg" width="156" height="20"><g fill="none" font-family="'DejaVu Sans',Verdana" font-size="11">
+            <svg xmlns="http://www.w3.org/2000/svg" width="156" height="20"><g fill="none" font-family="&#39;DejaVu Sans&#39;,Verdana" font-size="11">
             <text fill="#FFFFFF">
-              <tspan x="22.1981982" y="14">Server CI/CD</tspan>
+              <tspan x="22.1981982" y="14">Server CI/CD &amp; more</tspan>
             </text></g></svg>
             """
-        XCTAssertEqual(try text(badge), badge)
+        let prepared = try text(badge)
+        XCTAssertTrue(prepared.hasPrefix(#"<svg height="20" width="156" xmlns="http://www.w3.org/2000/svg"><g fill="none" font-family="'DejaVu Sans',Verdana" font-size="11">"#), prepared)
+        XCTAssertTrue(prepared.contains(#"<tspan x="22.1981982" y="14">Server CI/CD &amp; more</tspan>"#), prepared)
         XCTAssertEqual(prepare(badge)?.appliesFilters, true)
     }
 
@@ -38,8 +40,8 @@ final class SVGDocumentTests: XCTestCase {
         XCTAssertEqual(
             String(decoding: prepared.data, as: UTF8.self),
             """
-            <svg><image xlink:href="data:image/png;base64,cG5n"/><image href="data:image/png;base64,cG5n"/>\
-            <image href=""/><a href="https://example.com"/></svg>
+            <svg><image xlink:href="data:image/png;base64,cG5n"></image><image href="data:image/png;base64,cG5n"></image>\
+            <image href=""></image><a href="https://example.com"></a></svg>
             """)
     }
 
@@ -48,11 +50,28 @@ final class SVGDocumentTests: XCTestCase {
         XCTAssertEqual(try text("<svg>\(images)</svg>").components(separatedBy: #"href="""#).count - 1, 5)
     }
 
-    func testAnEmbeddedImageCannotHideInAnEntity() {
+    /// However its address is spelled, an image inside the document is checked before it is handed over.
+    func testAnEmbeddedImageCannotBeHidden() throws {
         let declared = #"<!DOCTYPE svg [<!ENTITY x "data:image/png;base64,QUJD">]>"#
-        XCTAssertNil(prepare(declared + #"<svg><image href="&x;"/></svg>"#))
+        for hidden in [
+            #"<svg><image href="&#100;ata:image/png;base64,QUJD"/></svg>"#, #"<svg><image xlink:href="data&#x3A;image/png;base64,QUJD"/></svg>"#,
+            #"<svg><image href="&#10;DATA:image/png;base64,QUJD"/></svg>"#, #"<svg><image href="https://x.org/#data:image/png;base64,QUJD"/></svg>"#,
+            declared + #"<svg><image href="&x;"/></svg>"#,
+        ] {
+            let prepared = SVGDocument.prepare(Data(hidden.utf8)) { _, _ in nil }
+            XCTAssertFalse(String(decoding: try XCTUnwrap(prepared, hidden).data, as: UTF8.self).contains("QUJD"), hidden)
+        }
         // Illustrator declares entities for its namespaces.
-        XCTAssertNotNil(prepare(declared + "<svg><rect/></svg>"))
+        XCTAssertTrue(try text(#"<!DOCTYPE svg [<!ENTITY ns "http://www.w3.org/2000/svg">]><svg xmlns="&ns;"/>"#).contains(#"xmlns="http://www.w3.org/2000/svg""#))
+    }
+
+    func testWhatIsWrittenReadsBackTheSame() throws {
+        let svg = ##"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text a="1&#10;2 &quot;&lt;">a &lt;b&gt; &amp;amp; <![CDATA[<c>]]></text><use xlink:href="#d"/></svg>"##
+        let once = try text(svg)
+        XCTAssertEqual(
+            once,
+            ##"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><text a="1&#10;2 &quot;&lt;">a &lt;b&gt; &amp;amp; &lt;c&gt;</text><use xlink:href="#d"></use></svg>"##)
+        XCTAssertEqual(try text(once), once)
     }
 
     func testRefusesWhatIsNotSVG() {
@@ -85,11 +104,15 @@ final class SVGDocumentTests: XCTestCase {
         XCTAssertEqual(prepare("<svg>\(shadow)\(filtered)<use href=\"#a\"/></svg>")?.appliesFilters, false)
         XCTAssertEqual(prepare("<svg><filter><feTurbulence/></filter>\(filtered)</svg>")?.appliesFilters, false)
         XCTAssertEqual(prepare("<svg><style>rect { filter: url(#f) }</style>\(shadow)</svg>")?.appliesFilters, false)
+        XCTAssertEqual(prepare("<svg><style>rect { fil/**/ter: url(#f) }</style>\(shadow)</svg>")?.appliesFilters, false)
         XCTAssertEqual(prepare("<svg><style><![CDATA[rect { filter: blur(2px) }]]></style></svg>")?.appliesFilters, false)
     }
 
     func testEmbeddedFontsAreNotLoaded() throws {
-        XCTAssertFalse(try text("<svg><style>@Font-Face { src: url(data:font/woff2;base64,QUJD) }</style></svg>").lowercased().contains("@font-face"))
+        for rule in ["@Font-Face", "&#64;font-face", "@/**/font-face", "<![CDATA[@font-face]]>"] {
+            let prepared = try text("<svg><style>\(rule) { src: url(data:font/woff2;base64,QUJD) }</style></svg>")
+            XCTAssertTrue(prepared.contains("<style>@ignored-"), prepared)
+        }
     }
 
     func testDataURIs() throws {
