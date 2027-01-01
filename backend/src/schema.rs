@@ -442,6 +442,31 @@ diesel::joinable!(media_licenses -> media (media_id));
 diesel::joinable!(media_licenses -> users (user_id));
 
 diesel::table! {
+    media_upload_chunks (upload_id, chunk_number) {
+        upload_id -> Varchar,
+        chunk_number -> Int4,
+        etag -> Varchar,
+    }
+}
+
+diesel::table! {
+    media_uploads (id) {
+        id -> Varchar,
+        user_id -> Nullable<Int8>,
+        object_storage_path -> Varchar,
+        object_storage_upload_id -> Varchar,
+        file_name -> Varchar,
+        content_type -> Varchar,
+        total_bytes -> Int8,
+        chunk_bytes -> Int8,
+        claimed_at -> Nullable<Timestamp>,
+        media_id -> Nullable<Int8>,
+        created_at -> Timestamp,
+        updated_at -> Timestamp,
+    }
+}
+
+diesel::table! {
     memberships (id) {
         id -> Int8,
         user_id -> Int8,
@@ -903,6 +928,8 @@ diesel::joinable!(market_purchases -> market_subscriptions (subscription_id));
 diesel::joinable!(market_purchases -> users (buyer_id));
 diesel::joinable!(market_subscriptions -> market_products (product_id));
 diesel::joinable!(market_subscriptions -> users (buyer_id));
+diesel::joinable!(media_upload_chunks -> media_uploads (upload_id));
+diesel::joinable!(media_uploads -> users (user_id));
 diesel::joinable!(memberships -> groups (group_id));
 diesel::joinable!(memberships -> users (user_id));
 diesel::joinable!(message_reads -> messages (message_id));
@@ -980,6 +1007,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     media_filter,
     media_embeddings,
     media_licenses,
+    media_upload_chunks,
+    media_uploads,
     memberships,
     message_reads,
     message_recipients,

@@ -145,19 +145,47 @@
   white-space: nowrap;
 }
 
-.my-media-panel-add:disabled {
-  opacity: 0.5;
+/* The file input in the "+ Add" label: there for the keyboard and screen readers, not to see. */
+.my-media-panel-add {
+  position: relative;
+  cursor: pointer;
 }
 
-/* Shown in the header while `AddClicked`/`Drop` has an upload in flight (or
-   just failed) -- see `uploadStatusView`. Shares the account badge's own
-   truncate-on-overflow treatment (`.my-media-panel-username`) since it sits
-   in the same cramped `.my-media-panel-header-right` row. */
-.my-media-panel-upload-status {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.my-media-panel-add input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 0;
+}
+
+.my-media-panel-add:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.my-media-panel-upload-cancel {
+  flex: 0 0 auto;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.8rem;
   white-space: nowrap;
+}
+
+/* A row of its own under the header, there while a file is on its way or after one failed (see `uploadStatusView`). */
+.my-media-panel-uploading {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.my-media-panel-uploading .my-media-panel-upload-status {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.my-media-panel-upload-status {
+  overflow-wrap: anywhere;
   font-size: 0.8rem;
   color: var(--muted);
 }

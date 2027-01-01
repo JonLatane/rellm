@@ -911,12 +911,27 @@ To run it, add a dependency via `elm install` on [`elm-protocol-buffers`](https:
  See the [Media](#rellm-Media) section for the [`Media`](#rellm-Media) type itself; this is how its bytes actually get in
  (an `OPTIONS /media` variant also exists, solely to satisfy CORS preflight requests). *Authenticated* (via
  `Authorization` header or a `rellm_access_token` cookie). Requires `Content-Type` and `Filename` headers; the
- body is streamed directly to the object store, capped at 250 MiB - note that a larger upload is silently
- truncated to that cap rather than rejected, since nothing checks for completeness the way `POST /email` does --
- at a path namespaced by uploader and request host (`user/{user_id}@{host}-{username}/{uuid}-{filename}`). A
+ body is streamed directly to the object store, and refused with a `413` if it is over 250 MiB (larger files:
+ `POST /media/uploads`, below) or over the user's or the server's storage limit, at a path
+ namespaced by uploader and request host (`user/{user_id}@{host}-{username}/{uuid}-{filename}`). A
  [`Media`](#rellm-Media) row is created immediately at `GLOBAL_PUBLIC` visibility (video content types also get
  a default `video_preview_time_ms`) and its ID returned as plain text - there's no separate "confirm" step, and
  no image/video conversion happens synchronously on this request (see the background media-conversion job).
+
+ ##### `POST /media/uploads`: Upload Media in Chunks
+ For a large file: a CDN in front of the server may refuse a request far smaller than 250 MiB (Cloudflare: over 100 MB on most
+ plans). Rellm's own clients use it for anything over 32 MiB. Every request is a `POST`, *authenticated* as `POST /media` is (with
+ an access token that is valid *then*: a large upload outlives one), and a refusal's body is a message for the user.
+
+ 1. `POST /media/uploads`, with `Content-Type`, `Filename` and `Upload-Length` (the file's size in bytes) headers and no body,
+    answers `{"upload_id": "...", "chunk_bytes": 16777216, "chunk_count": 47}`. A file over a storage limit is refused here (`413`),
+    before any of it is sent; so is a fourth upload at once (`429`). A `404` is a server from before this existed.
+ 2. `POST /media/uploads/{upload_id}/chunks/{number}`, for each `number` from 1 to `chunk_count`, in any order, has the chunk as its
+    body: exactly `chunk_bytes` of it, the last one what remains. A chunk that failed is sent again; one that arrived twice counts once.
+ 3. `POST /media/uploads/{upload_id}/finish` creates the [`Media`](#rellm-Media) as `POST /media` does, and returns its ID as plain
+    text. Asked again (say, because the connection dropped), it returns the same ID, or `409` while the first request is still at it.
+
+ `POST /media/uploads/{upload_id}/cancel` gives an upload up. One that hears nothing for 6 hours is given up by the server.
 
  ##### `GET /media/{id}?size={original|small|medium|large}`: Download Media
  (An `OPTIONS /media/{id}` variant also exists, solely to satisfy CORS preflight requests.) Publicly downloadable

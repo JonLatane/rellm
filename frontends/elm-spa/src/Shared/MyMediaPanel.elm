@@ -28,35 +28,22 @@ matches on it in its own `SharedMsg`/`fromShared` case (mirrors how
 mistaken for a selection. `MultiSelect` is a stub for a future multi-select
 flow -- not wired to anything yet.
 
-The header's "Add" button doubles as this panel's upload trigger (`AddClicked`
-opens the OS file picker via `File.Select.file`), and the whole panel is also
-a drop target (`view`'s root `on "drop"`) -- both funnel into the same
-`uploadStatus`/`startUpload`. Rellm's media upload isn't a gRPC RPC at all
-(see `protos/media.proto`'s doc comment on `Media`) -- it's a plain
-`POST {backendHost}/media` with the raw file bytes as the body, an
-`Authorization` header, and an optional `Filename` header, returning the new
-media's ID as a plaintext body on success. Upload progress comes from a tracked
-`Http.request` (`uploadTrackerId`) + `Http.track` subscription, so the token
-is first resolved/refreshed via a `Task` (`GotUploadCredentials`) and the
-request itself is then sent as a plain `Cmd`.
+The header's "Add" button is a file input, and the whole panel is also a drop target (`view`'s root `on "drop"`): both hand their files
+to `Shared.Uploads` (`UploadRequest`), which outlives this panel, and whose `Uploaded` brings the new item into the grid.
 
 -}
 
 import Animation
 import Browser.Dom as Dom
 import Browser.Events
-import Bytes.Encode
 import Components.MarkedMedia as MarkedMedia
 import Components.MediaRenderer as MediaRenderer
 import Dict exposing (Dict)
-import File exposing (File)
-import File.Select
 import Grpc
-import Html exposing (Html, button, div, img, input, span, text)
-import Html.Attributes exposing (alt, attribute, class, classList, disabled, id, placeholder, src, step, style, title, type_, value)
+import Html exposing (Html, button, div, img, input, label, span, text)
+import Html.Attributes exposing (accept, alt, attribute, class, classList, disabled, id, multiple, placeholder, src, step, style, title, type_, value)
 import Html.Events exposing (on, onClick, onInput, preventDefaultOn, stopPropagationOn)
 import Html.Keyed
-import Http
 import Json.Decode as Decode
 import Process
 import Proto.Rellm exposing (GetMediaResponse, Media, MediaReference, Post, defaultGetMediaRequest, defaultMedia, wrapAuthor)
@@ -70,6 +57,7 @@ import Shared.ByteFormat as ByteFormat
 import Shared.Conversions exposing (timestampToPosix)
 import Shared.MediaViewerPanel as MediaViewerPanel
 import Shared.StarredPanel as StarredPanel
+import Shared.Uploads as Uploads
 import Task exposing (Task)
 import Time
 import UI.Classes exposing (classes, hostnameToCSSClass, openClosedClass)
@@ -90,14 +78,9 @@ type alias Model =
     -- `SelectionType`.
     , selectionType : Maybe SelectionType
     , status : FetchStatus
-    , uploadStatus : UploadStatus
 
-    -- Pending upload jobs -- a set, not a FIFO queue: the smallest is taken next --
-    -- waiting behind the one in `uploadStatus`,
-    -- and the current batch's byte totals for the overall progress meter.
-    , pendingUploads : List File
-    , uploadTotalBytes : Int
-    , uploadDoneBytes : Int
+    -- Whether files were added since this was opened as a `MultiSelect`: what then arrives is selected too.
+    , selectsUploads : Bool
 
     -- Whether a drag is currently hovering anywhere over this panel -- see
     -- `view`'s `on "dragenter"`/`"dragleave"`. Purely a CSS hook
@@ -220,6 +203,7 @@ type Request
     = ViewerRequest MediaViewerPanel.Msg
     | PlayerRequest AudioPlayerPanel.Msg
     | StarredRequest StarredPanel.Msg
+    | UploadRequest Uploads.Msg
 
 
 type Msg
@@ -246,18 +230,13 @@ type Msg
       -- Required regardless, since `Components.MediaRenderer.view` always
       -- needs an `onImageClicked : String -> msg` to attach.
     | MediaItemClicked String
-      -- The header's "Add" button -- opens the OS file picker; the file it
-      -- comes back with (`GotFiles`, multi-select allowed) is uploaded the same way a `Drop` is.
-    | AddClicked
-    | GotFiles File (List File)
-      -- Every file dropped anywhere on this panel (see `view`) -- uploaded
-      -- one at a time, smallest first (see `pendingUploads`).
-    | Drop (List File)
+      -- Files chosen with the header's "Add" button (a file input) or dropped anywhere on this panel: `Shared.Uploads`' to send.
+    | FilesAdded (List Uploads.Picked)
+    | CancelUploadClicked
+      -- `Shared.Uploads` is done with a file: its host, account and media ID.
+    | Uploaded { host : String, userId : String } String
     | DragEnter
     | DragLeave
-    | GotUploadCredentials File (Result Grpc.Error ( Maybe AccountsPanel.Msg, ( RellmServer, String ) ))
-    | UploadProgress Http.Progress
-    | GotUploadResult (Result Grpc.Error String)
       -- A grid item's "…" button (its DOM id, and the panel's): opens the menu (`menuView`), whose items are the ones below plus
       -- `DeleteClicked`.
     | MenuClicked Media String String
@@ -368,19 +347,6 @@ type FetchStatus
     | Fetched (List Media)
 
 
-{-| What the "Add" button/drag-and-drop upload is currently doing -- separate
-from `FetchStatus` since browsing the existing grid and uploading a new item
-into it are independent (an upload failure shouldn't blank out an
-already-loaded grid, and vice versa). `File` is carried along in `Uploading`/
-`UploadFailed` purely so `view` can keep showing its name (`File.name`)
-without a separate field for it.
--}
-type UploadStatus
-    = NotUploading
-    | Uploading File (Maybe Float)
-    | UploadFailed File String
-
-
 {-| One grid tile's enter/leave fade state, paired with the `Media` it was
 last rendered with -- mirrors `Components.Pages.UsersPage.UserAnimation` (see
 its own doc): keeping `media` here, not just relying on `status`'s own
@@ -405,10 +371,7 @@ init =
     { targetHost = ""
     , selectionType = Nothing
     , status = NotFetched
-    , uploadStatus = NotUploading
-    , pendingUploads = []
-    , uploadTotalBytes = 0
-    , uploadDoneBytes = 0
+    , selectsUploads = False
     , isDraggingOver = False
     , deletingIds = Set.empty
     , deleteError = Nothing
@@ -447,11 +410,6 @@ subscriptions starredPanelModel model =
         Sub.batch
             [ if model.tab /= MarkedMedia.Uploads && StarredPanel.hasPendingFetches starredPanelModel then
                 Time.every 1500 (\_ -> MarkedMediaPending)
-
-              else
-                Sub.none
-            , if isUploading model.uploadStatus then
-                Http.track uploadTrackerId UploadProgress
 
               else
                 Sub.none
@@ -511,6 +469,14 @@ update accountsPanelModel msg model =
         maybeRequest : Maybe Request
         maybeRequest =
             case ( msg, model.selectionType ) of
+                ( FilesAdded files, _ ) ->
+                    resolve accountsPanelModel model.targetHost
+                        |> Result.toMaybe
+                        |> Maybe.map (\{ account } -> UploadRequest (Uploads.Add { host = model.targetHost, userId = account.userId } files))
+
+                ( CancelUploadClicked, _ ) ->
+                    Just (UploadRequest Uploads.CancelClicked)
+
                 ( MenuQueueClicked placement media, _ ) ->
                     fromMenu media (queueMsg accountsPanelModel model.targetHost placement media |> Maybe.map PlayerRequest)
 
@@ -649,10 +615,7 @@ sendUpdate accountsPanelModel msg model =
                     { targetHost = host
                     , selectionType = selectionType
                     , status = Fetching
-                    , uploadStatus = NotUploading
-                    , pendingUploads = []
-                    , uploadTotalBytes = 0
-                    , uploadDoneBytes = 0
+                    , selectsUploads = False
                     , isDraggingOver = False
                     , deletingIds = Set.empty
                     , deleteError = Nothing
@@ -842,14 +805,18 @@ sendUpdate accountsPanelModel msg model =
                 Nothing ->
                     ( model, Cmd.none, ( Nothing, Nothing ) )
 
-        AddClicked ->
-            ( model, File.Select.files acceptedMimeTypes GotFiles, ( Nothing, Nothing ) )
+        FilesAdded files ->
+            -- (`update` passes them on to `Shared.Uploads`.)
+            ( { model
+                | isDraggingOver = False
+                , selectsUploads = model.selectsUploads || (isMultiSelect model.selectionType && not (List.isEmpty files))
+              }
+            , Cmd.none
+            , ( Nothing, Nothing )
+            )
 
-        GotFiles file rest ->
-            startUploads accountsPanelModel model (file :: rest)
-
-        Drop files ->
-            startUploads accountsPanelModel { model | isDraggingOver = False } files
+        CancelUploadClicked ->
+            ( model, Cmd.none, ( Nothing, Nothing ) )
 
         DragEnter ->
             ( { model | isDraggingOver = True }, Cmd.none, ( Nothing, Nothing ) )
@@ -857,92 +824,28 @@ sendUpdate accountsPanelModel msg model =
         DragLeave ->
             ( { model | isDraggingOver = False }, Cmd.none, ( Nothing, Nothing ) )
 
-        GotUploadCredentials file (Ok ( maybeAccountsPanelMsg, ( server, token ) )) ->
-            ( model
-            , postMediaCmd server token file
-            , ( maybeAccountsPanelMsg, Nothing )
-            )
-
-        GotUploadCredentials file (Err err) ->
-            ( { model | uploadStatus = UploadFailed file (AccountsPanel.grpcErrorToString err), pendingUploads = [] }, Cmd.none, ( Nothing, Nothing ) )
-
-        UploadProgress progress ->
-            case ( model.uploadStatus, progress ) of
-                ( Uploading file _, Http.Sending { sent, size } ) ->
-                    ( { model
-                        | uploadStatus =
-                            Uploading file
-                                (if size == 0 then
-                                    Nothing
-
-                                 else
-                                    Just (toFloat sent / toFloat size)
-                                )
-                      }
-                    , Cmd.none
-                    , ( Nothing, Nothing )
-                    )
-
-                _ ->
-                    ( model, Cmd.none, ( Nothing, Nothing ) )
-
-        GotUploadResult (Ok uploadedMediaId) ->
-            -- Re-fetch to show the new item -- cheaper to just re-run the
-            -- same `GetMedia` `Open` already does than to splice a new `Media`
-            -- into `Fetched`'s list, since `POST /media`'s response is just a
-            -- plaintext ID, not the full `Media` `GetMedia` would return.
-            -- Deliberately leaves `status` (and so the still-`Fetched` grid
-            -- `contentView` renders from it) alone rather than bouncing it
-            -- through `Fetching` -- see `GotMediaResult`'s own doc on why.
-            --
-            -- While `MultiSelect`, stashes `uploadedMediaId` in
-            -- `pendingUploadSelection` for `GotMediaResult` (below, once the
-            -- refetch it kicks off here actually lands) to prepend to
-            -- `selectedMedia` -- a freshly-uploaded item should land in the
-            -- selection the same as tapping an already-there grid item would.
-            let
-                -- The finished file's bytes join the batch's overall progress.
-                finishedModel : Model
-                finishedModel =
-                    case model.uploadStatus of
-                        Uploading file _ ->
-                            { model | uploadStatus = NotUploading, uploadDoneBytes = model.uploadDoneBytes + File.size file }
-
-                        _ ->
-                            { model | uploadStatus = NotUploading }
-
-                pendingUploadSelection : Maybe String
-                pendingUploadSelection =
-                    case model.selectionType of
-                        Just (MultiSelect _) ->
-                            Just uploadedMediaId
-
-                        _ ->
-                            Nothing
-            in
+        Uploaded { host, userId } uploadedMediaId ->
+            -- Fetched again to show the new item: the upload's answer is only its ID. The grid stays as it is meanwhile (see
+            -- `GotMediaResult`), which also selects the item once it has it, in a `MultiSelect` it was added from.
             case resolve accountsPanelModel model.targetHost of
                 Ok resolved ->
-                    let
-                        ( nextModel, nextCmd, _ ) =
-                            startUploads accountsPanelModel { finishedModel | pendingUploadSelection = pendingUploadSelection } []
-                    in
-                    ( nextModel
-                    , Cmd.batch
-                        [ fetchTask accountsPanelModel resolved.account model.searchText |> Task.attempt (GotMediaResult model.searchVersion)
-                        , nextCmd
-                        ]
-                    , ( Nothing, Nothing )
-                    )
+                    if host == model.targetHost && resolved.account.userId == userId then
+                        ( { model
+                            | pendingUploadSelection =
+                                if model.selectsUploads then
+                                    Just uploadedMediaId
+
+                                else
+                                    Nothing
+                          }
+                        , fetchTask accountsPanelModel resolved.account model.searchText |> Task.attempt (GotMediaResult model.searchVersion)
+                        , ( Nothing, Nothing )
+                        )
+
+                    else
+                        ( model, Cmd.none, ( Nothing, Nothing ) )
 
                 Err _ ->
-                    ( { finishedModel | pendingUploads = [], pendingUploadSelection = pendingUploadSelection }, Cmd.none, ( Nothing, Nothing ) )
-
-        GotUploadResult (Err err) ->
-            case model.uploadStatus of
-                Uploading file _ ->
-                    ( { model | uploadStatus = UploadFailed file (AccountsPanel.grpcErrorToString err), pendingUploads = [] }, Cmd.none, ( Nothing, Nothing ) )
-
-                _ ->
                     ( model, Cmd.none, ( Nothing, Nothing ) )
 
         MenuClicked media buttonId panelId ->
@@ -1289,69 +1192,14 @@ syncMediaAnimations model =
     }
 
 
-{-| Shared by `GotFile`/`Drop` -- resolves `targetHost` again (same check
-`Open` makes) since either can land well after the account this panel was
-opened for stopped being usable (signed out mid-pick, server disabled, ...).
--}
-startUploads : AccountsPanel.Model -> Model -> List File -> ( Model, Cmd Msg, ( Maybe AccountsPanel.Msg, Maybe Media ) )
-startUploads accountsPanelModel model files =
-    let
-        combined : List File
-        combined =
-            model.pendingUploads ++ files
+isMultiSelect : Maybe SelectionType -> Bool
+isMultiSelect selectionType =
+    case selectionType of
+        Just (MultiSelect _) ->
+            True
 
-        addedBytes : Int
-        addedBytes =
-            List.sum (List.map File.size files)
-
-        -- Files arriving while idle (nothing pending) begin a fresh batch; the
-        -- overall meter restarts from zero.
-        isNewBatch : Bool
-        isNewBatch =
-            List.isEmpty model.pendingUploads && not (isUploading model.uploadStatus)
-
-        batched : Model
-        batched =
-            if isNewBatch then
-                { model | uploadTotalBytes = addedBytes, uploadDoneBytes = 0 }
-
-            else
-                { model | uploadTotalBytes = model.uploadTotalBytes + addedBytes }
-    in
-    case ( model.uploadStatus, takeSmallest combined ) of
-        ( Uploading _ _, _ ) ->
-            -- Already mid-upload: the new files join the pending set, as if they'd
-            -- all been added together.
-            ( { batched | pendingUploads = combined }, Cmd.none, ( Nothing, Nothing ) )
-
-        ( _, Just ( file, rest ) ) ->
-            case resolve accountsPanelModel model.targetHost of
-                Ok resolved ->
-                    ( { batched | uploadStatus = Uploading file (Just 0), pendingUploads = rest }
-                    , uploadTask accountsPanelModel resolved model.targetHost
-                        |> Task.attempt (GotUploadCredentials file)
-                    , ( Nothing, Nothing )
-                    )
-
-                Err err ->
-                    ( { batched | uploadStatus = UploadFailed file err, pendingUploads = [] }, Cmd.none, ( Nothing, Nothing ) )
-
-        ( _, Nothing ) ->
-            ( batched, Cmd.none, ( Nothing, Nothing ) )
-
-
-{-| The smallest file (first, on ties) and the rest in their original order --
-pending uploads are always taken smallest-first, so small files aren't stuck behind
-a big one.
--}
-takeSmallest : List File -> Maybe ( File, List File )
-takeSmallest files =
-    case List.sortBy (\( _, file ) -> File.size file) (List.indexedMap Tuple.pair files) |> List.head of
-        Nothing ->
-            Nothing
-
-        Just ( index, smallest ) ->
-            Just ( smallest, List.take index files ++ List.drop (index + 1) files )
+        _ ->
+            False
 
 
 {-| By extension, the allowlist -- purely a hint to the OS file picker's own
@@ -1432,84 +1280,6 @@ deleteTask accountsPanelModel account media =
         )
 
 
-{-| `user_id` is passed explicitly for the same reason `fetchTask` does --
-keeps `performWithAccountServer`'s resolution meaningful even though this only
-ever runs for the account this panel was opened for.
--}
-uploadTask : AccountsPanel.Model -> Resolved -> String -> Task Grpc.Error ( Maybe AccountsPanel.Msg, ( RellmServer, String ) )
-uploadTask accountsPanelModel resolved host =
-    AccountsPanel.performWithAccountServer
-        accountsPanelModel
-        ( Just resolved.account.userId, host )
-        (\server token -> Task.succeed ( server, token ))
-
-
-{-| Tracker id for the one upload in flight (`Http.track`/`Http.cancel`).
--}
-uploadTrackerId : String
-uploadTrackerId =
-    "my-media-panel-upload"
-
-
-{-| The actual `POST {backendHost}/media` -- see the module doc. `Http.fileBody`
-sets `Content-Type` from `file`'s own MIME type, so only `Authorization`/
-`Filename` need to be added as headers.
--}
-postMediaCmd : RellmServer -> String -> File -> Cmd Msg
-postMediaCmd server token file =
-    case RellmServers.connectionOf server of
-        -- `server` is reached via `performWithAccountServer`, which only ever
-        -- resolves to a connected server -- unreachable in practice.
-        Nothing ->
-            Task.attempt GotUploadResult (Task.fail Grpc.NetworkError)
-
-        Just connection ->
-            Http.request
-                { method = "POST"
-                , headers =
-                    [ Http.header "Authorization" token
-                    , Http.header "Filename" (File.name file)
-                    ]
-                , url = RellmServers.mediaBaseUrl connection ++ "/media"
-                , body = Http.fileBody file
-                , expect = Http.expectStringResponse GotUploadResult toGrpcResult
-                , timeout = Nothing
-                , tracker = Just uploadTrackerId
-                }
-
-
-{-| Recast as a `Grpc.Error` (rather than `Http.Error`) purely so `update` can
-reuse `AccountsPanel.grpcErrorToString` for a user-facing message, same as
-`GotMediaResult`'s own error path -- this isn't a real gRPC call, so
-`BadStatus`'s `status`/`response` fields are filled with placeholders nothing
-here actually inspects.
--}
-toGrpcResult : Http.Response String -> Result Grpc.Error String
-toGrpcResult response =
-    case response of
-        Http.BadUrl_ url ->
-            Err (Grpc.BadUrl url)
-
-        Http.Timeout_ ->
-            Err Grpc.Timeout
-
-        Http.NetworkError_ ->
-            Err Grpc.NetworkError
-
-        Http.BadStatus_ metadata body ->
-            Err
-                (Grpc.BadStatus
-                    { metadata = metadata
-                    , response = Bytes.Encode.encode (Bytes.Encode.string body)
-                    , errMessage = ifNonEmpty body |> Maybe.withDefault metadata.statusText
-                    , status = Grpc.Unknown
-                    }
-                )
-
-        Http.GoodStatus_ _ body ->
-            Ok (String.trim body)
-
-
 ifNonEmpty : String -> Maybe String
 ifNonEmpty s =
     if String.isEmpty (String.trim s) then
@@ -1581,10 +1351,10 @@ before the drop, not just the first `dragenter`. `dragleave` firing whenever
 the pointer crosses from this panel onto one of its own children (not just
 when it actually leaves the panel) means `is-dragging-over` can flicker off
 briefly while dragging over a media item -- a cosmetic rough edge, not
-something `Drop`'s own correctness depends on.
+something a drop's own correctness depends on.
 
 -}
-view : Int -> AccountsPanel.Model -> StarredPanel.Model -> Model -> Html Msg
+view : Int -> AccountsPanel.Model -> StarredPanel.Model -> Uploads.Model -> Model -> Html Msg
 view =
     viewWith False
 
@@ -1594,13 +1364,13 @@ view =
 my\_media\_panel.css) swaps the overlay positioning for in-flow layout. The page owns this
 `Model` and opens it (`Open Nothing host`) itself.
 -}
-viewEmbedded : Int -> AccountsPanel.Model -> StarredPanel.Model -> Model -> Html Msg
+viewEmbedded : Int -> AccountsPanel.Model -> StarredPanel.Model -> Uploads.Model -> Model -> Html Msg
 viewEmbedded =
     viewWith True
 
 
-viewWith : Bool -> Int -> AccountsPanel.Model -> StarredPanel.Model -> Model -> Html Msg
-viewWith embedded windowWidth accountsPanelModel starredPanelModel model =
+viewWith : Bool -> Int -> AccountsPanel.Model -> StarredPanel.Model -> Uploads.Model -> Model -> Html Msg
+viewWith embedded windowWidth accountsPanelModel starredPanelModel uploadsModel model =
     let
         uploads : Bool
         uploads =
@@ -1628,16 +1398,22 @@ viewWith embedded windowWidth accountsPanelModel starredPanelModel model =
         [ div [ class "my-media-panel-header" ]
             [ span [ class "my-media-panel-title" ] [ text (headerTitle model.selectionType) ]
             , div [ class "my-media-panel-header-right" ]
-                [ uploadStatusView model
-                , deleteStatusView model.deleteError
+                [ deleteStatusView model.deleteError
                 , storageUsageView accountsPanelModel model
                 , accountBadge accountsPanelModel model
-                , button
-                    [ class "my-media-panel-add"
-                    , onClick AddClicked
-                    , disabled (isUploading model.uploadStatus)
+                , label [ class "my-media-panel-add" ]
+                    [ text "+ Add"
+                    , input
+                        [ type_ "file"
+                        , multiple True
+                        , accept (String.join "," acceptedMimeTypes)
+
+                        -- Emptied after each choice, so that the same file can be chosen again (after a failure).
+                        , value ""
+                        , on "change" (Decode.map FilesAdded (Decode.at [ "target", "files" ] Uploads.filesDecoder))
+                        ]
+                        []
                     ]
-                    [ text "+ Add" ]
                 , if embedded then
                     text ""
 
@@ -1645,6 +1421,7 @@ viewWith embedded windowWidth accountsPanelModel starredPanelModel model =
                     button [ class "my-media-panel-close", onClick CloseClicked ] [ text "✕" ]
                 ]
             ]
+        , uploadStatusView (Uploads.statusFor model.targetHost uploadsModel)
         , if model.selectionType == Nothing then
             MarkedMedia.tabs model.tab TabClicked
 
@@ -1877,83 +1654,65 @@ mediaAllowed selectionType media =
             True
 
 
-isUploading : UploadStatus -> Bool
-isUploading status =
-    case status of
-        Uploading _ _ ->
-            True
-
-        _ ->
-            False
-
-
 dropTargetAttributes : List (Html.Attribute Msg)
 dropTargetAttributes =
     [ preventDefaultOn "dragover" (Decode.succeed ( DragEnter, True ))
     , on "dragenter" (Decode.succeed DragEnter)
     , on "dragleave" (Decode.succeed DragLeave)
-    , preventDefaultOn "drop" (Decode.map (\files -> ( Drop files, True )) droppedFilesDecoder)
+    , preventDefaultOn "drop" (Decode.map (\files -> ( FilesAdded files, True )) (Decode.at [ "dataTransfer", "files" ] Uploads.filesDecoder))
     ]
 
 
-{-| Per `File.decoder`'s own doc example.
--}
-droppedFilesDecoder : Decode.Decoder (List File)
-droppedFilesDecoder =
-    Decode.field "dataTransfer" (Decode.field "files" (Decode.list File.decoder))
+uploadStatusView :
+    { uploading : Maybe { name : String, fraction : Float, overall : Maybe { fraction : Float, waiting : Int } }
+    , failure : Maybe { name : String, reason : String }
+    }
+    -> Html Msg
+uploadStatusView { uploading, failure } =
+    let
+        meter : Float -> Html Msg
+        meter fraction =
+            Html.progress
+                [ class "my-media-panel-upload-progress"
+                , Html.Attributes.max "1"
+                , Html.Attributes.value (String.fromFloat fraction)
+                ]
+                []
 
+        percent : Float -> String
+        percent fraction =
+            String.fromInt (round (100 * fraction)) ++ "%"
+    in
+    case ( uploading, failure ) of
+        ( Just { name, fraction, overall }, _ ) ->
+            Html.Keyed.node "span"
+                [ class "my-media-panel-uploading" ]
+                [ ( "status"
+                  , span [ class "my-media-panel-upload-status" ]
+                        (text ("Uploading " ++ name ++ "… " ++ percent fraction)
+                            :: meter fraction
+                            :: (case overall of
+                                    Just batch ->
+                                        [ meter batch.fraction
+                                        , text ("Overall " ++ percent batch.fraction ++ " (" ++ String.fromInt batch.waiting ++ " more)")
+                                        ]
 
-uploadStatusView : Model -> Html Msg
-uploadStatusView model =
-    case model.uploadStatus of
-        NotUploading ->
-            text ""
+                                    Nothing ->
+                                        []
+                               )
+                        )
+                  )
+                , ( "cancel"
+                  , button [ class "my-media-panel-upload-cancel", onClick CancelUploadClicked ] [ text "Cancel" ]
+                  )
+                ]
 
-        Uploading file progress ->
-            let
-                fileFraction : Float
-                fileFraction =
-                    Maybe.withDefault 0 progress
-
-                isBatch : Bool
-                isBatch =
-                    not (List.isEmpty model.pendingUploads) || model.uploadDoneBytes > 0
-
-                meter : Float -> Html Msg
-                meter fraction =
-                    Html.progress
-                        [ class "my-media-panel-upload-progress"
-                        , Html.Attributes.max "1"
-                        , Html.Attributes.value (String.fromFloat fraction)
-                        ]
-                        []
-            in
-            span [ class "my-media-panel-upload-status" ]
-                ([ text ("Uploading " ++ File.name file ++ "… " ++ String.fromInt (round (100 * fileFraction)) ++ "%")
-                 , meter fileFraction
-                 ]
-                    ++ (if isBatch then
-                            let
-                                overallFraction : Float
-                                overallFraction =
-                                    if model.uploadTotalBytes <= 0 then
-                                        0
-
-                                    else
-                                        (toFloat model.uploadDoneBytes + fileFraction * toFloat (File.size file)) / toFloat model.uploadTotalBytes
-                            in
-                            [ meter overallFraction
-                            , text ("Overall " ++ String.fromInt (round (100 * overallFraction)) ++ "% (" ++ String.fromInt (List.length model.pendingUploads) ++ " more)")
-                            ]
-
-                        else
-                            []
-                       )
-                )
-
-        UploadFailed file err ->
+        ( Nothing, Just { name, reason } ) ->
             span [ classes [ "my-media-panel-upload-status", "my-media-panel-upload-error" ] ]
-                [ text ("Couldn't upload " ++ File.name file ++ ": " ++ err) ]
+                [ text ("Couldn't upload " ++ name ++ ": " ++ reason) ]
+
+        ( Nothing, Nothing ) ->
+            text ""
 
 
 {-| `uploadStatusView`'s counterpart for `deleteError` -- deletes don't have

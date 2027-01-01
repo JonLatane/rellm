@@ -314,15 +314,33 @@ struct MediaFeedState: Sendable, Equatable {
 
 // MARK: - Uploads
 
-/// `POST /media`: the raw file as the body; the token goes in `Authorization` as is, and the file's name in `Filename`.
+/// The requests of an upload (`ChunkedUpload`): the token goes in `Authorization` as is, and the file's name in `Filename`. The body is
+/// the file, or a chunk of it.
 enum MediaUpload {
-    static func request(endpoint: ServerEndpoint, token: String, filename: String, contentType: String) -> URLRequest? {
-        guard let url = endpoint.url(path: "/media"), !token.isEmpty else { return nil }
+    static func request(
+        _ step: ChunkedUpload.Step = .whole, endpoint: ServerEndpoint, token: String, filename: String, contentType: String, fileBytes: Int64 = 0
+    ) -> URLRequest? {
+        guard var request = request(path: ChunkedUpload.path(step), endpoint: endpoint, token: token) else { return nil }
+        if step == .whole || step == .start {
+            request.setValue(headerSafe(filename), forHTTPHeaderField: "Filename")
+            request.setValue(contentType.isEmpty ? "application/octet-stream" : contentType, forHTTPHeaderField: "Content-Type")
+        } else {
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        }
+        if step == .start { request.setValue(String(fileBytes), forHTTPHeaderField: "Upload-Length") }
+        return request
+    }
+
+    /// Lets the server drop what it has of an upload that was given up.
+    static func cancelRequest(_ started: ChunkedUpload.Started, endpoint: ServerEndpoint, token: String) -> URLRequest? {
+        request(path: ChunkedUpload.cancelPath(started), endpoint: endpoint, token: token)
+    }
+
+    private static func request(path: String, endpoint: ServerEndpoint, token: String) -> URLRequest? {
+        guard let url = endpoint.url(path: path), !token.isEmpty else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue(token, forHTTPHeaderField: "Authorization")
-        request.setValue(headerSafe(filename), forHTTPHeaderField: "Filename")
-        request.setValue(contentType.isEmpty ? "application/octet-stream" : contentType, forHTTPHeaderField: "Content-Type")
         return request
     }
 
@@ -333,16 +351,6 @@ enum MediaUpload {
         }
         let text = String(cleaned).trimmingCharacters(in: .whitespaces)
         return String((text.isEmpty ? "upload" : text).prefix(120))
-    }
-
-    /// The server turns a refused upload into a short message (`413` with the limit that was hit); this is what to say.
-    static func failureMessage(status: Int, body: String) -> String {
-        switch status {
-        case 413: return "That file is over your storage limit."
-        case 401, 403: return "You're not allowed to upload here."
-        case 400...499: return "The server refused that file."
-        default: return "The upload failed. Try again."
-        }
     }
 }
 

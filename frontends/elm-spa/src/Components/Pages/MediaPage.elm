@@ -42,6 +42,7 @@ import Shared.Breadcrumbs as Breadcrumbs
 import Shared.Federation.Actions as Actions
 import Shared.MediaViewerPanel as MediaViewerPanel
 import Shared.MyMediaPanel as MyMediaPanel
+import Shared.Uploads as Uploads
 import UI
 import UI.Classes exposing (classes, hostnameToCSSClass)
 
@@ -361,6 +362,9 @@ updateMyMedia shared msg model =
             Just (MyMediaPanel.PlayerRequest playerMsg) ->
                 Effect.fromShared (Shared.AudioPlayerPanelMsg playerMsg)
 
+            Just (MyMediaPanel.UploadRequest uploadsMsg) ->
+                Effect.fromShared (Shared.UploadsMsg uploadsMsg)
+
             Just (MyMediaPanel.StarredRequest starredMsg) ->
                 Effect.fromShared (Shared.StarredPanelMsg starredMsg)
 
@@ -535,6 +539,15 @@ updateTab shared msg model =
                         _ ->
                             model
 
+                -- A file arrived: the My Media tab, when it shows that account's, fetches it.
+                ( uploadedModel, uploadedEffect ) =
+                    case subMsg of
+                        Shared.UploadsMsg (Uploads.Finished account mediaId) ->
+                            updateMyMedia shared (MyMediaPanel.Uploaded account mediaId) edited
+
+                        _ ->
+                            ( edited, Effect.none )
+
                 ( videoModel, videoEffect ) =
                     case edited.video of
                         Just feed ->
@@ -560,9 +573,9 @@ updateTab shared msg model =
                             ( Nothing, Effect.none )
 
                 ( enteredModel, enterEffect ) =
-                    enterTab shared { edited | video = videoModel, audio = audioModel, images = imagesModel }
+                    enterTab shared { uploadedModel | video = videoModel, audio = audioModel, images = imagesModel }
             in
-            ( enteredModel, Effect.batch [ Effect.fromShared subMsg, videoEffect, audioEffect, imagesEffect, enterEffect ] )
+            ( enteredModel, Effect.batch [ Effect.fromShared subMsg, uploadedEffect, videoEffect, audioEffect, imagesEffect, enterEffect ] )
 
 
 subscriptions : Shared.Model -> Model -> Sub Msg
@@ -641,7 +654,7 @@ view shared model =
 
                                 Nothing ->
                                     [ pendingDeleteView model.pendingDelete
-                                    , Html.map MyMediaMsg (MyMediaPanel.viewEmbedded shared.windowSize.width shared.accounts shared.panels.starredPanel model.myMedia)
+                                    , Html.map MyMediaMsg (MyMediaPanel.viewEmbedded shared.windowSize.width shared.accounts shared.panels.starredPanel shared.panels.uploads model.myMedia)
                                     ]
                            )
                     )

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -30,18 +31,22 @@ import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.BufferedSink
+import okio.buffer
 import okio.source
 import org.rellm.app.AppModel
 import org.rellm.core.ServerEndpoint
+import org.rellm.core.accounts.AccountException
 import org.rellm.core.accounts.RellmAccount
+import org.rellm.core.feed.ChunkedUpload
 import org.rellm.core.feed.MediaUpload
 import org.rellm.core.feed.UploadProgress
 import java.io.IOException
 import kotlin.coroutines.resume
 
-/** Uploads files to the signed-in account's server (`POST /media`), one at a time, from the picker's content addresses (never held in memory). */
+/** Uploads files to the signed-in account's server, one at a time, large ones in chunks ([ChunkedUpload]), from the picker's content addresses (never held in memory). */
 class MediaUploader(private val app: AppModel) {
     sealed interface State {
         data object Idle : State
@@ -84,36 +89,17 @@ class MediaUploader(private val app: AppModel) {
         for ((index, file) in picked.withIndex()) {
             state = State.Uploading(file.name, picked.size - index, progress.fraction(index, 0))
             try {
-                val token = app.accounts.accessToken(account.id)
-                val body = object : RequestBody() {
-                    override fun contentType() = file.type.toMediaTypeOrNull()
-                    override fun contentLength() = file.size
-                    override fun writeTo(sink: BufferedSink) {
-                        val stream = app.appContext.contentResolver.openInputStream(file.uri) ?: throw IOException("Can't read ${file.name}")
-                        stream.source().use { source ->
-                            var sent = 0L
-                            while (true) {
-                                val read = source.read(sink.buffer, 64 * 1024)
-                                if (read < 0) break
-                                sink.emitCompleteSegments()
-                                sent += read
-                                val shown = (state as? State.Uploading)?.fraction ?: 0.0
-                                state = State.Uploading(file.name, picked.size - index, maxOf(shown, progress.fraction(index, sent)))
-                            }
-                        }
-                    }
+                val id = uploadFile(file, account, endpoint) { sent ->
+                    val shown = (state as? State.Uploading)?.fraction ?: 0.0
+                    state = State.Uploading(file.name, picked.size - index, maxOf(shown, progress.fraction(index, sent)))
                 }
-                val request = Request.Builder().url(endpoint.url("/media")).post(body)
-                    .header("Authorization", token).header("Filename", MediaUpload.headerSafe(file.name)).header("Content-Type", file.type).build()
-                val response = client.newCall(request).await()
-                response.use {
-                    if (!it.isSuccessful) { state = State.Failed(MediaUpload.failureMessage(it.code)); return@withContext uploaded }
-                    val id = it.body.string().trim()
-                    if (id.isNotEmpty()) uploaded += id
-                }
+                if (id.isNotEmpty()) uploaded += id
             } catch (e: CancellationException) {
                 state = State.Idle
                 throw e
+            } catch (e: ChunkedUpload.Refused) {
+                state = State.Failed(e.message)
+                return@withContext uploaded
             } catch (e: Exception) {
                 state = State.Failed("The upload didn't finish. Check your connection and try again.")
                 return@withContext uploaded
@@ -121,6 +107,77 @@ class MediaUploader(private val app: AppModel) {
         }
         state = State.Idle
         uploaded
+    }
+
+    /** Sends one file and answers its media ID. [report] hears how many of its bytes are there. */
+    private suspend fun uploadFile(file: Picked, account: RellmAccount, endpoint: ServerEndpoint, report: (Long) -> Unit): String {
+        var underway: ChunkedUpload.Started? = null
+        try {
+            return ChunkedUpload.run(file.size, started = { underway = it }) { step ->
+                val token = try { app.accounts.accessToken(account.id) } catch (e: CancellationException) { throw e } catch (e: AccountException) {
+                    throw ChunkedUpload.Refused("Sign in again to upload.")
+                } catch (e: Exception) { return@run ChunkedUpload.Answer(0) }
+                // A file that can't be read is no lost connection: trying again wouldn't help.
+                var unreadable: IOException? = null
+                try {
+                    val request = Request.Builder().url(endpoint.url(ChunkedUpload.path(step)))
+                        .header("Authorization", token)
+                        .post(body(file, step, { unreadable = it }) { report(ChunkedUpload.bytesSent(step, file.size, it)) })
+                    if (step == ChunkedUpload.Step.Whole || step == ChunkedUpload.Step.Start) {
+                        request.header("Filename", MediaUpload.headerSafe(file.name)).header("Content-Type", file.type)
+                    }
+                    if (step == ChunkedUpload.Step.Start) request.header("Upload-Length", file.size.toString())
+                    client.newCall(request.build()).await().use { ChunkedUpload.Answer(it.code, it.body.string()) }
+                        .also { if (it.status == 401) app.accounts.refreshAfterRejection(account.id) }
+                } catch (e: IOException) {
+                    unreadable?.let { throw ChunkedUpload.Refused("Couldn't read the file you picked. Try picking it again.") }
+                    ChunkedUpload.Answer(0)
+                }
+            }
+        } catch (e: Exception) {
+            underway?.let { cancel(it, account, endpoint) }
+            throw e
+        }
+    }
+
+    /** What [step] sends: the file, its chunk, or nothing for one that only asks something. */
+    private fun body(file: Picked, step: ChunkedUpload.Step, unreadable: (IOException) -> Unit, report: (Long) -> Unit): RequestBody {
+        val (offset, length) = when (step) {
+            ChunkedUpload.Step.Whole -> 0L to file.size
+            is ChunkedUpload.Step.Chunk -> ChunkedUpload.offset(step.upload, step.number) to ChunkedUpload.length(step.upload, file.size, step.number)
+            else -> return ByteArray(0).toRequestBody(null)
+        }
+        return object : RequestBody() {
+            override fun contentType() = file.type.toMediaTypeOrNull()
+            override fun contentLength() = length
+            override fun writeTo(sink: BufferedSink) {
+                fun <T> reading(read: () -> T): T = try { read() } catch (e: IOException) { unreadable(e); throw e }
+                val stream = reading { app.appContext.contentResolver.openInputStream(file.uri) ?: throw IOException("Can't read the file") }
+                stream.source().buffer().use { source ->
+                    reading { source.skip(offset) }
+                    var sent = 0L
+                    while (length < 0 || sent < length) {
+                        val read = reading { source.read(sink.buffer, if (length < 0) 64 * 1024L else minOf(64 * 1024L, length - sent)) }
+                        if (read < 0) break
+                        sink.emitCompleteSegments()
+                        sent += read
+                        report(sent)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Lets the server drop what it has of an upload that was given up. Best effort: it sweeps up by itself in the end. */
+    private suspend fun cancel(upload: ChunkedUpload.Started, account: RellmAccount, endpoint: ServerEndpoint) = withContext(NonCancellable) {
+        try {
+            val request = Request.Builder().url(endpoint.url(ChunkedUpload.cancelPath(upload))).header("Authorization", app.accounts.accessToken(account.id))
+                .post(ByteArray(0).toRequestBody(null)).build()
+            client.newCall(request).enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {}
+                override fun onResponse(call: Call, response: Response) = response.close()
+            })
+        } catch (_: Exception) {}
     }
 
     fun clear() { state = State.Idle }

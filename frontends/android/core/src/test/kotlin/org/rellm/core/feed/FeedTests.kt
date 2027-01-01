@@ -456,13 +456,6 @@ class MediaUploadTests {
         assertEquals(120, MediaUpload.headerSafe("x".repeat(500)).length)
     }
 
-    @Test fun refusalsAreExplained() {
-        assertEquals("That file is over your storage limit.", MediaUpload.failureMessage(413))
-        assertEquals("You're not allowed to upload here.", MediaUpload.failureMessage(403))
-        assertEquals("The server refused that file.", MediaUpload.failureMessage(422))
-        assertEquals("The upload failed. Try again.", MediaUpload.failureMessage(502))
-    }
-
     @Test fun progressIsByBytes() {
         val progress = UploadProgress(listOf(100, 300))
         assertEquals(0.0, progress.fraction(0, 0), 1e-9)

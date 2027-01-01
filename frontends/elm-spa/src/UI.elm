@@ -5373,7 +5373,7 @@ and `.modal`, though.
 -}
 myMediaPanel : Shared.Model -> Html Shared.Msg
 myMediaPanel shared =
-    Html.map Shared.MyMediaPanelMsg (MyMediaPanel.view shared.windowSize.width shared.accounts shared.panels.starredPanel shared.panels.myMediaPanel)
+    Html.map Shared.MyMediaPanelMsg (MyMediaPanel.view shared.windowSize.width shared.accounts shared.panels.starredPanel shared.panels.uploads shared.panels.myMediaPanel)
 
 
 {-| The breadcrumb trail (see `Shared.Breadcrumbs`) at the bottom of `.navbar`
