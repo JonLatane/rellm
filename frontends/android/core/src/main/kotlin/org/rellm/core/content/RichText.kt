@@ -1,5 +1,6 @@
 package org.rellm.core.content
 
+import org.rellm.core.accounts.RellmAccount
 import java.net.URI
 
 /** A block of rich content -- what Markdown (Rellm), Mastodon's HTML and Bluesky's facets all become before they reach a view. */
@@ -78,6 +79,11 @@ sealed interface ProfileRef {
     data class Rellm(val username: String, val host: String?, val userId: String? = null, val accountId: String? = null) : ProfileRef
     data class Mastodon(val username: String, val instance: String) : ProfileRef
     data class Bluesky(val handle: String) : ProfileRef
+
+    /** Whether this names [account]'s own user: by id when it is known, else by name. ([mainHost]: the server a name with no host is on.) */
+    fun isProfileOf(account: RellmAccount, mainHost: String): Boolean =
+        this is Rellm && (host ?: mainHost).equals(account.host, ignoreCase = true) &&
+            (userId?.let { it == account.userId } ?: username.equals(account.username, ignoreCase = true))
 }
 
 sealed interface RichInline {

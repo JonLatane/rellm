@@ -207,7 +207,13 @@ fun EditProfilePage(accountId: String) {
             TextButton({
                 confirmingDelete = false; error = null; notice = null
                 scope.launch {
-                    try { data.deleteAccount(account.userId); model.accounts.forgetRellm(account.id); nav.pop() } catch (e: CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e) }
+                    try {
+                        data.deleteAccount(account.userId)
+                        // Back past the profile, which is gone too, before the account goes.
+                        val tabs = tabsOf(model.branding.value, model.dynamicTabs.value)
+                        nav.leavePagesOfDeleted(account) { tabs.getOrNull(it)?.profile(nav.mainHost)?.isProfileOf(account, nav.mainHost) == true }
+                        model.accounts.forgetRellm(account.id)
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) { error = writeFailure(e) }
                 }
             }) { Text("Delete Account", color = MaterialTheme.colorScheme.error) }
         },

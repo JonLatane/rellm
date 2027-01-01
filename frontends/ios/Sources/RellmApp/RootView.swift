@@ -914,6 +914,18 @@ private struct TabPage: View {
         router.path.append(route)
     }
 
+    /// The reader deleted their account: back to before its profile, or Home when the profile is this tab's own first page.
+    private func leavePages(ofDeleted account: RellmAccount?) {
+        guard let account else { return }
+        router.path.leavePages(ofDeleted: account, mainHost: session.mainHost)
+        if tabIsSelected, router.path.isEmpty, item.target == .profile, tabProfile.isProfile(of: account, mainHost: session.mainHost) {
+            model.requestedTab = "home"
+        }
+    }
+
+    /// The person a profile tab shows: its path is their name.
+    private var tabProfile: ProfileRef { .rellm(username: item.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")), host: nil) }
+
     /// Pushes a page over this tab's -- or, for Messages, its conversations and Starred, has their own screen show it.
     private func push(_ route: AppRoute) {
         guard let wanted = route.screen else { return router.path.append(route) }
@@ -963,6 +975,7 @@ private struct TabPage: View {
         .onChange(of: router.path.count) { _, depth in session.eventPreviews.changed(tab: item.id, depth: depth) }
         // What a popover's "maximize" (or a tap inside one) asked for: the selected tab shows it.
         .onChange(of: session.pendingRoute) { _, _ in consumePendingRoute() }
+        .onChange(of: session.deletedAccount) { _, account in leavePages(ofDeleted: account) }
         // Or set while another page (the in-app browser) was shown: take it once this tab is the one selected.
         .onChange(of: tabIsSelected) { _, _ in consumePendingRoute() }
         // A route set before this tab was on screen (a link that launched the app) has no change to observe: take it on appearing.
@@ -1006,7 +1019,7 @@ private struct TabPage: View {
         case .page(_)?:
             UnavailablePage(title: item.title, path: item.path)
         case .post(let id)?: PostTabPage(postId: id)
-        case .profile?: ProfilePage(ref: .rellm(username: item.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")), host: nil))
+        case .profile?: ProfilePage(ref: tabProfile)
         }
     }
 }

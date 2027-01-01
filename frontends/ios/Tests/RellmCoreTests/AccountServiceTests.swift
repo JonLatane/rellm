@@ -396,6 +396,17 @@ final class AccountServiceTests: XCTestCase {
         XCTAssertTrue(isEmpty)
     }
 
+    func testADeletedAccountIsForgottenWithNothingSent() async throws {
+        let fake = FakeRellm()
+        fake.on("Login") { _ in Self.tokenResponse(access: "a", expires: Date().addingTimeInterval(900)) }
+        let accounts = service(fake)
+        let account = try await accounts.signIn(host: "rellm.org", username: "jon", password: "x")
+        await accounts.forgetDeleted(accountId: account.id)
+        XCTAssertEqual(fake.calls("DeleteRefreshTokens").count, 0)
+        let isEmpty = await accounts.book.isEmpty
+        XCTAssertTrue(isEmpty)
+    }
+
     func testSignOutOfAnEndedSessionJustForgetsIt() async throws {
         let fake = FakeRellm()
         fake.on("Login") { _ in Self.tokenResponse(access: "a", expires: Date().addingTimeInterval(1)) }
