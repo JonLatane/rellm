@@ -1,4 +1,4 @@
-module Components.FederatedMyMedia exposing (Kind(..), Model, Msg, init, itemsOf, update, view)
+module Components.FederatedMyMedia exposing (Kind(..), Model, Msg(..), init, itemsOf, update, view)
 
 {-| "My Media" for a connected Mastodon or Bluesky account -- `Shared.MyMediaPanel`'s counterpart, shown in
 the Media page's My Media tab (`Components.Pages.MediaPage`) when such an account is the one picked.
