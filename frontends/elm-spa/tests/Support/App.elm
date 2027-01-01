@@ -15,6 +15,7 @@ module Support.App exposing
     , lacks
     , open
     , openWith
+    , quiet
     , page
     , settingIsOn
     , setup
@@ -50,6 +51,7 @@ import Html
 import Html.Attributes as Attributes
 import Json.Encode as Encode
 import Main
+import Pages.About
 import Proto.Rellm exposing (InboxFrame, ServerConfiguration, User)
 import Protobuf.Encode
 import Shared
@@ -176,6 +178,14 @@ shared msg =
 page : Gen.Msg.Msg -> App -> App
 page msg =
     update (Main.Page msg)
+
+
+{-| The About page, past its first message: that one names it in the breadcrumbs, which closes any open panel. Where the tests of
+the panels start.
+-}
+quiet : Viewer -> App
+quiet viewer =
+    open viewer "/about" |> page (Gen.Msg.About (Pages.About.fromShared Shared.NoOp))
 
 
 {-| What the account's inbox stream says next; `frame` is a snapshot or a change.

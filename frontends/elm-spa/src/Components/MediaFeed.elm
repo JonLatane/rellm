@@ -1,7 +1,7 @@
 module Components.MediaFeed exposing
     ( Kind(..)
     , Model
-    , Msg
+    , Msg(..)
     , applyEdit
     , creditsLine
     , galleryItems

@@ -1,4 +1,4 @@
-module Components.Pages.MediaPage exposing (Mode(..), Model, Msg, Tab(..), fromShared, init, subscriptions, tabFromQuery, tabQueryValue, update, view)
+module Components.Pages.MediaPage exposing (Mode(..), Model, Msg(..), Tab(..), fromShared, init, subscriptions, tabFromQuery, tabQueryValue, update, view)
 
 {-| `/media`, `/video`/`/videos` and `/audio` -- the server-wide media pages built on
 `GetMedia` (see `Components.MediaFeed`). One component backs all three routes (and their
