@@ -521,12 +521,14 @@ mod tests {
 
     #[test]
     fn what_is_recorded_is_written_by_the_time_a_flush_returns() {
-        let mut conn = test_conn();
+        test_conn(); // migrates the database if need be
+        let url = std::env::var("TEST_DATABASE_URL").unwrap();
+        let mut conn = PgConnection::establish(&url).unwrap();
         // A table of its own: what the recorder's own connections write isn't rolled back.
         conn.batch_execute("DROP SCHEMA IF EXISTS recorder_spec CASCADE; CREATE SCHEMA recorder_spec; \
             CREATE TABLE recorder_spec.server_failures (LIKE public.server_failures INCLUDING ALL); SET search_path = recorder_spec")
             .unwrap();
-        let url = format!("{}?options=-csearch_path%3Drecorder_spec", std::env::var("TEST_DATABASE_URL").unwrap());
+        let url = format!("{url}?options=-csearch_path%3Drecorder_spec");
 
         // A job's is written at once, whatever it was doing.
         let scope = || Some(Scope::new(Source::ServerFailureRpc, "GetPosts"));
