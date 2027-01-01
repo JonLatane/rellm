@@ -36,6 +36,10 @@ const MAX_PENDING: usize = 200;
 const MAX_MESSAGE_CHARS: usize = 500;
 /// How long connecting, or any one statement, may take: the one thread that writes must always get to try again.
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one turn of writing may go on; what is left waits for the next.
+const TURN_TIMEOUT: Duration = Duration::from_secs(30);
+/// A failure the database refused this often is given up on.
+const MAX_REFUSALS: u8 = 10;
 
 /// What the code running now belongs to.
 #[derive(Clone)]
@@ -108,6 +112,8 @@ struct Seen {
     occurrences: i64,
     first_at: SystemTime,
     last_at: SystemTime,
+    /// How often the database wouldn't take it.
+    refusals: u8,
 }
 
 type Failures = HashMap<Key, Seen>;
@@ -125,7 +131,7 @@ struct State {
     writing: bool,
     /// Someone is waiting for everything to be written.
     flush: bool,
-    /// The last write failed.
+    /// The last turn could write nothing.
     failing: bool,
 }
 
@@ -193,7 +199,7 @@ fn record(kind: Kind, scope: Option<Scope>, component: &str, location: &str, mes
         (None, None) => (Source::ServerFailureServerTask, component.into()),
     };
     let now = SystemTime::now();
-    let seen = Seen { message: scrub(message), occurrences: 1, first_at: now, last_at: now };
+    let seen = Seen { message: scrub(message), occurrences: 1, first_at: now, last_at: now, refusals: 0 };
     note(&mut recorder.state().pending, Key { kind, source, component, location: location.to_string() }, seen);
     recorder.changed.notify_all();
     if recorder.job.is_some() {
@@ -206,6 +212,7 @@ fn record(kind: Kind, scope: Option<Scope>, component: &str, location: &str, mes
 fn note(failures: &mut Failures, key: Key, seen: Seen) {
     if let Some(known) = failures.get_mut(&key) {
         known.occurrences += seen.occurrences;
+        known.refusals = known.refusals.max(seen.refusals);
         known.first_at = known.first_at.min(seen.first_at);
         if seen.last_at >= known.last_at {
             known.last_at = seen.last_at;
@@ -243,18 +250,20 @@ fn write_forever(recorder: &Recorder, database_url: &str) {
         drop(state);
 
         // (Nothing here may use `log::error!` or panic: it would be recording its own failure to record.)
-        let written = connect(database_url, ATTEMPT_TIMEOUT).is_ok_and(|mut conn| write(&failures, &mut conn).is_ok());
+        let count = failures.len();
+        let left = match connect(database_url, ATTEMPT_TIMEOUT) {
+            Ok(mut conn) => write(failures, &mut conn),
+            Err(_) => failures,
+        };
 
         let mut state = recorder.state();
         state.writing = false;
-        state.failing = !written;
-        if !written {
-            for (key, seen) in failures {
-                note(&mut state.pending, key, seen);
-            }
+        state.failing = left.len() == count;
+        for (key, seen) in left {
+            note(&mut state.pending, key, seen);
         }
         recorder.changed.notify_all();
-        let (pause, until) = if written { (WRITE_INTERVAL, true) } else { (RETRY_INTERVAL, false) };
+        let (pause, until) = if state.failing { (RETRY_INTERVAL, false) } else { (WRITE_INTERVAL, true) };
         let deadline = Instant::now() + pause;
         // A process about to end doesn't wait for the next turn.
         while !(until && state.flush) {
@@ -290,39 +299,51 @@ fn connect(database_url: &str, timeout: Duration) -> Result<PgConnection, Box<dy
     Ok(conn)
 }
 
-/// Adds `failures` to what is stored. Another process may have stored later ones already, this one having had to retry.
-fn write(failures: &Failures, conn: &mut PgConnection) -> QueryResult<()> {
-    conn.transaction(|conn| {
-        // In one order everywhere, so that two processes writing the same ones can't deadlock.
-        let mut failures: Vec<_> = failures.iter().collect();
-        failures.sort_by_key(|(key, _)| (key.kind as i32, key.source as i32, key.component.clone(), key.location.clone()));
-        for (key, seen) in failures {
-            let newer = || excluded(table::last_at).ge(table::last_at);
-            diesel::insert_into(table::server_failures)
-                .values((
-                    table::kind.eq(key.kind.as_str_name()),
-                    table::source.eq(key.source.as_str_name()),
-                    table::component.eq(key.component.as_ref()),
-                    table::location.eq(&key.location),
-                    table::message.eq(&seen.message),
-                    table::server_version.eq(crate::rpcs::service_version()),
-                    table::occurrences.eq(seen.occurrences),
-                    table::first_at.eq(seen.first_at),
-                    table::last_at.eq(seen.last_at),
-                ))
-                .on_conflict((table::kind, table::source, table::component, table::location))
-                .do_update()
-                .set((
-                    table::message.eq(case_when(newer(), excluded(table::message)).otherwise(table::message)),
-                    table::server_version.eq(case_when(newer(), excluded(table::server_version)).otherwise(table::server_version)),
-                    table::occurrences.eq(table::occurrences + excluded(table::occurrences)),
-                    table::first_at.eq(case_when(excluded(table::first_at).lt(table::first_at), excluded(table::first_at))
-                        .otherwise(table::first_at)),
-                    table::last_at.eq(case_when(newer(), excluded(table::last_at)).otherwise(table::last_at)),
-                ))
-                .execute(conn)?;
+/// Adds `failures` to what is stored, each on its own so that one the database refuses doesn't keep the others out, and returns
+/// what is still to be written. Another process may have stored later ones already, this one having had to retry.
+fn write(failures: Failures, conn: &mut PgConnection) -> Failures {
+    let deadline = Instant::now() + TURN_TIMEOUT;
+    let mut left = Failures::new();
+    for (key, mut seen) in failures {
+        if Instant::now() < deadline {
+            if write_one(&key, &seen, conn).is_ok() {
+                continue;
+            }
+            seen.refusals += 1;
         }
-        Ok(())
+        if seen.refusals < MAX_REFUSALS {
+            left.insert(key, seen);
+        }
+    }
+    left
+}
+
+fn write_one(key: &Key, seen: &Seen, conn: &mut PgConnection) -> QueryResult<usize> {
+    conn.transaction(|conn| {
+        let newer = || excluded(table::last_at).ge(table::last_at);
+        diesel::insert_into(table::server_failures)
+            .values((
+                table::kind.eq(key.kind.as_str_name()),
+                table::source.eq(key.source.as_str_name()),
+                table::component.eq(key.component.as_ref()),
+                table::location.eq(&key.location),
+                table::message.eq(&seen.message),
+                table::server_version.eq(crate::rpcs::service_version()),
+                table::occurrences.eq(seen.occurrences),
+                table::first_at.eq(seen.first_at),
+                table::last_at.eq(seen.last_at),
+            ))
+            .on_conflict((table::kind, table::source, table::component, table::location))
+            .do_update()
+            .set((
+                table::message.eq(case_when(newer(), excluded(table::message)).otherwise(table::message)),
+                table::server_version.eq(case_when(newer(), excluded(table::server_version)).otherwise(table::server_version)),
+                table::occurrences.eq(table::occurrences + excluded(table::occurrences)),
+                table::first_at.eq(case_when(excluded(table::first_at).lt(table::first_at), excluded(table::first_at))
+                    .otherwise(table::first_at)),
+                table::last_at.eq(case_when(newer(), excluded(table::last_at)).otherwise(table::last_at)),
+            ))
+            .execute(conn)
     })
 }
 
@@ -350,7 +371,8 @@ fn scrub(message: &str) -> String {
     // `Option::unwrap()` is code; any other backtick starts a quoted value, which may hold backticks itself.
     let value = message.match_indices('`').step_by(2).find(|(at, _)| !CODE.is_match(&message[*at..])).map(|(at, _)| at);
     let message = value.map_or_else(|| message.to_string(), |at| format!("{}<redacted>", &message[..at]));
-    let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    // (Control characters: the database refuses a NUL.)
+    let message = message.split(|c: char| c.is_whitespace() || c.is_control()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
     crate::logic::log_redaction::scrub_text(&message).0.chars().take(MAX_MESSAGE_CHARS).collect()
 }
 
@@ -413,6 +435,7 @@ mod tests {
             (r#"Row { url: "ftp://host/a", name: "jon", real_name: "Jon L" }"#, r#"Row { url: "...", name: "...", real_name: "..." }"#),
             (r#"from s3://media,"jon doe" and "jane""#, "from <url><redacted>"),
             ("no such user:\n  jon@example.com", "no such user: <redacted>"),
+            ("a field named a\0b\u{1b}[1m", "a field named a b [1m"),
             ("unterminated \"secret", "unterminated \"...\""),
         ] {
             assert_eq!(scrub(message), expected);
@@ -429,7 +452,7 @@ mod tests {
 
     fn seen(message: &str, at: u64) -> Seen {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
-        Seen { message: message.to_string(), occurrences: 1, first_at: at, last_at: at }
+        Seen { message: message.to_string(), occurrences: 1, first_at: at, last_at: at, refusals: 0 }
     }
 
     fn key(component: &str) -> Key {
@@ -453,10 +476,10 @@ mod tests {
     fn writing_again_adds_to_the_row_and_old_rows_are_pruned() {
         test_conn().test_transaction::<_, diesel::result::Error, _>(|conn| {
             let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs();
-            write(&Failures::from([(key("written"), seen("first", now - 100))]), conn)?;
-            write(&Failures::from([(key("written"), seen("second", now)), (key("ancient"), seen("", 5))]), conn)?;
+            assert!(write(Failures::from([(key("written"), seen("first", now - 100))]), conn).is_empty());
+            assert!(write(Failures::from([(key("written"), seen("second", now)), (key("ancient"), seen("", 5))]), conn).is_empty());
             // Another process's, which it couldn't write until now.
-            write(&Failures::from([(key("written"), seen("late", now - 200))]), conn)?;
+            assert!(write(Failures::from([(key("written"), seen("late", now - 200))]), conn).is_empty());
             prune(conn)?;
             let rows: Vec<(String, String, i64, SystemTime, SystemTime)> = table::server_failures
                 .filter(table::component.eq_any(["written", "ancient"]))
@@ -473,9 +496,26 @@ mod tests {
         dotenvy::dotenv().ok();
         test_conn().test_transaction::<_, diesel::result::Error, _>(|conn| {
             let failures = Failures::from([(key("locked"), seen("", 5))]);
-            write(&failures, conn)?;
+            assert!(write(failures.clone(), conn).is_empty());
             let mut other = connect(&std::env::var("TEST_DATABASE_URL").unwrap(), Duration::from_secs(1)).unwrap();
-            assert!(write(&failures, &mut other).is_err());
+            assert_eq!(write(failures, &mut other).len(), 1);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn a_failure_the_database_refuses_keeps_no_other_out_and_is_given_up_on() {
+        test_conn().test_transaction::<_, diesel::result::Error, _>(|conn| {
+            let mut left = Failures::from([(key("refused"), seen("a\0b", 5)), (key("fine"), seen("", 5))]);
+            left = write(left, conn);
+            assert_eq!(left.keys().collect::<Vec<_>>(), [&key("refused")]);
+            let stored: i64 = table::server_failures.filter(table::component.eq("fine")).count().get_result(conn)?;
+            assert_eq!(stored, 1);
+            for _ in 1..MAX_REFUSALS {
+                assert!(!left.is_empty());
+                left = write(left, conn);
+            }
+            assert!(left.is_empty());
             Ok(())
         });
     }
