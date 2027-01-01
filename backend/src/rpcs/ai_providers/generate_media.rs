@@ -19,8 +19,22 @@ use crate::protos::*;
 use crate::rpcs::{get_server_configuration_proto, validate_any_permission, validate_permission};
 use crate::schema::{ai_provider_grants, media, posts};
 
-const OPENAI_BASE_URL: &str = "https://api.openai.com";
-const DIGITALOCEAN_BASE_URL: &str = "https://inference.do-ai.run";
+/// Where each provider's API is.
+pub struct ImageApis {
+    pub gemini: String,
+    pub openai: String,
+    pub digitalocean: String,
+}
+
+impl Default for ImageApis {
+    fn default() -> Self {
+        ImageApis {
+            gemini: "https://generativelanguage.googleapis.com".to_string(),
+            openai: "https://api.openai.com".to_string(),
+            digitalocean: "https://inference.do-ai.run".to_string(),
+        }
+    }
+}
 
 // Pre-flight input-token estimate constants -- see their one use, below.
 const CHARS_PER_TOKEN_ESTIMATE: usize = 4;
@@ -31,6 +45,16 @@ const IMAGE_TOKEN_ESTIMATE: i64 = 258;
 /// is set -- prepends it to that Post's (or Event's own Post's) `media`. See `GenerateMediaRequest`'s
 /// own doc for the full shape.
 pub async fn generate_media(
+    request: GenerateMediaRequest,
+    current_user: &models::User,
+    conn: &mut PgPooledConnection,
+    bucket: &Bucket,
+) -> Result<Media, Status> {
+    generate_media_at(&ImageApis::default(), request, current_user, conn, bucket).await
+}
+
+pub async fn generate_media_at(
+    apis: &ImageApis,
     request: GenerateMediaRequest,
     current_user: &models::User,
     conn: &mut PgPooledConnection,
@@ -276,7 +300,7 @@ pub async fn generate_media(
                     bytes: bytes.clone(),
                 })
                 .collect();
-            let generated = generate_image(&api_key, &model_name, &prompt, &gemini_reference_images)?;
+            let generated = generate_image(&apis.gemini, &api_key, &model_name, &prompt, &gemini_reference_images)?;
             (generated.content_type, generated.bytes, generated.tokens_used)
         }
         Some(ai_provider::Provider::OpenaiCredentials(_)) => {
@@ -288,7 +312,7 @@ pub async fn generate_media(
                 })
                 .collect();
             let generated =
-                openai_generate_image(OPENAI_BASE_URL, &api_key, &model_name, &prompt, &openai_reference_images)?;
+                openai_generate_image(&apis.openai, &api_key, &model_name, &prompt, &openai_reference_images)?;
             (generated.content_type, generated.bytes, generated.tokens_used)
         }
         // DigitalOcean's Serverless Inference API is OpenAI-Images-API-shaped (see `openai_media`'s
@@ -307,7 +331,7 @@ pub async fn generate_media(
                 })
                 .collect();
             let generated = openai_generate_image(
-                DIGITALOCEAN_BASE_URL,
+                &apis.digitalocean,
                 &api_key,
                 &model_name,
                 &prompt,

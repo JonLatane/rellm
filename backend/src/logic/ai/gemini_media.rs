@@ -28,8 +28,6 @@ pub struct GeneratedImage {
     pub tokens_used: Option<i64>,
 }
 
-const GEMINI_INTERACTIONS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/interactions";
-
 /// Calls Gemini's Interactions API (`POST /v1beta/interactions`) with `prompt` plus any
 /// `reference_images` (existing Media supplied for editing/reference-based generation), requesting
 /// a single square image back. A plain `reqwest` call via `http_client::blocking_json_request`
@@ -42,6 +40,7 @@ const GEMINI_INTERACTIONS_URL: &str = "https://generativelanguage.googleapis.com
 /// `{"type": "image", ...}` block, a little more robust to step ordering/type variance than
 /// hardcoding `steps[0]`, in case the API's exact response shape drifts.
 pub fn generate_image(
+    base_url: &str,
     api_key: &str,
     model_name: &str,
     prompt: &str,
@@ -65,11 +64,12 @@ pub fn generate_image(
         },
     });
 
+    let url = format!("{base_url}/v1beta/interactions");
     let api_key = api_key.to_string();
     let (status, value) = blocking_json_request(
         move |client| {
             client
-                .post(GEMINI_INTERACTIONS_URL)
+                .post(&url)
                 .header("x-goog-api-key", api_key)
                 .header("Content-Type", "application/json")
                 .json(&body)
