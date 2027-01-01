@@ -12,7 +12,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.svg.SvgDecoder
 import okio.Path.Companion.toOkioPath
 
-class RellmApplication : Application(), SingletonImageLoader.Factory {
+open class RellmApplication : Application(), SingletonImageLoader.Factory {
     lateinit var model: AppModel
         private set
 
@@ -21,9 +21,11 @@ class RellmApplication : Application(), SingletonImageLoader.Factory {
         private set
     private var started = 0
 
+    protected open fun makeModel() = AppModel(this)
+
     override fun onCreate() {
         super.onCreate()
-        model = AppModel(this)
+        model = makeModel()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) { started++; isInForeground = true }
             override fun onActivityStopped(activity: Activity) { started = (started - 1).coerceAtLeast(0); isInForeground = started > 0 }

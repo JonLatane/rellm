@@ -300,6 +300,7 @@ class RellmDataSource(
     // Post threads and writes
 
     data class PostThread(val post: FeedPost, val editable: EditablePost, val replies: List<PostThread>) {
+        /** Tells posts apart on a page. What the server knows the post by is [EditablePost.id]. */
         val id: String get() = post.id
         val replyTotal: Int get() = replies.fold(replies.size) { a, r -> a + r.replyTotal }
     }

@@ -39,7 +39,7 @@ The README's "Test Coverage" badges are line coverage of each language's tests -
 
 - **On every PR and push**, each measuring job prints its numbers, by directory, on the run's summary page.
 - **On `main`**, each workflow's `publish_coverage` job pushes *its own* languages to the `coverage-reports` branch and remakes the "overall" badge and the branch's README from everything there. So a merge that only runs `ios.yml` changes only the Swift number, and the others stay at their last run (the branch's README says which commit each is from). No build or deploy waits for it. An older run that finishes late doesn't replace a newer one's numbers.
-- **What counts**: lines of our own code with something on them besides punctuation or comments. Left out: generated code (the protos' bindings) and tests. A line that ran in any of a language's test runs ran, so the apps' UI tests count for their cores too. The iOS UI tests read a live server, so what they cover can move a little between runs.
+- **What counts**: lines of our own code with something on them besides punctuation or comments. Left out: generated code (the protos' bindings) and tests. A line that ran in any of a language's test runs ran. The iOS UI tests count for `RellmCore` too; they read a live server, so what they cover can move a little between runs.
 - The end-to-end tests (`make test_e2e`) aren't counted: they run the release builds, which aren't instrumented.
 - shields.io and GitHub cache badges, so a new number can take some minutes to show.
 

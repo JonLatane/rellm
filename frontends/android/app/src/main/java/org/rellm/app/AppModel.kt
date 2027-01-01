@@ -26,9 +26,13 @@ import org.rellm.core.NavigationTab
 import org.rellm.core.ServerBranding
 import org.rellm.core.TabLinks
 import org.rellm.core.ServerEndpoint
+import org.rellm.core.HttpTransport
 import org.rellm.core.OkHttpTransport
 import org.rellm.core.accounts.AccountService
 import org.rellm.core.accounts.RellmAccount
+import org.rellm.core.accounts.SecretStore
+import org.rellm.core.federation.BlueskyApi
+import org.rellm.core.federation.MastodonApi
 import org.rellm.core.feed.FeedLoader
 import org.rellm.core.feed.MediaItem
 import org.rellm.core.feed.MediaTokens
@@ -39,7 +43,11 @@ import java.io.File
  * The app's one shared model: which server this build is for, that server's branding (read at launch, cached), the account book,
  * and what other servers look like (for cards themed by the server their item is from).
  */
-class AppModel(context: Context) {
+class AppModel(
+    context: Context, private val transport: HttpTransport = OkHttpTransport(),
+    /** Where the accounts are kept (null: the Keystore, or memory for the made-up ones). The UI tests bring their own. */
+    store: SecretStore? = null,
+) {
     val appContext: Context = context.applicationContext
     val endpoint: ServerEndpoint = ServerEndpoint(BuildConfig.SERVER_HOST) ?: ServerEndpoint("rellm.org")!!
     val appName: String = BuildConfig.APP_NAME
@@ -48,7 +56,6 @@ class AppModel(context: Context) {
     val stars = Stars(appContext)
     val starredModel: org.rellm.app.ui.StarredModel by lazy { org.rellm.app.ui.StarredModel(this) }
 
-    private val transport = OkHttpTransport()
     val rpc = RellmRpc(transport)
     val serverClient = RellmServerClient(transport)
     /** The made-up accounts are in use (the Play Store images job's, or the Debug tab's, see [DemoMode]): nothing is sent for them, the panel says so. */
@@ -57,7 +64,7 @@ class AppModel(context: Context) {
     val demoFromSetting: Boolean = prefs.demoAccounts
     val accounts =
         if (demo) AccountService(org.rellm.core.accounts.DemoAccounts.store(endpoint.host), rpc, deviceName = null, isDemo = true)
-        else AccountService(KeystoreSecretStore(appContext), rpc, deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"), browserPendingStore = KeystoreSecretStore(appContext, "browser_signin_pending"))
+        else AccountService(store ?: KeystoreSecretStore(appContext), rpc, MastodonApi(transport), BlueskyApi(transport), deviceName = null, pendingStore = KeystoreSecretStore(appContext, "mastodon_pending"), browserPendingStore = KeystoreSecretStore(appContext, "browser_signin_pending"))
     val loader = FeedLoader(accounts, rpc, endpoint.host)
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     /** Push notifications (Firebase): this device's registration with the servers of the accounts that are on. */

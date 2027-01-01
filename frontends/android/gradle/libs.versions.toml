@@ -17,6 +17,7 @@ commonmark = "0.26.0"
 browser = "1.9.0"
 webkit = "1.12.1"
 junit = "4.13.2"
+robolectric = "4.16"
 firebaseBom = "34.3.0"
 fragment = "1.8.9"
 kover = "0.9.3"
@@ -60,6 +61,9 @@ media3-datasource-okhttp = { module = "androidx.media3:media3-datasource-okhttp"
 androidx-fragment = { module = "androidx.fragment:fragment", version.ref = "fragment" }
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+coil-test = { module = "io.coil-kt.coil3:coil-test", version.ref = "coil" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
