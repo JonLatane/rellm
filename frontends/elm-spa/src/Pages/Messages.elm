@@ -1,4 +1,4 @@
-module Pages.Messages exposing (Model, Msg, fromShared, page)
+module Pages.Messages exposing (Model, Msg(..), fromShared, page)
 
 {-| `/messages` -- the signed-in user's `MessagingGroup`s, expandable into
 their messages, going two-pane whenever `?messaging_group=<id>[@host]`,

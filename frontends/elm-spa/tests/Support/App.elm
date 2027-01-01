@@ -25,6 +25,8 @@ module Support.App exposing
     , shows
     , simulate
     , state
+    , streamed
+    , streamEvent
     , title
     , typeNth
     , type_
@@ -39,17 +41,21 @@ expectation at the end, fail with what was wrong.
 
 -}
 
+import Base64
 import Browser
+import Dict
 import Expect exposing (Expectation)
 import Gen.Msg
 import Html
 import Html.Attributes as Attributes
 import Json.Encode as Encode
 import Main
-import Proto.Rellm exposing (ServerConfiguration, User)
+import Proto.Rellm exposing (InboxFrame, ServerConfiguration, User)
+import Protobuf.Encode
 import Shared
 import Shared.AccountsPanel as AccountsPanel
-import Shared.AccountsPanel.RellmAccounts as RellmAccounts
+import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
+import Shared.InboxStreams as InboxStreams
 import Support.FakeKey as FakeKey
 import Support.World as World exposing (Viewer(..))
 import Test exposing (Test, test)
@@ -170,6 +176,42 @@ shared msg =
 page : Gen.Msg.Msg -> App -> App
 page msg =
     update (Main.Page msg)
+
+
+{-| What the account's inbox stream says next; `frame` is a snapshot or a change.
+-}
+streamed : RellmAccount -> InboxFrame -> App -> App
+streamed account frame =
+    streamEvent account
+        [ ( "type", Encode.string "frame" )
+        , ( "data", Encode.string (Proto.Rellm.encodeInboxFrame frame |> Protobuf.Encode.encode |> Base64.fromBytes |> Maybe.withDefault "") )
+        ]
+
+
+{-| Something happened to the account's inbox stream, as the page's script reports it.
+-}
+streamEvent : RellmAccount -> List ( String, Encode.Value ) -> App -> App
+streamEvent account fields =
+    Result.andThen
+        (\model ->
+            let
+                key : String
+                key =
+                    RellmAccounts.rellmAccountId account
+            in
+            case Dict.get key model.shared.inboxStreams.streams of
+                Just { generation } ->
+                    Ok model
+                        |> shared
+                            (Shared.InboxStreamsMsg
+                                (InboxStreams.GotStreamEvent
+                                    (Encode.object (( "key", Encode.string key ) :: ( "generation", Encode.int generation ) :: fields))
+                                )
+                            )
+
+                Nothing ->
+                    Err ("There is no inbox stream for " ++ key)
+        )
 
 
 {-| Everything on screen, for a query of your own.

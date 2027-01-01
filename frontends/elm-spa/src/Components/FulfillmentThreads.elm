@@ -1,6 +1,6 @@
 module Components.FulfillmentThreads exposing
     ( Model
-    , Msg
+    , Msg(..)
     , Thread
     , ViewConfig
     , adminView

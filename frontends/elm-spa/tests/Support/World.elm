@@ -5,6 +5,7 @@ module Support.World exposing
     , ada
     , admin
     , configuration
+    , author
     , connection
     , days
     , element
@@ -19,7 +20,10 @@ module Support.World exposing
     , networks
     , now
     , otherHost
+    , message
     , post
+    , product
+    , subscription
     , postsResponse
     , refused
     , serverPermissions
@@ -38,10 +42,16 @@ import Dict
 import Grpc
 import Json.Encode as Encode
 import Proto.Google.Protobuf exposing (Timestamp)
-import Proto.Rellm exposing (Author, Event, GetEventsResponse, GetPostsResponse, Media, MediaReference, Occasion, Post, ServerConfiguration, User, defaultAuthor, defaultEvent, defaultEventInfo, defaultEventSettings, defaultFeatureSettings, defaultLocation, defaultMarketSettings, defaultMedia, defaultMediaReference, defaultMediaSettings, defaultMediaSize, defaultOccasion, defaultPost, defaultPostSettings, defaultServerConfiguration, defaultServerInfo, defaultUser)
+import Proto.Rellm exposing (Author, MarketProduct, MarketSubscription, Message, Event, GetEventsResponse, GetPostsResponse, Media, MediaReference, Occasion, Post, ServerConfiguration, User, defaultAuthor, defaultEvent, defaultEventInfo, defaultEventSettings, defaultFeatureSettings, defaultLocation, defaultMarketSettings, defaultMarketProduct, defaultMarketSubscription, defaultMessage, defaultRellmHostingSubscriptionDetails, defaultMedia, defaultMediaReference, defaultMediaSettings, defaultMediaSize, defaultOccasion, defaultPost, defaultPostSettings, defaultServerConfiguration, defaultServerInfo, defaultUser)
+import Proto.Rellm.FulfillmentStatus exposing (FulfillmentStatus)
+import Proto.Rellm.MarketProduct.Details
+import Proto.Rellm.MarketSubscription.Details
+import Proto.Rellm.MarketSubscriptionState exposing (MarketSubscriptionState(..))
 import Proto.Rellm.Moderation exposing (Moderation(..))
 import Proto.Rellm.Permission exposing (Permission(..))
 import Proto.Rellm.PostContext exposing (PostContext(..))
+import Proto.Rellm.PurchasePeriod exposing (PurchasePeriod(..))
+import Proto.Rellm.PurchaseType exposing (PurchaseType(..))
 import Proto.Rellm.Visibility exposing (Visibility(..))
 import Protobuf.Types.Int64 as Int64
 import Shared
@@ -265,6 +275,66 @@ post id by title =
         , publishedAt = Just (timestamp (hours -5))
         , lastActivityAt = Just (timestamp (hours -4))
         , unauthenticatedStarCount = Int64.fromInts 0 2
+    }
+
+
+{-| A message in the conversation `group`, `hoursAgo`, between its sender and these others.
+-}
+message : String -> String -> User -> List User -> Int -> String -> Message
+message id group sender others hoursAgo text =
+    { defaultMessage
+        | id = id
+        , sender = Just (author sender)
+        , messagingGroup = Just { id = group, members = List.map author (sender :: others), createdAt = Just (timestamp (days -9)) }
+        , bodyText = text
+        , createdAt = Just (timestamp (hours -hoursAgo))
+    }
+
+
+{-| A hosted server to buy, at $25 a month.
+-}
+product : String -> MarketProduct
+product id =
+    { defaultMarketProduct
+        | id = id
+        , type_ = PURCHASETYPERELLMHOSTING
+        , period = PURCHASEPERIODMONTHLY
+        , amount = 2500
+        , currency = 840
+        , details = Just (Proto.Rellm.MarketProduct.Details.RellmHostingSubscriptionDetails { defaultRellmHostingSubscriptionDetails | additionalDescription = "A small server of your own" })
+        , createdAt = Just (timestamp (days -60))
+    }
+
+
+{-| A server hosted for `buyer`, with what was written about it, oldest first: who, hours ago, and what.
+-}
+subscription : String -> User -> FulfillmentStatus -> List ( User, Int, String ) -> MarketSubscription
+subscription id buyer status notes =
+    { defaultMarketSubscription
+        | id = id
+        , buyer = Just (author buyer)
+        , type_ = PURCHASETYPERELLMHOSTING
+        , period = PURCHASEPERIODMONTHLY
+        , amount = 2500
+        , currency = 840
+        , state = SUBSCRIPTIONACTIVE
+        , createdAt = Just (timestamp (days -20))
+        , renewsAt = Just (timestamp (days 10))
+        , details =
+            Just
+                (Proto.Rellm.MarketSubscription.Details.RellmHostingSubscriptionDetails
+                    { defaultRellmHostingSubscriptionDetails
+                        | domain = id ++ ".example"
+                        , contactEmail = "owner@example.test"
+                        , fulfillmentStatus = status
+                        , fulfillmentNotes =
+                            List.map
+                                (\( writer, hoursAgo, note ) ->
+                                    { userId = writer.id, note = note, fulfillmentStatus = status, createdAt = Just (timestamp (hours -hoursAgo)) }
+                                )
+                                notes
+                    }
+                )
     }
 
 
