@@ -38,6 +38,11 @@ class FakeServer : HttpTransport {
 
     val calls: MutableList<Call> = Collections.synchronizedList(mutableListOf())
 
+    private val deleted: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+
+    /** A deleted post as a real server keeps it, for its replies' sake. */
+    private fun emptied(post: Posts.Post): Posts.Post = post.toBuilder().clearAuthor().clearTitle().clearContent().clearLink().clearMedia().build()
+
     fun called(method: String): Boolean = synchronized(calls) { calls.any { it.method == method } }
     fun last(method: String): Call = synchronized(calls) { calls.last { it.method == method } }
 
@@ -87,8 +92,9 @@ class FakeServer : HttpTransport {
         "GetPosts" -> {
             val asked = Posts.GetPostsRequest.parseFrom(call.body)
             val posts = if (!asked.hasPostId()) listOf(post, picturePost) else if (asked.replyDepth > 0) listOf(reply) else listOf(post, picturePost, tabPost, event.post).filter { it.id == asked.postId }
-            Posts.GetPostsResponse.newBuilder().setHasNextPage(false).addAllPosts(posts).build()
+            Posts.GetPostsResponse.newBuilder().setHasNextPage(false).addAllPosts(posts.map { if (it.id in deleted) emptied(it) else it }).build()
         }
+        "DeletePost" -> Posts.Post.parseFrom(call.body).also { deleted += it.id }
         "CreatePost" -> Posts.Post.parseFrom(call.body).toBuilder().setId("created").setAuthor(author(reader)).setCreatedAt(at(0)).build()
         "StarPost" -> post.toBuilder().setCurrentUserStarredAt(at(0)).build()
         "GetEvents" -> Events.GetEventsResponse.newBuilder().setHasNextPage(false).addEvents(event).build()

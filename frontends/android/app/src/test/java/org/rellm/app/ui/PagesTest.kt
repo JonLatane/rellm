@@ -53,7 +53,7 @@ class PagesTest : AppTest() {
         dontSee("Nice one!")
     }
 
-    @Test fun aDeletedPostThatIsATabIsGoneFromIt() {
+    @Test fun aDeletedPostThatIsATabKeepsItsReplies() {
         openTab("post")
         see("Shoes off.")
         tap("More")
@@ -61,7 +61,8 @@ class PagesTest : AppTest() {
         see("This can't be undone.")
         tap("Delete")
         assertEquals("tab", Posts.Post.parseFrom(waitForCall("DeletePost").body).id)
-        see("Post not found")
+        dontSee("Shoes off.")
+        see("Nice one!")
     }
 
     @Test fun anEventIsReadAndRsvpedTo() {

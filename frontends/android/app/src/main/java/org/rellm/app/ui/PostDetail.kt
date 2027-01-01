@@ -171,9 +171,10 @@ private fun PostDetailContent(host: String, postId: String, onOpensAsEvent: (Rel
                         try {
                             data.deletePost(target.editable.id)
                             if (target.editable.id != postId) load()
-                            // Only this page is closed. A tab that is the post (Home can be one) has nothing to go back to, so it says the post is gone.
+                            // Only this page is closed. A tab that is the post (Home can be one) has nothing to go back to: it shows what the server
+                            // kept, an empty post and its replies.
                             else if (nav.current.lastOrNull() == Route.Post(host, postId)) nav.pop()
-                            else state = Loaded.Missing
+                            else { state = Loaded.Loading; load() }
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { actionError = writeFailure(e) }
                     }
                 }) { Text("Delete") }
