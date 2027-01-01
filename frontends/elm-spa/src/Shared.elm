@@ -53,6 +53,7 @@ import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.AccountsPanel.RellmServers as RellmServers exposing (RellmServer, withAccessToken)
 import Shared.AudioPlayerPanel as AudioPlayerPanel
+import Shared.Uploads as Uploads
 import Shared.VideoPlayerPanel as VideoPlayerPanel
 import Shared.Breadcrumbs as Breadcrumbs
 import Shared.Federation.Actions as FederationActions
@@ -196,6 +197,7 @@ type Msg
     | GotHandoffTrack AudioPlayerPanel.Handoff Int (Result Grpc.Error ( Maybe AccountsPanel.Msg, GetMediaResponse ))
     | MediaRendererMsg MediaRenderer.Msg
     | MyMediaPanelMsg MyMediaPanel.Msg
+    | UploadsMsg Uploads.Msg
     | MyMediaPanelOpenForAccount RellmAccount
     | ProfileSectionLinkClicked RellmAccount String
       -- `UI.accountAvatarMenuView`'s nested "Contact Methods" item (see
@@ -507,6 +509,7 @@ type alias Panels =
     , audioPlayerPanel : AudioPlayerPanel.Model
     , videoPlayerPanel : VideoPlayerPanel.Model
     , myMediaPanel : MyMediaPanel.Model
+    , uploads : Uploads.Model
     , createNewPanel : CreateNewPanel.Model
     , messagingPanel : MessagingPanel.Model
     , confirmingDeleteFor : Maybe DeleteConfirmation
@@ -635,6 +638,7 @@ init req flags =
                     }
                 , videoPlayerPanel = VideoPlayerPanel.init
                 , myMediaPanel = MyMediaPanel.init
+                , uploads = Uploads.init flags
                 , createNewPanel = CreateNewPanel.init
                 , messagingPanel = MessagingPanel.init
                 , confirmingDeleteFor = Nothing
@@ -734,6 +738,7 @@ subscriptions model =
         , Sub.map VideoPlayerPanelMsg VideoPlayerPanel.subscriptions
         , AudioPlayerPanel.handoffSubscription AudioHandoffRequested
         , Sub.map MyMediaPanelMsg (MyMediaPanel.subscriptions model.panels.starredPanel model.panels.myMediaPanel)
+        , Sub.map UploadsMsg (Uploads.subscriptions model.panels.uploads)
         , Sub.map MessagingPanelMsg (MessagingPanel.subscriptions model.panels.messagingPanel)
         , Sub.map InboxStreamsMsg InboxStreams.subscriptions
         , Sub.map MarkdownPanelMsg (MarkdownPanel.subscriptions model.panels.markdownPanel)
@@ -1439,6 +1444,12 @@ notifiesPages msg =
             False
 
         StarredPanelMsg (StarredPanel.PostsShown _) ->
+            False
+
+        UploadsMsg (Uploads.Finished _ _) ->
+            True
+
+        UploadsMsg _ ->
             False
 
         PostsCacheMsg _ ->
@@ -2502,6 +2513,10 @@ sharedUpdate req msg model =
                             sharedUpdate req (AudioPlayerPanelMsg playerMsg) updated
                                 |> Tuple.mapSecond (\playerCmd -> Cmd.batch [ cmd, playerCmd ])
 
+                        Just (MyMediaPanel.UploadRequest uploadsMsg) ->
+                            sharedUpdate req (UploadsMsg uploadsMsg) updated
+                                |> Tuple.mapSecond (\uploadsCmd -> Cmd.batch [ cmd, uploadsCmd ])
+
                         Just (MyMediaPanel.StarredRequest starredMsg) ->
                             sharedUpdate req (StarredPanelMsg starredMsg) updated
                                 |> Tuple.mapSecond (\starredCmd -> Cmd.batch [ cmd, starredCmd ])
@@ -2530,6 +2545,30 @@ sharedUpdate req msg model =
                 ]
             )
                 |> playerRequested
+
+        UploadsMsg (Uploads.Finished account mediaId) ->
+            sharedUpdate req (MyMediaPanelMsg (MyMediaPanel.Uploaded account mediaId)) model
+
+        UploadsMsg subMsg ->
+            let
+                panels : Panels
+                panels =
+                    model.panels
+
+                ( uploads, uploadsCmd, maybeAccountsPanelMsg ) =
+                    Uploads.update model.accounts subMsg panels.uploads
+
+                updated : Model
+                updated =
+                    { model | panels = { panels | uploads = uploads } }
+            in
+            case maybeAccountsPanelMsg of
+                Just accountsPanelMsg ->
+                    sharedUpdate req (AccountsPanelMsg accountsPanelMsg) updated
+                        |> Tuple.mapSecond (\accountsCmd -> Cmd.batch [ Cmd.map UploadsMsg uploadsCmd, accountsCmd ])
+
+                Nothing ->
+                    ( updated, Cmd.map UploadsMsg uploadsCmd )
 
         PostsCacheMsg subMsg ->
             ( { model | postsCache = PostsCache.update subMsg model.postsCache }, Cmd.none )

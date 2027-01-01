@@ -1249,12 +1249,30 @@ As `GET /favicon.ico` above, but serves (and if necessary converts to) `.png` in
 See the [Media](#rellm-Media) section for the [`Media`](#rellm-Media) type itself; this is how its bytes actually get in
 (an `OPTIONS /media` variant also exists, solely to satisfy CORS preflight requests). *Authenticated* (via
 `Authorization` header or a `rellm_access_token` cookie). Requires `Content-Type` and `Filename` headers; the
-body is streamed directly to the object store, capped at 250 MiB - note that a larger upload is silently
-truncated to that cap rather than rejected, since nothing checks for completeness the way `POST /email` does --
-at a path namespaced by uploader and request host (`user/{user_id}@{host}-{username}/{uuid}-{filename}`). A
+body is streamed directly to the object store, and refused with a `413` if it is over 250 MiB (larger files:
+`POST /media/uploads`, below) or over the user&#39;s or the server&#39;s storage limit, at a path
+namespaced by uploader and request host (`user/{user_id}@{host}-{username}/{uuid}-{filename}`). A
 [`Media`](#rellm-Media) row is created immediately at `GLOBAL_PUBLIC` visibility (video content types also get
 a default `video_preview_time_ms`) and its ID returned as plain text - there&#39;s no separate &#34;confirm&#34; step, and
 no image/video conversion happens synchronously on this request (see the background media-conversion job).
+
+##### `POST /media/uploads`: Upload Media in Chunks
+For a large file: a CDN in front of the server may refuse a request far smaller than 250 MiB (Cloudflare: over 100 MB on most
+plans). Rellm&#39;s own clients use it for anything over 32 MiB. Every request is a `POST`, *authenticated* as `POST /media` is (with
+an access token that is valid *then*: a large upload outlives one), and a refusal&#39;s body is a message for the user.
+
+1. `POST /media/uploads`, with `Content-Type`, `Filename` and `Upload-Length` (the file&#39;s size in bytes) headers and no body,
+   answers `{&#34;upload_id&#34;: &#34;...&#34;, &#34;chunk_bytes&#34;: 16777216, &#34;chunk_count&#34;: 47}`. A file over a storage limit is refused here (`413`),
+   before any of it is sent; so is a fourth upload at once (`429`). A `404` is a server from before this existed. An `Upload-Key`
+   header (at most 100 characters of the client&#39;s choosing, new for each upload) makes asking again safe when the answer was lost:
+   the same key gives the same upload.
+2. `POST /media/uploads/{upload_id}/chunks/{number}`, for each `number` from 1 to `chunk_count`, in any order, has the chunk as its
+   body: exactly `chunk_bytes` of it, the last one what remains. A chunk that failed is sent again; one that arrived twice counts once.
+3. `POST /media/uploads/{upload_id}/finish` creates the [`Media`](#rellm-Media) as `POST /media` does, and returns its ID as plain
+   text. Asked again (say, because the connection dropped), it returns the same ID, or `409` while the first request is still at it.
+   The storage limits are checked once more: if other uploads took the room meanwhile, this one is refused (`413`) and dropped.
+
+`POST /media/uploads/{upload_id}/cancel` gives an upload up. One that hears nothing for 6 hours is given up by the server.
 
 ##### `GET /media/{id}?size={original|small|medium|large}`: Download Media
 (An `OPTIONS /media/{id}` variant also exists, solely to satisfy CORS preflight requests.) Publicly downloadable
@@ -2828,7 +2846,8 @@ locally, e.g. from federated ActivityPub/Mastodon or AT Protocol/Bluesky content
 
 Media items may be created with a HTTP POST to `http[s]://my.rellm.instance/media`
 along with an &#34;Authorization&#34; header (your access token) and a &#34;Content-Type&#34; header.
-On success, the endpoint will return the media ID in plaintext.
+On success, the endpoint will return the media ID in plaintext. Large files are uploaded in chunks instead, with
+`POST /media/uploads`: see the HTTP-based media endpoints of the [`Rellm`](#rellm-Rellm) service.
 
 `POST /media` supports the following headers:
 - `Content-Type` - The MIME content type of the media item.

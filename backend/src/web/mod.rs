@@ -47,6 +47,9 @@ pub use apple_app_site_association::*;
 pub mod media;
 pub use media::*;
 
+pub mod media_uploads;
+pub use media_uploads::*;
+
 pub mod media_hls;
 pub use media_hls::*;
 

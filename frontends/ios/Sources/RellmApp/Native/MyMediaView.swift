@@ -22,7 +22,7 @@ struct PickedFile: Transferable {
     }
 }
 
-/// Uploads files to the signed-in account's server (`POST /media`), one at a time.
+/// Uploads files to the signed-in account's server, one at a time, large ones in chunks (`ChunkedUpload`).
 @MainActor
 final class MediaUploader: ObservableObject {
     enum State: Equatable {
@@ -59,27 +59,17 @@ final class MediaUploader: ObservableObject {
             state = .uploading(name: file.lastPathComponent, remaining: files.count - offset, fraction: progress.fraction(fileIndex: offset, sent: 0))
             defer { if removeAfter { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
             do {
-                let token = try await session.accounts.accessToken(for: account.id)
-                let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                guard let request = MediaUpload.request(endpoint: endpoint, token: token, filename: file.lastPathComponent, contentType: type) else {
-                    state = .failed("Sign in again to upload.")
-                    return uploaded
-                }
-                let watcher = UploadWatcher { [weak self] sent in
+                let id = try await upload(file, as: account, to: endpoint) { [weak self] sent in
                     Task { @MainActor in
                         guard let self, case .uploading(let name, let remaining, let shown) = self.state else { return }
                         let fraction = max(shown, progress.fraction(fileIndex: offset, sent: sent))
                         self.state = .uploading(name: name, remaining: remaining, fraction: fraction)
                     }
                 }
-                let (body, response) = try await URLSession.shared.upload(for: request, fromFile: file, delegate: watcher)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard (200..<300).contains(status) else {
-                    state = .failed(MediaUpload.failureMessage(status: status, body: String(data: body, encoding: .utf8) ?? ""))
-                    return uploaded
-                }
-                let id = (String(data: body, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !id.isEmpty { uploaded.append(id) }
+            } catch let refused as ChunkedUpload.Refused {
+                state = .failed(refused.message)
+                return uploaded
             } catch {
                 state = .failed("The upload didn't finish. Check your connection and try again.")
                 return uploaded
@@ -87,6 +77,67 @@ final class MediaUploader: ObservableObject {
         }
         state = .idle
         return uploaded
+    }
+
+    /// Sends one file and answers its media ID. `report` hears how many of its bytes are there.
+    private func upload(
+        _ file: URL, as account: RellmAccount, to endpoint: ServerEndpoint, report: @escaping @Sendable (Int64) -> Void
+    ) async throws -> String {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let fileBytes = Int64(try handle.seekToEnd())
+        let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        let key = UUID().uuidString
+        var underway: ChunkedUpload.Started?
+        do {
+            return try await ChunkedUpload.run(fileBytes: fileBytes, started: { underway = $0 }) { step in
+                let token: String
+                do {
+                    token = try await session.accounts.accessToken(for: account.id)
+                } catch is AccountError {
+                    throw ChunkedUpload.Refused(message: "Sign in again to upload.")
+                } catch {
+                    try Task.checkCancellation()
+                    return .unanswered
+                }
+                guard let request = MediaUpload.request(
+                    step, endpoint: endpoint, token: token, filename: file.lastPathComponent, contentType: type, fileBytes: fileBytes, key: key
+                ) else { throw ChunkedUpload.Refused(message: "Sign in again to upload.") }
+                let watcher = UploadWatcher { report(ChunkedUpload.bytesSent(step, fileBytes: fileBytes, sent: $0)) }
+                let chunk = try Self.chunk(of: handle, step: step, fileBytes: fileBytes)
+                do {
+                    let (body, response) = step == .whole
+                        ? try await URLSession.shared.upload(for: request, fromFile: file, delegate: watcher)
+                        : try await URLSession.shared.upload(for: request, from: chunk, delegate: watcher)
+                    guard let status = (response as? HTTPURLResponse)?.statusCode else { return .unanswered }
+                    if status == 401 { await session.accounts.refreshAfterRejection(account.id) }
+                    return .answered(status: status, body: String(data: body, encoding: .utf8) ?? "")
+                } catch let error as URLError where error.code != .cancelled {
+                    return .unanswered
+                }
+            }
+        } catch {
+            if let underway { cancel(underway, as: account, on: endpoint) }
+            throw error
+        }
+    }
+
+    /// The bytes a step sends; none for one that only asks something.
+    private static func chunk(of handle: FileHandle, step: ChunkedUpload.Step, fileBytes: Int64) throws -> Data {
+        guard case .chunk(let started, let number) = step else { return Data() }
+        let range = ChunkedUpload.range(started, fileBytes: fileBytes, number: number)
+        try handle.seek(toOffset: UInt64(range.lowerBound))
+        return try handle.read(upToCount: Int(range.upperBound - range.lowerBound)) ?? Data()
+    }
+
+    /// Best effort, in a task of its own (the upload's may be what was canceled): the server sweeps up by itself in the end.
+    private func cancel(_ upload: ChunkedUpload.Started, as account: RellmAccount, on endpoint: ServerEndpoint) {
+        let accounts = session.accounts
+        Task {
+            guard let token = try? await accounts.accessToken(for: account.id),
+                  let request = MediaUpload.cancelRequest(upload, endpoint: endpoint, token: token) else { return }
+            _ = try? await URLSession.shared.data(for: request)
+        }
     }
 
     func clear() { state = .idle }
@@ -125,13 +176,26 @@ struct UploadStatusView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Uploading \(name)")
             .accessibilityValue(UploadProgress.percent(fraction))
-        case .failed(let message):
-            HStack {
-                Label(message, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.red)
-                Spacer()
-                Button("OK") { uploader.clear() }.font(.footnote)
-            }
+        case .failed:
+            // In the page's error card (`reportsUploadFailure`).
+            EmptyView()
         }
+    }
+}
+
+extension View {
+    /// Shows why an upload failed in the page's (or sheet's) error card.
+    func reportsUploadFailure(of uploader: MediaUploader) -> some View { modifier(UploadFailureReporter(uploader: uploader)) }
+}
+
+private struct UploadFailureReporter: ViewModifier {
+    @ObservedObject var uploader: MediaUploader
+
+    func body(content: Content) -> some View { content.reportsError(failure, onDismiss: { uploader.clear() }) }
+
+    private var failure: String? {
+        if case .failed(let reason) = uploader.state { return reason }
+        return nil
     }
 }
 
@@ -445,6 +509,7 @@ private struct UploadSection: View {
             UploadStatusView(uploader: uploader)
         }
         .padding(.horizontal, 12)
+        .reportsUploadFailure(of: uploader)
     }
 
     private var isUploading: Bool {

@@ -2135,13 +2135,38 @@ the destination&#x26;#39;s resulting post ID/URL and last-synced time.
       See the <a href="#rellm-Media">Media</a> section for the <a href="#rellm-Media"><code>Media</code></a> type itself; this is how its bytes actually get in
       (an <code>OPTIONS /media</code> variant also exists, solely to satisfy CORS preflight requests). <em>Authenticated</em> (via
       <code>Authorization</code> header or a <code>rellm_access_token</code> cookie). Requires <code>Content-Type</code> and <code>Filename</code> headers; the
-      body is streamed directly to the object store, capped at 250 MiB - note that a larger upload is silently
-      truncated to that cap rather than rejected, since nothing checks for completeness the way <code>POST /email</code> does --
-      at a path namespaced by uploader and request host (<code>user/{user_id}@{host}-{username}/{uuid}-{filename}</code>). A
+      body is streamed directly to the object store, and refused with a <code>413</code> if it is over 250 MiB (larger files:
+      <code>POST /media/uploads</code>, below) or over the user's or the server's storage limit, at a path
+      namespaced by uploader and request host (<code>user/{user_id}@{host}-{username}/{uuid}-{filename}</code>). A
       <a href="#rellm-Media"><code>Media</code></a> row is created immediately at <code>GLOBAL_PUBLIC</code> visibility (video content types also get
       a default <code>video_preview_time_ms</code>) and its ID returned as plain text - there's no separate "confirm" step, and
       no image/video conversion happens synchronously on this request (see the background media-conversion job).
     </p>
+    <h5 id="post-mediauploads-upload-media-in-chunks"><a class="anchor" aria-hidden="true" tabindex="-1" href="#post-mediauploads-upload-media-in-chunks"><span class="octicon octicon-link"></span></a><code>POST /media/uploads</code>: Upload Media in Chunks</h5>
+    <p>
+      For a large file: a CDN in front of the server may refuse a request far smaller than 250 MiB (Cloudflare: over 100 MB on most
+      plans). Rellm's own clients use it for anything over 32 MiB. Every request is a <code>POST</code>, <em>authenticated</em> as <code>POST /media</code> is (with
+      an access token that is valid <em>then</em>: a large upload outlives one), and a refusal's body is a message for the user.
+    </p>
+    <ol>
+      <li>
+        <code>POST /media/uploads</code>, with <code>Content-Type</code>, <code>Filename</code> and <code>Upload-Length</code> (the file's size in bytes) headers and no body,
+        answers <code>{&#x26;#34;upload_id&#x26;#34;: &#x26;#34;...&#x26;#34;, &#x26;#34;chunk_bytes&#x26;#34;: 16777216, &#x26;#34;chunk_count&#x26;#34;: 47}</code>. A file over a storage limit is refused here (<code>413</code>),
+        before any of it is sent; so is a fourth upload at once (<code>429</code>). A <code>404</code> is a server from before this existed. An <code>Upload-Key</code>
+        header (at most 100 characters of the client's choosing, new for each upload) makes asking again safe when the answer was lost:
+        the same key gives the same upload.
+      </li>
+      <li>
+        <code>POST /media/uploads/{upload_id}/chunks/{number}</code>, for each <code>number</code> from 1 to <code>chunk_count</code>, in any order, has the chunk as its
+        body: exactly <code>chunk_bytes</code> of it, the last one what remains. A chunk that failed is sent again; one that arrived twice counts once.
+      </li>
+      <li>
+        <code>POST /media/uploads/{upload_id}/finish</code> creates the <a href="#rellm-Media"><code>Media</code></a> as <code>POST /media</code> does, and returns its ID as plain
+        text. Asked again (say, because the connection dropped), it returns the same ID, or <code>409</code> while the first request is still at it.
+        The storage limits are checked once more: if other uploads took the room meanwhile, this one is refused (<code>413</code>) and dropped.
+      </li>
+    </ol>
+    <p><code>POST /media/uploads/{upload_id}/cancel</code> gives an upload up. One that hears nothing for 6 hours is given up by the server.</p>
     <h5 id="get-mediaidsizeoriginalsmallmediumlarge-download-media"><a class="anchor" aria-hidden="true" tabindex="-1" href="#get-mediaidsizeoriginalsmallmediumlarge-download-media"><span class="octicon octicon-link"></span></a><code>GET /media/{id}?size={original|small|medium|large}</code>: Download Media</h5>
     <p>(An <code>OPTIONS /media/{id}</code> variant also exists, solely to satisfy CORS preflight requests.) Publicly downloadable</p>
     <ul>
@@ -5849,7 +5874,8 @@ directory</a> is (<code>{name}</code> denotes a
     <p>
       Media items may be created with a HTTP POST to <code>http[s]://my.rellm.instance/media</code>
       along with an "Authorization" header (your access token) and a "Content-Type" header.
-      On success, the endpoint will return the media ID in plaintext.
+      On success, the endpoint will return the media ID in plaintext. Large files are uploaded in chunks instead, with
+      <code>POST /media/uploads</code>: see the HTTP-based media endpoints of the <a href="#rellm-Rellm"><code>Rellm</code></a> service.
     </p>
     <p><code>POST /media</code> supports the following headers:</p>
     <ul>

@@ -52,7 +52,7 @@ hyper-util = { version = "0.1.23", features = [
 http-body-util = "0.1.5"
 # `aws-lc-rs` only: see the note on `rustls`.
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12", "logging"] }
-rocket = "0.5.5"
+rocket = { version = "0.5.5", features = ["json"] }
 rocket_async_compression = "0.6.1"
 async-compression = "0.4.59"
 rocket-cache-response = "0.7.0"

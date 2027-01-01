@@ -1,7 +1,7 @@
 extern crate diesel;
 extern crate rellm;
 
-use rellm::logic::delete_unowned_media;
+use rellm::logic::{chunked_uploads::delete_abandoned_uploads, delete_unowned_media};
 use rellm::{db_connection, init_bin_logging, init_crypto, object_storage_connection};
 
 #[tokio::main]
@@ -18,5 +18,9 @@ async fn main() {
     delete_unowned_media(&mut conn, &bucket)
         .await
         .expect("Failed to delete unowned media");
+    log::info!("Deleting Abandoned Uploads...");
+    delete_abandoned_uploads(&mut conn, &bucket)
+        .await
+        .expect("Failed to delete abandoned uploads");
     log::info!("Done Deleting Unowned Media.");
 }

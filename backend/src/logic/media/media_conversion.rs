@@ -735,6 +735,14 @@ fn versioned_object_path(path: &str) -> String {
     format!("{base}.{now_ms}")
 }
 
+/// Downloads an object to the local file `to`, piece by piece (an original can be larger than the job's memory).
+async fn download(bucket: &Bucket, object_storage_path: &str, to: &Path) -> Result<()> {
+    let mut file = tokio::fs::File::create(to).await?;
+    bucket.get_object_to_writer(object_storage_path, &mut file).await?;
+    tokio::io::AsyncWriteExt::flush(&mut file).await?;
+    Ok(())
+}
+
 /// Objects a conversion run has uploaded to object storage that the database doesn't reference yet. Because every
 /// copy gets a fresh versioned path, a run that fails (or loses a race -- see `retag_media`) before recording them
 /// would otherwise leave them orphaned -- and the job retries every run, so on a persistent failure they'd pile up.
@@ -747,10 +755,14 @@ struct PendingUploads {
 }
 
 impl PendingUploads {
-    async fn put(&mut self, bucket: &Bucket, path: &str, bytes: &[u8], content_type: &str) -> Result<()> {
-        bucket.put_object_with_content_type(path, bytes, content_type).await?;
+    /// Uploads the local `file` to `path`, piece by piece (a video can be larger than the job's memory), deletes it, and answers its
+    /// size in bytes.
+    async fn put(&mut self, bucket: &Bucket, path: &str, file: &Path, content_type: &str) -> Result<i64> {
+        let mut reader = tokio::fs::File::open(file).await?;
+        let response = bucket.put_object_stream_with_content_type(&mut reader, path, content_type).await?;
         self.paths.push(path.to_string());
-        Ok(())
+        let _ = std::fs::remove_file(file);
+        Ok(response.uploaded_bytes() as i64)
     }
 
     fn commit(&mut self) {
@@ -925,32 +937,28 @@ async fn retag_media(
 
         let input_path = tmp_dir.join(format!("{}-retag-in-{}.{}", item.id, size.conversion, extension));
         let output_path = tmp_dir.join(format!("{}-retag-out-{}.{}", item.id, size.conversion, extension));
-        let existing = bucket
-            .get_object(&size.object_storage_path)
+        download(bucket, &size.object_storage_path, &input_path)
             .await
             .with_context(|| format!("failed to download {} to retag", size.object_storage_path))?;
-        std::fs::write(&input_path, existing.as_slice())?;
         let result = ffmpeg.retag(&input_path, &output_path, &tags, &size.content_type);
         let _ = std::fs::remove_file(&input_path);
         result?;
-        let retagged = std::fs::read(&output_path)?;
-        let _ = std::fs::remove_file(&output_path);
 
         let new_path = versioned_object_path(&size.object_storage_path);
-        pending
-            .put(bucket, &new_path, &retagged, &size.content_type)
+        let retagged_bytes = pending
+            .put(bucket, &new_path, &output_path, &size.content_type)
             .await
             .with_context(|| format!("failed to upload retagged {new_path}"))?;
         replaced_paths.push(std::mem::replace(&mut size.object_storage_path, new_path));
-        added_bytes += retagged.len() as i64 - size.size_bytes;
+        added_bytes += retagged_bytes - size.size_bytes;
         log::info!(
             "Media {}: retagged '{}' ({} -> {} bytes)",
             item.id,
             size.conversion().key(),
             size.size_bytes,
-            retagged.len()
+            retagged_bytes
         );
-        size.size_bytes = retagged.len() as i64;
+        size.size_bytes = retagged_bytes;
     }
 
     // Only if the row is still what this run started from: it took a while to download, remux and upload every copy,
@@ -1059,11 +1067,9 @@ async fn convert_media_inner(
     let extension = extension_for_content_type(&original.content_type)?;
     let input_path: PathBuf = tmp_dir.join(format!("{}-original.{}", item.id, extension));
 
-    let original_bytes = bucket
-        .get_object(&original.object_storage_path)
+    download(bucket, &original.object_storage_path, &input_path)
         .await
         .context("failed to download original from object storage")?;
-    std::fs::write(&input_path, original_bytes.as_slice())?;
 
     // Done *before* the copies are generated, so they're tagged with the seeded values (not the bare filename):
     // audio/video, first conversion only (i.e. the item has nothing but its original so far -- a
@@ -1156,12 +1162,10 @@ async fn convert_media_inner(
             &resized_content_type,
             &tags,
         )?;
-        let output_bytes = std::fs::read(&output_path)?;
-        let _ = std::fs::remove_file(&output_path);
 
         let converted_object_storage_path = derived_object_path(&sizes[0].object_storage_path, conversion.key());
-        pending
-            .put(bucket, &converted_object_storage_path, &output_bytes, &resized_content_type)
+        let output_bytes = pending
+            .put(bucket, &converted_object_storage_path, &output_path, &resized_content_type)
             .await
             .context("failed to upload converted size to object storage")?;
 
@@ -1169,14 +1173,14 @@ async fn convert_media_inner(
             "Media {}: generated '{}' ({} bytes) at {}",
             item.id,
             conversion.key(),
-            output_bytes.len(),
+            output_bytes,
             converted_object_storage_path
         );
         sizes.push(MediaSize {
             conversion: conversion as i32,
             object_storage_path: converted_object_storage_path,
             content_type: resized_content_type.clone(),
-            size_bytes: output_bytes.len() as i64,
+            size_bytes: output_bytes,
             aspect_ratio: Some(aspect_ratio),
         });
     }
@@ -1193,12 +1197,10 @@ async fn convert_media_inner(
         for conversion in VIDEO_PREVIEW_CONVERSIONS {
             let output_path = tmp_dir.join(format!("{}-{}.jpg", item.id, conversion.key()));
             ffmpeg.screenshot(&input_path, &output_path, preview_time_ms, conversion.max_dimension())?;
-            let output_bytes = std::fs::read(&output_path)?;
-            let _ = std::fs::remove_file(&output_path);
 
             let converted_object_storage_path = derived_object_path(&sizes[0].object_storage_path, conversion.key());
-            pending
-                .put(bucket, &converted_object_storage_path, &output_bytes, "image/jpeg")
+            let output_bytes = pending
+                .put(bucket, &converted_object_storage_path, &output_path, "image/jpeg")
                 .await
                 .context("failed to upload video preview thumbnail to object storage")?;
 
@@ -1206,14 +1208,14 @@ async fn convert_media_inner(
                 "Media {}: generated '{}' ({} bytes) at {}",
                 item.id,
                 conversion.key(),
-                output_bytes.len(),
+                output_bytes,
                 converted_object_storage_path
             );
             sizes.push(MediaSize {
                 conversion: conversion as i32,
                 object_storage_path: converted_object_storage_path,
                 content_type: "image/jpeg".to_string(),
-                size_bytes: output_bytes.len() as i64,
+                size_bytes: output_bytes,
                 aspect_ratio: Some(aspect_ratio),
             });
         }
@@ -1238,12 +1240,10 @@ async fn convert_media_inner(
             }
             let output_path = tmp_dir.join(format!("{}-{}.m4a", item.id, conversion.key()));
             ffmpeg.compress_audio(&input_path, &output_path, kbps, &tags)?;
-            let output_bytes = std::fs::read(&output_path)?;
-            let _ = std::fs::remove_file(&output_path);
 
             let converted_object_storage_path = derived_object_path(&sizes[0].object_storage_path, conversion.key());
-            pending
-                .put(bucket, &converted_object_storage_path, &output_bytes, COMPRESSED_AUDIO_CONTENT_TYPE)
+            let output_bytes = pending
+                .put(bucket, &converted_object_storage_path, &output_path, COMPRESSED_AUDIO_CONTENT_TYPE)
                 .await
                 .context("failed to upload compressed audio to object storage")?;
             log::info!(
@@ -1251,14 +1251,14 @@ async fn convert_media_inner(
                 item.id,
                 conversion.key(),
                 kbps,
-                output_bytes.len(),
+                output_bytes,
                 converted_object_storage_path
             );
             sizes.push(MediaSize {
                 conversion: conversion as i32,
                 object_storage_path: converted_object_storage_path,
                 content_type: COMPRESSED_AUDIO_CONTENT_TYPE.to_string(),
-                size_bytes: output_bytes.len() as i64,
+                size_bytes: output_bytes,
                 aspect_ratio: None,
             });
         }
@@ -1275,26 +1275,24 @@ async fn convert_media_inner(
                     log::warn!("Media {}: couldn't extract cover art (skipping): {:#}", item.id, crate::logic::log_redaction::safe_error(&e));
                     break;
                 }
-                let output_bytes = std::fs::read(&output_path)?;
-                let _ = std::fs::remove_file(&output_path);
 
                 let converted_object_storage_path = derived_object_path(&sizes[0].object_storage_path, conversion.key());
-                pending
-                    .put(bucket, &converted_object_storage_path, &output_bytes, "image/jpeg")
+                let output_bytes = pending
+                    .put(bucket, &converted_object_storage_path, &output_path, "image/jpeg")
                     .await
                     .context("failed to upload audio cover art to object storage")?;
                 log::info!(
                     "Media {}: generated '{}' ({} bytes) at {}",
                     item.id,
                     conversion.key(),
-                    output_bytes.len(),
+                    output_bytes,
                     converted_object_storage_path
                 );
                 sizes.push(MediaSize {
                     conversion: conversion as i32,
                     object_storage_path: converted_object_storage_path,
                     content_type: "image/jpeg".to_string(),
-                    size_bytes: output_bytes.len() as i64,
+                    size_bytes: output_bytes,
                     aspect_ratio: art_aspect_ratio,
                 });
             }
@@ -1306,12 +1304,10 @@ async fn convert_media_inner(
         for conversion in AUDIO_PREVIEW_CONVERSIONS {
             let output_path = tmp_dir.join(format!("{}-{}.png", item.id, conversion.key()));
             ffmpeg.waveform(&input_path, &output_path, conversion.max_dimension())?;
-            let output_bytes = std::fs::read(&output_path)?;
-            let _ = std::fs::remove_file(&output_path);
 
             let converted_object_storage_path = derived_object_path(&sizes[0].object_storage_path, conversion.key());
-            pending
-                .put(bucket, &converted_object_storage_path, &output_bytes, "image/png")
+            let output_bytes = pending
+                .put(bucket, &converted_object_storage_path, &output_path, "image/png")
                 .await
                 .context("failed to upload audio waveform thumbnail to object storage")?;
 
@@ -1319,14 +1315,14 @@ async fn convert_media_inner(
                 "Media {}: generated '{}' ({} bytes) at {}",
                 item.id,
                 conversion.key(),
-                output_bytes.len(),
+                output_bytes,
                 converted_object_storage_path
             );
             sizes.push(MediaSize {
                 conversion: conversion as i32,
                 object_storage_path: converted_object_storage_path,
                 content_type: "image/png".to_string(),
-                size_bytes: output_bytes.len() as i64,
+                size_bytes: output_bytes,
                 aspect_ratio: Some(WAVEFORM_ASPECT_RATIO),
             });
         }
@@ -1365,13 +1361,11 @@ async fn convert_media_inner(
                 &content_type,
                 &preview_tags,
             )?;
-            let output_bytes = std::fs::read(&output_path)?;
-            let _ = std::fs::remove_file(&output_path);
 
             let converted_object_storage_path =
                 derived_object_path(&sizes[0].object_storage_path, conversion.key());
-            pending
-                .put(bucket, &converted_object_storage_path, &output_bytes, &content_type)
+            let output_bytes = pending
+                .put(bucket, &converted_object_storage_path, &output_path, &content_type)
                 .await
                 .context("failed to upload unlicensed preview to object storage")?;
             log::info!(
@@ -1380,14 +1374,14 @@ async fn convert_media_inner(
                 conversion.key(),
                 start_ms,
                 end_ms,
-                output_bytes.len(),
+                output_bytes,
                 converted_object_storage_path
             );
             sizes.push(MediaSize {
                 conversion: conversion as i32,
                 object_storage_path: converted_object_storage_path,
                 content_type,
-                size_bytes: output_bytes.len() as i64,
+                size_bytes: output_bytes,
                 aspect_ratio: if is_video { Some(aspect_ratio) } else { None },
             });
         }
@@ -1587,11 +1581,9 @@ pub async fn backfill_audio_metadata(
         item.id,
         extension_for_content_type(&original.content_type)?
     ));
-    let original_bytes = bucket
-        .get_object(&original.object_storage_path)
+    download(bucket, &original.object_storage_path, &input_path)
         .await
         .context("failed to download original from object storage")?;
-    std::fs::write(&input_path, original_bytes.as_slice())?;
 
     let found = (|| -> Result<MediaMetadata> {
         let mut found = MediaMetadata::default();

@@ -167,7 +167,8 @@ nonisolated enum Rellm_MediaConversion: SwiftProtobuf.Enum, Swift.CaseIterable {
 ///
 /// Media items may be created with a HTTP POST to `http[s]://my.rellm.instance/media`
 /// along with an "Authorization" header (your access token) and a "Content-Type" header.
-/// On success, the endpoint will return the media ID in plaintext.
+/// On success, the endpoint will return the media ID in plaintext. Large files are uploaded in chunks instead, with
+/// `POST /media/uploads`: see the HTTP-based media endpoints of the [`Rellm`](#rellm-Rellm) service.
 ///
 /// `POST /media` supports the following headers:
 /// - `Content-Type` - The MIME content type of the media item.
