@@ -786,7 +786,7 @@ pub fn count_open_apple_intents(product_id: i64, except_buyer_id: i64, conn: &mu
         .filter(apple_purchase_intents::subscription_id.is_null())
         .filter(apple_purchase_intents::created_at.gt(SystemTime::now() - APPLE_INTENT_HOLDS_SLOT_FOR))
         // One hold per buyer, however many attempts (different hosting details each get a token) they have open.
-        .select(diesel::dsl::count_distinct(apple_purchase_intents::buyer_id))
+        .select(diesel::dsl::count(apple_purchase_intents::buyer_id).aggregate_distinct())
         .get_result::<i64>(conn)
         .map_err(|e| {
             log::error!("Failed to count open apple purchase intents: {:?}", crate::logic::log_redaction::safe_error(&e));

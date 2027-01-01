@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use fastembed::{EmbeddingModel, TextEmbedding, TextInitOptions};
 use ort::{environment::Environment, session::Session, value::Tensor};
-use tokenizers::{Tokenizer, TruncationParams};
+use tokenizers::{EncodeOptions, Override, Tokenizer, TruncationParams};
 
 use super::{BoxedEmbedder, ModelSpec, TextEmbedder};
 
@@ -99,11 +99,7 @@ impl OnnxEngine {
         let onnx_path = fetch(model.onnx_repo, model.onnx_revision, model.onnx_file)?;
         fetch(model.onnx_repo, model.onnx_revision, model.onnx_data_file)?;
 
-        let mut tokenizer = Tokenizer::from_file(&tokenizer_path).map_err(|e| anyhow::anyhow!("loading the tokenizer: {e}"))?;
-        tokenizer.with_padding(None); // one text per run: nothing to pad
-        tokenizer
-            .with_truncation(Some(TruncationParams { max_length: MAX_TOKENS, ..Default::default() }))
-            .map_err(|e| anyhow::anyhow!("configuring the tokenizer: {e}"))?;
+        let tokenizer = tokenizers::from_file(&tokenizer_path).map_err(|e| anyhow::anyhow!("loading the tokenizer: {e}"))?;
 
         let mut builder = Session::builder(&environment()?)
             .map_err(|e| anyhow::anyhow!("creating the ONNX Runtime session: {e}"))?
@@ -114,10 +110,14 @@ impl OnnxEngine {
     }
 
     fn embed(&mut self, text: &str) -> anyhow::Result<Vec<f32>> {
-        let encoding = self.tokenizer.encode(text, true).map_err(|e| anyhow::anyhow!("tokenizing: {e}"))?;
-        let length = encoding.get_ids().len();
-        let ids: Vec<i64> = encoding.get_ids().iter().map(|&id| id as i64).collect();
-        let mask: Vec<i64> = encoding.get_attention_mask().iter().map(|&m| m as i64).collect();
+        let mut options = EncodeOptions::default();
+        options.padding = Override::Off; // one text per run: nothing to pad, so the attention mask below is all ones
+        options.truncation = Override::With(TruncationParams::new(MAX_TOKENS));
+        let encodings = self.tokenizer.encode(text, &options).wait().map_err(|e| anyhow::anyhow!("tokenizing: {e}"))?;
+        let encoding = encodings.first().ok_or_else(|| anyhow::anyhow!("the tokenizer returned nothing"))?;
+        let ids: Vec<i64> = encoding.ids().iter().map(|&id| id as i64).collect();
+        let length = ids.len();
+        let mask = vec![1i64; length];
         let outputs = self.session.run(ort::inputs![
             "input_ids" => Tensor::from_array(([1usize, length], ids))?,
             "attention_mask" => Tensor::from_array(([1usize, length], mask))?,

@@ -1,7 +1,15 @@
 --- a/schema.rs
 +++ b/schema.rs
-@@ -9,9 +9,6 @@
+@@ -3,49 +3,20 @@
+ pub mod sql_types {
+     #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
+     #[diesel(postgres_type(name = "post_media_layout"))]
+-    #[diesel(enum_type)]
+     pub struct PostMediaLayout;
+ 
+     #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
      #[diesel(postgres_type(name = "recipient_type"))]
+-    #[diesel(enum_type)]
      pub struct RecipientType;
  
 -    #[derive(diesel::query_builder::QueryId, diesel::sql_types::SqlType)]
@@ -9,8 +17,32 @@
 -    pub struct Tsvector;
  }
  
+-pub mod rust_types {
+-    #[derive(Clone, Copy, Debug, Eq, PartialEq, diesel::types::Enum)]
+-    #[diesel(sql_type = super::sql_types::PostMediaLayout)]
+-    pub enum PostMediaLayout {
+-        #[diesel(rename = "media_layout_standard")]
+-        MediaLayoutStandard,
+-        #[diesel(rename = "media_layout_dynamic_vertical_scroll")]
+-        MediaLayoutDynamicVerticalScroll,
+-    }
+-
+-    #[derive(Clone, Copy, Debug, Eq, PartialEq, diesel::types::Enum)]
+-    #[diesel(sql_type = super::sql_types::RecipientType)]
+-    pub enum RecipientType {
+-        #[diesel(rename = "to")]
+-        To,
+-        #[diesel(rename = "cc")]
+-        Cc,
+-        #[diesel(rename = "bcc")]
+-        Bcc,
+-        #[diesel(rename = "direct")]
+-        Direct,
+-    }
+-}
+-
  diesel::table! {
-@@ -19,7 +16,7 @@
+     ai_provider_grants (id) {
          id -> Int8,
          ai_provider_id -> Int8,
          grantee_id -> Int8,
@@ -19,7 +51,7 @@
          tokens_remaining -> Int8,
          created_at -> Timestamp,
          updated_at -> Nullable<Timestamp>,
-@@ -71,18 +68,6 @@
+@@ -97,18 +68,6 @@
  }
  
  diesel::table! {
@@ -38,7 +70,7 @@
      apple_renewal_settings (original_transaction_id) {
          original_transaction_id -> Varchar,
          auto_renew_off -> Bool,
-@@ -99,6 +84,18 @@
+@@ -125,6 +84,18 @@
  }
  
  diesel::table! {
@@ -57,10 +89,14 @@
      auth_attempts (id) {
          id -> Int8,
          kind -> Varchar,
-@@ -128,6 +125,54 @@
- }
- 
- diesel::table! {
+@@ -150,10 +121,58 @@
+         id -> Int8,
+         contact_value -> Varchar,
+         sent_at -> Timestamp,
++    }
++}
++
++diesel::table! {
 +    rsvps (id) {
 +        id -> Int8,
 +        occasion_id -> Int8,
@@ -74,10 +110,10 @@
 +        moderation -> Varchar,
 +        created_at -> Timestamp,
 +        updated_at -> Nullable<Timestamp>,
-+    }
-+}
-+
-+diesel::table! {
+     }
+ }
+ 
+ diesel::table! {
 +    occasion_sync_destinations (occasion_id, sync_destination_id) {
 +        occasion_id -> Int8,
 +        sync_destination_id -> Int8,
@@ -112,7 +148,7 @@
      event_embeddings (event_id) {
          event_id -> Int8,
          model -> Varchar,
-@@ -338,9 +383,6 @@
+@@ -364,9 +383,6 @@
  }
  
  diesel::table! {
@@ -122,7 +158,7 @@
      media (id) {
          id -> Int8,
          user_id -> Nullable<Int8>,
-@@ -354,8 +396,23 @@
+@@ -380,8 +396,23 @@
          updated_at -> Timestamp,
          metadata -> Jsonb,
          sizes -> Jsonb,
@@ -147,7 +183,7 @@
      }
  }
  
-@@ -380,6 +437,10 @@
+@@ -406,6 +437,10 @@
      }
  }
  
@@ -158,7 +194,7 @@
  diesel::table! {
      memberships (id) {
          id -> Int8,
-@@ -416,7 +477,7 @@
+@@ -442,7 +477,7 @@
  
  diesel::table! {
      use diesel::sql_types::*;
@@ -167,7 +203,7 @@
  
      messages (id) {
          id -> Int8,
-@@ -427,7 +488,7 @@
+@@ -453,7 +488,7 @@
          email_message_id -> Nullable<Varchar>,
          email_object_storage_path -> Nullable<Varchar>,
          created_at -> Timestamp,
@@ -176,7 +212,7 @@
          messaging_group_id -> Int8,
      }
  }
-@@ -441,37 +502,6 @@
+@@ -467,37 +502,6 @@
  }
  
  diesel::table! {
@@ -214,7 +250,7 @@
      pending_contact_verifications (id) {
          id -> Int8,
          contact_value -> Varchar,
-@@ -518,7 +548,7 @@
+@@ -544,7 +548,7 @@
  
  diesel::table! {
      use diesel::sql_types::*;
@@ -223,7 +259,7 @@
      use super::sql_types::PostMediaLayout;
  
      posts (id) {
-@@ -542,7 +572,7 @@
+@@ -568,7 +572,7 @@
          published_at -> Nullable<Timestamp>,
          last_activity_at -> Timestamp,
          unauthenticated_star_count -> Int8,
@@ -232,10 +268,14 @@
          sort_published_at -> Timestamp,
          post_media_layout -> PostMediaLayout,
          sync_source_id -> Nullable<Int8>,
-@@ -565,23 +595,6 @@
- }
- 
- diesel::table! {
+@@ -587,23 +591,6 @@
+         auth_key -> Varchar,
+         created_at -> Timestamp,
+         refresh_token_id -> Nullable<Int8>,
+-    }
+-}
+-
+-diesel::table! {
 -    rsvps (id) {
 -        id -> Int8,
 -        occasion_id -> Int8,
@@ -249,14 +289,10 @@
 -        moderation -> Varchar,
 -        created_at -> Timestamp,
 -        updated_at -> Nullable<Timestamp>,
--    }
--}
--
--diesel::table! {
-     server_configurations (id) {
-         id -> Int8,
-         active -> Bool,
-@@ -619,6 +632,16 @@
+     }
+ }
+ 
+@@ -645,6 +632,16 @@
  }
  
  diesel::table! {
@@ -273,24 +309,24 @@
      sign_in_codes (id) {
          id -> Int8,
          user_id -> Int8,
-@@ -630,16 +653,6 @@
- }
- 
- diesel::table! {
+@@ -652,16 +649,6 @@
+         challenge -> Varchar,
+         refresh_token_expires_at -> Nullable<Timestamp>,
+         expires_at -> Timestamp,
+-    }
+-}
+-
+-diesel::table! {
 -    subdomain_frontend_hosts (host) {
 -        host -> Varchar,
 -        user_id -> Int8,
 -        created_at -> Timestamp,
 -        verification_token -> Varchar,
 -        verified_at -> Nullable<Timestamp>,
--    }
--}
--
--diesel::table! {
-     sync_destinations (id) {
-         id -> Int8,
-         user_id -> Int8,
-@@ -819,7 +832,7 @@
+     }
+ }
+ 
+@@ -845,7 +832,7 @@
  
  diesel::table! {
      use diesel::sql_types::*;
@@ -299,7 +335,7 @@
  
      users (id) {
          id -> Int8,
-@@ -842,7 +855,7 @@
+@@ -868,7 +855,7 @@
          response_count -> Int4,
          created_at -> Timestamp,
          updated_at -> Timestamp,
@@ -308,7 +344,7 @@
          friend_count -> Int4,
          occasion_count -> Int4,
          media_storage_limit_bytes -> Nullable<Int8>,
-@@ -860,6 +873,12 @@
+@@ -886,6 +873,12 @@
  diesel::joinable!(apple_purchase_intents -> market_products (product_id));
  diesel::joinable!(apple_purchase_intents -> market_subscriptions (subscription_id));
  diesel::joinable!(apple_purchase_intents -> users (buyer_id));
@@ -321,7 +357,7 @@
  diesel::joinable!(auth_attempts -> users (user_id));
  diesel::joinable!(contact_consents -> users (user_id));
  diesel::joinable!(event_embeddings -> events (event_id));
-@@ -884,9 +903,6 @@
+@@ -910,9 +903,6 @@
  diesel::joinable!(market_purchases -> users (buyer_id));
  diesel::joinable!(market_subscriptions -> market_products (product_id));
  diesel::joinable!(market_subscriptions -> users (buyer_id));
@@ -331,7 +367,7 @@
  diesel::joinable!(memberships -> groups (group_id));
  diesel::joinable!(memberships -> users (user_id));
  diesel::joinable!(message_reads -> messages (message_id));
-@@ -895,10 +911,6 @@
+@@ -921,10 +911,6 @@
  diesel::joinable!(message_recipients -> users (user_id));
  diesel::joinable!(messages -> messaging_groups (messaging_group_id));
  diesel::joinable!(messages -> users (from_user_id));
@@ -342,7 +378,7 @@
  diesel::joinable!(post_embeddings -> posts (post_id));
  diesel::joinable!(post_sync_destinations -> posts (post_id));
  diesel::joinable!(post_sync_destinations -> sync_destinations (sync_destination_id));
-@@ -907,9 +919,7 @@
+@@ -933,9 +919,7 @@
  diesel::joinable!(posts -> users (user_id));
  diesel::joinable!(push_subscriptions -> user_refresh_tokens (refresh_token_id));
  diesel::joinable!(push_subscriptions -> users (user_id));
@@ -352,7 +388,7 @@
  diesel::joinable!(sync_destinations -> users (user_id));
  diesel::joinable!(sync_sources -> users (user_id));
  diesel::joinable!(user_access_tokens -> user_refresh_tokens (refresh_token_id));
-@@ -942,6 +952,9 @@
+@@ -968,6 +952,9 @@
      apple_purchase_intents,
      apple_renewal_settings,
      apple_revoked_transactions,
@@ -362,7 +398,7 @@
      auth_attempts,
      contact_consents,
      contact_verification_sends,
-@@ -964,6 +977,7 @@
+@@ -990,6 +977,7 @@
      market_purchases,
      market_subscriptions,
      media,
@@ -370,7 +406,7 @@
      media_embeddings,
      media_licenses,
      memberships,
-@@ -971,15 +985,12 @@
+@@ -997,15 +985,12 @@
      message_recipients,
      messages,
      messaging_groups,

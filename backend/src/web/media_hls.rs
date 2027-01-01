@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rocket::fs::NamedFile;
 use rocket::http::{ContentType, Status};
@@ -111,7 +111,7 @@ fn hls_enabled(state: &State<RocketState>) -> bool {
 
 /// `ffprobe` for the rendition at `object_storage_path`, remembered after the first time.
 async fn probe_cached(object_storage_path: &str, state: &State<RocketState>) -> Result<StreamInfo, Status> {
-    if let Some(info) = PROBES.lock().unwrap().get(object_storage_path) {
+    if let Some(info) = PROBES.lock().unwrap_or_else(PoisonError::into_inner).get(object_storage_path) {
         return Ok(info.clone());
     }
     let (_, file) = load_media_file(object_storage_path.to_owned(), "video/mp4".to_owned(), state).await?;
@@ -120,7 +120,7 @@ async fn probe_cached(object_storage_path: &str, state: &State<RocketState>) -> 
         .await
         .map_err(internal_error)?
         .map_err(internal_error)?;
-    let mut probes = PROBES.lock().unwrap();
+    let mut probes = PROBES.lock().unwrap_or_else(PoisonError::into_inner);
     if probes.len() >= 1024 {
         probes.clear(); // bounded: a cleared entry is just probed again
     }
@@ -144,7 +144,7 @@ async fn ensure_segments(object_storage_path: &str, state: &State<RocketState>) 
 
     let lock = SEGMENTING
         .lock()
-        .unwrap()
+        .unwrap_or_else(PoisonError::into_inner)
         .entry(object_storage_path.to_owned())
         .or_default()
         .clone();
@@ -158,7 +158,7 @@ async fn ensure_segments(object_storage_path: &str, state: &State<RocketState>) 
 /// means nobody else can be using it, and a request arriving later makes a fresh one. Dropping it any
 /// earlier could let a waiter and a newcomer segment the same rendition at once.
 fn release_segmenting_lock(object_storage_path: &str, lock: Arc<rocket::tokio::sync::Mutex<()>>) {
-    let mut locks = SEGMENTING.lock().unwrap();
+    let mut locks = SEGMENTING.lock().unwrap_or_else(PoisonError::into_inner);
     if Arc::strong_count(&lock) <= 2 {
         locks.remove(object_storage_path);
     }

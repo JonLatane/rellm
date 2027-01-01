@@ -1,5 +1,5 @@
 use diesel::*;
-use mail_parser::{Addr, Address};
+use mail_parser::{AddressList, Mailbox, Message};
 use rocket::{
     data::ToByteUnit, http::Status, response::content::RawJson, routes, Data, Route, State,
 };
@@ -217,13 +217,13 @@ pub async fn create_email_message(
         // Raw header text (not `parsed.date()`'s normalized `DateTime`) -- consistent with this
         // struct's own "useful to render without re-parsing" doc comment, and preserved as-sent
         // even if it fails to parse as a valid date.
-        date: parsed.header_raw("Date").map(sanitize_header_value),
+        date: raw_header(&parsed, "Date").as_deref().map(sanitize_header_value),
         // `None` (not the synthetic `<generated-*@rellm.internal>` fallback `message_id` above
         // falls back to for dedup purposes) when there was no real `Message-Id` header at all --
         // this is meant to reflect what the sender actually sent, not this endpoint's own
         // bookkeeping.
         message_id: parsed.message_id().map(|id| id.to_string()),
-        x_mailer: parsed.header_raw("X-Mailer").map(sanitize_header_value),
+        x_mailer: raw_header(&parsed, "X-Mailer").as_deref().map(sanitize_header_value),
     };
 
     // The messaging_group is keyed on To/Cc recipients only -- Bcc'd recipients are deliberately
@@ -388,7 +388,7 @@ pub fn sanitize_header_value(value: &str) -> String {
         .join(" ")
 }
 
-fn format_addr(addr: &Addr) -> Option<String> {
+fn format_mailbox(addr: Mailbox) -> Option<String> {
     match (addr.name(), addr.address()) {
         (Some(name), Some(address)) => Some(format!("{} <{}>", name, address)),
         (None, Some(address)) => Some(address.to_string()),
@@ -396,14 +396,19 @@ fn format_addr(addr: &Addr) -> Option<String> {
     }
 }
 
-pub fn collect_addresses(address: Option<&Address>) -> Vec<String> {
-    address
-        .map(|address| address.iter().filter_map(format_addr).collect())
+/// The value of the last header called `name`, exactly as it was sent.
+pub fn raw_header(message: &Message, name: &str) -> Option<String> {
+    message.headers().get(name).map(|header| String::from_utf8_lossy(header.raw_value()).into_owned())
+}
+
+pub fn collect_addresses(addresses: Option<AddressList>) -> Vec<String> {
+    addresses
+        .map(|addresses| addresses.mailboxes().filter_map(format_mailbox).collect())
         .unwrap_or_default()
 }
 
-pub fn display_address(address: &Address) -> Option<String> {
-    address.iter().next().and_then(format_addr)
+pub fn display_address(addresses: AddressList) -> Option<String> {
+    addresses.mailboxes().next().and_then(format_mailbox)
 }
 
 #[cfg(test)]
@@ -534,9 +539,9 @@ mod tests {
             to: collect_addresses(parsed.to()),
             cc: collect_addresses(parsed.cc()),
             bcc: vec![],
-            date: parsed.header_raw("Date").map(sanitize_header_value),
+            date: raw_header(&parsed, "Date").as_deref().map(sanitize_header_value),
             message_id: parsed.message_id().map(|id| id.to_string()),
-            x_mailer: parsed.header_raw("X-Mailer").map(sanitize_header_value),
+            x_mailer: raw_header(&parsed, "X-Mailer").as_deref().map(sanitize_header_value),
         };
 
         assert_eq!(email_headers.date.as_deref(), Some("Thu, 20 Aug 2026 15:49:14 -0400"));

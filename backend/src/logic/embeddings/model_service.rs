@@ -22,6 +22,7 @@ use tonic::transport::{Channel, Server};
 use tonic::{Request, Response, Status};
 
 use super::{model_spec, BoxedEmbedder, ModelSpec, TextEmbedder};
+use crate::critical::{ClearOnDrop, critical_thread};
 use crate::internal_protos::embed_request::Purpose;
 use crate::internal_protos::embedding_service_client::EmbeddingServiceClient;
 use crate::internal_protos::embedding_service_server::{EmbeddingService, EmbeddingServiceServer};
@@ -79,7 +80,7 @@ impl RemoteEmbedder {
         let url = url.to_string();
         std::thread::Builder::new()
             .name("embedding-service-client".to_string())
-            .spawn(move || {
+            .spawn(move || critical_thread("The embedding service's client", || {
                 let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
                     Ok(r) => r,
                     Err(e) => return drop(ready_tx.send(Err(e.into()))),
@@ -118,7 +119,7 @@ impl RemoteEmbedder {
                     });
                     let _ = reply.send(result);
                 }
-            })?;
+            }))?;
         let spec = ready_rx.recv().map_err(|_| anyhow::anyhow!("the embedding client thread died"))??;
         Ok(RemoteEmbedder { spec, jobs })
     }
@@ -254,8 +255,8 @@ impl ClusterModelTracker {
         if self.due() && !self.asking.swap(true, std::sync::atomic::Ordering::SeqCst) {
             let url = url.to_string();
             let spawned = std::thread::Builder::new().name("embedding-service-probe".to_string()).spawn(move || {
+                let _asking = ClearOnDrop(&self.asking);
                 self.refresh_blocking(&url, secret);
-                self.asking.store(false, std::sync::atomic::Ordering::SeqCst);
             });
             if spawned.is_err() {
                 self.asking.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -643,7 +644,7 @@ impl EmbeddingServiceImpl {
         let (embedder, scheduler) = (embedder.clone(), scheduler.clone());
         std::thread::Builder::new()
             .name(name.to_string())
-            .spawn(move || {
+            .spawn(move || critical_thread("An embedding worker", || {
                 let failed = |e: anyhow::Error| {
                     log::error!("Embedding failed: {:?}", crate::logic::log_redaction::safe_error(&e));
                     "embedding_failed".to_string()
@@ -670,7 +671,7 @@ impl EmbeddingServiceImpl {
                         }
                     }
                 }
-            })
+            }))
             .expect("starting an embedding worker thread");
     }
 

@@ -234,7 +234,7 @@ pub struct SpfInfo {
 fn is_spf_record(txt: &str) -> bool {
     let t = txt.trim_start();
     // `get` (not `[..6]`): TXT data is arbitrary and may have a multibyte char across byte 6, and
-    // a slice panic would abort the whole server (`panic = "abort"`).
+    // slicing there would panic.
     match (t.get(..6), t.get(6..)) {
         (Some(prefix), Some(rest)) if prefix.eq_ignore_ascii_case("v=spf1") => {
             rest.is_empty() || rest.starts_with(char::is_whitespace)

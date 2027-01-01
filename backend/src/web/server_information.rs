@@ -335,7 +335,7 @@ fn convert_png_to_ico(png_path: &str, ico_path: &str, tempdir: &Path) -> Result<
                 let frame_file =
                     std::fs::File::open(&frame_path).map_err(|_| Status::ExpectationFailed)?;
                 let image =
-                    ico::IconImage::read_png(frame_file).map_err(|_| Status::ExpectationFailed)?;
+                    ico::IconImage::read_png(std::io::BufReader::new(frame_file)).map_err(|_| Status::ExpectationFailed)?;
                 icon_dir.add_entry(
                     ico::IconDirEntry::encode(&image).map_err(|_| Status::ExpectationFailed)?,
                 );
@@ -345,7 +345,7 @@ fn convert_png_to_ico(png_path: &str, ico_path: &str, tempdir: &Path) -> Result<
             let source_file =
                 std::fs::File::open(png_path).map_err(|_| Status::ExpectationFailed)?;
             let image =
-                ico::IconImage::read_png(source_file).map_err(|_| Status::ExpectationFailed)?;
+                ico::IconImage::read_png(std::io::BufReader::new(source_file)).map_err(|_| Status::ExpectationFailed)?;
             icon_dir.add_entry(
                 ico::IconDirEntry::encode(&image).map_err(|_| Status::ExpectationFailed)?,
             );
