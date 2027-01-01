@@ -9,7 +9,7 @@ use tonic::Code;
 
 use crate::marshaling::*;
 use crate::protos::*;
-use crate::rpcs::{delete_post_sync_destination, sync_post};
+use crate::rpcs::{delete_post_sync_destination, sync_post_at};
 use crate::tests::factories::*;
 
 #[test]
@@ -20,7 +20,8 @@ fn sync_post_requires_sync_posts_to_facebook_permission() {
         let destination = create_sync_destination_row(conn, &owner, "123");
         let post = create_post(conn, Some(&owner), PostOpts::default());
 
-        let err = sync_post(
+        let err = sync_post_at(
+            &sync_apis("http://127.0.0.1:1"),
             SyncPostRequest {
                 post_id: post.id.to_proto_id(),
                 sync_destination_id: destination.id.to_proto_id(),
@@ -47,7 +48,8 @@ fn sync_post_rejects_non_owner_non_admin_of_the_destination() {
         let other = create_user(conn, "pst_sync_other");
         let other = grant_permissions(conn, &other, vec![Permission::SyncPostsToFacebook]);
 
-        let err = sync_post(
+        let err = sync_post_at(
+            &sync_apis("http://127.0.0.1:1"),
             SyncPostRequest {
                 post_id: post.id.to_proto_id(),
                 sync_destination_id: destination.id.to_proto_id(),
@@ -71,7 +73,8 @@ fn sync_post_fails_for_unknown_post() {
         let owner = grant_permissions(conn, &owner, vec![Permission::SyncPostsToFacebook]);
         let destination = create_sync_destination_row(conn, &owner, "123");
 
-        let err = sync_post(
+        let err = sync_post_at(
+            &sync_apis("http://127.0.0.1:1"),
             SyncPostRequest {
                 post_id: 999_999_i64.to_proto_id(),
                 sync_destination_id: destination.id.to_proto_id(),

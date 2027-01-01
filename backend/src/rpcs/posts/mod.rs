@@ -67,7 +67,7 @@ mod get_group_posts;
 pub use get_group_posts::*;
 
 mod sync_post;
-pub use sync_post::sync_post;
+pub use sync_post::{sync_post, sync_post_at};
 
 mod delete_post_sync_destination;
 pub use delete_post_sync_destination::delete_post_sync_destination;

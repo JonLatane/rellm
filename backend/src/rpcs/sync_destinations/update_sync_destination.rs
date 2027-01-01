@@ -6,10 +6,10 @@ use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
 use crate::logic::{
-    connect_facebook_page, create_session, exchange_code_for_token, exchange_long_lived_token,
-    exchange_x_twitter_code_for_token, get_linked_instagram_business_account, get_me,
-    get_username, server_facebook_app_credentials, server_x_twitter_app_credentials,
-    threads_redirect_uri, verify_credentials, x_twitter_redirect_uri,
+    SyncApis, connect_facebook_page_at, create_session_at, exchange_code_for_token_at, exchange_long_lived_token_at,
+    exchange_x_twitter_code_for_token_at, get_linked_instagram_business_account_at, get_me_at,
+    get_username_at, server_facebook_app_credentials, server_x_twitter_app_credentials,
+    threads_redirect_uri, verify_credentials_at, x_twitter_redirect_uri,
 };
 use crate::marshaling::*;
 use crate::models;
@@ -23,6 +23,16 @@ use crate::schema::sync_destinations;
 /// `handle` must also match the existing row -- see each arm below); delete and create a new
 /// destination instead to actually switch accounts.
 pub fn update_sync_destination(
+    request: SyncDestination,
+    current_user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<SyncDestination, Status> {
+    update_sync_destination_at(&SyncApis::default(), request, current_user, conn)
+}
+
+/// Same, against the given networks' APIs.
+pub fn update_sync_destination_at(
+    apis: &SyncApis,
     request: SyncDestination,
     current_user: &models::User,
     conn: &mut PgPooledConnection,
@@ -104,7 +114,8 @@ pub fn update_sync_destination(
                 .ok_or_else(not_configured)?
                 .to_string();
             let (app_id, app_secret) = server_facebook_app_credentials(conn)?;
-            let connection = connect_facebook_page(
+            let connection = connect_facebook_page_at(
+                &apis.facebook,
                 &app_id,
                 &app_secret,
                 &short_lived_user_access_token,
@@ -130,13 +141,15 @@ pub fn update_sync_destination(
                 .ok_or_else(not_configured)?
                 .to_string();
             let (app_id, app_secret) = server_facebook_app_credentials(conn)?;
-            let connection = connect_facebook_page(
+            let connection = connect_facebook_page_at(
+                &apis.facebook,
                 &app_id,
                 &app_secret,
                 &short_lived_user_access_token,
                 &existing_page_id,
             )?;
-            let (instagram_business_account_id, username) = get_linked_instagram_business_account(
+            let (instagram_business_account_id, username) = get_linked_instagram_business_account_at(
+                &apis.facebook,
                 &connection.access_token,
                 &connection.page_id,
             )?;
@@ -154,7 +167,7 @@ pub fn update_sync_destination(
             access_token: Some(access_token),
             ..
         })) if !instance_host.trim().is_empty() && !access_token.trim().is_empty() => {
-            let username = verify_credentials(&instance_host, &access_token)?;
+            let username = verify_credentials_at(&(apis.mastodon)(&instance_host), &access_token)?;
             existing.configuration = json!({
                 "mastodon_account": {
                     "instance_host": instance_host,
@@ -168,7 +181,7 @@ pub fn update_sync_destination(
             app_password: Some(app_password),
             ..
         })) if !handle.trim().is_empty() && !app_password.trim().is_empty() => {
-            let (did, _access_jwt) = create_session(&handle, &app_password)?;
+            let (did, _access_jwt) = create_session_at(&apis.bluesky, &handle, &app_password)?;
             existing.configuration = json!({
                 "bluesky_account": {
                     "handle": handle,
@@ -184,14 +197,15 @@ pub fn update_sync_destination(
         })) if !authorization_code.trim().is_empty() && !code_verifier.trim().is_empty() => {
             let (client_id, client_secret) = server_x_twitter_app_credentials(conn)?;
             let redirect_uri = x_twitter_redirect_uri(conn)?;
-            let (access_token, refresh_token, expires_in) = exchange_x_twitter_code_for_token(
+            let (access_token, refresh_token, expires_in) = exchange_x_twitter_code_for_token_at(
+                &apis.x_twitter,
                 &client_id,
                 &client_secret,
                 &authorization_code,
                 &code_verifier,
                 &redirect_uri,
             )?;
-            let (x_user_id, username) = get_me(&access_token)?;
+            let (x_user_id, username) = get_me_at(&apis.x_twitter, &access_token)?;
             let expires_at = chrono::Utc::now().timestamp() + expires_in;
             existing.configuration = json!({
                 "x_twitter_account": {
@@ -210,9 +224,9 @@ pub fn update_sync_destination(
             let (app_id, app_secret) = server_facebook_app_credentials(conn)?;
             let redirect_uri = threads_redirect_uri(conn)?;
             let (short_lived_token, threads_user_id) =
-                exchange_code_for_token(&app_id, &app_secret, &authorization_code, &redirect_uri)?;
-            let access_token = exchange_long_lived_token(&app_secret, &short_lived_token)?;
-            let username = get_username(&access_token, &threads_user_id)?;
+                exchange_code_for_token_at(&apis.threads, &app_id, &app_secret, &authorization_code, &redirect_uri)?;
+            let access_token = exchange_long_lived_token_at(&apis.threads, &app_secret, &short_lived_token)?;
+            let username = get_username_at(&apis.threads, &access_token, &threads_user_id)?;
             existing.configuration = json!({
                 "threads_account": {
                     "threads_user_id": threads_user_id,

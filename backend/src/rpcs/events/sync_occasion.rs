@@ -5,10 +5,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::logic::{
-    build_occasion_message, post_occasion, post_record, post_status, post_thread,
-    post_to_instagram, post_tweet, OccasionMessageInput, MediaAttachment,
-};
+use crate::logic::{build_occasion_message, MediaAttachment, OccasionMessageInput, SyncApis};
 use crate::marshaling::*;
 use crate::models;
 use crate::models::POST_COLUMNS;
@@ -17,6 +14,16 @@ use crate::rpcs::{get_server_configuration_proto, validate_permission};
 use crate::schema::{occasion_sync_destinations, posts};
 
 pub fn sync_occasion(
+    request: SyncOccasionRequest,
+    current_user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<Occasion, Status> {
+    sync_occasion_at(&SyncApis::default(), request, current_user, conn)
+}
+
+/// Same, against the given networks' APIs.
+pub fn sync_occasion_at(
+    apis: &SyncApis,
     request: SyncOccasionRequest,
     current_user: &models::User,
     conn: &mut PgPooledConnection,
@@ -147,32 +154,7 @@ pub fn sync_occasion(
         media,
     });
 
-    let (destination_instance_id, destination_url) = match &configuration {
-        Some(sync_destination::Configuration::FacebookPage(_)) => {
-            post_occasion(&destination, &message)?
-        }
-        Some(sync_destination::Configuration::InstagramAccount(_)) => {
-            post_to_instagram(&destination, &message)?
-        }
-        Some(sync_destination::Configuration::MastodonAccount(_)) => {
-            post_status(&destination, &message)?
-        }
-        Some(sync_destination::Configuration::BlueskyAccount(_)) => {
-            post_record(&destination, &message)?
-        }
-        Some(sync_destination::Configuration::XTwitterAccount(_)) => {
-            post_tweet(&destination, &message, conn)?
-        }
-        Some(sync_destination::Configuration::ThreadsAccount(_)) => {
-            post_thread(&destination, &message)?
-        }
-        None => {
-            return Err(Status::new(
-                Code::FailedPrecondition,
-                "sync_destination_not_configured",
-            ))
-        }
-    };
+    let (destination_instance_id, destination_url) = apis.post(&destination, &message, conn)?;
 
     let new_row = models::NewOccasionSyncDestination {
         occasion_id: occasion.post_id,

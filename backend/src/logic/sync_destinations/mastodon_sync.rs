@@ -20,12 +20,6 @@ const MAX_MEDIA_ATTACHMENTS: usize = 4;
 /// Verifies `access_token` is a valid Personal Access Token for `instance_host`, returning the
 /// account's username. Used both to validate a `MastodonAccount` on connect (`CreateSyncDestination`/
 /// `UpdateSyncDestination`) and to populate `MastodonAccount.username` in the stored configuration.
-pub fn verify_credentials(instance_host: &str, access_token: &str) -> Result<String, Status> {
-    verify_credentials_at(&format!("https://{instance_host}"), access_token)
-}
-
-/// Same as `verify_credentials`, but against an arbitrary `base_url` -- lets specs point this at a
-/// local mock server instead of a real Mastodon instance (see `factories::serve_mastodon_api`).
 pub fn verify_credentials_at(base_url: &str, access_token: &str) -> Result<String, Status> {
     let url = format!("{base_url}/api/v1/accounts/verify_credentials");
     let (status, body) = blocking_json_request(
@@ -58,22 +52,6 @@ pub fn verify_credentials_at(base_url: &str, access_token: &str) -> Result<Strin
 /// Posts an already-built `SyncMessage` (including up to `MAX_MEDIA_ATTACHMENTS` attached media)
 /// to `destination`'s connected Mastodon account as a new status. Returns the new status's ID and
 /// its public permalink.
-pub fn post_status(
-    destination: &models::SyncDestination,
-    message: &SyncMessage,
-) -> Result<(String, String), Status> {
-    let not_configured =
-        || Status::new(Code::FailedPrecondition, "sync_destination_not_configured");
-    let instance_host = destination
-        .configuration
-        .get("mastodon_account")
-        .and_then(|c| c.get("instance_host"))
-        .and_then(|v| v.as_str())
-        .ok_or_else(not_configured)?;
-    post_status_at(&format!("https://{instance_host}"), destination, message)
-}
-
-/// Same as `post_status`, but against an arbitrary `base_url` -- see `verify_credentials_at`.
 pub fn post_status_at(
     base_url: &str,
     destination: &models::SyncDestination,

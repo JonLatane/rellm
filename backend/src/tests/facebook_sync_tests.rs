@@ -9,8 +9,8 @@ use chrono::{TimeZone, Utc};
 use tonic::Code;
 
 use crate::logic::{
-    connect_facebook_page_at, get_linked_instagram_business_account_at, post_occasion_at,
-    post_post_at, post_to_instagram_at, MediaAttachment, SyncMessage,
+    connect_facebook_page_at, get_linked_instagram_business_account_at, post_to_page_at,
+    post_to_instagram_at, MediaAttachment, SyncMessage,
 };
 use crate::models;
 use crate::tests::factories::*;
@@ -94,7 +94,7 @@ fn post_occasion_returns_the_new_posts_id_and_url() {
     let ends_at = Utc.with_ymd_and_hms(2099, 1, 1, 11, 0, 0).unwrap();
     let _ = (starts_at, ends_at); // formatting itself is covered by `sync_message_tests`.
 
-    let (post_id, post_url) = post_occasion_at(
+    let (post_id, post_url) = post_to_page_at(
         &base_url,
         &destination,
         &message("Test Event\n\nCome join us!", Some("https://example.com/event/abc")),
@@ -114,7 +114,7 @@ fn post_occasion_fails_when_destination_is_not_configured() {
         updated_at: None,
     };
 
-    let err = post_occasion_at("http://127.0.0.1:1", &destination, &message("", None))
+    let err = post_to_page_at("http://127.0.0.1:1", &destination, &message("", None))
         .unwrap_err();
     assert_eq!(err.code(), Code::FailedPrecondition);
     assert_eq!(err.message(), "sync_destination_not_configured");
@@ -133,7 +133,7 @@ fn post_post_at_returns_the_new_posts_id_and_url() {
         updated_at: None,
     };
 
-    let (post_id, post_url) = post_post_at(
+    let (post_id, post_url) = post_to_page_at(
         &base_url,
         &destination,
         &message("Test Post\n\nCheck this out!", None),
@@ -154,7 +154,7 @@ fn post_post_at_fails_when_destination_is_not_configured() {
     };
 
     let err =
-        post_post_at("http://127.0.0.1:1", &destination, &message("", None)).unwrap_err();
+        post_to_page_at("http://127.0.0.1:1", &destination, &message("", None)).unwrap_err();
     assert_eq!(err.code(), Code::FailedPrecondition);
     assert_eq!(err.message(), "sync_destination_not_configured");
 }
@@ -197,7 +197,7 @@ fn post_post_uploads_photos_before_posting_to_feed_with_attached_media() {
     };
 
     let (post_id, _post_url) =
-        post_post_at(&base_url, &destination, &sync_message).expect("post should succeed");
+        post_to_page_at(&base_url, &destination, &sync_message).expect("post should succeed");
     assert_eq!(post_id, "789_012");
 
     let requests = captured.lock().unwrap();
@@ -242,7 +242,7 @@ fn post_post_uses_the_dedicated_videos_endpoint_for_a_video_attachment() {
     };
 
     let (post_id, post_url) =
-        post_post_at(&base_url, &destination, &sync_message).expect("post should succeed");
+        post_to_page_at(&base_url, &destination, &sync_message).expect("post should succeed");
     assert_eq!(post_id, "video-1");
     assert_eq!(post_url, "https://www.facebook.com/123/videos/video-1");
 

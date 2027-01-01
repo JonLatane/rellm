@@ -1628,6 +1628,18 @@ pub fn serve_facebook_graph_api_instagram(
     format!("http://127.0.0.1:{port}")
 }
 
+/// Every network's API at one address.
+pub fn sync_apis(base_url: &str) -> crate::logic::SyncApis {
+    let url = base_url.to_string();
+    crate::logic::SyncApis {
+        facebook: url.clone(),
+        threads: url.clone(),
+        x_twitter: url.clone(),
+        bluesky: url.clone(),
+        mastodon: Box::new(move |_| url.clone()),
+    }
+}
+
 /// A minimal mock of the Mastodon REST API's `verify_credentials`/`statuses` endpoints for
 /// `logic::sync_destinations::mastodon_sync` specs -- routes by request line and always responds `200` unless
 /// `valid_token` is `false` (simulating a rejected/invalid Personal Access Token, `401`) or

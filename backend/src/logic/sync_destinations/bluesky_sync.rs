@@ -13,8 +13,6 @@ use crate::logic::truncate_for_bluesky;
 use crate::logic::{MediaAttachment, SyncMessage};
 use crate::models;
 
-const DEFAULT_BASE_URL: &str = "https://bsky.social";
-
 /// Bluesky's `app.bsky.embed.images` limit -- the max images a single post can embed.
 const MAX_IMAGE_ATTACHMENTS: usize = 4;
 
@@ -22,12 +20,6 @@ const MAX_IMAGE_ATTACHMENTS: usize = 4;
 /// to validate a `BlueskyAccount` on connect (`CreateSyncDestination`/`UpdateSyncDestination`, which
 /// only need the `did`) and fresh before every `post_record` call (which also needs the
 /// `access_jwt`).
-pub fn create_session(handle: &str, app_password: &str) -> Result<(String, String), Status> {
-    create_session_at(DEFAULT_BASE_URL, handle, app_password)
-}
-
-/// Same as `create_session`, but against an arbitrary `base_url` -- lets specs point this at a
-/// local mock server instead of the real Bluesky API (see `factories::serve_bluesky_api`).
 pub fn create_session_at(
     base_url: &str,
     handle: &str,
@@ -78,14 +70,6 @@ pub fn create_session_at(
 /// doesn't build yet (flagged here rather than silently under-built, same spirit as the Threads
 /// token-refresh gap). Returns the record's `at://` URI and a human-clickable
 /// `https://bsky.app/...` permalink built from it.
-pub fn post_record(
-    destination: &models::SyncDestination,
-    message: &SyncMessage,
-) -> Result<(String, String), Status> {
-    post_record_at(DEFAULT_BASE_URL, destination, message)
-}
-
-/// Same as `post_record`, but against an arbitrary `base_url` -- see `create_session_at`.
 pub fn post_record_at(
     base_url: &str,
     destination: &models::SyncDestination,
