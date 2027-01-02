@@ -16,7 +16,8 @@ import org.rellm.core.feed.ViewerStar
 import java.time.Instant
 
 /** Mastodon statuses -> the app's own post model. */
-class MastodonAdapter(val instance: String, private val viewerAccountId: String? = null) {
+/** [readAt]: when what it adapts was asked for ([FeedPost.readAt]), so a star made while the read was on its way isn't undone by it. */
+class MastodonAdapter(val instance: String, private val viewerAccountId: String? = null, private val readAt: Instant? = null) {
     val source = FeedSource(SourceKind.MASTODON, instance)
 
     fun author(account: JSON?): FeedAuthor {
@@ -49,6 +50,7 @@ class MastodonAdapter(val instance: String, private val viewerAccountId: String?
             replyCount = status["replies_count"].int ?: 0, likeCount = status["favourites_count"].int ?: 0, shareCount = status["reblogs_count"].int ?: 0,
             permalink = link?.let { LinkSafety.safeUrl(it) },
             editedAt = status["edited_at"].date,
+            readAt = readAt ?: Instant.now(),
             viewerStar = viewerAccountId?.let { who -> status["favourited"].bool?.let { ViewerStar(who, it, saved = status["bookmarked"].bool) } },
         )
     }

@@ -6,6 +6,7 @@ import org.rellm.core.accounts.AccountService
 import org.rellm.core.federation.BlueskyAdapter
 import org.rellm.core.federation.JSON
 import org.rellm.core.federation.MastodonAdapter
+import java.time.Instant
 
 /** A Mastodon status with its context, or a Bluesky post thread -- read from the network, as the signed-in account if there is one. */
 class FederatedPostLoader(private val accounts: AccountService) {
@@ -28,8 +29,9 @@ class FederatedPostLoader(private val accounts: AccountService) {
     private suspend fun mastodon(instance: String, id: String, conversation: Boolean): FeedThread? {
         val api = accounts.mastodonApi
         val account = accounts.book.enabledMastodon.firstOrNull { it.instanceHost == instance }
-        val adapter = MastodonAdapter(instance, account?.id)
+        var askedAt = Instant.now()
         suspend fun fetch(token: String?): Triple<JSON, List<JSON>, List<JSON>> = coroutineScope {
+            askedAt = Instant.now()
             val status = async { api.status(id, instance, token) }
             if (!conversation) return@coroutineScope Triple(status.await(), emptyList(), emptyList())
             val context = async { api.context(id, instance, token) }
@@ -37,15 +39,18 @@ class FederatedPostLoader(private val accounts: AccountService) {
             Triple(status.await(), around.first, around.second)
         }
         val (status, ancestors, descendants) = if (account != null) accounts.performMastodon(account.id) { fetch(it.accessToken) } else fetch(null)
-        return adapter.thread(status, ancestors, descendants)
+        return MastodonAdapter(instance, account?.id, askedAt).thread(status, ancestors, descendants)
     }
 
     private suspend fun bluesky(uri: String, conversation: Boolean): FeedThread? {
         val api = accounts.blueskyApi
         val book = accounts.book
         val account = book.enabledBluesky.firstOrNull()
-        val json = if (account != null) accounts.performBluesky(account.id) { api.postThread(uri, it.pdsHost, it.accessJwt, conversation = conversation) }
-        else api.postThread(uri, null, null, appView = book.browsedBluesky, conversation = conversation)
-        return BlueskyAdapter(account?.id).thread(json)
+        var askedAt = Instant.now()
+        val json = if (account != null) accounts.performBluesky(account.id) {
+            askedAt = Instant.now()
+            api.postThread(uri, it.pdsHost, it.accessJwt, conversation = conversation)
+        } else api.postThread(uri, null, null, appView = book.browsedBluesky, conversation = conversation)
+        return BlueskyAdapter(account?.id, askedAt).thread(json)
     }
 }

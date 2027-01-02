@@ -145,7 +145,6 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
 
     private suspend fun mastodonPage(source: FeedSource, mode: FeedMode, cursor: String?, filter: FeedAuthorFilter?, before: Instant?): Page {
         val book = accounts.book
-        val adapter = MastodonAdapter(source.host, book.enabledMastodon.firstOrNull { it.instanceHost == source.host }?.id)
         val account = book.enabledMastodon.firstOrNull { it.instanceHost == source.host }
         val timeline: MastodonApi.Timeline = if (filter?.mastodonInstance == source.host && filter.mastodonAccountId != null) {
             MastodonApi.Timeline.Account(filter.mastodonAccountId)
@@ -156,11 +155,16 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
         val api = accounts.mastodonApi
         // "Before" starts the first page at the cutoff (trends are ranked, not dated: they have no such thing).
         val start = cursor ?: if (timeline == MastodonApi.Timeline.Trending) null else before?.let(::mastodonMaxId)
+        var askedAt = Instant.now()
         val result = if (account != null) {
-            accounts.performMastodon(account.id) { a -> api.timeline(timeline, source.host, a.accessToken, start) }
+            accounts.performMastodon(account.id) { a ->
+                askedAt = Instant.now()
+                api.timeline(timeline, source.host, a.accessToken, start)
+            }
         } else {
             api.timeline(timeline, source.host, null, start)
         }
+        val adapter = MastodonAdapter(source.host, account?.id, askedAt)
         // An instance whose IDs aren't snowflakes (Pleroma, GoToSocial) may ignore the synthetic cursor: check the dates too.
         var posts = result.statuses.mapNotNull { adapter.post(it) }
         if (before != null) posts = posts.filter { it.sortDate < before }
@@ -170,8 +174,9 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
     private suspend fun blueskyPage(mode: FeedMode, cursor: String?, filter: FeedAuthorFilter?, search: String?, before: Instant?): Page {
         val book = accounts.book
         val account = book.enabledBluesky.firstOrNull()
-        val adapter = BlueskyAdapter(account?.id)
         val api = accounts.blueskyApi
+        var askedAt = Instant.now()
+        fun adapter() = BlueskyAdapter(account?.id, askedAt)
         // A search -- or a cutoff, which Bluesky only knows as a search's `until` (a common word stands in for "everything", as the web
         // app does) -- reads the whole network. A person's own posts have no search, and neither does "Following": that one is read page
         // by page and cut by date below.
@@ -179,30 +184,38 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
             val query = search ?: "a"
             val latest = search == null
             val found = if (account != null) {
-                accounts.performBluesky(account.id) { a -> api.searchPosts(query, latest, before, a.pdsHost, a.accessJwt, cursor) }
+                accounts.performBluesky(account.id) { a ->
+                    askedAt = Instant.now()
+                    api.searchPosts(query, latest, before, a.pdsHost, a.accessJwt, cursor)
+                }
             } else {
                 api.searchPosts(query, latest, before, null, null, cursor, appView = book.browsedBluesky)
             }
-            return Page(found.items.mapNotNull { adapter.post(it) }, found.cursor)
+            return Page(found.items.mapNotNull { adapter().post(it) }, found.cursor)
         }
         val feed: BlueskyApi.Feed = if (filter?.blueskyActor != null) BlueskyApi.Feed.Author(filter.blueskyActor) else when (mode) {
             FeedMode.POPULAR -> BlueskyApi.Feed.WhatsHot
             else -> if (account != null) BlueskyApi.Feed.Timeline else BlueskyApi.Feed.WhatsHot
         }
-        suspend fun fetch(c: String?): BlueskyApi.FeedPage =
-            if (account != null) accounts.performBluesky(account.id) { a -> api.feed(feed, a.pdsHost, a.accessJwt, c) }
+        suspend fun fetch(c: String?): BlueskyApi.FeedPage {
+            askedAt = Instant.now()
+            return if (account != null) accounts.performBluesky(account.id) { a ->
+                askedAt = Instant.now()
+                api.feed(feed, a.pdsHost, a.accessJwt, c)
+            }
             // Anonymous reads go to the recommended AppView when the admin named one (else Bluesky's own).
             else api.feed(feed, null, null, c, appView = book.browsedBluesky)
+        }
 
         var result = fetch(cursor)
-        var posts = result.items.mapNotNull { adapter.post(it) }
+        var posts = result.items.mapNotNull { adapter().post(it) }
         if (before == null) return Page(posts, result.cursor)
         // "Posts Before": keep what is older than the cutoff, reading on (a few pages at most) while none of a page is.
         posts = posts.filter { it.sortDate < before }
         var pagesRead = 1
         while (posts.isEmpty() && result.cursor != null && pagesRead < MAX_CUTOFF_PAGES) {
             result = fetch(result.cursor)
-            posts = result.items.mapNotNull { adapter.post(it) }.filter { it.sortDate < before }
+            posts = result.items.mapNotNull { adapter().post(it) }.filter { it.sortDate < before }
             pagesRead++
         }
         // Still nothing older: the cursor stays, so the next batch carries on from here and nothing older is lost.
@@ -212,15 +225,23 @@ class FeedLoader(val accounts: AccountService, val rpc: RellmRpc, val mainHost: 
     // Stars kept on a server
 
     suspend fun favourites(account: MastodonAccount, cursor: String?): Page {
-        val adapter = MastodonAdapter(account.instanceHost, account.id)
-        val result = accounts.performMastodon(account.id) { a -> accounts.mastodonApi.favourites(a.instanceHost, a.accessToken, cursor) }
+        var askedAt = Instant.now()
+        val result = accounts.performMastodon(account.id) { a ->
+            askedAt = Instant.now()
+            accounts.mastodonApi.favourites(a.instanceHost, a.accessToken, cursor)
+        }
+        val adapter = MastodonAdapter(account.instanceHost, account.id, askedAt)
         // (Everything in the account's favourites is favourited by it.)
         return Page(result.statuses.mapNotNull { adapter.post(it)?.let { p -> p.copy(viewerStar = p.viewerStar?.copy(starred = true) ?: ViewerStar(account.id, true)) } }, result.next)
     }
 
     suspend fun likes(account: BlueskyAccount, cursor: String?): Page {
-        val adapter = BlueskyAdapter()
-        val result = accounts.performBluesky(account.id) { a -> accounts.blueskyApi.likes(a.did, a.pdsHost, a.accessJwt, cursor) }
+        var askedAt = Instant.now()
+        val result = accounts.performBluesky(account.id) { a ->
+            askedAt = Instant.now()
+            accounts.blueskyApi.likes(a.did, a.pdsHost, a.accessJwt, cursor)
+        }
+        val adapter = BlueskyAdapter(readAt = askedAt)
         return Page(result.items.mapNotNull { adapter.post(it) }, result.cursor)
     }
 

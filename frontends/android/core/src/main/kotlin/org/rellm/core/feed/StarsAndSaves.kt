@@ -527,15 +527,23 @@ suspend fun MastodonApi.localStatusId(id: String, reference: String?, account: M
 
 /** One page of what a connected Mastodon account has bookmarked, newest first. */
 suspend fun FeedLoader.bookmarks(account: MastodonAccount, cursor: String?): FeedLoader.Page {
-    val adapter = MastodonAdapter(account.instanceHost, account.id)
-    val result = accounts.performMastodon(account.id) { a -> accounts.mastodonApi.bookmarks(a.instanceHost, a.accessToken, cursor) }
+    var askedAt = java.time.Instant.now()
+    val result = accounts.performMastodon(account.id) { a ->
+        askedAt = java.time.Instant.now()
+        accounts.mastodonApi.bookmarks(a.instanceHost, a.accessToken, cursor)
+    }
+    val adapter = MastodonAdapter(account.instanceHost, account.id, askedAt)
     return FeedLoader.Page(result.statuses.mapNotNull { adapter.post(it) }, result.next)
 }
 
 /** One page of a connected Bluesky account's saved posts, newest first. */
 suspend fun FeedLoader.savedPosts(account: BlueskyAccount, cursor: String?): FeedLoader.Page {
-    val adapter = BlueskyAdapter(account.id)
-    val result = accounts.performBluesky(account.id) { a -> accounts.blueskyApi.bookmarks(a.pdsHost, a.accessJwt, cursor) }
+    var askedAt = java.time.Instant.now()
+    val result = accounts.performBluesky(account.id) { a ->
+        askedAt = java.time.Instant.now()
+        accounts.blueskyApi.bookmarks(a.pdsHost, a.accessJwt, cursor)
+    }
+    val adapter = BlueskyAdapter(account.id, askedAt)
     // (A saved post that is gone comes without one.)
     return FeedLoader.Page(result.items.mapNotNull { item -> item["item"]?.let(adapter::post) }, result.cursor)
 }
