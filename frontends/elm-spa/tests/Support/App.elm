@@ -11,8 +11,8 @@ module Support.App exposing
     , hides
     , holds
     , goTo
-    , html
     , lacks
+    , look
     , onMain
     , open
     , openWith
@@ -32,14 +32,15 @@ module Support.App exposing
     , title
     , typeNth
     , type_
+    , with
     , within
     )
 
 {-| Runs the whole app (`Main`) in a test: open an address, click and type, hand it what the servers answer, and look at the page.
 Nothing leaves the test -- no `Cmd` is run -- so an answer is the message the request would have been turned into.
 
-An `App` is a `Result`, so steps can be piped: a click on something that isn't there makes every later step, and the
-expectation at the end, fail with what was wrong.
+Steps can be piped: a click on something that isn't there makes every later step, and the expectation at the end, fail with what
+was wrong.
 
 -}
 
@@ -69,8 +70,16 @@ import Time
 import Url exposing (Url)
 
 
-type alias App =
-    Result String Main.Model
+{-| The app as it now is, or what went wrong on the way. (A type of its own, not an alias: the compiler spells an alias of the
+whole model out in every test that names it, which takes gigabytes.)
+-}
+type App
+    = App (Result String Main.Model)
+
+
+step : (Main.Model -> Result String Main.Model) -> App -> App
+step next (App app) =
+    App (Result.andThen next app)
 
 
 {-| What a test may want different from `Support.World`: the main server's settings, and what the viewer's own server says of them.
@@ -132,6 +141,7 @@ openWith { viewer, configure, me, stored } path =
     Main.init (World.flags viewer stored) (url path) FakeKey.key
         |> Tuple.first
         |> Ok
+        |> App
         |> shared (Shared.GotNow (Time.millisToPosix World.now))
         |> shared (Shared.GotTimeZone "UTC" Time.utc)
         |> connect World.mainHost
@@ -161,7 +171,7 @@ url path =
 
 update : Main.Msg -> App -> App
 update msg =
-    Result.map (Main.update msg >> Tuple.first)
+    step (Main.update msg >> Tuple.first >> Ok)
 
 
 {-| Follows a link to `path` of this site.
@@ -203,7 +213,7 @@ streamed account frame =
 -}
 streamEvent : RellmAccount -> List ( String, Encode.Value ) -> App -> App
 streamEvent account fields =
-    Result.andThen
+    step
         (\model ->
             let
                 key : String
@@ -212,20 +222,24 @@ streamEvent account fields =
             in
             case Dict.get key model.shared.inboxStreams.streams of
                 Just { generation } ->
-                    Ok model
-                        |> shared
+                    Main.update
+                        (Main.Shared
                             (Shared.InboxStreamsMsg
                                 (InboxStreams.GotStreamEvent
                                     (Encode.object (( "key", Encode.string key ) :: ( "generation", Encode.int generation ) :: fields))
                                 )
                             )
+                        )
+                        model
+                        |> Tuple.first
+                        |> Ok
 
                 Nothing ->
                     Err ("There is no inbox stream for " ++ key)
         )
 
 
-{-| Everything on screen, for a query of your own.
+{-| Everything on screen.
 -}
 html : Main.Model -> Query.Single Main.Msg
 html model =
@@ -233,15 +247,27 @@ html model =
 
 
 title : App -> Result String String
-title =
-    Result.map (Main.view >> .title)
+title (App app) =
+    Result.map (Main.view >> .title) app
 
 
 {-| The shared state, for what no page shows.
 -}
 state : App -> Result String Shared.Model
-state =
-    Result.map .shared
+state (App app) =
+    Result.map .shared app
+
+
+{-| Goes on with something found in the app (`serverOf` of it, say), or fails with why it isn't there.
+-}
+with : (App -> Result String found) -> (found -> App -> App) -> App -> App
+with find next app =
+    case find app of
+        Ok found ->
+            next found app
+
+        Err problem ->
+            step (\_ -> Err problem) app
 
 
 {-| Clicks the one element that matches.
@@ -302,17 +328,17 @@ fill label text app =
         into places =
             case places of
                 [] ->
-                    Err ("Nothing to type into for " ++ label)
+                    step (\_ -> Err ("Nothing to type into for " ++ label)) app
 
                 ( row, tag ) :: others ->
                     case simulate (Event.input text) (settingsRow row tag >> Query.find [ Selector.tag tag ]) app of
-                        Ok filled ->
-                            Ok filled
+                        App (Ok filled) ->
+                            App (Ok filled)
 
-                        Err _ ->
+                        App (Err _) ->
                             into others
     in
-    app |> Result.andThen (\_ -> into (List.concatMap (\tag -> List.map (\row -> ( row, tag )) (rowsLabelled label)) [ "input", "textarea", "select" ]))
+    into (List.concatMap (\tag -> List.map (\row -> ( row, tag )) (rowsLabelled label)) [ "input", "textarea", "select" ])
 
 
 {-| Flips the switch of the settings row with this label.
@@ -370,7 +396,7 @@ featureRow label =
 
 simulate : ( String, Encode.Value ) -> (Query.Single Main.Msg -> Query.Single Main.Msg) -> App -> App
 simulate event find =
-    Result.andThen
+    step
         (\model ->
             html model
                 |> find
@@ -381,20 +407,22 @@ simulate event find =
 
 
 sees : List Selector -> App -> Expectation
-sees selectors app =
-    case app of
-        Ok model ->
-            html model |> Query.has selectors
-
-        Err problem ->
-            Expect.fail problem
+sees selectors =
+    look (Query.has selectors)
 
 
 lacks : List Selector -> App -> Expectation
-lacks selectors app =
+lacks selectors =
+    look (Query.hasNot selectors)
+
+
+{-| A query of your own over everything on screen.
+-}
+look : (Query.Single Main.Msg -> Expectation) -> App -> Expectation
+look expectation (App app) =
     case app of
         Ok model ->
-            html model |> Query.hasNot selectors
+            expectation (html model)
 
         Err problem ->
             Expect.fail problem
@@ -422,13 +450,8 @@ within container =
             Query.findAll container >> Query.first
 
         expect : (Query.Single Main.Msg -> Expectation) -> App -> Expectation
-        expect expectation app =
-            case app of
-                Ok model ->
-                    expectation (found (html model))
-
-                Err problem ->
-                    Expect.fail problem
+        expect expectation =
+            look (found >> expectation)
 
         texts : (List Selector -> Query.Single Main.Msg -> Expectation) -> List String -> App -> Expectation
         texts expectation wanted =
@@ -469,23 +492,19 @@ onPage expectation texts =
 
 
 onMain : (Query.Single Main.Msg -> Expectation) -> App -> Expectation
-onMain expectation app =
-    case app of
-        Ok model ->
-            html model |> Query.find [ Selector.tag "main" ] |> expectation
-
-        Err problem ->
-            Expect.fail problem
+onMain expectation =
+    look (Query.find [ Selector.tag "main" ] >> expectation)
 
 
 {-| Whether the switch of the settings row with this label is on.
 -}
 settingIsOn : String -> App -> Result String Bool
-settingIsOn label =
+settingIsOn label (App app) =
     Result.map
         (\model ->
             (html model |> settingsRow (featureRow label) "input" |> Query.has [ Selector.checked True ]) == Expect.pass
         )
+        app
 
 
 {-| A Markdown text is on the page (an element of its own draws it, so it isn't text in the page).

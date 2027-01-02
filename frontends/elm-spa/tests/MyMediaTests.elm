@@ -87,12 +87,11 @@ labelled label =
 -}
 count : String -> Int -> App -> Expect.Expectation
 count class expected app =
-    case app of
-        Ok model ->
-            App.html model |> Query.findAll [ Selector.class class ] |> Query.count (Expect.equal expected)
-
-        Err problem ->
-            Expect.fail problem
+    App.look
+        (\shown ->
+            shown |> Query.findAll [ Selector.class class ] |> Query.count (Expect.equal expected)
+        )
+        app
 
 
 browsingTests : List Test

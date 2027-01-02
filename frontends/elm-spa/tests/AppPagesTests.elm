@@ -66,8 +66,7 @@ suite =
             [ test "marks the tab of the page that is open" <|
                 \_ ->
                     App.open Guest "/posts"
-                        |> Result.map (App.html >> Query.find [ class "nav-tabs" ] >> Query.find [ class "nav-link", class "background-color-nav" ] >> Query.has [ text "Posts" ])
-                        |> Result.withDefault (Expect.fail "no page")
+                        |> App.look (Query.find [ class "nav-tabs" ] >> Query.find [ class "nav-link", class "background-color-nav" ] >> Query.has [ text "Posts" ])
             , test "a guest gets no Create button" <|
                 \_ -> App.open Guest "/posts" |> App.sees [ class "create-new-button", class "hidden" ]
             , test "someone who may post does" <|

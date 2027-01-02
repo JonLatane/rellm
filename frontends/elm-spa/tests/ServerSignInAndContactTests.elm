@@ -164,17 +164,16 @@ orderTests =
 
         inOrder : List String -> App -> Expectation
         inOrder names app =
-            case app of
-                Ok model ->
-                    App.html model
+            App.look
+                (\shown ->
+                    shown
                         |> Query.findAll [ Selector.class "sc-order-item" ]
                         |> Expect.all
                             (Query.count (Expect.equal (List.length names))
                                 :: List.indexedMap (\index name -> Query.index index >> Query.has [ Selector.text name ]) names
                             )
-
-                Err problem ->
-                    Expect.fail problem
+                )
+                app
     in
     [ test "no preference is explained" <|
         \_ -> loaded () |> App.shows [ "No preference set -- the first enabled provider (Telnyx, Bird, Twilio) is used.", "No preference set -- the first enabled provider (Postmark, SendGrid, Mailgun, Stalwart) is used." ]
@@ -412,21 +411,14 @@ readingTests =
     , test "a provider's card folds and unfolds" <|
         \_ ->
             let
-                openCards : App -> Int
-                openCards app =
-                    case app of
-                        Ok model ->
-                            List.range 0 7
-                                |> List.filter (\n -> (App.html model |> Query.findAll [ Selector.class "sc-card-header", Selector.attribute (Attributes.attribute "aria-expanded" "true") ] |> Query.count (Expect.equal n)) == Expect.pass)
-                                |> List.sum
-
-                        Err _ ->
-                            -1
+                openCards : Int -> App -> Expect.Expectation
+                openCards expected =
+                    App.look (Query.findAll [ Selector.class "sc-card-header", Selector.attribute (Attributes.attribute "aria-expanded" "true") ] >> Query.count (Expect.equal expected))
             in
             loaded ()
                 |> Expect.all
-                    [ openCards >> Expect.equal 7
-                    , App.clickIn [ Selector.class "sc-card" ] [ Selector.class "sc-card-header" ] >> openCards >> Expect.equal 6
-                    , App.clickIn [ Selector.class "sc-card" ] [ Selector.class "sc-card-header" ] >> App.clickIn [ Selector.class "sc-card" ] [ Selector.class "sc-card-header" ] >> openCards >> Expect.equal 7
+                    [ openCards 7
+                    , App.clickIn [ Selector.class "sc-card" ] [ Selector.class "sc-card-header" ] >> openCards 6
+                    , App.clickIn [ Selector.class "sc-card" ] [ Selector.class "sc-card-header" ] >> App.clickIn [ Selector.class "sc-card" ] [ Selector.class "sc-card-header" ] >> openCards 7
                     ]
     ]

@@ -138,7 +138,7 @@ openedFor viewer siteOwner target =
                 "/about"
                 |> App.shared Shared.NoOp
     in
-    serverOf app |> Result.andThen (\server -> send (Open (target server) World.mainHost) app)
+    App.with serverOf (\server -> send (Open (target server) World.mainHost)) app
 
 
 without : Permission -> User -> User

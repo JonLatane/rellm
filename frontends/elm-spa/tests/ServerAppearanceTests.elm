@@ -60,12 +60,11 @@ field class value =
 
 count : List Selector.Selector -> Int -> App -> Expectation
 count selectors expected app =
-    case app of
-        Ok model ->
-            App.html model |> Query.findAll selectors |> Query.count (Expect.equal expected)
-
-        Err problem ->
-            Expect.fail problem
+    App.look
+        (\shown ->
+            shown |> Query.findAll selectors |> Query.count (Expect.equal expected)
+        )
+        app
 
 
 
@@ -360,12 +359,11 @@ styled name =
 
 firstPath : String -> App -> Expectation
 firstPath path app =
-    case app of
-        Ok model ->
-            App.html model |> Query.findAll [ Selector.class "custom-tab-path-input" ] |> Query.first |> Query.has [ Selector.attribute (Attributes.value path) ]
-
-        Err problem ->
-            Expect.fail problem
+    App.look
+        (\shown ->
+            shown |> Query.findAll [ Selector.class "custom-tab-path-input" ] |> Query.first |> Query.has [ Selector.attribute (Attributes.value path) ]
+        )
+        app
 
 
 

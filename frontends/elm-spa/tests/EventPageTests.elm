@@ -73,15 +73,14 @@ partyPost change =
 
 dateChips : Int -> App -> Expectation
 dateChips expected app =
-    case app of
-        Ok model ->
-            App.html model
+    App.look
+        (\shown ->
+            shown
                 |> Query.find [ Selector.tag "main" ]
                 |> Query.findAll [ Selector.tag "a", Selector.class "event-occasion-chip" ]
                 |> Query.count (Expect.equal expected)
-
-        Err problem ->
-            Expect.fail problem
+        )
+        app
 
 
 
@@ -317,15 +316,14 @@ settingsTests =
 
         check : Int -> App -> Expectation
         check expected app =
-            case app of
-                Ok model ->
-                    App.html model
+            App.look
+                (\shown ->
+                    shown
                         |> Query.find [ Selector.class "event-rsvp-settings" ]
                         |> Query.findAll [ Selector.tag "input", Selector.checked True ]
                         |> Query.count (Expect.equal expected)
-
-                Err problem ->
-                    Expect.fail problem
+                )
+                app
     in
     [ test "switching RSVPs off folds them away" <|
         \_ ->

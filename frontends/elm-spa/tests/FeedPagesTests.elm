@@ -93,15 +93,14 @@ link address =
 -}
 cards : Int -> App -> Expectation
 cards expected app =
-    case app of
-        Ok model ->
-            App.html model
+    App.look
+        (\shown ->
+            shown
                 |> Query.find [ Selector.tag "main" ]
                 |> Query.findAll [ Selector.class "post-card" ]
                 |> Query.count (Expect.equal expected)
-
-        Err problem ->
-            Expect.fail problem
+        )
+        app
 
 
 postsTests : List Test
