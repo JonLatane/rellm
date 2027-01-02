@@ -48,7 +48,8 @@ struct RellmAdapter: Sendable {
         case .video:
             guard let url = mediaURL(media) else { return nil }
             let hasPoster = media.sizes.contains { $0.conversion == .videoPreviewThumbnailMedium }
-            return FeedMedia(kind: .video, url: url, previewURL: hasPoster ? mediaURL(media, size: "video_preview_medium") : nil, alt: alt, aspectRatio: aspect)
+            let isProcessing = VideoProcessing.isPending(media.sizes, processed: media.hasProcessed ? media.processed : nil, isExternal: media.hasURL)
+            return FeedMedia(kind: .video, url: url, previewURL: hasPoster ? mediaURL(media, size: "video_preview_medium") : nil, alt: alt, aspectRatio: aspect, isProcessing: isProcessing)
         case .audio:
             guard let url = mediaURL(media) else { return nil }
             // The post shows the track's waveform (not its cover art), as the web app's post cards do.

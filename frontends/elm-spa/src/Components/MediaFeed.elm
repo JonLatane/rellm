@@ -1517,7 +1517,7 @@ videoCard shared showHost host maybeServer media =
                         (RellmAccounts.enabledRellmAccountForServer shared.accounts.accounts host)
                         (MediaViewerPanel.mediaToReference media)
                     )
-                    ++ [ licensedBadge media ]
+                    ++ [ licensedBadge media, MediaRenderer.processingNote (MediaViewerPanel.mediaToReference media) ]
                 )
             , queueVideoButton (rellmQueueVideo shared host maybeServer media) (mediaTitle media)
             ]

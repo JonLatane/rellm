@@ -177,3 +177,15 @@ impl<'r> FromRequest<'r> for BirdWebhookHeaders<'r> {
         }
     }
 }
+
+/// The request's `Range`, if it has one.
+pub struct RangeHeader<'a>(pub Option<&'a str>);
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for RangeHeader<'r> {
+    type Error = std::convert::Infallible;
+
+    async fn from_request(req: &'r Request<'_>) -> Outcome<Self, Self::Error> {
+        Outcome::Success(RangeHeader(req.headers().get_one("Range")))
+    }
+}

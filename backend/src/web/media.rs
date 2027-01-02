@@ -1,10 +1,9 @@
 use std::str::FromStr;
-use tokio::io::AsyncWriteExt;
 
 use crate::db_connection::*;
 use crate::logic::chunked_uploads::{store_uploaded_media, Stored};
 use crate::logic::log_redaction::safe_error;
-use crate::logic::{is_audio_content_type, is_video_content_type, is_version_suffix, object_path_version_base};
+use crate::logic::{download_object, is_audio_content_type, is_video_content_type, is_version_suffix, object_path_version_base};
 use crate::marshaling::*;
 use crate::models;
 use crate::models::MediaConversionExt;
@@ -13,7 +12,8 @@ use crate::rpcs::get_server_configuration_proto;
 use crate::schema;
 use crate::schema::media;
 use crate::schema::users::dsl as users;
-use crate::web::headers::{AuthHeader, ContentTypeHeader, FilenameHeader};
+use crate::web::headers::{AuthHeader, ContentTypeHeader, FilenameHeader, RangeHeader};
+use crate::web::media_streaming::{is_streamed, MediaBytes, StoredObject};
 use crate::web::RocketState;
 use log::info;
 use rocket::fs::NamedFile;
@@ -150,7 +150,7 @@ impl<'r, 'o: 'r, R: rocket::response::Responder<'r, 'o>> rocket::response::Respo
 /// The most a single `Range` response carries -- an open-ended request (`bytes=N-`, which is how
 /// browsers stream and seek audio/video) gets this much from `N` and the client just asks again for
 /// the rest, so a long file is never read into memory whole.
-const MAX_RANGE_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
+pub(super) const MAX_RANGE_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// A `NamedFile` that honors HTTP `Range` requests (a single `bytes=` range), replying `206 Partial
 /// Content`, and advertises `Accept-Ranges: bytes` otherwise. Without it browsers can't seek in
@@ -159,7 +159,7 @@ pub struct RangedFile(pub NamedFile);
 
 /// `Range: bytes=...` -> inclusive `(start, end)` within a file of `total` bytes. `Err(())` is an
 /// unsatisfiable range (416); `Ok(None)` is no/unsupported `Range` header (serve everything).
-fn parse_range(header: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
+pub(super) fn parse_range(header: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
     let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
         return Ok(None);
     };
@@ -288,25 +288,29 @@ pub async fn media_file<'a>(
     cookies: &CookieJar<'_>,
     state: &State<RocketState>,
     auth_header: Option<AuthHeader<'_>>,
-) -> Result<MediaResponse<CacheResponse<(ContentType, RangedFile)>>, Status> {
+    range: RangeHeader<'_>,
+) -> Result<MediaResponse<CacheResponse<(ContentType, MediaBytes)>>, Status> {
     log::info!("media_file: {:?}, size: {:?}", id, size);
     let MediaAccess { media, user, licensed, has_full_access } =
         authorize_media_view(id, authorization, auth_header, cookies, state)?;
     let (object_storage_path, content_type) =
         resolve_media_size_for_viewer(&media, size.as_deref(), has_full_access)?;
     // Which copy this actually is (not necessarily the one `size` asked for), for the download's filename.
-    let served_conversion = media
-        .sizes()
-        .into_iter()
-        .find(|s| s.object_storage_path == object_storage_path)
-        .map(|s| s.conversion());
-    let data = load_media_file(object_storage_path, content_type, state).await?;
+    let served = media.sizes().into_iter().find(|s| s.object_storage_path == object_storage_path);
+    let served_conversion = served.as_ref().map(|s| s.conversion());
+    let total = served.map_or(0, |s| s.size_bytes.max(0) as u64);
+    let media_type = parse_content_type(&content_type)?;
+    let bytes = if is_streamed(&media_type, total) && !std::path::Path::new(&cached_filename(&object_storage_path, state)).exists() {
+        MediaBytes::Stored(StoredObject::open(state.bucket.clone(), object_storage_path, total, range.0).await?)
+    } else {
+        MediaBytes::File(RangedFile(load_media_file(object_storage_path, content_type, state).await?.1))
+    };
     let content_disposition = download.unwrap_or(false).then(|| {
         content_disposition_attachment(&download_filename(
             media.name.as_deref(),
             &media.id.to_proto_id(),
             served_conversion,
-            &data.0,
+            &media_type,
         ))
     });
 
@@ -314,7 +318,7 @@ pub async fn media_file<'a>(
 
     let cache_control = media_cache_control(licensed);
     Ok(MediaResponse {
-        inner: CacheResponse::new((data.0, RangedFile(data.1)), cache_control),
+        inner: CacheResponse::new((media_type, bytes), cache_control),
         block_cors,
         vary_on_auth: licensed || block_cors,
         content_disposition,
@@ -633,16 +637,21 @@ fn is_superseded_version_of(file_name: &str, base_name: &str) -> bool {
     rest.is_empty() || rest.strip_prefix('.').is_some_and(is_version_suffix)
 }
 
+/// Where this server keeps its copy of an object.
+fn cached_filename(object_storage_path: &str, state: &State<RocketState>) -> String {
+    format!("{}/{}.mediafile", state.tempdir.path().display(), object_storage_path)
+}
+
+fn parse_content_type(content_type: &str) -> Result<ContentType, Status> {
+    MediaType::from_str(content_type).map(ContentType).map_err(|_| Status::ExpectationFailed)
+}
+
 pub(super) async fn load_media_file(
     object_storage_path: String,
     content_type: String,
     state: &State<RocketState>,
 ) -> Result<(ContentType, NamedFile), Status> {
-    let local_filename = format!(
-        "{}/{}.mediafile",
-        state.tempdir.path().display(),
-        object_storage_path
-    );
+    let local_filename = cached_filename(&object_storage_path, state);
     if !std::path::Path::new(&local_filename).exists() {
         // Ensure local directory exists.
         let mut _filevec: Vec<&str> = local_filename.split("/").collect();
@@ -652,65 +661,20 @@ pub(super) async fn load_media_file(
         std::fs::create_dir_all(local_filedir).map_err(|_| Status::InternalServerError)?;
 
         // Download file from S3 into a tempfile
-        let temp_filename = format!("{}-download-{}", local_filename, Uuid::new_v4());
-        let mut async_output_file = tokio::fs::File::create(temp_filename.to_owned())
-            .await
+        let temp_file = tempfile::TempPath::try_from_path(format!("{}-download-{}", local_filename, Uuid::new_v4()))
             .map_err(|_| Status::InternalServerError)?;
-        let _status_code = state
-            .bucket
-            .get_object_to_writer(object_storage_path.clone(), &mut async_output_file)
-            .await
-            .map_err(|_| Status::InternalServerError)?;
-        // Tokio writes a file in the background: without this the file served below may still be missing its end.
-        async_output_file.flush().await.map_err(|_| Status::InternalServerError)?;
+        // (Deleted again if the download fails, or the request goes away in the middle of it.)
+        download_object(&state.bucket, &object_storage_path, &temp_file).await.map_err(|_| Status::InternalServerError)?;
 
         // Rename tempfile to final filename
-        std::fs::rename(temp_filename, &local_filename).map_err(|_| Status::InternalServerError)?;
+        temp_file.persist(&local_filename).map_err(|_| Status::InternalServerError)?;
         evict_superseded_cache_files(&local_filename, &object_storage_path);
     }
 
-    let media_type =
-        ContentType(MediaType::from_str(&content_type).map_err(|_| Status::ExpectationFailed)?);
+    let media_type = parse_content_type(&content_type)?;
     info!("media_type: {:?}", media_type);
     let result = open_named_file(&local_filename).await?;
-    // let result = NamedFile::open(local_filename)
-    //     .await
-    //     .map_err(|_| Status::ImATeapot)?;
     Ok((media_type, result))
-
-    // let mut _stream = state
-    //     .bucket
-    //     .get_object_stream(media.object_storage_path.as_str())
-    //     .await
-    //     .map_err(|_| Status::NotFound)?;
-
-    // Ok(ByteStream::from(async_output_file.st))
-
-    // This should work.
-    // Ok(ByteStream::from(_stream.bytes()))
-
-    // Or this.
-    // Ok(ByteStream! {
-    //     let mut stream: &'a ResponseDataStream = &state
-    //         .bucket
-    //         .get_object_stream(media.object_storage_path.as_str())
-    //         .await
-    //         .map_err(|_| Status::NotFound).unwrap();
-    //     while let Some(bytes) = stream.bytes().next().await {
-    //         yield bytes;
-    //     }
-    // })
-
-    // We should at least be able to write to an output file and return that... but this doesn't compile either.
-    // Seems the S3 `ResponseDataStream` type is not `Send`.
-
-    // let mut async_output_file = tokio::fs::File::create(media.object_storage_path).await.expect("Unable to create file");
-    // while let Some(chunk) = _stream.bytes.next().await {
-    //     async_output_file.write_all(&chunk).await.map_err(|_| Status::NotFound)?;
-    // }
-
-    // So far all I can get to work is this...
-    // Ok(ByteStream! { yield bytes::Bytes::from("test")})
 }
 
 pub async fn open_named_file(local_filename: &str) -> Result<NamedFile, Status> {

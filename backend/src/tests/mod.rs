@@ -12,6 +12,7 @@ mod stripe_refund_tests;
 mod subdomain_tests;
 mod policy_acceptance_tests;
 mod media_star_tests;
+mod media_streaming_tests;
 mod media_upload_tests;
 mod star_tests;
 

@@ -56,6 +56,8 @@ data class MediaItem(
     val carrier: CarrierPost? = null,
     /** A picture's or video's width over its height, if its server says. */
     val aspectRatio: Double? = null,
+    /** A video its server is still making the first copies of ([VideoProcessing]). */
+    val isProcessing: Boolean = false,
 ) {
     data class Credit(val label: String, val value: String)
 
@@ -94,6 +96,7 @@ data class MediaItem(
                 id = id, mediaId = mediaId, source = source, name = media.alt.ifEmpty { null }, contentType = contentType, kind = kind, authorId = media.ownerId,
                 thumbnailUrl = media.previewUrl, viewUrl = if (kind == MediaKind.IMAGE) media.url else null, fileUrl = media.url,
                 isExternal = source.kind != SourceKind.RELLM, carrier = post?.takeIf { source.kind != SourceKind.RELLM }?.let(::CarrierPost), isLoopingClip = media.isLooping && kind == MediaKind.VIDEO, aspectRatio = media.aspectRatio,
+                isProcessing = media.isProcessing,
             )
         }
     }
@@ -119,6 +122,7 @@ class MediaAdapter(val endpoint: ServerEndpoint) {
             fileUrl = fileUrl(media), generated = media.generated, visibility = media.visibility, isExternal = external,
             author = if (media.hasAuthor()) RellmAdapter(endpoint).author(media.author) else null,
             aspectRatio = original?.takeIf { it.hasAspectRatio() && kind != MediaKind.AUDIO }?.aspectRatio?.toDouble(),
+            isProcessing = VideoProcessing.isPending(media.sizesList, media.processed, external),
         )
     }
 

@@ -187,6 +187,16 @@ async function until(probe, ms = 30000) {
   check("a refusal is shown in the server's words", await until(async () => (await page.locator(".my-media-page .my-media-panel-upload-error").innerText()).includes("would exceed your storage limit")));
   if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/refused.png` });
 
+  // (No conversion job runs here, so its copies never come.)
+  await page.unroute("**/media/uploads");
+  const clip = path.join(dir, `clip-${run}.mp4`);
+  fs.writeFileSync(clip, crypto.randomBytes(2000));
+  await choose(clip);
+  const note = tiles.filter({ hasText: `clip-${run}.mp4` }).locator(".media-processing-note");
+  check("a new video says it is still processing", await until(async () => (await note.innerText()) === "Still processing…"));
+  check("and nothing else does", (await page.locator(".media-processing-note").count()) === 1);
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/processing.png` });
+
   check("no page errors", errors.length === 0, errors.join("; "));
   await browser.close();
   fs.rmSync(dir, { recursive: true, force: true });

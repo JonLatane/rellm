@@ -57,6 +57,21 @@ ownVideo contentType =
     { defaultMediaReference | id = "m1", sizes = [ { defaultMediaSize | conversion = MEDIACONVERSIONORIGINAL, contentType = contentType } ] }
 
 
+withProcessed : Maybe Bool -> MediaReference -> MediaReference
+withProcessed processed reference =
+    { reference | processed = processed }
+
+
+withPreview : MediaReference -> MediaReference
+withPreview reference =
+    { reference | sizes = reference.sizes ++ [ { defaultMediaSize | conversion = VIDEOPREVIEWTHUMBNAILMEDIUM, contentType = "image/jpeg" } ] }
+
+
+processingNote : Selector.Selector
+processingNote =
+    Selector.class "media-processing-note"
+
+
 streamAttribute : Selector.Selector
 streamAttribute =
     Selector.attribute (Html.Attributes.attribute "data-stream-src" "https://rellm.org/media/hls/m1/master.m3u8")
@@ -306,6 +321,27 @@ suite =
                     render (media "video/mp4" "https://rellm.org/media/m1")
                         |> Query.find [ Selector.tag "video" ]
                         |> Query.hasNot [ Selector.attribute (Html.Attributes.attribute "poster" "") ]
+            ]
+        , describe "a video still being processed"
+            [ test "says so while it has only its original" <|
+                \_ -> render (withProcessed (Just False) (ownVideo "video/mp4")) |> Query.has [ processingNote ]
+            , test "doesn't once its copies are there, or were deleted" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> render (withProcessed (Just True) (ownVideo "video/mp4")) |> Query.hasNot [ processingNote ]
+
+                        -- An edit: the copies are made again while the earlier ones are served.
+                        , \_ -> render (withProcessed (Just False) (withPreview (ownVideo "video/mp4"))) |> Query.hasNot [ processingNote ]
+                        ]
+                        ()
+            , test "says nothing of what no server converts, or doesn't tell" <|
+                \_ ->
+                    Expect.all
+                        [ \_ -> render (withProcessed (Just False) (ownVideo "video/x-matroska")) |> Query.hasNot [ processingNote ]
+                        , \_ -> render (withProcessed (Just False) (media "video/mp4" "https://mastodon.social/v.mp4")) |> Query.hasNot [ processingNote ]
+                        , \_ -> render (ownVideo "video/mp4") |> Query.hasNot [ processingNote ]
+                        ]
+                        ()
             ]
         , test "an image isn't wrapped" <|
             \_ ->

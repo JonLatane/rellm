@@ -5913,6 +5913,7 @@ directory</a> is (<code>{name}</code> denotes a
         <a href="#rellm-License"><code>License</code></a> for it. Everyone else is served its <code>UNLICENSED_PREVIEW_MEDIUM</code> conversion
         (audio/video only; see <code>MediaMetadata.unlicensed_preview_start_ms</code>), or <code>403 Forbidden</code> if none exists yet.
       </li>
+      <li><code>Range</code> (one <code>bytes=</code> range) is answered with <code>206</code> and at most 4 MB of it; ask again from where it ended for the rest.</li>
     </ul>
     <table>
       <thead>
@@ -5970,7 +5971,7 @@ directory</a> is (<code>{name}</code> denotes a
           <td>processed</td>
           <td><a href="#bool">bool</a></td>
           <td></td>
-          <td>Media is generally stored as-is on upload. When background jobs process and compress the media, this flag is set to true.</td>
+          <td>Media is generally stored as-is on upload. When background jobs process and compress the media, this flag is set to true. (It goes back to false while the copies are made again, e.g. after an edit; they are still there meanwhile.)</td>
         </tr>
         <tr>
           <td>created_at</td>
@@ -6212,6 +6213,12 @@ directory</a> is (<code>{name}</code> denotes a
           <td><a href="#rellm-Visibility">Visibility</a></td>
           <td></td>
           <td>See <code>Media.visibility</code>. Included so a client holding only a <code>MediaReference</code> (e.g. the media viewer) can show/edit it and tell whether it's <code>LICENSED</code>.</td>
+        </tr>
+        <tr>
+          <td>processed</td>
+          <td><a href="#bool">bool</a></td>
+          <td>optional</td>
+          <td>See <code>Media.processed</code>. A video with this <code>false</code> and no size but its original is still waiting for its first converted copies, which clients say on it. Unset by servers from before the field.</td>
         </tr>
       </tbody>
     </table>

@@ -18308,6 +18308,7 @@ fieldNumbersProto__Rellm__MediaReference :
     , description : Int
     , author : Int
     , visibility : Int
+    , processed : Int
     }
 fieldNumbersProto__Rellm__MediaReference =
     { id = 2
@@ -18319,6 +18320,7 @@ fieldNumbersProto__Rellm__MediaReference =
     , description = 12
     , author = 13
     , visibility = 14
+    , processed = 15
     }
 
 
@@ -18336,6 +18338,7 @@ defaultProto__Rellm__MediaReference =
     , description = Nothing
     , author = Nothing
     , visibility = Proto.Rellm.Visibility.defaultVisibility
+    , processed = Nothing
     }
 
 
@@ -18367,6 +18370,7 @@ decodeProto__Rellm__MediaReference =
             )
             (\a r -> { r | author = a })
         , Protobuf.Decode.optional 14 Proto.Rellm.Visibility.decodeVisibility (\a r -> { r | visibility = a })
+        , Protobuf.Decode.optional 15 (Protobuf.Decode.map Just Protobuf.Decode.bool) (\a r -> { r | processed = a })
         ]
 
 
@@ -18390,6 +18394,7 @@ encodeProto__Rellm__MediaReference value =
                 value.author
           )
         , ( 14, Proto.Rellm.Visibility.encodeVisibility value.visibility )
+        , ( 15, (Maybe.map Protobuf.Encode.bool >> Maybe.withDefault Protobuf.Encode.none) value.processed )
         ]
 
 
@@ -18406,6 +18411,7 @@ type alias Proto__Rellm__MediaReference =
     , description : Maybe String
     , author : Maybe Proto__Rellm__Author_
     , visibility : Proto.Rellm.Visibility.Visibility
+    , processed : Maybe Bool
     }
 
 
