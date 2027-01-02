@@ -935,11 +935,11 @@ fn odd_events_do_not_spoil_the_rest_of_the_feed() {
             format!("UID:extra\nRECURRENCE-ID:{}\nDTSTART:{}\nSUMMARY:Ancient", at(-900), at(-900)),
         ]);
         sync_source_text(&source, &ics, conn)?;
-        for uid in ["orphan", "timeless"] {
-            assert!(synced_event(conn, source.id, uid).is_none(), "{uid}");
+        for key in ["orphan", "timeless"] {
+            assert!(synced_event(conn, source.id, key).is_none(), "{key}");
         }
-        for uid in ["bad-rule", "floating", "unknown-zone"] {
-            assert_eq!(starts(conn, source.id, uid), [noon(1)], "{uid}");
+        for key in ["bad-rule", "floating", "unknown-zone"] {
+            assert_eq!(starts(conn, source.id, key), [noon(1)], "{key}");
         }
         assert_eq!(starts(conn, source.id, "extra"), [noon(1), noon(2), noon(8)]);
         let event = synced_event(conn, source.id, "extra").unwrap();

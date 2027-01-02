@@ -1055,10 +1055,10 @@ mod tests {
     #[tokio::test]
     async fn nothing_inside_the_network_is_fetched_however_it_is_named() {
         for (address, why) in [
-            ("http://127.0.0.1:1/a.png", "non-public address"),
-            ("http://[::1]/a.png", "non-public address"),
-            ("http://[::ffff:10.0.0.1]/a.png", "non-public address"),
-            ("http://169.254.169.254/latest/meta-data", "non-public address"),
+            ("https://127.0.0.1:1/a.png", "non-public address"),
+            ("https://[::1]/a.png", "non-public address"),
+            ("https://[::ffff:10.0.0.1]/a.png", "non-public address"),
+            ("https://169.254.169.254/latest/meta-data", "non-public address"),
             ("file:///etc/passwd", "non-http(s)"),
             ("not an address", "relative URL"),
         ] {
@@ -1066,7 +1066,7 @@ mod tests {
             assert!(error.contains(why), "{address}: {error}");
         }
         // A name is judged by what it resolves to.
-        let error = find_metadata_image("http://localhost:1/").await.unwrap_err();
+        let error = find_metadata_image("https://localhost:1/").await.unwrap_err();
         assert!(format!("{error:?}").contains("localhost resolves to no public addresses"), "{error:?}");
     }
 
