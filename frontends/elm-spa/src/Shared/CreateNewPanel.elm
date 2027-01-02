@@ -1,4 +1,4 @@
-module Shared.CreateNewPanel exposing (CreatedItem(..), Mode(..), Model, Msg(..), allTimezoneNames, federatedText, hasEligibleAccount, init, isOpen, linkToSave, openQuoting, selectedTags, shownQuote, subscriptions, update, view)
+module Shared.CreateNewPanel exposing (CreatedItem(..), Mode(..), Model, Msg(..), federatedText, hasEligibleAccount, init, isOpen, linkToSave, openQuoting, selectedTags, shownQuote, subscriptions, timezoneChoices, update, view)
 
 {-| A single, app-wide "New Post"/"New Event" composer -- title (the only
 field required in both modes), an optional link, optional media (picked via
@@ -1256,19 +1256,24 @@ timezoneField browserTimeZone model =
                 (\name ->
                     option [ value name, selected (name == selectedTimezone) ] [ text name ]
                 )
-                allTimezoneNames
+                (timezoneChoices selectedTimezone)
             )
         ]
 
 
-{-| Every IANA zone name `justinmimbs/timezone-data` bundles (the same
+{-| What a timezone can be chosen from: `chosen`, and every IANA zone name `justinmimbs/timezone-data` bundles (the same
 dataset `Shared.getBrowserZone` itself resolves against), sorted for a
 sensible `<select>` order -- what `timezoneField` (here) and
 `Components.Pages.EventPage.occasionTimezoneField` both offer.
 -}
-allTimezoneNames : List String
-allTimezoneNames =
-    TimeZone.zones |> Dict.keys |> List.sort
+timezoneChoices : String -> List String
+timezoneChoices chosen =
+    if Dict.member chosen TimeZone.zones then
+        Dict.keys TimeZone.zones
+
+    else
+        -- "UTC", or an older name a browser still gives ("Asia/Calcutta"): without it the first zone would look chosen.
+        chosen :: Dict.keys TimeZone.zones
 
 
 dateField : Time.Zone -> String -> Maybe Time.Posix -> (String -> Msg) -> Html Msg
