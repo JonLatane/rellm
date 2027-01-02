@@ -4,21 +4,21 @@ Written by CI on every merge to `main` (`.github/workflows/scripts/coverage.py`)
 
 | | Coverage | Lines run | Lines | Measured |
 |---|---:|---:|---:|---|
-| Elm | 17.1% | 12,378 | 72,101 | 2027-01-01, [`a90660f`](https://github.com/JonLatane/rellm/commit/a90660f79336fa0dde36773ad76566e9a38c4d46) |
-| Rust | 68.4% | 24,886 | 36,352 | 2027-01-01, [`a90660f`](https://github.com/JonLatane/rellm/commit/a90660f79336fa0dde36773ad76566e9a38c4d46) |
+| Elm | 17.1% | 12,394 | 72,117 | 2027-01-02, [`6f36f83`](https://github.com/JonLatane/rellm/commit/6f36f8396b6e77aa5d13d7811259ffd79e8c3025) |
+| Rust | 68.5% | 24,938 | 36,398 | 2027-01-02, [`6f36f83`](https://github.com/JonLatane/rellm/commit/6f36f8396b6e77aa5d13d7811259ffd79e8c3025) |
 | iOS/Swift | 54.3% | 14,947 | 27,501 | 2027-01-01, [`a90660f`](https://github.com/JonLatane/rellm/commit/a90660f79336fa0dde36773ad76566e9a38c4d46) |
 | Android/Kotlin | 57.6% | 9,072 | 15,738 | 2027-01-02, [`6f36f83`](https://github.com/JonLatane/rellm/commit/6f36f8396b6e77aa5d13d7811259ffd79e8c3025) |
-| **Overall** | 40.3% | 61,283 | 151,692 | |
+| **Overall** | 40.4% | 61,351 | 151,754 | |
 
 ## Elm
 
 | | Coverage | Lines run | Lines |
 |---|---:|---:|---:|
-| **`frontends/elm-spa/src`** | 17.1% | 12,378 | 72,101 |
+| **`frontends/elm-spa/src`** | 17.1% | 12,394 | 72,117 |
 | `.` | 0.9% | 58 | 5,858 |
-| `Components` | 15.6% | 6,343 | 40,475 |
+| `Components` | 15.7% | 6,358 | 40,490 |
 | `Pages` | 0.0% | 0 | 2,830 |
-| `Shared` | 22.7% | 4,703 | 20,659 |
+| `Shared` | 22.7% | 4,704 | 20,660 |
 | `SocialMediaEmbed` | 97.5% | 439 | 450 |
 | `UI` | 45.6% | 835 | 1,829 |
 
@@ -26,16 +26,16 @@ Written by CI on every merge to `main` (`.github/workflows/scripts/coverage.py`)
 
 | | Coverage | Lines run | Lines |
 |---|---:|---:|---:|
-| **`backend/src`** | 68.4% | 24,886 | 36,352 |
+| **`backend/src`** | 68.5% | 24,938 | 36,398 |
 | `.` | 36.8% | 265 | 720 |
 | `auth` | 74.1% | 103 | 139 |
 | `bin` | 8.0% | 89 | 1,106 |
-| `logic` | 73.1% | 10,493 | 14,352 |
-| `marshaling` | 85.7% | 1,963 | 2,289 |
+| `logic` | 73.1% | 10,493 | 14,353 |
+| `marshaling` | 85.7% | 1,964 | 2,290 |
 | `models` | 79.0% | 1,506 | 1,905 |
 | `rpcs` | 72.6% | 7,385 | 10,163 |
-| `servers` | 93.8% | 721 | 768 |
-| `web` | 38.7% | 1,419 | 3,662 |
+| `servers` | 93.7% | 720 | 768 |
+| `web` | 39.6% | 1,471 | 3,706 |
 | `web_push` | 75.4% | 942 | 1,248 |
 
 ## iOS/Swift

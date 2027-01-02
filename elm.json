@@ -1,15 +1,15 @@
 {
   "language": "elm",
-  "covered": 12378,
-  "total": 72101,
+  "covered": 12394,
+  "total": 72117,
   "sources": {
     "frontends/elm-spa/src": {
-      "covered": 12378,
-      "total": 72101,
+      "covered": 12394,
+      "total": 72117,
       "directories": {
         "Components": {
-          "covered": 6343,
-          "total": 40475
+          "covered": 6358,
+          "total": 40490
         },
         ".": {
           "covered": 58,
@@ -20,8 +20,8 @@
           "total": 2830
         },
         "Shared": {
-          "covered": 4703,
-          "total": 20659
+          "covered": 4704,
+          "total": 20660
         },
         "SocialMediaEmbed": {
           "covered": 439,
@@ -34,7 +34,7 @@
       }
     }
   },
-  "commit": "a90660f79336fa0dde36773ad76566e9a38c4d46",
-  "run_number": 2394,
-  "date": "2027-01-01"
+  "commit": "6f36f8396b6e77aa5d13d7811259ffd79e8c3025",
+  "run_number": 2417,
+  "date": "2027-01-02"
 }
