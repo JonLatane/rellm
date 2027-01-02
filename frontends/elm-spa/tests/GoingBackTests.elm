@@ -22,6 +22,7 @@ import Shared.AccountsPanel.RellmAccounts as RellmAccounts
 import Shared.CreateNewPanel as CreateNewPanel exposing (CreatedItem(..))
 import Shared.UserPreferences as UserPreferences
 import Support.App as App exposing (App)
+import Support.Measured as Measured
 import Support.World as World exposing (Viewer(..))
 import Test exposing (Test, describe, test)
 import Test.Html.Event as Event
@@ -303,16 +304,7 @@ openEventsTests =
 
         rects : List ( String, Float ) -> EventsPage.Msg
         rects cards =
-            EventsPage.GotMeasuredRects
-                (Encode.object
-                    [ ( "owner", Encode.string "events-page" )
-                    , ( "results"
-                      , Encode.list
-                            (\( key, x ) -> Encode.object [ ( "key", Encode.string key ), ( "x", Encode.float x ), ( "y", Encode.float 0 ), ( "width", Encode.float 100 ), ( "height", Encode.float 50 ) ])
-                            cards
-                      )
-                    ]
-                )
+            EventsPage.GotMeasuredRects (Measured.at "events-page" (List.map (Tuple.mapSecond (\x -> ( x, 0 ))) cards))
 
         modeIs : String -> App -> Expectation
         modeIs name =
@@ -367,7 +359,7 @@ openEventsTests =
                         >> events (rects [ ( "rellm.test@ev-0", 110 ), ( "oak.test@gig-0", 0 ) ])
                         >> modeIs "Grid"
                     , events (EventsPage.GotMeasuredRects (Encode.object [ ( "owner", Encode.string "events-page" ), ( "results", Encode.string "?" ) ])) >> modeIs "Grid"
-                    , events (EventsPage.GotMeasuredRects (Encode.object [ ( "owner", Encode.string "someone else" ), ( "results", Encode.list identity [] ) ])) >> modeIs "List"
+                    , events (EventsPage.GotMeasuredRects (Measured.at "someone else" [])) >> modeIs "List"
                     ]
     , test "an RSVP is made from the event's card" <|
         \_ ->
