@@ -551,6 +551,13 @@ jobs:
           # The rellm crate itself is recompiled every run no matter what (its source changed), so
           # caching its artifacts only adds bytes to restore. Dependencies are what's worth caching.
           cache-workspace-crates: false
+      # The media conversion and link preview specs run the tools the server image has, and skip without them.
+      - name: Install media tools
+        continue-on-error: true
+        run: |
+          command -v ffmpeg >/dev/null && (command -v magick || command -v convert) >/dev/null \
+            || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg imagemagick >/dev/null; }
+          ffmpeg -version | head -n 1
       - name: Install cargo-llvm-cov
         id: llvm_cov
         if: matrix.coverage
