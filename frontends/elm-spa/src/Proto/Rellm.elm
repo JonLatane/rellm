@@ -15636,6 +15636,7 @@ fieldNumbersMediaReference :
     , description : Int
     , author : Int
     , visibility : Int
+    , processed : Int
     }
 fieldNumbersMediaReference =
     Proto.Rellm.Internals_.fieldNumbersProto__Rellm__MediaReference
@@ -15958,6 +15959,7 @@ encodeMedia =
  - `LICENSED` media's full-quality bytes are only served to its owner, admins, and users holding an active
    [`License`](#rellm-License) for it. Everyone else is served its `UNLICENSED_PREVIEW_MEDIUM` conversion
    (audio/video only; see `MediaMetadata.unlicensed_preview_start_ms`), or `403 Forbidden` if none exists yet.
+ - `Range` (one `bytes=` range) is answered with `206` and at most 4 MB of it; ask again from where it ended for the rest.
 
 
 ## Fields
@@ -15986,6 +15988,7 @@ encodeMedia =
 
  Media is generally stored as-is on upload.
  When background jobs process and compress the media, this flag is set to true.
+ (It goes back to false while the copies are made again, e.g. after an edit; they are still there meanwhile.)
 
 
 ### sizes

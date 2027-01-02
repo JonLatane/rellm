@@ -47,6 +47,8 @@ pub use apple_app_site_association::*;
 pub mod media;
 pub use media::*;
 
+pub mod media_streaming;
+
 pub mod media_uploads;
 pub use media_uploads::*;
 

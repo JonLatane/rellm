@@ -1,4 +1,4 @@
-module Components.MediaRenderer exposing (MediaSize(..), Model, Msg(..), ResolutionTier(..), SizeConstraint(..), contentTypeOf, init, naturalVideo, streamUrl, posterFrame, videoCardShape, videoDownloadSizes, videoPosterUrl, update, view, viewAutoplay, viewInPost, viewWithResolution, authorizedUrl, coverArtUrl, thumbnailUrl, url)
+module Components.MediaRenderer exposing (MediaSize(..), Model, Msg(..), ResolutionTier(..), SizeConstraint(..), contentTypeOf, init, naturalVideo, streamUrl, posterFrame, processingNote, videoCardShape, videoDownloadSizes, videoPosterUrl, update, view, viewAutoplay, viewInPost, viewWithResolution, authorizedUrl, coverArtUrl, thumbnailUrl, url)
 
 {-| Renders a single `Proto.Rellm.MediaReference` -- an image, a video, or
 (for anything else, e.g. a PDF) a browser-native `<object>` embed with a
@@ -138,6 +138,35 @@ contentTypeOf media =
 aspectRatioOf : { a | sizes : List Rellm.MediaSize } -> Maybe Float
 aspectRatioOf media =
     originalSize media |> Maybe.andThen .aspectRatio
+
+
+{-| Whether a video's server is still making its first copies (smaller ones, a preview picture). Until then there is only the
+original, which may start slowly or not play everywhere, so the video says so (`processingNote`). `processed` is unset by a server
+from before the field, and false again after an edit, when the earlier copies are still there. The native apps' `VideoProcessing`
+are the twins.
+-}
+stillProcessing : { a | sizes : List Rellm.MediaSize, url : Maybe String, processed : Maybe Bool } -> Bool
+stillProcessing media =
+    case media.sizes of
+        [ only ] ->
+            (media.processed == Just False)
+                && (media.url == Nothing)
+                && (only.conversion == MEDIACONVERSIONORIGINAL)
+                && List.member only.contentType [ "video/mp4", "video/quicktime", "video/webm" ]
+
+        _ ->
+            False
+
+
+{-| "Still processing…" over the top of a video that is (`stillProcessing`), else nothing.
+-}
+processingNote : { a | sizes : List Rellm.MediaSize, url : Maybe String, processed : Maybe Bool } -> Html msg
+processingNote media =
+    if stillProcessing media then
+        span [ class "media-processing-note" ] [ text "Still processing…" ]
+
+    else
+        text ""
 
 
 type MediaSize
@@ -381,6 +410,7 @@ viewHelper forceAutoplay tierOverride mediaSize sizeConstraint server maybeAccou
                                )
                         )
                         [ text "Your browser doesn't support embedded video." ]
+                    , processingNote media
                     ]
 
             else

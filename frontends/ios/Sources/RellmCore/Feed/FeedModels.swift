@@ -46,6 +46,8 @@ struct FeedMedia: Equatable, Hashable, Sendable {
     var previewIsWaveform = false
     /// The user who uploaded it, on its Rellm server (nil elsewhere, or when the server doesn't say): they can edit it.
     var ownerId: String?
+    /// A video its server is still making the first copies of (`VideoProcessing`).
+    var isProcessing = false
 }
 
 /// A link card (Mastodon `card`, Bluesky `external` embed).

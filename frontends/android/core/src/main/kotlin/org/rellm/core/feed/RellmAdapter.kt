@@ -49,7 +49,7 @@ class RellmAdapter(val endpoint: ServerEndpoint, private val readAt: Instant? = 
             FeedMediaKind.IMAGE -> mediaUrl(media, "large")?.let { FeedMedia(kind, it, mediaUrl(media, "medium"), alt, aspect) }
             FeedMediaKind.VIDEO -> mediaUrl(media)?.let {
                 val hasPoster = media.sizesList.any { s -> s.conversion == MediaOuterClass.MediaConversion.VIDEO_PREVIEW_THUMBNAIL_MEDIUM }
-                FeedMedia(kind, it, if (hasPoster) mediaUrl(media, "video_preview_medium") else null, alt, aspect)
+                FeedMedia(kind, it, if (hasPoster) mediaUrl(media, "video_preview_medium") else null, alt, aspect, isProcessing = VideoProcessing.isPending(media.sizesList, if (media.hasProcessed()) media.processed else null, media.hasUrl()))
             }
             FeedMediaKind.AUDIO -> mediaUrl(media)?.let {
                 // A post shows the track's waveform (not its cover art), as the web app's post cards do.

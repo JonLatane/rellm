@@ -69,6 +69,8 @@ struct MediaItem: Identifiable, Equatable, Hashable, Sendable {
     var postId: String?
     /// That post, which is what starring or saving the file does it to.
     var carrier: CarrierPost?
+    /// A video its server is still making the first copies of (`VideoProcessing`).
+    var isProcessing = false
 
     /// What to call it when it has no name.
     var title: String {
@@ -118,6 +120,7 @@ extension MediaItem {
             visibility: .globalPublic, isExternal: source.kind != .rellm)
         isLoopingClip = media.isLooping && kind == .video
         aspectRatio = media.aspectRatio
+        isProcessing = media.isProcessing
     }
 }
 
@@ -145,6 +148,7 @@ struct MediaAdapter: Sendable {
             thumbnailURL: thumbnail(media, kind: kind), viewURL: viewURL(media, kind: kind), fileURL: fileURL(media),
             generated: media.generated, visibility: media.visibility, isExternal: external)
         if let original, original.hasAspectRatio, kind != .audio { item.aspectRatio = Double(original.aspectRatio) }
+        item.isProcessing = VideoProcessing.isPending(media.sizes, processed: media.processed, isExternal: external)
         if media.hasAuthor { item.author = RellmAdapter(endpoint: endpoint).author(media.author) }
         return item
     }

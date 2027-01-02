@@ -51,6 +51,8 @@ data class FeedMedia(
     val previewIsWaveform: Boolean = false,
     /** The user who uploaded it, on its Rellm server (null elsewhere, or when the server doesn't say): they can edit it. */
     val ownerId: String? = null,
+    /** A video its server is still making the first copies of ([VideoProcessing]). */
+    val isProcessing: Boolean = false,
 )
 
 data class FeedLinkCard(val url: String, val title: String, val summary: String, val imageUrl: String? = null)

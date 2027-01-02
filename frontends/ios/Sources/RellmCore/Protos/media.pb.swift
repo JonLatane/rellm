@@ -192,6 +192,7 @@ nonisolated enum Rellm_MediaConversion: SwiftProtobuf.Enum, Swift.CaseIterable {
 /// - `LICENSED` media's full-quality bytes are only served to its owner, admins, and users holding an active
 ///   [`License`](#rellm-License) for it. Everyone else is served its `UNLICENSED_PREVIEW_MEDIUM` conversion
 ///   (audio/video only; see `MediaMetadata.unlicensed_preview_start_ms`), or `403 Forbidden` if none exists yet.
+/// - `Range` (one `bytes=` range) is answered with `206` and at most 4 MB of it; ask again from where it ended for the rest.
 nonisolated struct Rellm_Media: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -241,6 +242,7 @@ nonisolated struct Rellm_Media: Sendable {
 
   /// Media is generally stored as-is on upload.
   /// When background jobs process and compress the media, this flag is set to true.
+  /// (It goes back to false while the copies are made again, e.g. after an edit; they are still there meanwhile.)
   var processed: Bool = false
 
   var createdAt: SwiftProtobuf.Google_Protobuf_Timestamp {
@@ -740,6 +742,17 @@ nonisolated struct Rellm_MediaReference: @unchecked Sendable {
     get {_storage._visibility}
     set {_uniqueStorage()._visibility = newValue}
   }
+
+  /// See `Media.processed`. A video with this `false` and no size but its original is still waiting for its first converted
+  /// copies, which clients say on it. Unset by servers from before the field.
+  var processed: Bool {
+    get {_storage._processed ?? false}
+    set {_uniqueStorage()._processed = newValue}
+  }
+  /// Returns true if `processed` has been explicitly set.
+  var hasProcessed: Bool {_storage._processed != nil}
+  /// Clears the value of `processed`. Subsequent reads from it will return its default value.
+  mutating func clearProcessed() {_uniqueStorage()._processed = nil}
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1545,7 +1558,7 @@ nonisolated extension Rellm_License: SwiftProtobuf.Message, SwiftProtobuf._Messa
 
 nonisolated extension Rellm_MediaReference: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MediaReference"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\u{2}id\0\u{1}name\0\u{1}generated\0\u{1}metadata\0\u{1}sizes\0\u{2}\u{5}url\0\u{1}description\0\u{1}author\0\u{1}visibility\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\u{2}id\0\u{1}name\0\u{1}generated\0\u{1}metadata\0\u{1}sizes\0\u{2}\u{5}url\0\u{1}description\0\u{1}author\0\u{1}visibility\0\u{1}processed\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -1557,6 +1570,7 @@ nonisolated extension Rellm_MediaReference: SwiftProtobuf.Message, SwiftProtobuf
     var _description_p: String? = nil
     var _author: Rellm_Author? = nil
     var _visibility: Rellm_Visibility = .unknown
+    var _processed: Bool? = nil
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -1576,6 +1590,7 @@ nonisolated extension Rellm_MediaReference: SwiftProtobuf.Message, SwiftProtobuf
       _description_p = source._description_p
       _author = source._author
       _visibility = source._visibility
+      _processed = source._processed
     }
   }
 
@@ -1603,6 +1618,7 @@ nonisolated extension Rellm_MediaReference: SwiftProtobuf.Message, SwiftProtobuf
         case 12: try { try decoder.decodeSingularStringField(value: &_storage._description_p) }()
         case 13: try { try decoder.decodeSingularMessageField(value: &_storage._author) }()
         case 14: try { try decoder.decodeSingularEnumField(value: &_storage._visibility) }()
+        case 15: try { try decoder.decodeSingularBoolField(value: &_storage._processed) }()
         default: break
         }
       }
@@ -1642,6 +1658,9 @@ nonisolated extension Rellm_MediaReference: SwiftProtobuf.Message, SwiftProtobuf
       if _storage._visibility != .unknown {
         try visitor.visitSingularEnumField(value: _storage._visibility, fieldNumber: 14)
       }
+      try { if let v = _storage._processed {
+        try visitor.visitSingularBoolField(value: v, fieldNumber: 15)
+      } }()
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -1660,6 +1679,7 @@ nonisolated extension Rellm_MediaReference: SwiftProtobuf.Message, SwiftProtobuf
         if _storage._description_p != rhs_storage._description_p {return false}
         if _storage._author != rhs_storage._author {return false}
         if _storage._visibility != rhs_storage._visibility {return false}
+        if _storage._processed != rhs_storage._processed {return false}
         return true
       }
       if !storagesAreEqual {return false}

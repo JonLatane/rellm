@@ -735,8 +735,12 @@ fn versioned_object_path(path: &str) -> String {
     format!("{base}.{now_ms}")
 }
 
+/// How long downloading a whole object may take. (`Bucket`'s own limit, a minute, is for the body too: too short for a large file.)
+const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 /// Downloads an object to the local file `to`, piece by piece (an original can be larger than the job's memory).
-async fn download(bucket: &Bucket, object_storage_path: &str, to: &Path) -> Result<()> {
+pub async fn download_object(bucket: &Bucket, object_storage_path: &str, to: &Path) -> Result<()> {
+    let bucket = bucket.with_request_timeout(DOWNLOAD_TIMEOUT)?;
     let mut file = tokio::fs::File::create(to).await?;
     bucket.get_object_to_writer(object_storage_path, &mut file).await?;
     tokio::io::AsyncWriteExt::flush(&mut file).await?;
@@ -937,7 +941,7 @@ async fn retag_media(
 
         let input_path = tmp_dir.join(format!("{}-retag-in-{}.{}", item.id, size.conversion, extension));
         let output_path = tmp_dir.join(format!("{}-retag-out-{}.{}", item.id, size.conversion, extension));
-        download(bucket, &size.object_storage_path, &input_path)
+        download_object(bucket, &size.object_storage_path, &input_path)
             .await
             .with_context(|| format!("failed to download {} to retag", size.object_storage_path))?;
         let result = ffmpeg.retag(&input_path, &output_path, &tags, &size.content_type);
@@ -1067,7 +1071,7 @@ async fn convert_media_inner(
     let extension = extension_for_content_type(&original.content_type)?;
     let input_path: PathBuf = tmp_dir.join(format!("{}-original.{}", item.id, extension));
 
-    download(bucket, &original.object_storage_path, &input_path)
+    download_object(bucket, &original.object_storage_path, &input_path)
         .await
         .context("failed to download original from object storage")?;
 
@@ -1581,7 +1585,7 @@ pub async fn backfill_audio_metadata(
         item.id,
         extension_for_content_type(&original.content_type)?
     ));
-    download(bucket, &original.object_storage_path, &input_path)
+    download_object(bucket, &original.object_storage_path, &input_path)
         .await
         .context("failed to download original from object storage")?;
 

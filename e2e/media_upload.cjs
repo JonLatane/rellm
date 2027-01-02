@@ -43,7 +43,17 @@ async function main() {
   const again = await post(`/${id}/finish`);
   check("finishing again gives the same media", again.text === finished.text, again.text);
   const served = await fetch(`${BASE}/${finished.text}?size=original`, { headers: { authorization: ann.access.token } });
+  // (At this size it is streamed from object storage, `web::media_streaming`.)
+  check("its length is known from the start", served.headers.get("content-length") === String(file.length), served.headers.get("content-length"));
   check("the file comes back whole", Buffer.from(await served.arrayBuffer()).equals(file), `HTTP ${served.status}`);
+  const part = async (range) => {
+    const response = await fetch(`${BASE}/${finished.text}?size=original`, { headers: { authorization: ann.access.token, range } });
+    return { status: response.status, range: response.headers.get("content-range"), type: response.headers.get("content-type"), bytes: Buffer.from(await response.arrayBuffer()) };
+  };
+  const middle = await part("bytes=20000000-");
+  const upTo = 20000000 + 4 * 1024 * 1024;
+  check("a range is answered with its first 4 MB", middle.status === 206 && middle.type === "video/mp4" && middle.range === `bytes 20000000-${upTo - 1}/${file.length}` && middle.bytes.equals(file.subarray(20000000, upTo)), `HTTP ${middle.status} ${middle.range}`);
+  check("a range past the end is refused", (await part(`bytes=${file.length}-`)).status === 416);
 
   const keyed = { headers: { "upload-key": `k-${run}` } };
   const starts = await Promise.all([1, 2, 3, 4, 5].map(() => start(100, keyed)));

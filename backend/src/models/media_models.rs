@@ -384,6 +384,7 @@ pub const MEDIA_REFERENCE_COLUMNS: (
     media::metadata,
     media::sizes,
     media::visibility,
+    media::processed,
 ) = (
     media::id,
     media::user_id,
@@ -392,6 +393,7 @@ pub const MEDIA_REFERENCE_COLUMNS: (
     media::metadata,
     media::sizes,
     media::visibility,
+    media::processed,
 );
 
 #[derive(Debug, Queryable, Identifiable, AsChangeset, Clone)]
@@ -404,6 +406,7 @@ pub struct MediaReference {
     pub metadata: serde_json::Value,
     pub sizes: serde_json::Value,
     pub visibility: String,
+    pub processed: bool,
 }
 
 impl MediaReference {
