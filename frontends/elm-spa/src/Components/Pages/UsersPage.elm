@@ -1,8 +1,10 @@
 module Components.Pages.UsersPage exposing
     ( FederatedListingType(..)
     , FederatedTarget(..)
+    , ListedUser(..)
     , Model
-    , Msg
+    , Msg(..)
+    , UsersResult(..)
     , fromShared
     , init
     , subscriptions

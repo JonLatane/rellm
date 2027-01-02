@@ -1,4 +1,4 @@
-module Pages.UsernameOrCustomTab_.Friends exposing (Model, Msg, fromShared, page)
+module Pages.UsernameOrCustomTab_.Friends exposing (Model, Msg(..), fromShared, page)
 
 {-| `/:username[@host]/friends` -- the users who mutually follow (and are
 followed by) a user (looked up by (impermanent) username). Mirrors

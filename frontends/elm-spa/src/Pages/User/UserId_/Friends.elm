@@ -1,4 +1,4 @@
-module Pages.User.UserId_.Friends exposing (Model, Msg, fromShared, page)
+module Pages.User.UserId_.Friends exposing (Model, Msg(..), fromShared, page)
 
 {-| `/user/:id[@host]/friends` -- the users who mutually follow (and are
 followed by) a user (looked up by (permanent) id). Mirrors
