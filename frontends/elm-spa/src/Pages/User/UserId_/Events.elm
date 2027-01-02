@@ -1,4 +1,4 @@
-module Pages.User.UserId_.Events exposing (Model, Msg, fromShared, page)
+module Pages.User.UserId_.Events exposing (Model, Msg(..), fromShared, page)
 
 {-| `/user/:id[@host]/events` -- one user's own events, looked up by
 (permanent) id. Resolves the `User` first via `Components.Users.Resolver`

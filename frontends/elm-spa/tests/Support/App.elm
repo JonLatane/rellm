@@ -10,7 +10,6 @@ module Support.App exposing
     , flip
     , hides
     , holds
-    , goTo
     , lacks
     , look
     , onMain
@@ -46,7 +45,6 @@ was wrong.
 -}
 
 import Base64
-import Browser
 import Dict
 import Expect exposing (Expectation)
 import Gen.Msg
@@ -175,13 +173,6 @@ update msg =
     step (Main.update msg >> Tuple.first >> Ok)
 
 
-{-| Follows a link to `path` of this site.
--}
-goTo : String -> App -> App
-goTo path =
-    update (Main.ClickedLink (Browser.Internal (url path))) >> update (Main.ChangedUrl (url path))
-
-
 shared : Shared.Msg -> App -> App
 shared msg =
     update (Main.Shared msg)
@@ -269,13 +260,6 @@ with find next app =
 
         Err problem ->
             step (\_ -> Err problem) app
-
-
-{-| Clicks the one element that matches.
--}
-click : List Selector -> App -> App
-click selectors =
-    simulate Event.click (Query.find selectors)
 
 
 {-| Clicks the first element that matches inside the first one that matches `container`.

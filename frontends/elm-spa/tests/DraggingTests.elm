@@ -278,7 +278,7 @@ suite =
             , handle = 2
             , measured = AccountsPanel.ServerDragMsg >> accounts
             , arrow = \held neighbor -> AccountsPanel.GotPreMoveServerFeedItemPositions held neighbor >> accounts
-            , order = \keys -> App.state >> Result.map (.accounts >> AccountsPanel.combinedServerFeedItems >> List.map AccountsPanel.combinedServerFeedItemKey >> List.take 3) >> Expect.equal (Ok keys)
+            , order = \keys -> App.state >> Result.map (.accounts >> AccountsPanel.combinedServerFeedItems >> List.take 3 >> List.map AccountsPanel.combinedServerFeedItemKey) >> Expect.equal (Ok keys)
             , after = [ "server:rellm.test", "mastodon:toot.test", "server:oak.test" ]
             }
         , dragging

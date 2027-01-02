@@ -18,6 +18,7 @@ import Shared.AccountsPanel.RellmAccounts exposing (rellmAccountId)
 import Shared.Federation.MediaId as MediaId
 import Shared.MyMediaPanel as MyMediaPanel exposing (Msg(..), SelectionType(..))
 import Shared.StarredPanel as StarredPanel
+import Shared.Uploads as Uploads
 import Support.App as App exposing (App)
 import Support.World as World exposing (Viewer(..))
 import Test exposing (Test, describe, test)
@@ -224,6 +225,10 @@ chooserTests =
     ]
 
 
+type alias Chosen =
+    { host : String, userId : String, chooser : Maybe Int }
+
+
 multiTests : List Test
 multiTests =
     let
@@ -238,6 +243,12 @@ multiTests =
         selected : App -> Result String (List String)
         selected =
             App.state >> Result.map (.panels >> .myMediaPanel >> .selectedMedia >> List.map .id)
+
+        -- "m7" is in Ada's media, added from this chooser unless `change` says otherwise.
+        uploaded : (Chosen -> Chosen) -> App -> App
+        uploaded change =
+            App.with (App.state >> Result.map (.panels >> .myMediaPanel >> .opening))
+                (\opening -> App.shared (Shared.UploadsMsg (Uploads.Finished (change { host = World.mainHost, userId = World.ada.id, chooser = Just opening }) "m7")))
     in
     [ test "starts from what is already attached" <|
         \_ -> choosing |> Expect.all [ count "my-media-panel-selected-item" 1, panel.shows [ "Cancel", "Save Media" ] ]
@@ -257,7 +268,7 @@ multiTests =
     , test "adds what was just uploaded, when the list has it" <|
         \_ ->
             choosing
-                |> send (GotUploadResult (Ok "m7"))
+                |> uploaded identity
                 |> Expect.all
                     [ got 0 [ photo, track, World.media "m7" World.ada "image/png" ] >> selected >> Expect.equal (Ok [ "m7", "m2" ])
                     , got 0 [ photo, track ] >> selected >> Expect.equal (Ok [ "m2" ])
@@ -265,6 +276,18 @@ multiTests =
                     -- (The list may be one that a newer search has replaced since.)
                     , send (SearchChanged "x") >> got 0 [ World.media "m7" World.ada "image/png" ] >> Expect.all [ selected >> Expect.equal (Ok [ "m7", "m2" ]), panel.hides [ "File m7" ] ]
                     ]
+    , test "but not what was added somewhere else, or by another account" <|
+        \_ ->
+            choosing
+                |> Expect.all
+                    (List.map
+                        (\elsewhere -> uploaded elsewhere >> got 0 [ photo, track, World.media "m7" World.ada "image/png" ] >> selected >> Expect.equal (Ok [ "m2" ]))
+                        [ \upload -> { upload | chooser = Nothing }
+                        , \upload -> { upload | chooser = Just 99 }
+                        , \upload -> { upload | userId = "mona1" }
+                        , \upload -> { upload | host = World.otherHost }
+                        ]
+                    )
     , test "closes when saved" <|
         \_ -> choosing |> panel.clickText "Save Media" |> App.sees [ Selector.classes [ "my-media-panel", "is-closed" ] ]
     ]
