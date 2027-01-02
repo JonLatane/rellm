@@ -739,6 +739,8 @@ fn versioned_object_path(path: &str) -> String {
 async fn download(bucket: &Bucket, object_storage_path: &str, to: &Path) -> Result<()> {
     let mut file = tokio::fs::File::create(to).await?;
     bucket.get_object_to_writer(object_storage_path, &mut file).await?;
+    // Tokio writes a file in the background: what reads it next must find all of it.
+    tokio::io::AsyncWriteExt::flush(&mut file).await?;
     tokio::io::AsyncWriteExt::flush(&mut file).await?;
     Ok(())
 }

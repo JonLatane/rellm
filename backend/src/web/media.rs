@@ -1,4 +1,5 @@
 use std::str::FromStr;
+use tokio::io::AsyncWriteExt;
 
 use crate::db_connection::*;
 use crate::logic::chunked_uploads::{store_uploaded_media, Stored};
@@ -660,6 +661,8 @@ pub(super) async fn load_media_file(
             .get_object_to_writer(object_storage_path.clone(), &mut async_output_file)
             .await
             .map_err(|_| Status::InternalServerError)?;
+        // Tokio writes a file in the background: without this the file served below may still be missing its end.
+        async_output_file.flush().await.map_err(|_| Status::InternalServerError)?;
 
         // Rename tempfile to final filename
         std::fs::rename(temp_filename, &local_filename).map_err(|_| Status::InternalServerError)?;
