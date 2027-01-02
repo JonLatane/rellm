@@ -759,6 +759,29 @@ networkTests =
                     , send (GotMastodonCodeExchanged 1 "app" (Err Grpc.NetworkError)) >> panel.shows [ "Couldn't reach this server to finish connecting to masto.test." ]
                     , send (GotMastodonVerifyCredentialsResult 1 { accessToken = "token", refreshToken = Nothing, clientId = "app" } (Err Http.NetworkError)) >> panel.shows [ "Signed in to masto.test, but couldn't read your account there." ]
                     ]
+    , test "only the last window opened for Mastodon counts" <|
+        \_ ->
+            connecting
+                |> send (MastodonConnectClicked "herd.test")
+                |> send (GotMastodonLoginResult (popup [ ( "ok", Encode.bool False ), ( "value", Encode.string "The window was closed" ) ]))
+                |> panel.hides [ "The window was closed" ]
+    , test "a Mastodon window that was closed is no failure, an answer that makes no sense is" <|
+        \_ ->
+            connecting
+                |> Expect.all
+                    [ send (GotMastodonLoginResult (popup [ ( "ok", Encode.bool False ), ( "value", Encode.string "cancelled" ) ])) >> panel.hides [ "cancelled" ]
+                    , send (GotMastodonLoginResult (popup [])) >> panel.shows [ "The sign-in window sent back something unexpected." ]
+                    ]
+    , describe "what this server can't do for a Mastodon sign-in is said in words"
+        (List.map
+            (\( code, words ) -> test code <| \_ -> connecting |> send (GotMastodonCodeExchanged 1 "app" (Err (World.refused code))) |> panel.shows [ words ])
+            [ ( "mastodon_app_rejected", "masto.test refused this server's App ID or App Secret." )
+            , ( "mastodon_server_not_configured", "This server isn't set up for sign-in from masto.test." )
+            , ( "mastodon_code_rejected", "masto.test didn't accept the sign-in. Please try again." )
+            , ( "too_many_mastodon_sign_ins", "Too many people are signing in right now." )
+            , ( "anything else", "Couldn't finish connecting to masto.test." )
+            ]
+        )
     , test "an instance can be read without an account" <|
         \_ ->
             form

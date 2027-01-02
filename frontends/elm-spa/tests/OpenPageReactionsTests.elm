@@ -12,11 +12,15 @@ import Html.Attributes as Attributes
 import Json.Encode as Encode
 import Pages.Post.PostId_ as PostRoute
 import Proto.Rellm exposing (Event, EventInfo, Post, defaultGetSyncDestinationsResponse, defaultSyncDestination, defaultSyncDestinationStatus)
+import Proto.Rellm.PostContext exposing (PostContext(..))
 import Proto.Rellm.PostMediaLayout exposing (PostMediaLayout(..))
 import Shared
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts
 import Shared.AccountsPanel.RellmServers as RellmServers
+import Shared.Federation.FederatedLinks as FederatedLinks
+import Shared.Federation.RellmLinks as RellmLinks
+import Shared.QuoteLinks as QuoteLinks
 import Support.App as App exposing (App)
 import Support.World as World exposing (Viewer(..))
 import Test exposing (Test, describe, test)
@@ -29,6 +33,7 @@ suite : Test
 suite =
     describe "A page that is open"
         [ describe "a post's" postTests
+        , describe "a post's that quotes another" quoteTests
         , describe "an event's" eventTests
         , describe "an event's limits" limitTests
         ]
@@ -67,6 +72,72 @@ connecting { clicked, refused, connected } =
 add : String -> App -> App
 add host =
     App.simulate Event.click (Query.find [ Selector.tag "main" ] >> Query.find [ Selector.attribute (Attributes.title host) ])
+
+
+
+-- QUOTES
+
+
+quoteTests : List Test
+quoteTests =
+    let
+        quotes : QuoteLinks.Msg -> App -> App
+        quotes =
+            Shared.QuoteLinksMsg >> App.shared
+
+        target : RellmLinks.Target
+        target =
+            { host = World.mainHost, id = "q1" }
+
+        quoting : String -> App
+        quoting link =
+            let
+                quoter : Post
+                quoter =
+                    World.post "p1" World.ada "Hello"
+            in
+            App.open Guest "/post/p1"
+                |> App.page (Gen.Msg.Post__PostId_ (PostRoute.RellmPostMsg (PostPage.GotPost Nothing (Ok ( Nothing, World.postsResponse [ { quoter | link = Just link } ] )))))
+                |> quotes (QuoteLinks.RequestLinks [ ( World.mainHost, link ) ])
+
+        quoted : Post
+        quoted =
+            World.post "q1" World.mona "The first word"
+
+        eventPost : Post
+        eventPost =
+            { quoted | context = EVENT }
+    in
+    [ test "loads it, then shows who wrote it" <|
+        \_ ->
+            quoting "/post/q1"
+                |> Expect.all
+                    [ App.shows [ "Loading quoted post…" ]
+                    , quotes (QuoteLinks.GotPost target (Ok ( Nothing, World.postsResponse [ quoted ] ))) >> App.shows [ "The first word", "mona" ]
+                    ]
+    , test "shows nothing of one that is gone or can't be read" <|
+        \_ ->
+            quoting "/post/q1"
+                |> Expect.all
+                    [ quotes (QuoteLinks.GotPost target (Ok ( Nothing, World.postsResponse [] ))) >> App.hides [ "The first word", "mona", "Loading quoted post…" ]
+                    , quotes (QuoteLinks.GotPost target (Err (World.refused "not today"))) >> App.hides [ "not today", "mona", "Loading quoted post…" ]
+                    ]
+    , test "shows an event as an event, or as its post where that can't be read" <|
+        \_ ->
+            quoting "/event/q1"
+                |> quotes (QuoteLinks.GotPost target (Ok ( Nothing, World.postsResponse [ eventPost ] )))
+                |> Expect.all
+                    [ quotes (QuoteLinks.GotEvent target eventPost (Ok ( Nothing, World.eventsResponse [ World.event "q1" World.mona "Block party" [ World.days 1 ] ] ))) >> App.shows [ "Block party", "1 Main St, Durham" ]
+                    , quotes (QuoteLinks.GotEvent target eventPost (Err (World.refused "not today"))) >> App.shows [ "The first word" ]
+                    ]
+    , test "one on a server the reader doesn't have waits to be asked for" <|
+        \_ -> quoting "https://new.test/post/q1" |> App.shows [ "new.test" ]
+    , test "one on Bluesky is read from there" <|
+        \_ ->
+            quoting "https://bsky.app/profile/did:plc:a/post/q1"
+                |> quotes (QuoteLinks.GotFederated (FederatedLinks.key (FederatedLinks.BlueskyUri "at://did:plc:a/app.bsky.feed.post/q1")) (Ok quoted))
+                |> App.shows [ "The first word" ]
+    ]
 
 
 
