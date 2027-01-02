@@ -798,7 +798,7 @@ fn cover_art_is_an_image_of_ones_own_and_a_preview_ends_after_it_starts() {
         let picture = create_media(conn, Some(&owner), &unique_path("cover"));
         let others_picture = create_media(conn, Some(&other), &unique_path("cover-other"));
 
-        let mut save = |metadata: ProtoMediaMetadata, conn: &mut crate::db_connection::PgPooledConnection| {
+        let save = |metadata: ProtoMediaMetadata, conn: &mut crate::db_connection::PgPooledConnection| {
             let request = Media { id: track.id.to_proto_id(), metadata: Some(metadata), ..Default::default() };
             tb.block_on(update_media(request, &owner, conn, &tb.bucket))
         };
