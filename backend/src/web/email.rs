@@ -422,11 +422,7 @@ pub fn display_address(addresses: AddressList) -> Option<String> {
 mod tests {
     use super::*;
 
-    // DB-touching specs for `stalwart_receiving_enabled` live in
-    // `src/tests/stalwart_config_tests.rs`, not here -- this file is compiled into *both* the lib
-    // and (via `main.rs`'s own duplicate `pub mod web;` tree) the `rellm` bin, but `crate::tests`
-    // (declared only in `lib.rs`) doesn't exist from the bin's side, so a test here can't depend
-    // on `crate::tests::factories::test_conn` the way `src/tests/*` specs do.
+    // DB-touching specs for `stalwart_receiving_enabled` live in `src/tests/stalwart_config_tests.rs`.
 
     #[test]
     fn receiving_disabled_response_is_a_permanent_reject_not_a_temp_fail() {
