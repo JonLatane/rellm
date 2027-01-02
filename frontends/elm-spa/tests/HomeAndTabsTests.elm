@@ -12,6 +12,7 @@ import Components.PinnedPosts as PinnedPosts
 import Expect exposing (Expectation)
 import Gen.Msg
 import Html.Attributes as Attributes
+import Json.Encode as Encode
 import Pages.Home_ as Home
 import Pages.UsernameOrCustomTab_ as CustomTab
 import Proto.Rellm exposing (CustomHomePage, CustomNavigationTab, Post, defaultCustomHomePage, defaultCustomNavigationTab, defaultCustomNavigationTabSet, defaultGetEventsResponse)
@@ -19,6 +20,7 @@ import Proto.Rellm.CustomHomePage.Target as HomeTarget
 import Proto.Rellm.CustomNavigationTab.Icon as Icon
 import Proto.Rellm.CustomNavigationTab.Target as Target
 import Proto.Rellm.NavigationTab exposing (NavigationTab(..))
+import Proto.Rellm.PostContext exposing (PostContext(..))
 import Support.App as App exposing (App)
 import Support.World as World exposing (Viewer(..))
 import Test exposing (Test, describe, test)
@@ -133,7 +135,58 @@ homeTests =
                     , App.sees [ Selector.class "pinned-posts-content", Selector.class "is-open" ]
                     , App.clickText "Pinned Posts" >> App.sees [ Selector.class "pinned-posts-content", Selector.class "is-closed" ]
                     ]
+    , test "a long pinned post is cut short until asked for all of it" <|
+        \_ ->
+            arranged { defaultCustomHomePage | pinnedPostIds = [ "p1" ] } [] "/"
+                |> home_ (Home.PinnedPostsMsg (PinnedPosts.GotPinnedPost "p1" (Ok ( Nothing, World.postsResponse [ hello ] ))))
+                |> Expect.all
+                    [ App.hides [ "Show more" ]
+                    , tall "pinned-posts" 90 >> App.hides [ "Show more" ]
+                    , tall "someone else" 9000 >> App.hides [ "Show more" ]
+                    , tall "pinned-posts" 9000
+                        >> Expect.all
+                            [ App.shows [ "Show more" ]
+                            , App.clickText "Show more" >> Expect.all [ App.shows [ "Show less" ], App.clickText "Show less" >> App.shows [ "Show more" ] ]
+                            ]
+                    ]
+    , test "a pinned date is shown as its event" <|
+        \_ ->
+            arranged { defaultCustomHomePage | pinnedPostIds = [ "ev-0" ] } [] "/"
+                |> home_ (Home.PinnedPostsMsg (PinnedPosts.GotPinnedPost "ev-0" (Ok ( Nothing, World.postsResponse [ datesPost ] ))))
+                |> Expect.all
+                    [ App.shows [ "Loading…" ]
+                    , home_ (Home.PinnedPostsMsg (PinnedPosts.GotPinnedEvents [ "ev-0" ] (Ok ( Nothing, World.eventsResponse [ World.event "ev" World.ada "Block party" [ World.days 1 ] ] ))))
+                        >> Expect.all [ link "/event/ev-0", App.shows [ "1 Main St, Durham" ] ]
+                    , home_ (Home.PinnedPostsMsg (PinnedPosts.GotPinnedEvents [ "ev-0" ] (Err (World.refused "not today")))) >> App.shows [ "Couldn't load Event for pinned Post ev-0." ]
+                    ]
+    , test "a pinned post that can't be read says so" <|
+        \_ ->
+            arranged { defaultCustomHomePage | pinnedPostIds = [ "p1" ] } [] "/"
+                |> home_ (Home.PinnedPostsMsg (PinnedPosts.GotPinnedPost "p1" (Err (World.refused "not today"))))
+                |> App.shows [ "Couldn't load" ]
     ]
+
+
+{-| The pinned post turns out to be this tall, as `owner` measured.
+-}
+tall : String -> Float -> App -> App
+tall owner height =
+    home_
+        (Home.PinnedPostsMsg
+            (PinnedPosts.GotContentHeights
+                (Encode.object [ ( "owner", Encode.string owner ), ( "results", Encode.list identity [ Encode.object [ ( "key", Encode.string "p1" ), ( "height", Encode.float height ) ] ] ) ])
+            )
+        )
+
+
+datesPost : Post
+datesPost =
+    let
+        post : Post
+        post =
+            World.post "ev-0" World.ada "Block party"
+    in
+    { post | context = OCCASION }
 
 
 tabTests : List Test

@@ -1,7 +1,9 @@
 module Federation.BlueskyTests exposing (suite)
 
+import Dict
 import Expect
 import Json.Decode as Decode
+import Json.Encode as Encode
 import Components.Posts as Posts
 import Proto.Rellm exposing (defaultPost, unwrapMediaReference, unwrapPost)
 import Proto.Rellm.PostContext exposing (PostContext(..))
@@ -373,7 +375,58 @@ suite =
                         |> Result.map (Bluesky.toPost >> .quotedPost)
                         |> Expect.equal (Ok Nothing)
             ]
+        , describe "a post found by searching"
+            [ test "reads like one of a feed" <|
+                \_ ->
+                    Decode.decodeString Bluesky.searchDecoder foundPostJson
+                        |> Result.map (\found -> ( found.text, found.authorHandle, { likes = found.likeCount, replies = found.replyCount, isReply = found.isReply, edited = found.editedAt /= Nothing } ))
+                        |> Expect.equal (Ok ( "look at this", "a.bsky.social", { likes = 3, replies = 2, isReply = True, edited = False } ))
+            , test "without a text it isn't one" <|
+                \_ -> Decode.decodeString Bluesky.searchDecoder """{"uri":"at://a/b/c"}""" |> Result.toMaybe |> Expect.equal Nothing
+            ]
+        , describe "the people an edited post mentions" mentionTests
         ]
+
+
+{-| `text` as it was, with its first `@bob` mentioned and `https://x.test` linked, if it has them, and what is left of that in `edited`:
+the bytes each mention now covers.
+-}
+mentionTests : List Test
+mentionTests =
+    let
+        facet : String -> Int -> Int -> Encode.Value
+        facet kind start end =
+            Encode.object
+                [ ( "index", Encode.object [ ( "byteStart", Encode.int start ), ( "byteEnd", Encode.int end ) ] )
+                , ( "features", Encode.list identity [ Encode.object [ ( "$type", Encode.string ("app.bsky.richtext.facet#" ++ kind) ), ( "did", Encode.string "did:plc:bob" ) ] ] )
+                ]
+
+        kept : String -> List Encode.Value -> String -> List ( Int, Int )
+        kept text facets edited =
+            Bluesky.keptMentions (Dict.fromList [ ( "text", Encode.string text ), ( "facets", Encode.list identity facets ) ]) edited
+                |> List.filterMap
+                    (Decode.decodeValue (Decode.map2 Tuple.pair (Decode.at [ "index", "byteStart" ] Decode.int) (Decode.at [ "index", "byteEnd" ] Decode.int))
+                        >> Result.toMaybe
+                    )
+    in
+    [ test "are still mentioned where their name now is" <|
+        \_ -> kept "hi @bob" [ facet "mention" 3 7 ] "well, hi @bob" |> Expect.equal [ ( 9, 13 ) ]
+    , test "counted in bytes, as the network does" <|
+        \_ -> kept "é 😀 @bob" [ facet "mention" 8 12 ] "😀é€ @bob!" |> Expect.equal [ ( 10, 14 ) ]
+    , test "aren't once their name is gone" <|
+        \_ -> kept "hi @bob" [ facet "mention" 3 7 ] "hi" |> Expect.equal []
+    , test "leave out links, which are made anew" <|
+        \_ -> kept "hi @bob" [ facet "link" 3 7 ] "hi @bob" |> Expect.equal []
+    , test "and places that make no sense" <|
+        \_ -> kept "é @bob" [ facet "mention" 1 7, facet "mention" 5 3, facet "mention" 3 70, Encode.string "what" ] "é @bob" |> Expect.equal []
+    , test "a post with none has none" <|
+        \_ -> Bluesky.keptMentions Dict.empty "hi @bob" |> Expect.equal []
+    ]
+
+
+foundPostJson : String
+foundPostJson =
+    """{"uri":"at://did:plc:a/app.bsky.feed.post/1","author":{"handle":"a.bsky.social"},"record":{"text":"look at this","createdAt":"2023-04-05T12:00:00.000Z","reply":{}},"likeCount":3,"replyCount":2}"""
 
 
 {-| A post quoting a post (`quoted text`) that itself quotes a third (`deeper text`), shaped like
