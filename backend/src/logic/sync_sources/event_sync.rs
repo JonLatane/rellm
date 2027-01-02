@@ -810,7 +810,11 @@ fn expand_occurrence_starts(
         return vec![master_start];
     };
 
-    let dt_start_rrule = master_start.with_timezone(&rrule::Tz::UTC);
+    // Counted in the series' own time zone: "Tuesdays at 7 PM" in New York is a Wednesday in UTC, and at another UTC time in summer.
+    let zone = get_tzid_property(master, "DTSTART")
+        .and_then(|tzid| tzid.parse::<chrono_tz::Tz>().ok())
+        .map_or(rrule::Tz::UTC, rrule::Tz::Tz);
+    let dt_start_rrule = master_start.with_timezone(&zone);
     let parsed = rrule_str
         .parse::<RRule<Unvalidated>>()
         .map_err(|e| e.to_string())
@@ -826,12 +830,12 @@ fn expand_occurrence_starts(
 
     let mut set = RRuleSet::new(dt_start_rrule).rrule(validated_rrule);
     for exdate in parse_exdates(master) {
-        set = set.exdate(exdate.with_timezone(&rrule::Tz::UTC));
+        set = set.exdate(exdate.with_timezone(&zone));
     }
 
     let result = set
-        .after(window_start.with_timezone(&rrule::Tz::UTC))
-        .before(window_end.with_timezone(&rrule::Tz::UTC))
+        .after(window_start.with_timezone(&zone))
+        .before(window_end.with_timezone(&zone))
         .all(MAX_RRULE_OCCURRENCES);
 
     result.dates.iter().map(|d| d.with_timezone(&Utc)).collect()

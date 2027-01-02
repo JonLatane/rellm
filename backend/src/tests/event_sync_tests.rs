@@ -979,3 +979,26 @@ fn a_later_sync_brings_the_new_words_and_times() {
         Ok(())
     });
 }
+
+/// An evening in New York is the next day in UTC, and its UTC time changes with the clocks.
+#[test]
+fn a_series_keeps_its_own_days_and_hours_all_year() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "est_zone_owner");
+        let source = create_sync_source_row(conn, &user, "http://example.invalid/cal.ics");
+        let new_york = chrono_tz::America::New_York;
+        let monday = (Utc::now() + Duration::days(7)).date_naive().week(chrono::Weekday::Mon).first_day();
+        let tuesday = |weeks: i64| (monday + Duration::days(1 + 7 * weeks)).format("%Y%m%d").to_string();
+        // Forty weeks: the clocks change at least once, whenever this runs.
+        let ics = calendar(&[
+            format!("UID:ny\nDTSTART;TZID=America/New_York:{}T190000\nRRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=40\nEXDATE;TZID=America/New_York:{}T190000", tuesday(0), tuesday(35)),
+        ]);
+        sync_source_text(&source, &ics, conn)?;
+        let local: Vec<String> =
+            starts(conn, source.id, "ny").iter().map(|t| t.with_timezone(&new_york).format("%Y%m%d %a %H:%M").to_string()).collect();
+        let expected: Vec<String> = (0..40).filter(|week| *week != 35).map(|week| format!("{} Tue 19:00", tuesday(week))).collect();
+        assert_eq!(local, expected);
+        Ok(())
+    });
+}
