@@ -66,21 +66,39 @@ fn a_post_that_can_have_no_preview_is_tried_again_only_so_often() {
 
 /// A site of two pages, one with a picture and a cookie banner, and the paths it is asked for.
 fn serve_pages() -> (String, Arc<Mutex<Vec<String>>>) {
+    serve_pages_pointing_at("")
+}
+
+/// As `serve_pages`, with two more that send whoever loads them to `elsewhere`.
+fn serve_pages_pointing_at(elsewhere: &str) -> (String, Arc<Mutex<Vec<String>>>) {
+    let elsewhere = elsewhere.to_string();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
+    let address = listener.local_addr().unwrap();
+    let base_url = format!("http://{address}");
+    // The browser is let reach this server, and no other of our network.
+    crate::logic::preview_proxy::ALLOWED_IN_TESTS.lock().unwrap().push(address);
     let requested = Arc::new(Mutex::new(vec![]));
     let record = requested.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let record = record.clone();
+            let elsewhere = elsewhere.clone();
             // (Each on its own: a browser opens connections it says nothing on.)
             std::thread::spawn(move || {
                 let mut request = [0u8; 4096];
                 let read = stream.read(&mut request).unwrap_or(0);
                 let request = String::from_utf8_lossy(&request[..read]).to_string();
                 let Some(path) = request.split(' ').nth(1) else { return };
+                if path == "/redirect" {
+                    record.lock().unwrap().push(path.to_string());
+                    let _ = write!(stream, "HTTP/1.1 302 Found\r\nLocation: {elsewhere}/redirected\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    return;
+                }
+                let reaching = format!("<!DOCTYPE html><img src='{elsewhere}/image'><iframe src='{elsewhere}/frame'></iframe>\
+                    <script>fetch('{elsewhere}/fetch', {{mode: 'no-cors'}}); new WebSocket('{elsewhere}/socket'.replace('http', 'ws'))</script>");
                 let (content_type, body) = match path {
+                    "/reaching" => ("text/html", reaching.as_str()),
                     "/plain" => ("text/html", "<!DOCTYPE html><title>Plain</title><h1>Plain</h1>"),
                     "/pictured" => ("text/html", "<!DOCTYPE html><title>Pictured</title><img src='/photo.svg' width=600 height=400>\
                         <div class='cookie-banner' role='dialog' style='position: fixed'>We use cookies here<button>Reject</button></div>"),
@@ -93,6 +111,29 @@ fn serve_pages() -> (String, Arc<Mutex<Vec<String>>>) {
         }
     });
     (base_url, requested)
+}
+
+#[test]
+fn a_page_can_t_send_the_browser_inside_the_network() {
+    if find_browser_executable().is_none() || start_browser().is_err() {
+        return;
+    }
+    // A server that is not let through, and pages that point the browser at it.
+    let inside = TcpListener::bind("127.0.0.1:0").unwrap();
+    inside.set_nonblocking(true).unwrap();
+    let secret = format!("http://{}", inside.local_addr().unwrap());
+    let (base_url, requested) = serve_pages_pointing_at(&secret);
+    let browser = start_browser().unwrap();
+    for page in [format!("{base_url}/reaching"), format!("{base_url}/redirect"), format!("{secret}/direct")] {
+        let tab = browser.new_tab().unwrap();
+        // (A refused page is an error to the browser, and nothing else.)
+        tab.set_default_timeout(std::time::Duration::from_secs(5));
+        let _ = tab.navigate_to(&page).and_then(|tab| tab.wait_until_navigated().map(|_| ()));
+    }
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(inside.accept().is_err(), "the browser connected to it");
+    let requested = requested.lock().unwrap();
+    assert!(requested.iter().any(|path| path == "/reaching") && requested.iter().any(|path| path == "/redirect"), "{requested:?}");
 }
 
 #[test]
