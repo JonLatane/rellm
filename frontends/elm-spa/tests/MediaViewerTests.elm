@@ -9,7 +9,6 @@ import Html.Attributes as Attributes
 
 import Proto.Rellm exposing (Media, MediaMetadata, defaultMediaMetadata, defaultMediaSize)
 import Proto.Rellm.MediaConversion exposing (MediaConversion(..))
-import Proto.Rellm.Visibility exposing (Visibility(..))
 import Protobuf.Types.Int64 as Int64
 import Shared
 import Shared.MediaViewerPanel as Viewer exposing (Msg(..))

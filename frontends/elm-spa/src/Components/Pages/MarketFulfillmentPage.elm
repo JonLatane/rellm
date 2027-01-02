@@ -1,4 +1,4 @@
-module Components.Pages.MarketFulfillmentPage exposing (Model, Msg, fromShared, init, subscriptions, titleFor, update, view)
+module Components.Pages.MarketFulfillmentPage exposing (Model, Msg(..), fromShared, init, subscriptions, titleFor, update, view)
 
 {-| `/market/fulfillment` -- Admin-only order-management table for every
 `PURCHASE_TYPE_RELLM_HOSTING` `MarketSubscription` across every buyer on `Model.host`

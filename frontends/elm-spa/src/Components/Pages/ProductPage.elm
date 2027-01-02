@@ -1,4 +1,4 @@
-module Components.Pages.ProductPage exposing (Model, Msg, fromShared, init, subscriptions, titleFor, update, view)
+module Components.Pages.ProductPage exposing (Model, Msg(..), fromShared, init, subscriptions, titleFor, update, view)
 
 {-| `/market/product/:id` -- a single `MarketProduct`'s detail page (`market.proto`), reached from
 `Components.Pages.MarketPage`'s list. There's no single-product RPC (`GetProducts` only ever returns

@@ -13,6 +13,7 @@ module Support.App exposing
     , goTo
     , html
     , lacks
+    , onMain
     , open
     , openWith
     , quiet

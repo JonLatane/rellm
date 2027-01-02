@@ -10,7 +10,6 @@ import Expect
 import Gen.Msg
 import Html.Attributes as Attributes
 import Http
-import Main
 import Proto.Rellm exposing (Media, MediaReference, Post, defaultGetMediaResponse, defaultMediaMetadata, defaultMediaSize)
 import Proto.Rellm.Visibility exposing (Visibility(..))
 import Shared
@@ -305,7 +304,7 @@ networkTests =
                 |> got images masto False (Just "cursor") [ item masto FedMedia.ImageKind "image/png" "77" ]
                 |> App.clickText "Load more"
                 |> got images masto True Nothing [ item masto FedMedia.ImageKind "image/png" "77", item masto FedMedia.ImageKind "image/png" "78" ]
-                |> onMain (Query.findAll [ Selector.class "image-tile" ] >> Query.count (Expect.equal 2))
+                |> App.onMain (Query.findAll [ Selector.class "image-tile" ] >> Query.count (Expect.equal 2))
     , test "that couldn't be read says why" <|
         \_ ->
             [ ( Http.BadStatus 503, "masto.test: the server answered 503" ), ( Http.Timeout, "it took too long to respond" ), ( Http.NetworkError, "couldn't reach it" ) ]
@@ -339,13 +338,3 @@ networkTests =
                 |> send images (ThumbnailFailed "77/0")
                 |> main_.sees [ Selector.attribute (Attributes.src "https://files.test/77") ]
     ]
-
-
-onMain : (Query.Single Main.Msg -> Expect.Expectation) -> App -> Expect.Expectation
-onMain expectation app =
-    case app of
-        Ok model ->
-            App.html model |> Query.find [ Selector.tag "main" ] |> expectation
-
-        Err problem ->
-            Expect.fail problem

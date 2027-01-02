@@ -7,7 +7,9 @@ const { spawnSync } = require("child_process");
 const fs = require("fs");
 
 const args = process.argv.slice(2);
-const result = spawnSync("elm", args, { stdio: "inherit" });
+// The instrumented code and its tests are a lot to compile at once: about 12 GB when memory is free to take, but 5 GB is enough, so the
+// compiler is told to tidy up before it has more than a CI runner (or a cloud sandbox), with 16 GB, can spare.
+const result = spawnSync("elm", args, { stdio: "inherit", env: { GHCRTS: "-M10g", ...process.env } });
 if (result.error) throw result.error;
 if (result.status !== 0) process.exit(result.status === null ? 1 : result.status);
 
