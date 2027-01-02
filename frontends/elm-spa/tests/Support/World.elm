@@ -27,6 +27,7 @@ module Support.World exposing
     , subscription
     , postsResponse
     , refused
+    , refusedAs
     , serverPermissions
     , signedOut
     , timestamp
@@ -458,12 +459,17 @@ element x =
 {-| A server's refusal, with the code it gives.
 -}
 refused : String -> Grpc.Error
-refused code =
+refused =
+    refusedAs Grpc.InvalidArgument
+
+
+refusedAs : Grpc.GrpcStatus -> String -> Grpc.Error
+refusedAs status code =
     Grpc.BadStatus
         { metadata = { url = "", statusCode = 200, statusText = "", headers = Dict.empty }
         , response = Bytes.Encode.encode (Bytes.Encode.sequence [])
         , errMessage = code
-        , status = Grpc.InvalidArgument
+        , status = status
         }
 
 
@@ -471,9 +477,4 @@ refused code =
 -}
 signedOut : Grpc.Error
 signedOut =
-    case refused "not_authorized" of
-        Grpc.BadStatus reply ->
-            Grpc.BadStatus { reply | status = Grpc.Unauthenticated }
-
-        other ->
-            other
+    refusedAs Grpc.Unauthenticated "not_authorized"

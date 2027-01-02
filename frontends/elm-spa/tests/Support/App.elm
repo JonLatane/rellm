@@ -21,6 +21,7 @@ module Support.App exposing
     , settingIsOn
     , setup
     , reads
+    , readsIn
     , sees
     , Setup
     , shared
@@ -510,8 +511,13 @@ settingIsOn label (App app) =
 {-| A Markdown text is on the page (an element of its own draws it, so it isn't text in the page).
 -}
 reads : String -> App -> Expectation
-reads markdown =
-    sees [ Selector.tag "main", Selector.containing [ Selector.attribute (Attributes.property "content" (Encode.string markdown)) ] ]
+reads =
+    readsIn [ Selector.tag "main" ]
+
+
+readsIn : List Selector -> String -> App -> Expectation
+readsIn container markdown =
+    sees (container ++ [ Selector.containing [ Selector.attribute (Attributes.property "content" (Encode.string markdown)) ] ])
 
 
 {-| The life of a small editor on a page: what it shows once opened (and typed in), that Cancel puts it away, that a save

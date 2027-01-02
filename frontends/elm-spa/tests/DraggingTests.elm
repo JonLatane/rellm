@@ -157,20 +157,12 @@ dragging { start, list, owner, keys, handle, measured, order, after, arrow } =
         , test "stays where it was when let go at once" <|
             \_ -> picked |> onOverlay (pointer "pointerup" far) |> measured (rects owner keys) |> order keys
         , test "moves one place by its arrow" <|
-            \_ -> arrowed (Ok ( placed 0, placed 100 )) |> order swapped
+            \_ -> arrowed (Ok ( World.element 0, World.element 100 )) |> order swapped
         , test "also when nobody could say where things are" <|
             \_ -> arrowed (Err (Dom.NotFound "gone")) |> order swapped
         , test "is still just pressed when it hardly moved" <|
             \_ -> start () |> onHandle (pointer "pointerdown" 50) |> onHandle (pointer "pointermove" 53) |> App.lacks [ class "drag-overlay" ]
         ]
-
-
-placed : Float -> Dom.Element
-placed at =
-    { scene = { width = 1000, height = 1000 }
-    , viewport = { x = 0, y = 0, width = 1000, height = 1000 }
-    , element = { x = at, y = at, width = 90, height = 90 }
-    }
 
 
 {-| The accounts of someone on both servers, Bluesky and Mastodon; the main server's own always come first.
