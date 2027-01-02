@@ -24,6 +24,7 @@ pub fn delete_occasion_sync_destination(
             Permission::SyncEventsToMastodon,
             Permission::SyncEventsToBluesky,
             Permission::SyncEventsToXTwitter,
+            Permission::SyncEventsToThreads,
             Permission::Admin,
         ],
     )?;

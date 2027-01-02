@@ -42,14 +42,11 @@ pub fn delete_membership(
     match diesel::delete(memberships::table)
         .filter(memberships::group_id.eq(group_id))
         .filter(memberships::user_id.eq(user_id))
-        .execute(conn)
+        .get_result::<models::Membership>(conn)
+        .optional()
     {
-        Ok(_) => {
-            membership
-                .map(|m| m.update_related_counts(conn))
-                .transpose()?;
-            Ok(())
-        }
+        // (The counts of whoever is gone now, which needn't be the caller.)
+        Ok(deleted) => deleted.map_or(Ok(()), |m| m.update_related_counts(conn)),
         Err(_) => Err(Status::new(Code::Internal, "data_error")),
     }
 }

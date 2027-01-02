@@ -1,6 +1,6 @@
 module Components.Pages.UserProfilePage exposing
     ( Model
-    , Msg
+    , Msg(..)
     , fromShared
     , init
     , subscriptions

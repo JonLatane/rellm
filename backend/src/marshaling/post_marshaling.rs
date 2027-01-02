@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::mem::transmute;
 
 use diesel::*;
 use itertools::Itertools;
@@ -270,7 +269,7 @@ impl ToProtoPostContext for String {
 }
 impl ToProtoPostContext for i32 {
     fn to_proto_post_context(&self) -> Option<PostContext> {
-        Some(unsafe { transmute::<i32, PostContext>(*self) })
+        PostContext::try_from(*self).ok()
     }
 }
 

@@ -12,14 +12,9 @@
 //! (tarball/Homebrew) or `/opt/ci_cleanup` in the server image.
 //! Needs DATABASE_URL and the OBJECT_STORAGE_* variables (a deleted user's media is removed from object storage).
 //! Logs counts and IDs only -- never usernames.
-extern crate diesel;
-extern crate rellm;
+use std::time::Duration;
 
-use std::time::{Duration, SystemTime};
-
-use rellm::logic::ci_cleanup::find_ci_users;
-use rellm::marshaling::*;
-use rellm::{db_connection, init_bin_logging, init_crypto, object_storage_connection, rpcs};
+use rellm::{db_connection, init_bin_logging, init_crypto, jobs};
 
 /// A CI run that is still going has its users for well under this long.
 const DEFAULT_OLDER_THAN_MINUTES: u64 = 30;
@@ -68,33 +63,8 @@ async fn main() {
         older_than_minutes = 0;
     }
     let pool = db_connection::establish_job_pool();
-    let mut conn = pool.get().expect("Failed to get a database connection");
-    let users = find_ci_users(&mut conn, Duration::from_secs(older_than_minutes * 60), SystemTime::now()).expect("Failed to look up users");
-    log::info!("Found {} leftover CI user(s).", users.len());
-    if dry_run || users.is_empty() {
-        for user in &users {
-            log::info!("Would delete user_id={}", user.id);
-        }
-        return;
-    }
-
-    let bucket = object_storage_connection::get_and_test_bucket().await.expect("Failed to connect to object storage");
-    let (mut deleted, mut failed) = (0, 0);
-    for user in users {
-        // The account deletes itself, which is exactly what the simulation's own clean-up step does through the UI.
-        match rpcs::delete_user(user.to_proto(&None, &None, None, &None, None), &user, &mut conn, &bucket).await {
-            Ok(()) => {
-                deleted += 1;
-                log::info!("Deleted user_id={}", user.id);
-            }
-            Err(e) => {
-                failed += 1;
-                log::error!("Could not delete user_id={}: code={:?}", user.id, e.code());
-            }
-        }
-    }
-    log::info!("Done: {} deleted, {} failed.", deleted, failed);
-    if failed > 0 {
+    let mut conn = pool.get().expect("Failed to get DB connection");
+    if jobs::ci_cleanup::run(Duration::from_secs(older_than_minutes * 60), dry_run, &mut conn).await > 0 {
         std::process::exit(1);
     }
 }

@@ -9,12 +9,25 @@ use tonic::Code;
 
 use crate::marshaling::*;
 use crate::protos::*;
+use crate::db_connection::PgPooledConnection;
+use crate::models;
 use crate::rpcs::{
-    create_sync_destination, delete_sync_destination, get_sync_destinations, sync_occasion,
-    update_sync_destination,
+    create_sync_destination_at, delete_sync_destination, get_sync_destinations, sync_occasion_at,
+    update_sync_destination_at,
 };
 use crate::schema::sync_destinations;
 use crate::tests::factories::*;
+
+// None of these specs gets as far as an answer from a network: nobody answers at these addresses.
+fn create_sync_destination(request: SyncDestination, user: &models::User, conn: &mut PgPooledConnection) -> Result<SyncDestination, tonic::Status> {
+    create_sync_destination_at(&sync_apis("http://127.0.0.1:1"), request, user, conn)
+}
+fn update_sync_destination(request: SyncDestination, user: &models::User, conn: &mut PgPooledConnection) -> Result<SyncDestination, tonic::Status> {
+    update_sync_destination_at(&sync_apis("http://127.0.0.1:1"), request, user, conn)
+}
+fn sync_occasion(request: SyncOccasionRequest, user: &models::User, conn: &mut PgPooledConnection) -> Result<Occasion, tonic::Status> {
+    sync_occasion_at(&sync_apis("http://127.0.0.1:1"), request, user, conn)
+}
 
 fn facebook_page_request(page_id: &str, short_lived_user_access_token: &str) -> SyncDestination {
     SyncDestination {

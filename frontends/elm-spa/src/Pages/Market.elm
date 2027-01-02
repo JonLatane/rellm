@@ -1,4 +1,4 @@
-module Pages.Market exposing (Model, Msg, fromShared, page)
+module Pages.Market exposing (Model, Msg(..), fromShared, page)
 
 {-| `/market` -- Rellm's Stripe-backed marketplace. Can show more than one server's Market side by
 side -- the browsed server's own (`shared.accounts.browsingHost`, always first) plus any other

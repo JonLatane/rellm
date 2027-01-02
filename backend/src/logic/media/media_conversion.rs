@@ -743,6 +743,7 @@ pub async fn download_object(bucket: &Bucket, object_storage_path: &str, to: &Pa
     let bucket = bucket.with_request_timeout(DOWNLOAD_TIMEOUT)?;
     let mut file = tokio::fs::File::create(to).await?;
     bucket.get_object_to_writer(object_storage_path, &mut file).await?;
+    // Tokio writes a file in the background: what reads it next must find all of it.
     tokio::io::AsyncWriteExt::flush(&mut file).await?;
     Ok(())
 }

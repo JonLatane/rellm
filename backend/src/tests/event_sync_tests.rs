@@ -4,7 +4,7 @@
 //! `sync_source` itself against `factories::serve_ics`'s local stub server to confirm
 //! the HTTP fetch path also works end to end.
 
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use diesel::Connection;
 
 use crate::logic::{sync_source, sync_source_text};
@@ -416,6 +416,9 @@ fn recurrence_id_override_changes_one_occurrence() {
             "one occasion should carry the RECURRENCE-ID override's own title, got {:?}",
             overridden_post_titles
         );
+        let moved = occasions.iter().find(|i| post_of(conn, i.post_id).title.is_some()).unwrap();
+        let (starts, ends): (DateTime<Utc>, DateTime<Utc>) = (moved.starts_at.into(), moved.ends_at.into());
+        assert_eq!((starts.timestamp(), ends.timestamp()), (moved_start.timestamp(), moved_end.timestamp()), "and its own time");
 
         Ok(())
     });
@@ -862,6 +865,140 @@ fn missing_ics_url_fails_with_precondition_error() {
         assert_eq!(err.code(), tonic::Code::FailedPrecondition);
         assert_eq!(err.message(), "sync_source_configuration_required");
 
+        Ok(())
+    });
+}
+
+/// A calendar of `events` (the lines of each), dates written by the caller.
+fn calendar(events: &[String]) -> String {
+    let events: String = events.iter().map(|lines| format!("BEGIN:VEVENT\r\n{}\r\nEND:VEVENT\r\n", lines.replace('\n', "\r\n"))).collect();
+    format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//\r\n{events}END:VCALENDAR\r\n")
+}
+
+/// When the occasions of the event with that UID start, in order.
+fn starts(conn: &mut crate::db_connection::PgPooledConnection, source_id: i64, uid: &str) -> Vec<DateTime<Utc>> {
+    let Some(event) = synced_event(conn, source_id, uid) else { return vec![] };
+    let mut starts: Vec<DateTime<Utc>> = occasions_for(conn, event.post_id).iter().map(|o| o.starts_at.into()).collect();
+    starts.sort();
+    starts
+}
+
+/// Noon, some days from now.
+fn noon(days: i64) -> DateTime<Utc> {
+    let day: NaiveDate = (Utc::now() + Duration::days(days)).date_naive();
+    day.and_hms_opt(12, 0, 0).unwrap().and_utc()
+}
+
+#[test]
+fn dates_taken_out_of_a_series_are_left_out() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "est_exdate_owner");
+        let source = create_sync_source_row(conn, &user, "http://example.invalid/cal.ics");
+        let at = |days: i64| noon(days).format(ICS_FORMAT).to_string();
+        let local = |days: i64| noon(days).with_timezone(&chrono_tz::Asia::Tokyo).format("%Y%m%dT%H%M%S").to_string();
+        let day = |days: i64| noon(days).format("%Y%m%d").to_string();
+        let ics = calendar(&[
+            format!("UID:utc\nDTSTART:{}\nRRULE:FREQ=DAILY;COUNT=6\nEXDATE:{},{}\nEXDATE:{}", at(1), at(2), at(3), at(5)),
+            // (Tokyo has no summer time, so its days are all the same length.)
+            format!("UID:tokyo\nDTSTART;TZID=Asia/Tokyo:{}\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE;TZID=Asia/Tokyo:{}", local(1), local(2)),
+            format!("UID:days\nDTSTART;VALUE=DATE:{}\nRRULE:FREQ=DAILY;COUNT=3\nEXDATE;VALUE=DATE:{}\nEXDATE:nonsense", day(1), day(3)),
+        ]);
+        sync_source_text(&source, &ics, conn)?;
+        assert_eq!(starts(conn, source.id, "utc"), [noon(1), noon(4), noon(6)]);
+        assert_eq!(starts(conn, source.id, "tokyo"), [noon(1), noon(3)]);
+        let midnight = |days: i64| noon(days) - Duration::hours(12);
+        assert_eq!(starts(conn, source.id, "days"), [midnight(1), midnight(2)]);
+        Ok(())
+    });
+}
+
+/// What can't be made sense of costs the feed that event, or that part of it, and nothing else.
+#[test]
+fn odd_events_do_not_spoil_the_rest_of_the_feed() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "est_odd_owner");
+        let source = create_sync_source_row(conn, &user, "http://example.invalid/cal.ics");
+        let at = |days: i64| noon(days).format(ICS_FORMAT).to_string();
+        let floating = noon(1).format("%Y%m%dT%H%M%S").to_string();
+        let ics = calendar(&[
+            format!("UID:orphan\nRECURRENCE-ID:{}\nDTSTART:{}\nSUMMARY:No series", at(1), at(1)),
+            "UID:timeless\nSUMMARY:When?".to_string(),
+            format!("DTSTART:{}\nSUMMARY:No UID", at(1)),
+            format!("UID:bad-rule\nDTSTART:{}\nRRULE:FREQ=SOMETIMES\nSUMMARY:Once then", at(1)),
+            format!("UID:floating\nDTSTART:{floating}\nSUMMARY:No zone"),
+            format!("UID:unknown-zone\nDTSTART;TZID=Middle/Earth:{floating}\nSUMMARY:Shire time"),
+            // An added date, which the rule itself never makes, and one that is long over.
+            format!("UID:extra\nDTSTART:{}\nDTEND:{}\nRRULE:FREQ=DAILY;COUNT=2", at(1), (noon(1) + Duration::hours(2)).format(ICS_FORMAT)),
+            format!("UID:extra\nRECURRENCE-ID:{}\nDTSTART:{}\nSUMMARY:Extra", at(9), at(8)),
+            format!("UID:extra\nRECURRENCE-ID:{}\nDTSTART:{}\nSUMMARY:Ancient", at(-900), at(-900)),
+        ]);
+        sync_source_text(&source, &ics, conn)?;
+        for key in ["orphan", "timeless"] {
+            assert!(synced_event(conn, source.id, key).is_none(), "{key}");
+        }
+        for key in ["bad-rule", "floating", "unknown-zone"] {
+            assert_eq!(starts(conn, source.id, key), [noon(1)], "{key}");
+        }
+        assert_eq!(starts(conn, source.id, "extra"), [noon(1), noon(2), noon(8)]);
+        let event = synced_event(conn, source.id, "extra").unwrap();
+        for occasion in occasions_for(conn, event.post_id) {
+            assert_eq!(occasion.ends_at.duration_since(occasion.starts_at).unwrap().as_secs(), 7200, "as long as the others");
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn a_later_sync_brings_the_new_words_and_times() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "est_reworded_owner");
+        let source = create_sync_source_row(conn, &user, "http://example.invalid/cal.ics");
+        let at = |days: i64| noon(days).format(ICS_FORMAT).to_string();
+        let series = |title: &str, one: Option<(&str, i64)>| {
+            let mut events = vec![format!("UID:re\nDTSTART:{}\nRRULE:FREQ=DAILY;COUNT=3\nSUMMARY:{title}\nDESCRIPTION:About {title}\nURL:https://x.test/{title}", at(1))];
+            if let Some((title, day)) = one {
+                events.push(format!("UID:re\nRECURRENCE-ID:{}\nDTSTART:{}\nSUMMARY:{title}\nLOCATION:Hall", at(2), at(day)));
+            }
+            calendar(&events)
+        };
+        sync_source_text(&source, &series("Old", None), conn)?;
+        let event = synced_event(conn, source.id, "re").unwrap();
+        let before: Vec<i64> = occasions_for(conn, event.post_id).iter().map(|o| o.post_id).collect();
+
+        sync_source_text(&source, &series("New", Some(("Special", 5))), conn)?;
+        let post = post_of(conn, event.post_id);
+        assert_eq!((post.title.as_deref(), post.content.as_deref(), post.link.as_deref()), (Some("New"), Some("About New"), Some("https://x.test/New")));
+        assert_eq!(starts(conn, source.id, "re"), [noon(1), noon(3), noon(5)]);
+        let now = occasions_for(conn, event.post_id);
+        assert!(now.iter().all(|o| before.contains(&o.post_id)), "the same occasions, changed in place");
+        let special = now.iter().find(|o| post_of(conn, o.post_id).title.as_deref() == Some("Special")).unwrap();
+        assert!(special.location.as_ref().unwrap().to_string().contains("Hall"));
+        Ok(())
+    });
+}
+
+/// An evening in New York is the next day in UTC, and its UTC time changes with the clocks.
+#[test]
+fn a_series_keeps_its_own_days_and_hours_all_year() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let user = create_user(conn, "est_zone_owner");
+        let source = create_sync_source_row(conn, &user, "http://example.invalid/cal.ics");
+        let new_york = chrono_tz::America::New_York;
+        let monday = (Utc::now() + Duration::days(7)).date_naive().week(chrono::Weekday::Mon).first_day();
+        let tuesday = |weeks: i64| (monday + Duration::days(1 + 7 * weeks)).format("%Y%m%d").to_string();
+        // Forty weeks: the clocks change at least once, whenever this runs.
+        let ics = calendar(&[
+            format!("UID:ny\nDTSTART;TZID=America/New_York:{}T190000\nRRULE:FREQ=WEEKLY;BYDAY=TU;COUNT=40\nEXDATE;TZID=America/New_York:{}T190000", tuesday(0), tuesday(35)),
+        ]);
+        sync_source_text(&source, &ics, conn)?;
+        let local: Vec<String> =
+            starts(conn, source.id, "ny").iter().map(|t| t.with_timezone(&new_york).format("%Y%m%d %a %H:%M").to_string()).collect();
+        let expected: Vec<String> = (0..40).filter(|week| *week != 35).map(|week| format!("{} Tue 19:00", tuesday(week))).collect();
+        assert_eq!(local, expected);
         Ok(())
     });
 }

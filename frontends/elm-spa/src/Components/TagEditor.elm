@@ -1,6 +1,6 @@
 module Components.TagEditor exposing
     ( Model
-    , Msg
+    , Msg(..)
     , Outcome(..)
     , init
     , subscriptions

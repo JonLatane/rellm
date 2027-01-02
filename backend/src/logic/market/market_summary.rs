@@ -564,4 +564,80 @@ mod tests {
             "100k tokens with Nano Banana Pro, Nano Banana Flash, and Nano Banana on Rellm.org"
         );
     }
+
+    #[test]
+    fn sizes_counts_and_prices_read_as_a_person_would_write_them() {
+        let of = |bytes: u64, period, amount, currency| {
+            let details = MediaStorageSubscriptionDetails { allocation_bytes: bytes, ..Default::default() };
+            market_product_summary(&product(
+                PurchaseType::MediaStorage,
+                period,
+                amount,
+                currency,
+                market_product::Details::MediaStorageSubscriptionDetails(details),
+            ))
+        };
+        let (monthly, annual) = (PurchasePeriod::Monthly, PurchasePeriod::Annual);
+        assert_eq!(of(100 << 20, annual, 1999, 840), "100MB storage for $19.99/yr");
+        assert_eq!(of(512 << 10, monthly, 205, 826), "512KB storage for 2.05 GBP/mo");
+        assert_eq!(of(3, monthly, 100, 124), "3B storage for 1 CAD/mo");
+        assert_eq!(of(1 << 30, monthly, 100, 36), "1GB storage for 1 AUD/mo");
+        assert_eq!(of(1 << 30, monthly, 123_456_700, 756), "1GB storage for 1,234,567 CHF/mo");
+        assert_eq!(of(1 << 30, monthly, 100, 999), "1GB storage for 1 (currency 999)/mo");
+    }
+
+    #[test]
+    fn every_kind_of_product_has_a_name_of_its_own() {
+        let ai = |tokens: u64, models: &[&str]| {
+            let details = AiGrantSubscriptionDetails {
+                model_names: models.iter().map(|m| m.to_string()).collect(),
+                tokens,
+                ..Default::default()
+            };
+            product(PurchaseType::AiGrants, PurchasePeriod::Monthly, 200, 840, market_product::Details::AiGrantSubscriptionDetails(details))
+        };
+        assert_eq!(market_product_summary(&ai(1_500_000, &[])), "1.5M tokens of AI image generation for $2/mo");
+        assert_eq!(market_product_name(&ai(500, &[])), "500 AI Image Tokens");
+        assert_eq!(market_product_headline(&ai(500, &[])), "AI Token Grant");
+        assert_eq!(stripe_product_name(&ai(500, &[]), "Town"), "500 tokens/mo with AI models on Town");
+        assert_eq!(stripe_product_name(&ai(500, &["a", "b"]), "Town"), "500 tokens/mo with a and b on Town");
+
+        let subdomain = product(
+            PurchaseType::Subdomain,
+            PurchasePeriod::Annual,
+            1200,
+            840,
+            market_product::Details::SubdomainSubscriptionDetails(Default::default()),
+        );
+        assert!(market_product_summary(&subdomain).starts_with("a Rellm Subdomain for $12/yr Your profile becomes reachable"));
+        assert_eq!(market_product_headline(&subdomain), "Rellm Subdomain");
+        assert_eq!(market_product_name(&subdomain), "Rellm Subdomain");
+        assert_eq!(stripe_product_name(&subdomain, "Town"), "Rellm Subdomain on Town");
+
+        let details = RellmHostingSubscriptionDetails { db_size_bytes: 1 << 30, object_storage_size_bytes: 5 << 30, ..Default::default() };
+        let hosting = product(
+            PurchaseType::RellmHosting,
+            PurchasePeriod::Monthly,
+            1500,
+            840,
+            market_product::Details::RellmHostingSubscriptionDetails(details),
+        );
+        assert_eq!(market_product_headline(&hosting), "Rellm Hosting");
+        assert_eq!(market_product_name(&hosting), "Rellm Hosting, 1GB + 5GB");
+
+        let unknown = MarketProduct { details: None, ..hosting };
+        assert!(market_product_summary(&unknown).starts_with("Rellm Market product for $15/mo"));
+        assert_eq!(market_product_name(&unknown), "Market Product");
+        assert_eq!(stripe_product_name(&unknown, "Town"), "Rellm Market product on Town");
+
+        let nameless = PermissionsAccessSubscriptionDetails::default();
+        let access = product(
+            PurchaseType::PermissionsAccess,
+            PurchasePeriod::Monthly,
+            500,
+            840,
+            market_product::Details::PermissionsAccessSubscriptionDetails(nameless),
+        );
+        assert_eq!(market_product_summary(&access), "access to server features for $5/mo");
+    }
 }

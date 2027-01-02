@@ -7,7 +7,7 @@ Rellm's background jobs are small standalone binaries under `backend/src/bin/*.r
 
 ## 1. The binary: `backend/src/bin/<job_name>.rs`
 
-- Put the actual logic in `backend/src/logic/` (e.g. `logic/event_sync.rs`) if it's non-trivial or needs to be unit-testable/reused by an RPC handler; keep the `bin/` file itself thin (connect, query what's due, call logic, log, exit).
+- Put the work in `backend/src/jobs/<job_name>.rs` (and list it in `jobs/mod.rs`), with a spec in `tests/job_tests.rs`; logic an RPC handler also needs belongs in `backend/src/logic/`. The `bin/` file itself only reads its arguments, connects and calls the job.
 - Boilerplate (copy `delete_expired_tokens.rs` for a sync job, or `delete_unowned_media.rs`/`generate_link_preview_images.rs` for an async one needing `#[tokio::main]`, e.g. object storage/HTTP):
   ```rust
   extern crate diesel;
@@ -57,7 +57,7 @@ Cluster deploys (`deploys/k8s/server_external.yaml`, `server_internal.yaml`, `se
 
 ## Checklist
 
-- [ ] `backend/src/bin/<job_name>.rs` (logic in `backend/src/logic/` if non-trivial) - `cargo build --bin <job_name>` passes
+- [ ] `backend/src/bin/<job_name>.rs` (its work in `backend/src/jobs/`) - `cargo build --bin <job_name>` passes
 - [ ] `deploys/docker/server/Dockerfile` COPY line
 - [ ] `server_ci_cd.yml`: rename step (`push_rellm_image`), Homebrew `for bin`, Linux `for bin`
 - [ ] `backend/background_jobs.sh` JOBS entry

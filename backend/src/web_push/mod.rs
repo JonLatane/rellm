@@ -101,21 +101,31 @@ pub fn notify_message_recipients(
         return;
     };
     handle.spawn(async move {
-        if let Err(error) = send_message_notifications(
-            pool,
-            recipient_user_ids,
-            content,
-            messaging_group_id,
-            message_id,
-        )
-        .await
-        {
+        let sent = match NativeSenders::current(&pool) {
+            Ok(senders) => send_message_notifications(senders, pool, recipient_user_ids, content, messaging_group_id, message_id).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = sent {
             log::warn!("notify_message_recipients failed: {:?}", crate::logic::log_redaction::safe_error(&error));
         }
     });
 }
 
-async fn send_message_notifications(
+/// What sends to the native apps' devices: nothing for a platform this server has no credentials for.
+pub(crate) struct NativeSenders {
+    pub apns: Option<Arc<apns::ApnsSender>>,
+    pub fcm: Option<Arc<fcm::FcmSender>>,
+}
+
+impl NativeSenders {
+    fn current(pool: &PgPool) -> Result<Self, String> {
+        let mut conn = pool.get().map_err(|e| e.to_string())?;
+        Ok(Self { apns: apns::ApnsSender::current(&mut conn), fcm: fcm::FcmSender::current(&mut conn) })
+    }
+}
+
+pub(crate) async fn send_message_notifications(
+    senders: NativeSenders,
     pool: Arc<PgPool>,
     recipient_user_ids: Vec<i64>,
     content: MessageNotificationContent,
@@ -133,13 +143,12 @@ async fn send_message_notifications(
     } else {
         vec![]
     };
-    let apns_sender = apns::ApnsSender::current(&mut conn);
+    let NativeSenders { apns: apns_sender, fcm: fcm_sender } = senders;
     let devices = if apns_sender.is_some() {
         models::get_apns_devices_for_users(&recipient_user_ids, &mut conn).map_err(|e| e.to_string())?
     } else {
         vec![]
     };
-    let fcm_sender = fcm::FcmSender::current(&mut conn);
     let android_devices = if fcm_sender.is_some() {
         models::get_fcm_devices_for_users(&recipient_user_ids, &mut conn).map_err(|e| e.to_string())?
     } else {
@@ -315,20 +324,24 @@ pub fn notify_fulfillment_note(pool: Arc<PgPool>, content: FulfillmentNoteNotifi
         return;
     };
     handle.spawn(async move {
-        if let Err(error) = send_fulfillment_note_notifications(pool, content).await {
+        let sent = match NativeSenders::current(&pool) {
+            Ok(senders) => send_fulfillment_note_notifications(senders, pool, content).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = sent {
             log::warn!("notify_fulfillment_note failed: {:?}", crate::logic::log_redaction::safe_error(&error));
         }
     });
 }
 
-async fn send_fulfillment_note_notifications(
+pub(crate) async fn send_fulfillment_note_notifications(
+    senders: NativeSenders,
     pool: Arc<PgPool>,
     content: FulfillmentNoteNotificationContent,
 ) -> Result<(), String> {
     let mut conn = pool.get().map_err(|e| e.to_string())?;
     let web_push_config = stored_web_push_config(&mut conn)?;
-    let apns_sender = apns::ApnsSender::current(&mut conn);
-    let fcm_sender = fcm::FcmSender::current(&mut conn);
+    let NativeSenders { apns: apns_sender, fcm: fcm_sender } = senders;
     if web_push_config.is_none() && apns_sender.is_none() && fcm_sender.is_none() {
         return Ok(());
     }

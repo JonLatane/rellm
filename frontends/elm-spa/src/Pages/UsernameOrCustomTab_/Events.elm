@@ -1,4 +1,4 @@
-module Pages.UsernameOrCustomTab_.Events exposing (Model, Msg, fromShared, page)
+module Pages.UsernameOrCustomTab_.Events exposing (Model, Msg(..), fromShared, page)
 
 {-| `/:username[@host]/events` -- one user's own events, looked up by
 (impermanent) username. `GetEventsRequest.authorUserId` needs the user's

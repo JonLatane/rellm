@@ -1,4 +1,4 @@
-module Components.Bluesky.BlueskyUserProfilePage exposing (Model, Msg, fromShared, init, subscriptions, title, update, view)
+module Components.Bluesky.BlueskyUserProfilePage exposing (Model, Msg(..), fromShared, init, subscriptions, title, update, view)
 
 {-| A single Bluesky account's profile -- avatar/display name/bio/follower-and-following
 counts, plus that account's own authored posts (embedding `Components.Pages.PostsPage`, scoped to

@@ -380,7 +380,7 @@ pub fn refund_payment_intent_at(
         "stripe_request_failed",
     )?;
     if !status.is_success() {
-        log::error!("Stripe refund failed ({}): {:?}", status, response_body);
+        log::error!("Stripe refund failed ({}): {:?}", status, crate::logic::log_redaction::summarize(&response_body));
         return Err(Status::new(Code::FailedPrecondition, "stripe_refund_failed"));
     }
     response_body

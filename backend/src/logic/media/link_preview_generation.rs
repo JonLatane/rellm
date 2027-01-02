@@ -164,6 +164,7 @@ pub fn start_browser() -> Result<Browser, anyhow::Error> {
         )
     })?;
     log::info!("Using browser at {:?}", path);
+    let proxy = super::preview_proxy::preview_proxy_address()?.to_string();
 
     // Optional ad/cookie-blocking extensions (only present in some images); skip missing ones.
     let extensions_dir = PathBuf::from(
@@ -202,6 +203,11 @@ pub fn start_browser() -> Result<Browser, anyhow::Error> {
         "--enable-automation",
         "--password-store=basic",
         "--use-mock-keychain",
+        // Everything goes by `preview_proxy`, loopback included (which a browser otherwise reaches directly); nor is there any way
+        // around it over UDP.
+        "--proxy-bypass-list=<-loopback>",
+        "--disable-quic",
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
     ]
     .iter()
     .map(std::ffi::OsStr::new)
@@ -210,6 +216,7 @@ pub fn start_browser() -> Result<Browser, anyhow::Error> {
     let extension_refs: Vec<&std::ffi::OsStr> = extensions.iter().map(|e| e.as_os_str()).collect();
     let options = headless_chrome::LaunchOptionsBuilder::default()
         .path(Some(path))
+        .proxy_server(Some(&proxy))
         .headless(false)
         .disable_default_args(true)
         .sandbox(!should_disable_sandbox())
@@ -391,6 +398,10 @@ fn capture_page(
     browser: &Browser,
     screenshot_only: bool,
 ) -> Result<PageCapture, anyhow::Error> {
+    // A `file:` or `chrome:` link would be pictured too. Which addresses may be reached is `preview_proxy`'s to say.
+    if !matches!(reqwest::Url::parse(url)?.scheme(), "http" | "https") {
+        anyhow::bail!("Refusing to picture a page that isn't on the web");
+    }
     let tab = browser.new_tab_with_options(CreateTarget {
         // Navigate explicitly below; creating the tab *at* `url` too would race the load event
         // `wait_until_navigated` waits for.
@@ -498,6 +509,8 @@ pub fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
         IpAddr::V4(v4) => {
             let o = v4.octets();
             v4.is_loopback()
+                || o[0] == 0 // "this network" 0.0.0.0/8
+                || o[0] >= 240 // reserved
                 || v4.is_private()
                 || v4.is_link_local()
                 || v4.is_broadcast()
@@ -509,7 +522,13 @@ pub fn is_forbidden_ip(ip: std::net::IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_forbidden_ip(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
+            let s = v6.segments();
+            // An IPv4 address carried in an IPv6 one (NAT64 64:ff9b::/96, 6to4 2002::/16) is judged as itself.
+            let v4 = |high: u16, low: u16| IpAddr::V4(std::net::Ipv4Addr::from(((high as u32) << 16) | low as u32));
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] && is_forbidden_ip(v4(s[6], s[7])) || s[0] == 0x2002 && is_forbidden_ip(v4(s[1], s[2])) {
+                return true;
+            }
+            let first = s[0];
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
@@ -1046,4 +1065,72 @@ pub async fn generate_previews_for_post(
         log::error!("Failed to update media_storage_bytes_used for user {}: {:?}", user_id, crate::logic::log_redaction::safe_error(&e));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn nothing_inside_the_network_is_fetched_however_it_is_named() {
+        for (address, why) in [
+            ("https://127.0.0.1:1/a.png", "non-public address"),
+            ("https://[::1]/a.png", "non-public address"),
+            ("https://[::ffff:10.0.0.1]/a.png", "non-public address"),
+            ("https://169.254.169.254/latest/meta-data", "non-public address"),
+            ("file:///etc/passwd", "non-http(s)"),
+            ("not an address", "relative URL"),
+        ] {
+            let error = download_main_image(address, "https://a.test").await.unwrap_err().to_string();
+            assert!(error.contains(why), "{address}: {error}");
+        }
+        // A name is judged by what it resolves to.
+        let error = find_metadata_image("https://localhost:1/").await.unwrap_err();
+        assert!(format!("{error:?}").contains("localhost resolves to no public addresses"), "{error:?}");
+    }
+
+    #[test]
+    fn an_address_inside_the_network_is_one_however_it_is_written() {
+        let forbidden = |ip: &str| is_forbidden_ip(ip.parse().unwrap());
+        for ip in ["0.0.0.1", "240.0.0.1", "64:ff9b::a00:1", "2002:7f00:1::", "fd00::1"] {
+            assert!(forbidden(ip), "{ip}");
+        }
+        for ip in ["93.184.216.34", "64:ff9b::5db8:d822", "2606:2800:220:1::1"] {
+            assert!(!forbidden(ip), "{ip}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_browser_s_proxy_connects_to_nothing_inside_the_network() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let inside = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        inside.set_nonblocking(true).unwrap();
+        let port = inside.local_addr().unwrap().port();
+        let proxy = super::super::preview_proxy::preview_proxy_address().unwrap();
+        for request in [
+            format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\n\r\n"),
+            format!("GET http://localhost:{port}/ HTTP/1.1\r\n\r\n"),
+            format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n"),
+            format!("CONNECT [::ffff:127.0.0.1]:{port} HTTP/1.1\r\n\r\n"),
+            "GET /not-a-proxy-request HTTP/1.1\r\n\r\n".to_string(),
+        ] {
+            let mut stream = tokio::net::TcpStream::connect(proxy).await.unwrap();
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).await.unwrap();
+            assert!(answer.starts_with("HTTP/1.1 403"), "{request:?}: {answer:?}");
+        }
+        assert!(inside.accept().is_err(), "it was connected to");
+    }
+
+    #[test]
+    fn an_image_is_known_by_its_first_bytes() {
+        let kind = |bytes: &[u8]| sniff_image_type(bytes).map(|(content_type, _)| content_type);
+        assert_eq!(kind(b"\x89PNG\r\n"), Some("image/png"));
+        assert_eq!(kind(b"\xff\xd8\xff\xe0"), Some("image/jpeg"));
+        assert_eq!(kind(b"GIF89a"), Some("image/gif"));
+        assert_eq!(kind(b"RIFF\x01\x02\x03\x04WEBPVP8 "), Some("image/webp"));
+        assert_eq!(kind(b"RIFF\x01\x02\x03\x04WAVEfmt "), None);
+        assert_eq!(kind(b"<svg/>"), None);
+    }
 }

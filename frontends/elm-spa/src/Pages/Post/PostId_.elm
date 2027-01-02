@@ -1,4 +1,4 @@
-module Pages.Post.PostId_ exposing (Model, Msg, fromShared, page)
+module Pages.Post.PostId_ exposing (Model, Msg(..), fromShared, page)
 
 {-| `/post/:id[@host]` -- a single Post, by id, on `mainFrontendHost` or (with an `@host` suffix)
 some other federated server. Dispatches to one of three underlying pages, based on

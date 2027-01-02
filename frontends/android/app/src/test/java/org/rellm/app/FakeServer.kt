@@ -2,7 +2,6 @@ package org.rellm.app
 
 import com.google.protobuf.MessageLite
 import com.google.protobuf.Timestamp
-import kotlinx.coroutines.awaitCancellation
 import org.rellm.core.GrpcWeb
 import org.rellm.core.HttpRequest
 import org.rellm.core.HttpResponse
@@ -43,17 +42,43 @@ class FakeServer : HttpTransport {
     /** A deleted post as a real server keeps it, for its replies' sake. */
     private fun emptied(post: Posts.Post): Posts.Post = post.toBuilder().clearAuthor().clearTitle().clearContent().clearLink().clearMedia().build()
 
+    /** What a test wants answered instead: by method, given the call (null is an empty answer). */
+    private val answers = java.util.concurrent.ConcurrentHashMap<String, (Call) -> MessageLite?>()
+
+    /** Refusals a test asked for, by method: the gRPC status and what the server says. */
+    private val refusals = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, String>>()
+
+    /** What the rest of the network answers (a Mastodon instance, say); by default there is no such host. */
+    @Volatile var web: ((HttpRequest) -> HttpResponse?)? = null
+
+    fun on(method: String, handler: (Call) -> MessageLite?) { refusals.remove(method); answers[method] = handler }
+
+    fun refuse(method: String, message: String, code: Int = 3) { refusals[method] = code to message }
+
+    fun accept(method: String) { refusals.remove(method) }
+
+    fun count(method: String): Int = synchronized(calls) { calls.count { it.method == method } }
+
     fun called(method: String): Boolean = synchronized(calls) { calls.any { it.method == method } }
     fun last(method: String): Call = synchronized(calls) { calls.last { it.method == method } }
 
     override suspend fun send(request: HttpRequest): HttpResponse {
-        if (URI(request.url).host != HOST) throw NetworkException("no such host in the tests")
+        if (URI(request.url).host != HOST) return web?.invoke(request) ?: throw NetworkException("no such host in the tests")
         if (request.url.endsWith("/backend_host")) return HttpResponse(200, emptyMap(), HOST.toByteArray(), request.url)
         val call = received(request)
+        refusals[call.method]?.let { (code, message) ->
+            return HttpResponse(200, emptyMap(), frame(0x80, "grpc-status:$code\r\ngrpc-message:$message\r\n".toByteArray()), request.url)
+        }
         return HttpResponse(200, emptyMap(), frame(0, answer(call)) + frame(0x80, "grpc-status:0\r\n".toByteArray()), request.url)
     }
 
-    /** The only stream is the inbox's: what is in it, and then nothing new. */
+    /** What the inbox stream says after its first snapshot, as a test puts it there ([push]). */
+    private val frames = kotlinx.coroutines.channels.Channel<InboxOuterClass.InboxFrame>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+
+    /** The inbox is now [inbox]: the open stream says so. */
+    fun push(inbox: InboxOuterClass.Inbox) { frames.trySend(InboxOuterClass.InboxFrame.newBuilder().setCursor(at(0)).setSnapshot(inbox).build()) }
+
+    /** The only stream is the inbox's: what is in it, and then what a test [push]es. */
     override suspend fun open(request: HttpRequest, idleTimeoutMs: Long): HttpStream {
         if (URI(request.url).host != HOST) throw NetworkException("no such host in the tests")
         received(request)
@@ -62,7 +87,7 @@ class FakeServer : HttpTransport {
             private var sent = false
             override val status = 200
             override fun header(name: String): String? = null
-            override suspend fun read(): ByteArray? = if (sent) awaitCancellation() else frame(0, snapshot.toByteArray()).also { sent = true }
+            override suspend fun read(): ByteArray? = if (sent) frame(0, frames.receive().toByteArray()) else frame(0, snapshot.toByteArray()).also { sent = true }
             override fun close() {}
         }
     }
@@ -74,7 +99,12 @@ class FakeServer : HttpTransport {
 
     private fun frame(flag: Int, payload: ByteArray): ByteArray = GrpcWeb.requestBody(payload).also { it[0] = flag.toByte() }
 
-    private fun answer(call: Call): ByteArray = when (call.method) {
+    private fun answer(call: Call): ByteArray {
+        answers[call.method]?.let { return it(call)?.toByteArray() ?: ByteArray(0) }
+        return usual(call)
+    }
+
+    private fun usual(call: Call): ByteArray = when (call.method) {
         "GetServiceVersion" -> Federation.GetServiceVersionResponse.newBuilder().setVersion("1.2.3-test").build()
         "GetServerConfiguration" -> configuration
         "ConfigureServer" -> ServerConfigurationOuterClass.ServerConfiguration.parseFrom(call.body)

@@ -1,4 +1,4 @@
-module Shared.MyMediaPanel exposing (Model, Msg(..), Request(..), SelectionType(..), applyEdit, init, isOpen, subscriptions, update, view, viewEmbedded)
+module Shared.MyMediaPanel exposing (Model, Msg(..), Request(..), SelectionType(..), applyEdit, init, isOpen, menuPlace, subscriptions, update, view, viewEmbedded)
 
 {-| A single, app-wide "My Media" panel -- always scoped to one specific
 server (`targetHost`, same "resolve on demand rather than cache a live

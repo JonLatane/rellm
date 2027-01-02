@@ -1,7 +1,8 @@
 module Components.Pages.EventsPage exposing
-    ( EventsDisplayMode
+    ( EventsDisplayMode(..)
+    , EventsTab(..)
     , Model
-    , Msg
+    , Msg(..)
     , federatedAuthorsChanged
     , fromShared
     , init

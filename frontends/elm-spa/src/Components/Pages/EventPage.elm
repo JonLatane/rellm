@@ -1,6 +1,7 @@
 module Components.Pages.EventPage exposing
     ( Model
-    , Msg
+    , Msg(..)
+    , RsvpSettingEdit(..)
     , fromShared
     , init
     , occasionUrlChanged
@@ -3653,7 +3654,7 @@ occasionTimeView shared maybeAccount maybeEdit eventPost occasion =
 
 
 {-| The actual start/end `<input type="datetime-local">` pair, a timezone
-`<select>` (`CreateNewPanel.allTimezoneNames`, same dataset/convention as
+`<select>` (`CreateNewPanel.timezoneChoices`, same dataset/convention as
 `Shared.CreateNewPanel.timezoneField`), + Save/Cancel controls -- mirrors
 `Shared.CreateNewPanel.dateField`'s own `formatDateTimeLocalInput`/`onInput`
 round-trip (see `Msg.OccasionStartsAtChanged`/`OccasionEndsAtChanged` for the
@@ -3684,7 +3685,7 @@ occasionTimeEditFormView zone edit occasion =
                 (\name ->
                     option [ value name, selected (name == edit.pendingTimezone) ] [ text name ]
                 )
-                CreateNewPanel.allTimezoneNames
+                (CreateNewPanel.timezoneChoices edit.pendingTimezone)
             )
         , span [ class "event-occasion-edit-actions" ]
             [ button

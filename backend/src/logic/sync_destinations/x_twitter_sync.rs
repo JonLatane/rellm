@@ -43,7 +43,6 @@ use crate::models;
 use crate::protos::FederationInfo;
 use crate::schema::sync_destinations;
 
-const DEFAULT_API_BASE_URL: &str = "https://api.x.com";
 /// X's media upload endpoint only accepts up to 4 images per Tweet (or a single video/GIF instead
 /// -- not yet supported here, see the module doc).
 const MAX_MEDIA_ATTACHMENTS: usize = 4;
@@ -138,25 +137,6 @@ fn parse_token_response(body: &serde_json::Value) -> Result<TokenResponse, Statu
 /// token pair. `client_id`/`client_secret` are this Rellm server's own X Developer App
 /// credentials. `redirect_uri` must be byte-for-byte identical to the one the popup sent X's own
 /// authorize endpoint.
-pub fn exchange_x_twitter_code_for_token(
-    client_id: &str,
-    client_secret: &str,
-    code: &str,
-    code_verifier: &str,
-    redirect_uri: &str,
-) -> Result<(String, String, i64), Status> {
-    exchange_x_twitter_code_for_token_at(
-        DEFAULT_API_BASE_URL,
-        client_id,
-        client_secret,
-        code,
-        code_verifier,
-        redirect_uri,
-    )
-}
-
-/// Same as `exchange_x_twitter_code_for_token`, but against an arbitrary `base_url` -- lets specs point this
-/// at a local mock server instead of the real X API (see `factories::serve_x_twitter_api`).
 pub fn exchange_x_twitter_code_for_token_at(
     base_url: &str,
     client_id: &str,
@@ -196,16 +176,6 @@ pub fn exchange_x_twitter_code_for_token_at(
 /// Exchanges a `refresh_token` for a fresh access/refresh token pair -- X rotates the refresh token
 /// on every use (the old one is invalidated), so both must be persisted, not just the new access
 /// token. `client_id`/`client_secret` are this Rellm server's own X Developer App credentials.
-pub fn refresh_access_token(
-    client_id: &str,
-    client_secret: &str,
-    refresh_token: &str,
-) -> Result<(String, String, i64), Status> {
-    refresh_access_token_at(DEFAULT_API_BASE_URL, client_id, client_secret, refresh_token)
-}
-
-/// Same as `refresh_access_token`, but against an arbitrary `base_url` -- see
-/// `exchange_x_twitter_code_for_token_at`.
 pub fn refresh_access_token_at(
     base_url: &str,
     client_id: &str,
@@ -240,11 +210,6 @@ pub fn refresh_access_token_at(
 
 /// Looks up the connected account's own numeric user ID and `@username` off a fresh access token --
 /// used once on connect (`CreateSyncDestination`) to populate `XTwitterAccount.x_user_id`/`username`.
-pub fn get_me(access_token: &str) -> Result<(String, String), Status> {
-    get_me_at(DEFAULT_API_BASE_URL, access_token)
-}
-
-/// Same as `get_me`, but against an arbitrary `base_url` -- see `exchange_x_twitter_code_for_token_at`.
 pub fn get_me_at(base_url: &str, access_token: &str) -> Result<(String, String), Status> {
     let url = format!("{base_url}/2/users/me");
     let (status, body) = blocking_json_request(
@@ -287,19 +252,6 @@ pub fn get_me_at(base_url: &str, access_token: &str) -> Result<(String, String),
 /// persisting the refreshed pair back to `destination`'s row via `conn`. Returns the new Tweet's ID
 /// and its permalink (`https://x.com/{username}/status/{id}` -- X's API doesn't return one
 /// directly, but this form is stable/documented, so it's built rather than looked up).
-pub fn post_tweet(
-    destination: &models::SyncDestination,
-    message: &SyncMessage,
-    conn: &mut PgPooledConnection,
-) -> Result<(String, String), Status> {
-    let (client_id, client_secret) = server_x_twitter_app_credentials(conn)?;
-    post_tweet_at(DEFAULT_API_BASE_URL, &client_id, &client_secret, destination, message, conn)
-}
-
-/// Same as `post_tweet`, but against an arbitrary `base_url` -- see `exchange_x_twitter_code_for_token_at`.
-/// `client_id`/`client_secret` are threaded in explicitly (rather than reloaded from `conn` inside
-/// here) so specs can point them at test credentials without a real `server_x_twitter_app_credentials`
-/// row.
 pub fn post_tweet_at(
     base_url: &str,
     client_id: &str,

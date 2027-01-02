@@ -1,4 +1,4 @@
-module Components.PostReplies exposing (Model, Msg, ReplyLoadStatus, init, initStatic, refresh, shownPosts, subscriptions, update, updateStatic, view)
+module Components.PostReplies exposing (Model, Msg(..), ReplyLoadStatus, init, initStatic, refresh, shownPosts, subscriptions, update, updateStatic, view)
 
 {-| Threaded replies for a single Post (see `Pages.Post.PostId_`) -- the
 `Post` proto is itself recursive/graph-shaped via its own `replies` field (see

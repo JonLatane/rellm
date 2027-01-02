@@ -108,18 +108,13 @@ macro_rules! subdomain_rpc {
             .map(|h| h.0.clone());
         let scope = crate::logic::subdomains::resolve_subdomain(host.as_deref(), &mut conn)?;
         let inner = $request.into_inner();
-        let request_log = format!("{:?}", &inner);
         let result = $rpc(inner, &user.as_ref(), &scope, &mut conn);
-        let truncated_result = format!("{:?}", &result)
-            .chars()
-            .take(1000)
-            .collect::<String>();
         log::info!(
-            "Unauthenticated RPC: {}\tSubdomain: {:?}\tRequest: {:?}\tResult: {:?}",
+            "Unauthenticated RPC: {} user_id={:?} subdomain={} {}",
             stringify!($rpc),
-            scope.as_ref().map(|s| s.settings.subdomain.clone()),
-            request_log,
-            truncated_result
+            user.as_ref().map(|u| u.id),
+            scope.is_some(),
+            rpc_outcome(&result)
         );
         result.map(Response::new)
     }};

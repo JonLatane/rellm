@@ -1,4 +1,4 @@
-module Pages.UsernameOrCustomTab_.Followers exposing (Model, Msg, fromShared, page)
+module Pages.UsernameOrCustomTab_.Followers exposing (Model, Msg(..), fromShared, page)
 
 {-| `/:username[@host]/followers` -- the users following a user (looked up by
 (impermanent) username). Mirrors `Pages.UsernameOrCustomTab_.Posts` exactly

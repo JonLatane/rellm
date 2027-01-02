@@ -36,7 +36,7 @@ pub use update_market_subscription::{update_market_subscription, update_market_s
 
 
 mod make_market_purchase;
-pub use make_market_purchase::make_market_purchase;
+pub use make_market_purchase::{make_market_purchase, make_market_purchase_at};
 
 mod mark_fulfillment_notes_read;
 pub use mark_fulfillment_notes_read::mark_fulfillment_notes_read;

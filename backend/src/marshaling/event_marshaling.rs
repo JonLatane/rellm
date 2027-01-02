@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::mem::transmute;
 
 use super::{
     load_media_lookup, MediaLookup, ToI32Moderation, ToProtoId, ToProtoMarshalablePost,
@@ -289,7 +288,7 @@ impl ToProtoRsvpStatus for String {
 }
 impl ToProtoRsvpStatus for i32 {
     fn to_proto_rsvp_status(&self) -> Option<RsvpStatus> {
-        Some(unsafe { transmute::<i32, RsvpStatus>(*self) })
+        RsvpStatus::try_from(*self).ok()
     }
 }
 

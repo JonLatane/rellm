@@ -19,15 +19,11 @@ pub fn validate_user(user: &User) -> Result<(), Status> {
         .as_ref()
         .map(|a| &a.id)
         .to_db_opt_id_or_err("avatar_media_id")?;
-    match user.visibility.to_proto_visibility().unwrap() {
+    match user.visibility.to_proto_visibility().unwrap_or(Visibility::Unknown) {
         Visibility::Unknown => return Err(Status::new(Code::NotFound, "invalid_visibility")),
         _ => (),
     };
-    match user
-        .default_follow_moderation
-        .to_proto_moderation()
-        .unwrap()
-    {
+    match user.default_follow_moderation.to_proto_moderation().unwrap_or(Moderation::Unknown) {
         Moderation::Pending | Moderation::Unmoderated => (),
         _ => {
             return Err(Status::new(
@@ -71,7 +67,7 @@ pub fn validate_follow(follow: &Follow, validation_type: OperationType) -> Resul
     }
     match validation_type {
         OperationType::Update => {
-            match follow.target_user_moderation.to_proto_moderation().unwrap() {
+            match follow.target_user_moderation.to_proto_moderation().unwrap_or(Moderation::Unknown) {
                 Moderation::Approved | Moderation::Rejected => {}
                 _ => {
                     return Err(Status::new(

@@ -1,60 +1,6 @@
-#[macro_use]
-extern crate diesel;
-extern crate async_compression;
-extern crate bcrypt;
-extern crate bs58;
-extern crate diesel_migrations;
-extern crate dotenvy;
-extern crate env_logger;
-extern crate futures;
-extern crate itertools;
-extern crate log;
-extern crate prost_types;
-extern crate prost_wkt_types;
-extern crate regex;
-extern crate ring;
-extern crate rocket;
-extern crate rocket_async_compression;
-extern crate rocket_cache_response;
-extern crate serde;
-extern crate serde_json;
-extern crate tonic_web;
-extern crate uuid;
-#[macro_use]
-extern crate lazy_static;
-extern crate awscreds;
-// extern crate awsregion;
-extern crate bytes;
-extern crate ico;
-extern crate percent_encoding;
-extern crate rand;
-extern crate s3;
-extern crate tempfile;
-extern crate tokio_stream;
-
-pub mod auth;
-pub mod critical;
-pub mod db_connection;
-/// The library's own, not a second copy: what it records is process-wide, and the library's `init_service_logging` starts it.
-pub use ::rellm::failures;
-pub mod rellm_service;
-pub mod logic;
-pub mod marshaling;
-pub mod object_storage_connection;
-pub mod models;
-pub mod internal_protos;
-pub mod protos;
-pub mod rpcs;
-pub mod schema;
-pub mod servers;
-pub mod web;
-pub mod web_push;
-
-use ::rellm::{bind_address, env_var, init_crypto, init_service_logging, report_error};
-use diesel::*;
 use futures::future::join_all;
-use marshaling::ToProtoServerConfiguration;
-use servers::{public_ports, start_public_servers, start_rocket_internal};
+use rellm::servers::{public_ports, start_public_servers, start_rocket_internal};
+use rellm::{db_connection, init_crypto, init_service_logging, logic, models, object_storage_connection, rpcs};
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
@@ -137,7 +83,7 @@ Supported flags:
     );
 
     let tempdir = Arc::new(tempfile::tempdir().map_err(|e| {
-        log::error!("Failed to create tempdir: {:?}", crate::logic::log_redaction::safe_error(&e));
+        log::error!("Failed to create tempdir: {:?}", logic::log_redaction::safe_error(&e));
         e
     })?);
 
@@ -153,21 +99,21 @@ Supported flags:
     let mut conn = pool
         .get()
         .expect("Failed to get connection trying to load server configuration");
-    let server_configuration_model: models::ServerConfiguration =
+    let server_configuration: models::ServerConfiguration =
         rpcs::get_server_configuration_model(&mut conn)
             .or_else(|_| {
                 log::warn!("Failed to load server configuration, regenerating...");
                 rpcs::create_default_server_configuration(&mut conn)
             })
             .expect("Failed to load or regenerate server configuration");
-    let server_configuration: protos::ServerConfiguration = server_configuration_model.to_proto();
 
     // Start loading (downloading, the first time) the embedding model for semantic search now, on a
     // background thread, so the first search doesn't have to wait for it -- see
     // `logic::embeddings::server_embedder`. Searches are full-text until it's ready.
     logic::embeddings::apply_semantic_search_setting(&mut conn);
 
-    log::info!("Loaded server configuration: {:?}", &server_configuration);
+    // (Never the configuration itself: it holds the server's keys and passwords.)
+    log::info!("Loaded server configuration {}", server_configuration.id);
 
     // Port 443 (once there is a certificate), 80 and (unless --no-port-8000) 8000: the website and gRPC on each. See `servers::front`.
     let mut handles: Vec<JoinHandle<()>> = vec![

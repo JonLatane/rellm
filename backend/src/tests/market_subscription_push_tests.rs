@@ -633,3 +633,121 @@ fn the_all_admin_listing_returns_every_type_while_the_fulfillment_listing_stays_
         Ok(())
     });
 }
+
+/// Nobody has anything to do for what the system grants by itself, so its chat never moves a status.
+#[test]
+fn every_kind_of_subscription_has_a_chat_but_only_hosting_has_a_status() {
+    use market_subscription::Details;
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let (buyer, admin, hosting) = setup(conn, "mkt_chat_kinds");
+        let chat = |details: &Details| match details {
+            Details::MediaStorageSubscriptionDetails(d) => (d.fulfillment_status, d.fulfillment_notes.clone()),
+            Details::AiGrantSubscriptionDetails(d) => (d.fulfillment_status, d.fulfillment_notes.clone()),
+            Details::RellmHostingSubscriptionDetails(d) => (d.fulfillment_status, d.fulfillment_notes.clone()),
+            Details::PermissionsAccessSubscriptionDetails(d) => (d.fulfillment_status, d.fulfillment_notes.clone()),
+            Details::SubdomainSubscriptionDetails(d) => (d.fulfillment_status, d.fulfillment_notes.clone()),
+        };
+        let note = |status: FulfillmentStatus| {
+            vec![FulfillmentNote {
+                user_id: admin.id.to_proto_id(),
+                note: "Enjoy!".to_string(),
+                fulfillment_status: status as i32,
+                created_at: None,
+            }]
+        };
+        type WithNotes = fn(Vec<FulfillmentNote>) -> Details;
+        let kinds: [(PurchaseType, WithNotes); 4] = [
+            (PurchaseType::MediaStorage, |fulfillment_notes| {
+                Details::MediaStorageSubscriptionDetails(MediaStorageSubscriptionDetails { fulfillment_notes, ..Default::default() })
+            }),
+            (PurchaseType::AiGrants, |fulfillment_notes| {
+                Details::AiGrantSubscriptionDetails(AiGrantSubscriptionDetails { fulfillment_notes, ..Default::default() })
+            }),
+            (PurchaseType::PermissionsAccess, |fulfillment_notes| {
+                Details::PermissionsAccessSubscriptionDetails(PermissionsAccessSubscriptionDetails { fulfillment_notes, ..Default::default() })
+            }),
+            (PurchaseType::Subdomain, |fulfillment_notes| {
+                Details::SubdomainSubscriptionDetails(SubdomainSubscriptionDetails { fulfillment_notes, ..Default::default() })
+            }),
+        ];
+        for (kind, with_notes) in kinds {
+            let row = models::insert_market_subscription(
+                &models::NewMarketSubscription {
+                    buyer_id: buyer.id,
+                    product_id: hosting.product_id,
+                    product_type: kind.to_string_purchase_type(),
+                    period: PurchasePeriod::Annual.to_string_purchase_period(),
+                    amount: 100,
+                    currency: 840,
+                    details: match with_notes(vec![]) {
+                        Details::MediaStorageSubscriptionDetails(d) => serde_json::to_value(d),
+                        Details::AiGrantSubscriptionDetails(d) => serde_json::to_value(d),
+                        Details::PermissionsAccessSubscriptionDetails(d) => serde_json::to_value(d),
+                        Details::SubdomainSubscriptionDetails(d) => serde_json::to_value(d),
+                        Details::RellmHostingSubscriptionDetails(d) => serde_json::to_value(d),
+                    }
+                    .unwrap(),
+                    renews_at: None,
+                    stripe_customer_id: None,
+                    stripe_payment_method_id: None,
+                },
+                conn,
+            )
+            .unwrap();
+            let request = |details: Option<Details>| MarketSubscription { id: row.id.to_proto_id(), details, ..Default::default() };
+            let refused = |details: Option<Details>, conn: &mut Conn| {
+                update_market_subscription(request(details), &admin, conn).unwrap_err().message().to_string()
+            };
+            assert_eq!(
+                refused(Some(with_notes(note(FulfillmentStatus::InProgress))), conn),
+                "fulfillment_status_is_automatic_for_this_type",
+                "{kind:?}"
+            );
+            assert_eq!(refused(None, conn), "subscription_details_required");
+            let hosting_details = Details::RellmHostingSubscriptionDetails(Default::default());
+            assert_eq!(refused(Some(hosting_details), conn), "subscription_details_type_mismatch");
+
+            let updated = update_market_subscription(request(Some(with_notes(note(FulfillmentStatus::Fulfilled)))), &admin, conn)?;
+            let (status, notes) = chat(updated.details.as_ref().unwrap());
+            assert_eq!(status, FulfillmentStatus::Fulfilled as i32, "{kind:?}");
+            assert_eq!(notes.iter().map(|n| n.note.as_str()).collect::<Vec<_>>(), ["Enjoy!"], "{kind:?}");
+        }
+
+        // Hosting is set up by hand, and its notes say how far that is.
+        let move_to = |status: FulfillmentStatus| MarketSubscription {
+            id: hosting.id.to_proto_id(),
+            details: Some(Details::RellmHostingSubscriptionDetails(RellmHostingSubscriptionDetails {
+                fulfillment_notes: note(status),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let updated = update_market_subscription(move_to(FulfillmentStatus::InProgress), &admin, conn)?;
+        assert_eq!(chat(updated.details.as_ref().unwrap()).0, FulfillmentStatus::InProgress as i32);
+        Ok(())
+    });
+}
+
+#[test]
+fn a_product_has_a_known_kind_and_period_and_a_price() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let admin = admin(conn, "mkt_product_checks");
+        let product = hosting_product(conn, &admin);
+        for (request, message) in [
+            (MarketProduct { r#type: 99, ..product.clone() }, "invalid_type"),
+            (MarketProduct { period: 99, ..product.clone() }, "invalid_period"),
+            (MarketProduct { amount: 0, ..product.clone() }, "amount_required"),
+            (MarketProduct { currency: 0, ..product.clone() }, "currency_required"),
+        ] {
+            let refused = create_market_product(request.clone(), &admin, conn).unwrap_err();
+            assert_eq!((refused.code(), refused.message()), (tonic::Code::InvalidArgument, message));
+            if message.ends_with("_required") {
+                let refused = crate::rpcs::update_market_product(request, &admin, conn).unwrap_err();
+                assert_eq!((refused.code(), refused.message()), (tonic::Code::InvalidArgument, message));
+            }
+        }
+        Ok(())
+    });
+}

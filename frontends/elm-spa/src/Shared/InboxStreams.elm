@@ -1,6 +1,6 @@
 module Shared.InboxStreams exposing
     ( Model
-    , Msg
+    , Msg(..)
     , Update
     , backoffMillis
     , init

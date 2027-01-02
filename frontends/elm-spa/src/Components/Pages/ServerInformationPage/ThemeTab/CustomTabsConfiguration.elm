@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.ThemeTab.CustomTabsConfiguration exposing (Model, Msg, applySharedMsg, init, subscriptions, update, view)
+module Components.Pages.ServerInformationPage.ThemeTab.CustomTabsConfiguration exposing (CustomTabsEdit, Model, Msg(..), applyCustomTabs, applySharedMsg, applyTabStyle, init, subscriptions, update, view)
 
 {-| The "Navigation Tabs" section of `Components.Pages.ServerInformationPage.ThemeTab` -- a
 horizontally-scrolling strip previewing `UI.headerNav`'s own tab layout (`Home`, plus one chip per

@@ -17,4 +17,4 @@ mod revoke_ai_provider;
 pub use revoke_ai_provider::revoke_ai_provider;
 
 mod generate_media;
-pub use generate_media::generate_media;
+pub use generate_media::{ImageApis, generate_media, generate_media_at};

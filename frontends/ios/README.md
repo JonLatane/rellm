@@ -264,8 +264,10 @@ raster) -- the app asks for the server's `large` converted size and shows the bu
 
 * **Test core (Linux)** -- `swift test` in a `swift:6.2` container.
 * **UI tests** -- opens the app in an iPhone simulator and goes through its tabs, the Accounts panel, Messages, Starred and the
-  composer (`UITests/`, scheme `RellmUITests`), on the made-up accounts and the Rellm brand's live server. They check the app's own
-  controls, never what the server has to show. TestFlight uploads don't wait for it. On a Mac:
+  composer (`UITests/`, scheme `RellmUITests`). `SmokeTests` run on the made-up accounts and the Rellm brand's live server, so they
+  check the app's own controls, never what the server has to show. `CannedUITests` go through the rest of the screens on a made-up
+  world served inside the app (`-RellmCannedServer 1`, `RellmCore/CannedServer.swift`, Debug builds only): nothing leaves the
+  device, so they can read fixed content and write freely. A new screen gets its data there. TestFlight uploads don't wait for it. On a Mac:
   `scripts/generate.sh && xcodebuild test -project Rellm.xcodeproj -scheme RellmUITests -destination 'platform=iOS Simulator,name=<an iPhone>'`.
 * **Build `<brand>`** (the `xcode-27` runner image: macOS 27, Xcode 27) -- generates the project, runs the tests, builds unsigned for the iOS
   Simulator and for the Mac (Catalyst). Needs no secrets; runs on PRs.

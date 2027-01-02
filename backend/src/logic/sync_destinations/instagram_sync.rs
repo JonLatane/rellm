@@ -6,7 +6,7 @@
 
 use tonic::{Code, Status};
 
-use super::facebook_sync::{graph_get, graph_post, DEFAULT_GRAPH_API_BASE_URL, GRAPH_API_VERSION};
+use super::facebook_sync::{graph_get, graph_post, GRAPH_API_VERSION};
 use crate::logic::SyncMessage;
 use crate::models;
 
@@ -14,15 +14,6 @@ use crate::models;
 /// the same long-lived Page token `connect_facebook_page` returns) -- required before posting to
 /// Instagram, since posting piggybacks on the linked Page's token rather than a separate Instagram
 /// login. Returns `(instagram_business_account_id, username)`.
-pub fn get_linked_instagram_business_account(
-    page_access_token: &str,
-    page_id: &str,
-) -> Result<(String, String), Status> {
-    get_linked_instagram_business_account_at(DEFAULT_GRAPH_API_BASE_URL, page_access_token, page_id)
-}
-
-/// Same as `get_linked_instagram_business_account`, but against an arbitrary `base_url` -- see
-/// `connect_facebook_page_at`.
 pub fn get_linked_instagram_business_account_at(
     base_url: &str,
     page_access_token: &str,
@@ -68,15 +59,6 @@ pub fn get_linked_instagram_business_account_at(
 /// 2-step flow otherwise: create a media container (`/media`) from the first media URL + caption,
 /// then publish it (`/media_publish`), then fetch the published media's real `permalink` (the
 /// publish step only returns an opaque ID, not a link). Returns `(media_id, permalink)`.
-pub fn post_to_instagram(
-    destination: &models::SyncDestination,
-    message: &SyncMessage,
-) -> Result<(String, String), Status> {
-    post_to_instagram_at(DEFAULT_GRAPH_API_BASE_URL, destination, message)
-}
-
-/// Same as `post_to_instagram`, but against an arbitrary `base_url` -- see
-/// `connect_facebook_page_at`.
 pub fn post_to_instagram_at(
     base_url: &str,
     destination: &models::SyncDestination,

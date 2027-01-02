@@ -18,6 +18,8 @@ module Shared.Federation.Bluesky exposing
     , feedPageDecoder
     , deletePost
     , editPost
+    , keptMentions
+    , searchDecoder
     , fetchEditSource
     , withinEditWindow
     , richText

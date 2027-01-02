@@ -1,6 +1,6 @@
 module Components.TagApprovals exposing
     ( Model
-    , Msg
+    , Msg(..)
     , empty
     , pendingCount
     , sync

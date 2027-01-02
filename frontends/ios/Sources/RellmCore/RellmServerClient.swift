@@ -51,6 +51,10 @@ struct URLSessionTransport: HTTPTransport {
     }
 
     func send(_ request: URLRequest, privateApproved: Bool) async throws -> (Data, HTTPURLResponse) {
+        #if DEBUG
+            // The UI tests' made-up world (`CannedServer`): answered here, nothing is sent.
+            if let canned = CannedServer.active { return canned.respond(to: request) }
+        #endif
         let route = route(privateApproved)
         try await checkAddress(of: request, route: route, privateApproved: privateApproved)
         do {
@@ -136,6 +140,9 @@ extension URLSessionTransport {
         /// A stream follows no redirect to another authority (it carries credentials), and is judged by the same address rules as
         /// a unary request.
         func stream(_ request: URLRequest, privateApproved: Bool) async throws -> (HTTPURLResponse, AsyncThrowingStream<[UInt8], Error>) {
+            #if DEBUG
+                if let canned = CannedServer.active { return canned.stream(request) }
+            #endif
             let route = route(privateApproved)
             try await checkAddress(of: request, route: route, privateApproved: privateApproved)
             do {

@@ -15,7 +15,7 @@ pub fn validate_group(group: &Group) -> Result<(), Status> {
             avatar.id.to_db_id_or_err("avatar.id")?;
         }
     };
-    match group.visibility.to_proto_visibility().unwrap() {
+    match group.visibility.to_proto_visibility().unwrap_or(Visibility::Unknown) {
         Visibility::Unknown => {
             return Err(Status::new(Code::InvalidArgument, "invalid_visibility"))
         }
@@ -107,11 +107,11 @@ pub fn validate_membership(
             }
         };
     }
-    match membership.group_moderation.to_proto_moderation().unwrap() {
+    match membership.group_moderation.to_proto_moderation().unwrap_or(Moderation::Unknown) {
         Moderation::Unmoderated | Moderation::Pending => {}
         _ => return Err(Status::new(Code::Internal, "invalid_group_moderation")),
     };
-    match membership.user_moderation.to_proto_moderation().unwrap() {
+    match membership.user_moderation.to_proto_moderation().unwrap_or(Moderation::Unknown) {
         Moderation::Unmoderated | Moderation::Pending => {}
         _ => return Err(Status::new(Code::Internal, "invalid_user_moderation")),
     };

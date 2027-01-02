@@ -1,4 +1,4 @@
-module Components.Mastodon.MastodonPostPage exposing (Model, Msg, fromShared, init, subscriptions, title, update, view)
+module Components.Mastodon.MastodonPostPage exposing (Model, Msg(..), fromShared, init, subscriptions, title, update, view)
 
 {-| A single Mastodon post (status). No visibility/moderation/sync-destination affordances (none of that makes
 sense for a post Rellm doesn't own), but with a connected Mastodon account the viewer can reply to it and to

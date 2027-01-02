@@ -298,7 +298,7 @@ fn upsert_rsvp_impl(
                     .map_err(|_e| Status::new(Code::InvalidArgument, "invalid_number_of_guests"))?;
                 rsvp.public_note = request.public_note;
                 rsvp.private_note = request.private_note;
-                rsvp.status = request.status.to_string_rsvp_status();
+                rsvp.status = request.status.to_proto_rsvp_status().unwrap_or(RsvpStatus::Interested).to_string_rsvp_status();
             }
 
             // Only an RSVP that newly counts (or grows) is checked, so an unrelated edit (a note)
@@ -325,6 +325,10 @@ fn upsert_rsvp_impl(
             Ok((rsvp, author).to_proto(true, true, lookup.as_ref()))
         }
         None => {
+            // (Nobody answers for somebody else, the event's owner aside: the same rule as for changing an RSVP.)
+            if !is_own_rsvp && !is_event_owner && !is_anonymous {
+                return Err(Status::new(Code::PermissionDenied, "cannot_create_rsvp"));
+            }
             // Existing RSVPs can still be changed (e.g. to "not going") after RSVPs are switched
             // off; only new ones are refused.
             let (allows_rsvps, allows_anonymous_rsvps) =

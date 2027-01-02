@@ -1,4 +1,4 @@
-module Pages.User.UserId_.Posts exposing (Model, Msg, fromShared, page)
+module Pages.User.UserId_.Posts exposing (Model, Msg(..), fromShared, page)
 
 {-| `/user/:id[@host]/posts` -- one user's own posts, looked up by (permanent)
 id. Resolves the `User` first via `Components.Users.Resolver` (same as

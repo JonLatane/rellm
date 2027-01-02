@@ -28,6 +28,15 @@ pub fn renew_subscriptions_of_type(
     purchase_type: PurchaseType,
     conn: &mut PgPooledConnection,
 ) -> Result<(), Status> {
+    renew_subscriptions_of_type_at(stripe_payments::DEFAULT_BASE_URL, purchase_type, conn)
+}
+
+/// `stripe_url` is only ever something else than Stripe's own in specs.
+pub fn renew_subscriptions_of_type_at(
+    stripe_url: &str,
+    purchase_type: PurchaseType,
+    conn: &mut PgPooledConnection,
+) -> Result<(), Status> {
     let (apple_billed, due): (Vec<_>, Vec<_>) =
         models::get_due_market_subscriptions(&purchase_type.to_string_purchase_type(), conn)?
             .into_iter()
@@ -67,7 +76,7 @@ pub fn renew_subscriptions_of_type(
     };
 
     for subscription in due {
-        if let Err(e) = renew_one(purchase_type, &subscription, &stripe_config, conn) {
+        if let Err(e) = renew_one(stripe_url, purchase_type, &subscription, &stripe_config, conn) {
             log::error!(
                 "Failed to renew market subscription {} (buyer {}): {:?} -- ending subscription",
                 subscription.id,
@@ -81,6 +90,7 @@ pub fn renew_subscriptions_of_type(
 }
 
 fn renew_one(
+    stripe_url: &str,
     purchase_type: PurchaseType,
     subscription: &models::MarketSubscription,
     stripe_config: &StripeConfig,
@@ -97,7 +107,7 @@ fn renew_one(
     let currency = stripe_payments::currency_code(subscription.currency as u32)?;
 
     let result = stripe_payments::create_off_session_payment_intent_at(
-        stripe_payments::DEFAULT_BASE_URL,
+        stripe_url,
         &stripe_config.stripe_secret_key,
         stripe_payments::OffSessionPaymentIntentParams {
             customer_id,
@@ -114,7 +124,7 @@ fn renew_one(
     // it just means this MarketPayment's `method` goes unset (same as any other resolution
     // failure -- see `marshaling::method_json_to_market_payment_method`'s own doc).
     let method_json = stripe_payments::get_payment_method_card_at(
-        stripe_payments::DEFAULT_BASE_URL,
+        stripe_url,
         &stripe_config.stripe_secret_key,
         &payment_method_id,
     )

@@ -2,7 +2,7 @@ module UI.FlipTracker exposing
     ( Config
     , Entry
     , Item
-    , Msg
+    , Msg(..)
     , Tracker
     , init
     , innerAttributes

@@ -16,7 +16,7 @@ pub async fn delete_unowned_media(
         .load::<models::Media>(conn)?;
 
     for media in unowned_media.iter() {
-        log::info!("Deleting Media: {:?}", media);
+        log::info!("Deleting Media {}", media.id);
         let posts = posts::table
             .filter(posts::media.contains(vec![media.id]))
             .select(models::POST_COLUMNS)
@@ -41,7 +41,7 @@ pub async fn delete_unowned_media(
             }
         }
         delete(media::table.find(media.id)).execute(conn)?;
-        log::info!("Deleted Media: {:?}", media);
+        log::info!("Deleted Media {}", media.id);
     }
     Ok(())
 }

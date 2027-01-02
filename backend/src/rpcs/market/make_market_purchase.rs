@@ -20,6 +20,16 @@ pub fn make_market_purchase(
     current_user: &models::User,
     conn: &mut PgPooledConnection,
 ) -> Result<MakeMarketPurchaseResponse, Status> {
+    make_market_purchase_at(stripe_payments::DEFAULT_BASE_URL, request, current_user, conn)
+}
+
+/// `stripe_url` is only ever something else than Stripe's own in specs.
+pub fn make_market_purchase_at(
+    stripe_url: &str,
+    request: MakeMarketPurchaseRequest,
+    current_user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<MakeMarketPurchaseResponse, Status> {
     let server_configuration = get_server_configuration_proto(conn)?;
     // `market_settings.enabled` is the admin's own "is Market open at all" toggle (see that
     // field's own proto doc) -- checked first, ahead of everything product-specific, since an
@@ -159,7 +169,7 @@ pub fn make_market_purchase(
     }).flatten();
 
     let checkout_url = stripe_payments::create_checkout_session_at(
-        stripe_payments::DEFAULT_BASE_URL,
+        stripe_url,
         &stripe_config.stripe_secret_key,
         stripe_payments::CreateCheckoutSessionParams {
             line_item: stripe_payments::CheckoutLineItem {

@@ -23,6 +23,7 @@ pub fn delete_post_sync_destination(
             Permission::SyncPostsToMastodon,
             Permission::SyncPostsToBluesky,
             Permission::SyncPostsToXTwitter,
+            Permission::SyncPostsToThreads,
             Permission::Admin,
         ],
     )?;

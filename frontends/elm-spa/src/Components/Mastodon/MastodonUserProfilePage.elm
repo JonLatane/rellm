@@ -1,4 +1,4 @@
-module Components.Mastodon.MastodonUserProfilePage exposing (Model, Msg, fromShared, init, subscriptions, title, update, view)
+module Components.Mastodon.MastodonUserProfilePage exposing (Model, Msg(..), fromShared, init, subscriptions, title, update, view)
 
 {-| A single Mastodon account's profile, -- avatar/display name/bio/follower-and-following
 counts, plus that account's own authored posts (embedding `Components.Pages.PostsPage`, scoped to

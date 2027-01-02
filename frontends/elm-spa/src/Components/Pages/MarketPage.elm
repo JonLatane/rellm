@@ -1,4 +1,4 @@
-module Components.Pages.MarketPage exposing (Model, Msg, fromShared, init, subscriptions, update, view)
+module Components.Pages.MarketPage exposing (Model, Msg(..), fromShared, init, subscriptions, update, view)
 
 {-| `/market` -- Rellm's Stripe-backed marketplace (`market.proto`). Lists every non-delisted
 `MarketProduct` on `Model.host` (an Admin _on that host_ additionally sees delisted ones, per

@@ -1,6 +1,6 @@
 module UI.Drag exposing
     ( Config
-    , Msg
+    , Msg(..)
     , Output(..)
     , State
     , applySlides

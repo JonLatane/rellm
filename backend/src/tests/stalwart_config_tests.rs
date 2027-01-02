@@ -1,9 +1,6 @@
 //! Specs for `web::email::stalwart_receiving_enabled` -- the gate on whether the internal-only
 //! `POST :27705/email` MTA Hook endpoint accepts mail at all (see that module's own doc and
-//! `docs/contact_integrations.md`'s Email section). Lives here (not in `web/email.rs` itself)
-//! because `src/tests` (and its `crate::tests::factories` helpers) is only ever compiled into the
-//! `rellm` lib target, but `web/email.rs` is also compiled as part of `main.rs`'s own duplicate
-//! module tree for the `rellm` bin -- a test there can't reach `crate::tests::factories`.
+//! `docs/contact_integrations.md`'s Email section).
 
 use diesel::prelude::*;
 

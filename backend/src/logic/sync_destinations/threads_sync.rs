@@ -30,7 +30,6 @@ use crate::logic::http_client::blocking_json_request;
 use crate::logic::SyncMessage;
 use crate::models;
 
-const DEFAULT_BASE_URL: &str = "https://graph.threads.net";
 const API_VERSION: &str = "v1.0";
 
 /// Derives the Threads OAuth popup's `redirect_uri` -- the frontend's popup sends this exact
@@ -67,17 +66,6 @@ pub fn threads_redirect_uri(conn: &mut PgPooledConnection) -> Result<String, Sta
 /// rides on the same Meta App). `redirect_uri` must be byte-for-byte identical to the one the
 /// popup sent Threads' own authorize endpoint (OAuth requires an exact match between the authorize
 /// and token-exchange calls).
-pub fn exchange_code_for_token(
-    app_id: &str,
-    app_secret: &str,
-    code: &str,
-    redirect_uri: &str,
-) -> Result<(String, String), Status> {
-    exchange_code_for_token_at(DEFAULT_BASE_URL, app_id, app_secret, code, redirect_uri)
-}
-
-/// Same as `exchange_code_for_token`, but against an arbitrary `base_url` -- lets specs point this
-/// at a local mock server instead of the real Threads API (see `factories::serve_threads_api`).
 pub fn exchange_code_for_token_at(
     base_url: &str,
     app_id: &str,
@@ -132,12 +120,6 @@ pub fn exchange_code_for_token_at(
 
 /// Exchanges a short-lived Threads access token for a long-lived one (~60 day expiry -- see the
 /// module doc). `app_secret` is this Rellm server's own Facebook App Secret.
-pub fn exchange_long_lived_token(app_secret: &str, short_lived_token: &str) -> Result<String, Status> {
-    exchange_long_lived_token_at(DEFAULT_BASE_URL, app_secret, short_lived_token)
-}
-
-/// Same as `exchange_long_lived_token`, but against an arbitrary `base_url` -- see
-/// `exchange_code_for_token_at`.
 pub fn exchange_long_lived_token_at(
     base_url: &str,
     app_secret: &str,
@@ -175,11 +157,6 @@ pub fn exchange_long_lived_token_at(
 
 /// Looks up `threads_user_id`'s `@username`, populated into `ThreadsAccount.username` when a
 /// connection is made.
-pub fn get_username(access_token: &str, threads_user_id: &str) -> Result<String, Status> {
-    get_username_at(DEFAULT_BASE_URL, access_token, threads_user_id)
-}
-
-/// Same as `get_username`, but against an arbitrary `base_url` -- see `exchange_code_for_token_at`.
 pub fn get_username_at(
     base_url: &str,
     access_token: &str,
@@ -215,14 +192,6 @@ pub fn get_username_at(
 /// flow: create a media container (`media_type=TEXT`/`IMAGE`/`VIDEO` depending on `message.media`),
 /// publish it, then fetch the published post's real `permalink` (the publish step only returns an
 /// opaque ID) -- mirrors `instagram_sync::post_to_instagram`'s shape. Returns `(post_id, permalink)`.
-pub fn post_thread(
-    destination: &models::SyncDestination,
-    message: &SyncMessage,
-) -> Result<(String, String), Status> {
-    post_thread_at(DEFAULT_BASE_URL, destination, message)
-}
-
-/// Same as `post_thread`, but against an arbitrary `base_url` -- see `exchange_code_for_token_at`.
 pub fn post_thread_at(
     base_url: &str,
     destination: &models::SyncDestination,

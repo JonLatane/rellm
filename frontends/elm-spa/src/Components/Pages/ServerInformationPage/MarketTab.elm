@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.MarketTab exposing (Model, Msg, activated, init, update, view)
+module Components.Pages.ServerInformationPage.MarketTab exposing (Model, Msg(..), activated, applyAppleConfig, applyMarketSettings, applyStripeConfig, init, update, view)
 
 {-| The Market tab of `Components.Pages.ServerInformationPage` -- Stripe (`StripeConfig`, the
 payment processor credentials Rellm's Market checkout/webhook flow uses) and Market

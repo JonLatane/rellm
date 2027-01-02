@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.ServerStatusTab exposing (Model, Msg, activated, failureTitle, init, kindLabel, occurrencesLabel, update, view)
+module Components.Pages.ServerInformationPage.ServerStatusTab exposing (Model, Msg(..), activated, failureTitle, init, kindLabel, occurrencesLabel, update, view)
 
 {-| The Status tab of `Components.Pages.ServerInformationPage`, for admins only: the panics and errors the server recorded
 (`GetServerFailures`), each saying whether it came from the API, the website, a background job or the server's own tasks.

@@ -1,5 +1,5 @@
 //! `logic::chunked_uploads` against the test database and object storage. Its HTTP side (`web::media_uploads`) is covered by
-//! `e2e/media_upload.cjs`.
+//! `web_upload_tests` and `e2e/media_upload.cjs`.
 
 use std::time::{Duration, SystemTime};
 

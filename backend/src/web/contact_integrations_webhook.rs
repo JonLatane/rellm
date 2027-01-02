@@ -321,9 +321,7 @@ async fn handle_stop(from: &str, text: &str, conn: &mut PgPooledConnection) -> S
     }
 }
 
-// Pure crypto/parsing specs only -- no DB access, so (unlike `src/tests/stalwart_config_tests.rs`)
-// these are safe to keep in this file despite it being compiled into both the lib and (via
-// `main.rs`'s own duplicate module tree) the `rellm` bin.
+// Pure crypto/parsing specs only, no DB access.
 #[cfg(test)]
 mod tests {
     use super::*;

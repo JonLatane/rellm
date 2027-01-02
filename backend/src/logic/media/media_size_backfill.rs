@@ -22,9 +22,10 @@ use crate::schema::media;
 const BATCH_SIZE: i64 = 50;
 
 /// `Media` rows with at least one `sizes` entry still holding the migration's `0` byte-count
-/// placeholder.
-fn media_pending_size_backfill(conn: &mut PgPooledConnection, limit: i64) -> QueryResult<Vec<Media>> {
+/// placeholder. Paged by `id`: a row whose object is gone keeps its `0`, and must not be asked about forever.
+fn media_pending_size_backfill(conn: &mut PgPooledConnection, after_id: i64, limit: i64) -> QueryResult<Vec<Media>> {
     media::table
+        .filter(media::id.gt(after_id))
         .filter(sql::<Bool>(r#"sizes @> '[{"size_bytes": 0}]'::jsonb"#))
         .order(media::id.asc())
         .limit(limit)
@@ -76,6 +77,7 @@ async fn backfill_media(item: &Media, bucket: &Bucket, conn: &mut PgPooledConnec
 pub async fn run_media_size_backfill(pool: crate::db_connection::PgPool, bucket: std::sync::Arc<Bucket>) {
     log::info!("media_size_backfill: starting...");
     let mut total = 0;
+    let mut after_id = 0;
     loop {
         let mut conn = match pool.get() {
             Ok(conn) => conn,
@@ -84,16 +86,17 @@ pub async fn run_media_size_backfill(pool: crate::db_connection::PgPool, bucket:
                 return;
             }
         };
-        let pending = match media_pending_size_backfill(&mut conn, BATCH_SIZE) {
+        let pending = match media_pending_size_backfill(&mut conn, after_id, BATCH_SIZE) {
             Ok(pending) => pending,
             Err(e) => {
                 log::error!("media_size_backfill: failed to load pending Media: {:?}", crate::logic::log_redaction::safe_error(&e));
                 return;
             }
         };
-        if pending.is_empty() {
+        let Some(last) = pending.last() else {
             break;
-        }
+        };
+        after_id = last.id;
         for item in &pending {
             if let Err(e) = backfill_media(item, &bucket, &mut conn).await {
                 log::error!("media_size_backfill: failed to backfill Media {}: {:?}", item.id, crate::logic::log_redaction::safe_error(&e));

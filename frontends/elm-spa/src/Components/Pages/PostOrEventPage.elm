@@ -1,6 +1,6 @@
 module Components.Pages.PostOrEventPage exposing
     ( Model
-    , Msg
+    , Msg(..)
     , federatedPostOf
     , fromShared
     , init

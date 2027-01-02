@@ -1,4 +1,4 @@
-module Pages.User.UserId_.Following exposing (Model, Msg, fromShared, page)
+module Pages.User.UserId_.Following exposing (Model, Msg(..), fromShared, page)
 
 {-| `/user/:id[@host]/following` -- the users a user (looked up by
 (permanent) id) is following. Mirrors `Pages.User.UserId_.Posts` exactly --

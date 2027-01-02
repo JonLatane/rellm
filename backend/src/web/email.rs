@@ -270,11 +270,14 @@ pub async fn create_email_message(
     // apart) for a single actual email, not just on a genuine retry-after-failure. Without this,
     // the second call's `UniqueViolation` branch would reuse the already-stored row but still push
     // a second, duplicate notification for it.
-    let (message, is_fresh) = match insert_into(messages::table)
-        .values(&new_message)
-        .returning(MESSAGE_COLUMNS)
-        .get_result::<models::Message>(&mut conn)
-    {
+    // (In a transaction of its own, so that a caller's -- a spec's -- survives the unique violation below.)
+    let inserted = conn.transaction(|conn| {
+        insert_into(messages::table)
+            .values(&new_message)
+            .returning(MESSAGE_COLUMNS)
+            .get_result::<models::Message>(conn)
+    });
+    let (message, is_fresh) = match inserted {
         Ok(message) => (message, true),
         // Stalwart retries delivery on transient failure -- a unique violation here means we've
         // already stored this Message-ID, so treat it as success and reuse the existing row
@@ -339,6 +342,10 @@ pub async fn create_email_message(
             messaging_group_id,
             message.id,
         );
+    } else if let Some(duplicate) = new_message.email_object_storage_path {
+        // The stored Message has its own copy of this email: nothing would ever reclaim this one. Best-effort.
+        drop(conn);
+        state.bucket.delete_object(&duplicate).await.ok();
     }
 
     Ok(RawJson(
@@ -415,11 +422,7 @@ pub fn display_address(addresses: AddressList) -> Option<String> {
 mod tests {
     use super::*;
 
-    // DB-touching specs for `stalwart_receiving_enabled` live in
-    // `src/tests/stalwart_config_tests.rs`, not here -- this file is compiled into *both* the lib
-    // and (via `main.rs`'s own duplicate `pub mod web;` tree) the `rellm` bin, but `crate::tests`
-    // (declared only in `lib.rs`) doesn't exist from the bin's side, so a test here can't depend
-    // on `crate::tests::factories::test_conn` the way `src/tests/*` specs do.
+    // DB-touching specs for `stalwart_receiving_enabled` live in `src/tests/stalwart_config_tests.rs`.
 
     #[test]
     fn receiving_disabled_response_is_a_permanent_reject_not_a_temp_fail() {

@@ -30,6 +30,8 @@ pub mod auth;
 pub mod critical;
 pub mod db_connection;
 pub mod failures;
+/// What the `bin` tools do.
+pub mod jobs;
 pub mod rellm_service;
 pub mod logic;
 pub mod marshaling;

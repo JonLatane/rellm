@@ -6,6 +6,8 @@ the old order keeps being rendered.
 -}
 
 import Expect
+import Json.Encode as Encode
+import Support.Measured as Measured
 import Test exposing (Test, describe, test)
 import UI.FlipTracker as Flip
 
@@ -33,6 +35,33 @@ leavingOf level tracker =
 tracked : List String -> Flip.Tracker ()
 tracked keys =
     Flip.reconcile config (List.map (item "l") keys) Flip.init |> Tuple.first
+
+
+send : Flip.Msg -> Flip.Tracker () -> Flip.Tracker ()
+send msg =
+    Flip.update config msg >> Tuple.first
+
+
+measured : List ( String, Float ) -> Flip.Tracker () -> Flip.Tracker ()
+measured places =
+    send (Flip.GotMeasured (Measured.at "test" (List.map (Tuple.mapSecond (\y -> ( 0, y ))) places)))
+
+
+slidingOf : String -> Flip.Tracker () -> List String
+slidingOf level tracker =
+    Flip.levelEntries level tracker |> List.filter (.move >> .moving) |> List.map (.item >> .key)
+
+
+reordering : Flip.Tracker ()
+reordering =
+    Flip.reconcile config (List.map (item "l") [ "b", "a", "c" ]) (tracked [ "a", "b", "c" ]) |> Tuple.first
+
+
+{-| Two accounts with a session each, which then change places.
+-}
+nested : List String -> List (Flip.Item ())
+nested =
+    List.concatMap (\key -> [ item "accounts" key, { key = key ++ "-session", level = key, parent = Just key, data = () } ])
 
 
 suite : Test
@@ -97,4 +126,51 @@ suite =
                     in
                     Flip.levelEntries "l" tracker |> List.map (.item >> .data) |> Expect.equal [ 2 ]
             ]
+        , describe "a change of order"
+            [ test "shows once the old places are known, and what moved slides to its new one" <|
+                \_ ->
+                    let
+                        shown : Flip.Tracker ()
+                        shown =
+                            reordering |> measured [ ( "a", 0 ), ( "b", 50 ), ( "c", 100 ) ] |> send Flip.ReadyToMeasureNew
+                    in
+                    ( keysOf "l" shown, shown |> measured [ ( "a", 50 ), ( "b", 0 ), ( "c", 100 ) ] |> slidingOf "l" )
+                        |> Expect.equal ( [ "b", "a", "c" ], [ "b", "a" ] )
+            , test "is over when each has arrived" <|
+                \_ ->
+                    reordering
+                        |> measured [ ( "a", 0 ), ( "b", 50 ) ]
+                        |> measured [ ( "a", 50 ), ( "b", 0 ) ]
+                        |> send (Flip.MoveSettled "a")
+                        |> slidingOf "l"
+                        |> Expect.equal [ "b" ]
+            , test "takes no notice of what others measured" <|
+                \_ -> reordering |> send (Flip.GotMeasured (Measured.at "someone else" [])) |> keysOf "l" |> Expect.equal [ "a", "b", "c" ]
+            , test "shows at once when the places can't be had" <|
+                \_ ->
+                    reordering
+                        |> send (Flip.GotMeasured (Encode.object [ ( "owner", Encode.string "test" ), ( "results", Encode.null ) ]))
+                        |> Expect.all [ keysOf "l" >> Expect.equal [ "b", "a", "c" ], slidingOf "l" >> Expect.equal [] ]
+            , test "doesn't slide what only moves along with what it is in" <|
+                \_ ->
+                    Flip.reconcile config (nested [ "x", "y" ]) Flip.init
+                        |> Tuple.first
+                        |> Flip.reconcile config (nested [ "y", "x" ])
+                        |> Tuple.first
+                        |> measured [ ( "x", 0 ), ( "x-session", 10 ), ( "y", 50 ), ( "y-session", 60 ) ]
+                        |> measured [ ( "x", 50 ), ( "x-session", 60 ), ( "y", 0 ), ( "y-session", 30 ) ]
+                        |> Expect.all
+                            [ slidingOf "accounts" >> Expect.equal [ "y", "x" ]
+                            , slidingOf "x" >> Expect.equal []
+                            , slidingOf "y" >> Expect.equal [ "y-session" ]
+                            ]
+            ]
+        , test "what has faded out is gone, even while the order is being changed" <|
+            \_ ->
+                Flip.reconcile config (List.map (item "l") [ "c", "a" ]) (tracked [ "a", "b", "c" ])
+                    |> Tuple.first
+                    |> Expect.all
+                        [ keysOf "l" >> Expect.equal [ "a", "b", "c" ]
+                        , send (Flip.Removed "b") >> keysOf "l" >> Expect.equal [ "a", "c" ]
+                        ]
         ]

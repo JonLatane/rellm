@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.ThemeTab.CustomCssConfiguration exposing (Model, Msg, applySharedMsg, draftPreviewEffect, fetch, init, update, view)
+module Components.Pages.ServerInformationPage.ThemeTab.CustomCssConfiguration exposing (Model, Msg(..), applySharedMsg, draftPreviewEffect, fetch, init, update, view)
 
 {-| The "Custom CSS" section of `Components.Pages.ServerInformationPage.ThemeTab` -- the server's
 `CustomCSSConfiguration` (an ordered list of `media_ids`, exposed to the stylesheet as the CSS vars

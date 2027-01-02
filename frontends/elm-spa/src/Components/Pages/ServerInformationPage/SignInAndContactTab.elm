@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.SignInAndContactTab exposing (Model, Msg, activated, init, subscriptions, update, view)
+module Components.Pages.ServerInformationPage.SignInAndContactTab exposing (Model, Msg(..), activated, applyBirdConfig, applyTelnyxConfig, applyTwilioConfig, applyWebPushPrivateKey, applyWebPushPublicKey, init, subscriptions, update, view)
 
 {-| The Sign In & Contact tab of `Components.Pages.ServerInformationPage`: how people sign in and sign
 up, and how this server contacts them. From the top: a **Sign in & sign up** section toggling the

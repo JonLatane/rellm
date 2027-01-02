@@ -7,9 +7,12 @@ or a rejected refresh token, makes an account ask for its password again.
 -}
 
 import Bytes.Encode
+import Components.Users as Users
 import Dict
 import Expect
 import Grpc
+import Json.Decode as Decode
+import Json.Encode as Encode
 import Proto.Rellm exposing (defaultUser)
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Test exposing (Test, describe, test)
@@ -125,5 +128,43 @@ suite =
                         [ account ]
                         |> List.map (\a -> ( a.accessToken.token, a.needsPassword ))
                         |> Expect.equal [ ( "a2", False ) ]
+            ]
+        , describe "an account kept in the browser"
+            [ test "comes back as it was, with everything it may do" <|
+                \_ ->
+                    let
+                        kept : RellmAccount
+                        kept =
+                            { account
+                                | permissions = Users.allPermissions
+                                , accessToken = { token = "a", expiresAt = Just (Time.millisToPosix 1800000000000) }
+                                , avatarMediaId = Just "m1"
+                                , realName = "You"
+                                , sortOrder = 3
+                                , mediaStorageBytesUsed = 7
+                                , mediaStorageLimitBytes = Just 9
+                            }
+                    in
+                    RellmAccounts.encodeRellmAccount kept
+                        |> Decode.decodeValue RellmAccounts.rellmAccountDecoder
+                        |> Expect.equal (Ok kept)
+            , test "from long ago lacks what wasn't kept then" <|
+                \_ ->
+                    let
+                        token : Encode.Value
+                        token =
+                            Encode.object [ ( "token", Encode.string "t" ), ( "expiresAt", Encode.null ) ]
+                    in
+                    Encode.object
+                        [ ( "server", Encode.string "example.com" )
+                        , ( "userId", Encode.string "u1" )
+                        , ( "username", Encode.string "u" )
+                        , ( "refreshToken", token )
+                        , ( "accessToken", token )
+                        , ( "enabled", Encode.bool True )
+                        ]
+                        |> Decode.decodeValue RellmAccounts.rellmAccountDecoder
+                        |> Result.map (\old -> ( ( old.permissions, old.realName ), ( old.needsPassword, old.mediaStorageLimitBytes ) ))
+                        |> Expect.equal (Ok ( ( [], "" ), ( False, Nothing ) ))
             ]
         ]

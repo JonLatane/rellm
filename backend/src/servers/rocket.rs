@@ -26,7 +26,7 @@ pub async fn launch_website(
     bucket: Arc<s3::Bucket>,
     tempdir: Arc<tempfile::TempDir>,
 ) -> Result<Website, Box<dyn std::error::Error + Send + Sync>> {
-    let app = create_rocket(loopback_figment(), pool.clone(), bucket.clone(), tempdir.clone());
+    let app = create_website(loopback_figment(), pool.clone(), bucket.clone(), tempdir.clone());
     let redirect = create_rocket_https_redirect(loopback_figment(), pool, bucket, tempdir);
     let (app_port, app) = launch_on_loopback(app).await?;
     let (redirect_port, redirect) = launch_on_loopback(redirect).await?;
@@ -89,13 +89,7 @@ pub fn start_rocket_internal(
     let figment = rocket::Config::figment()
         .merge(("port", port))
         .merge(("address", crate::bind_address()));
-    let server = rocket::custom(figment)
-        .manage(web::RocketState {
-            pool,
-            bucket,
-            tempdir,
-        })
-        .mount("/", recording_failures((*web::EMAIL_ENDPOINTS).clone()));
+    let server = create_internal_website(figment, pool, bucket, tempdir);
 
     rocket::tokio::spawn(critical("The internal mail delivery server", async move {
         match server.launch().await {
@@ -106,6 +100,22 @@ pub fn start_rocket_internal(
             }
         };
     }))
+}
+
+/// What answers inside the cluster only (see `web::email`).
+pub(crate) fn create_internal_website<T: rocket::figment::Provider>(
+    figment: T,
+    pool: Arc<PgPool>,
+    bucket: Arc<s3::Bucket>,
+    tempdir: Arc<tempfile::TempDir>,
+) -> rocket::Rocket<rocket::Build> {
+    rocket::custom(figment)
+        .manage(web::RocketState {
+            pool,
+            bucket,
+            tempdir,
+        })
+        .mount("/", recording_failures((*web::EMAIL_ENDPOINTS).clone()))
 }
 
 /// A route's handler, whose failures are recorded as that route's (see `failures`), an otherwise unexplained `500` included.
@@ -144,7 +154,8 @@ fn recording_failures(routes: Vec<Route>) -> Vec<Route> {
         .collect()
 }
 
-fn create_rocket<T: rocket::figment::Provider>(
+/// The website itself: every route it answers.
+pub(crate) fn create_website<T: rocket::figment::Provider>(
     figment: T,
     pool: Arc<PgPool>,
     bucket: Arc<s3::Bucket>,
@@ -209,7 +220,7 @@ fn create_rocket<T: rocket::figment::Provider>(
     }
 }
 
-fn create_rocket_https_redirect<T: rocket::figment::Provider>(
+pub(crate) fn create_rocket_https_redirect<T: rocket::figment::Provider>(
     figment: T,
     pool: Arc<PgPool>,
     bucket: Arc<s3::Bucket>,

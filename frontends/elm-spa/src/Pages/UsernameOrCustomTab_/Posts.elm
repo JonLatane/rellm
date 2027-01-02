@@ -1,4 +1,4 @@
-module Pages.UsernameOrCustomTab_.Posts exposing (Model, Msg, fromShared, page)
+module Pages.UsernameOrCustomTab_.Posts exposing (Model, Msg(..), fromShared, page)
 
 {-| `/:username[@host]/posts` -- one user's own posts, looked up by
 (impermanent) username. `GetPostsRequest.authorUserId` needs the user's

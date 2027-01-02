@@ -31,8 +31,6 @@ use crate::models;
 use crate::protos::FederationInfo;
 
 pub(super) const GRAPH_API_VERSION: &str = "v19.0";
-pub(super) const DEFAULT_GRAPH_API_BASE_URL: &str = "https://graph.facebook.com";
-
 #[derive(Debug)]
 pub struct FacebookPageConnection {
     pub page_id: String,
@@ -65,25 +63,6 @@ pub fn server_facebook_app_credentials(
 /// long-lived Page access token: extends the user token, then looks up the Page's own token from
 /// `/me/accounts` (which only lists Pages the user administers). `app_id`/`app_secret` are this
 /// Rellm server's own Facebook App credentials -- see the module doc.
-pub fn connect_facebook_page(
-    app_id: &str,
-    app_secret: &str,
-    short_lived_user_access_token: &str,
-    page_id: &str,
-) -> Result<FacebookPageConnection, Status> {
-    connect_facebook_page_at(
-        DEFAULT_GRAPH_API_BASE_URL,
-        app_id,
-        app_secret,
-        short_lived_user_access_token,
-        page_id,
-    )
-}
-
-/// Same as `connect_facebook_page`, but against an arbitrary `base_url` -- lets specs point this
-/// at a local mock server instead of the real Graph API (see `factories::serve_facebook_graph_api`).
-/// `pub` (not `#[cfg(test)]`) purely so it stays usable if a real proxy/base-URL override is ever
-/// needed in production too.
 pub fn connect_facebook_page_at(
     base_url: &str,
     app_id: &str,
@@ -169,62 +148,9 @@ fn find_page_access_token(
     })
 }
 
-/// Posts an `Occasion`'s details (already formatted into `message.text` -- see
-/// `logic::sync_destinations::sync_message::build_occasion_message`) to `destination`'s connected Facebook
-/// Page's feed (there is no real Facebook "Event" created -- see the module doc). Returns the new
-/// post's ID and a link to it.
-pub fn post_occasion(
-    destination: &models::SyncDestination,
-    message: &SyncMessage,
-) -> Result<(String, String), Status> {
-    post_occasion_at(DEFAULT_GRAPH_API_BASE_URL, destination, message)
-}
-
-/// Same as `post_occasion`, but against an arbitrary `base_url` -- see
-/// `connect_facebook_page_at`.
-pub fn post_occasion_at(
-    base_url: &str,
-    destination: &models::SyncDestination,
-    message: &SyncMessage,
-) -> Result<(String, String), Status> {
-    post_to_facebook_page(
-        base_url,
-        destination,
-        message,
-        "sync_destination_not_configured",
-    )
-}
-
-/// Posts a `Post`'s details (already formatted into `message.text` -- see
-/// `logic::sync_destinations::sync_message::build_post_message`) to `destination`'s connected Facebook Page's feed.
-/// Returns the new post's ID and a link to it. Functionally identical to `post_occasion` --
-/// kept as its own named function (rather than having `sync_post.rs` call `post_occasion`
-/// directly) purely so each call site's name mirrors the RPC it's dispatched from (`SyncPost` vs
-/// `SyncOccasion`), matching every other platform's naming convention.
-pub fn post_post(
-    destination: &models::SyncDestination,
-    message: &SyncMessage,
-) -> Result<(String, String), Status> {
-    post_post_at(DEFAULT_GRAPH_API_BASE_URL, destination, message)
-}
-
-/// Same as `post_post`, but against an arbitrary `base_url` -- see `connect_facebook_page_at`.
-pub fn post_post_at(
-    base_url: &str,
-    destination: &models::SyncDestination,
-    message: &SyncMessage,
-) -> Result<(String, String), Status> {
-    post_to_facebook_page(
-        base_url,
-        destination,
-        message,
-        "sync_destination_not_configured",
-    )
-}
-
-/// Shared implementation of `post_occasion_at`/`post_post_at` -- now that both take a plain
-/// `&SyncMessage`, there's nothing left distinguishing an Occasion push from a Post push at
-/// all (see each function's own doc for why two names still exist).
+/// Posts an Occasion's or a Post's details (`message`, see `sync_message`) to `destination`'s connected
+/// Facebook Page's feed; no Facebook "Event" is made (see the module doc). Returns the new post's ID and a
+/// link to it.
 ///
 /// The Page Graph API doesn't support mixing photo attachments and a plain text `/feed` call the
 /// way Instagram/Threads' single-container flow does -- these are structurally different
@@ -239,13 +165,12 @@ pub fn post_post_at(
 ///   entirely, using `file_url`/`description`.
 /// - Both images and video present: Facebook can't do both in one call, so the video path wins
 ///   and the images are silently dropped -- a real platform limitation, not a bug to work around.
-fn post_to_facebook_page(
+pub fn post_to_page_at(
     base_url: &str,
     destination: &models::SyncDestination,
     message: &SyncMessage,
-    not_configured_error: &'static str,
 ) -> Result<(String, String), Status> {
-    let not_configured = || Status::new(Code::FailedPrecondition, not_configured_error);
+    let not_configured = || Status::new(Code::FailedPrecondition, "sync_destination_not_configured");
     let facebook_page = destination
         .configuration
         .get("facebook_page")

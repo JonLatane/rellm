@@ -16,7 +16,9 @@ typealias JSON = JsonElement
 
 private val lenient = Json { ignoreUnknownKeys = true; isLenient = true }
 
+/** Every answer read here is an object or a list: anything else (a captive portal's HTML page, which the lenient reader takes for a bare word) is refused. */
 fun parseJson(bytes: ByteArray): JSON = lenient.parseToJsonElement(bytes.toString(Charsets.UTF_8))
+    .also { require(it is JsonObject || it is JsonArray) { "not a JSON object or list" } }
 
 operator fun JSON?.get(key: String): JSON? = (this as? JsonObject)?.get(key)?.takeIf { it !is JsonNull }
 

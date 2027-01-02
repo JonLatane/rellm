@@ -43,7 +43,7 @@ mod get_rsvps;
 pub use get_rsvps::get_rsvps;
 
 mod sync_occasion;
-pub use sync_occasion::sync_occasion;
+pub use sync_occasion::{sync_occasion, sync_occasion_at};
 
 mod delete_occasion_sync_destination;
 pub use delete_occasion_sync_destination::delete_occasion_sync_destination;

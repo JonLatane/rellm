@@ -143,12 +143,27 @@ jobs:
             | sort_by(.rank) | last | "\(.udid) \(.name)"')"
           echo "Simulator: $device"
           # (ENABLE_DEBUG_DYLIB=NO keeps the app's code in its own binary, where llvm-cov looks for it below.)
-          xcodebuild test -project Rellm.xcodeproj -scheme RellmUITests -destination "id=${device%% *}" \
-            -derivedDataPath build/ui -resultBundlePath build/ui.xcresult -retry-tests-on-failure -test-iterations 2 \
-            CODE_SIGN_IDENTITY=- ENABLE_DEBUG_DYLIB=NO -quiet
+          udid="${device%% *}"
+          options=(-project Rellm.xcodeproj -scheme RellmUITests -destination "id=$udid" -derivedDataPath build/ui
+            CODE_SIGN_IDENTITY=- ENABLE_DEBUG_DYLIB=NO -quiet)
+          xcodebuild build-for-testing "${options[@]}"
+          # A simulator that was just started can take minutes over its first launch, which the first test then failed on
+          # ("Timed out while launching application via Xcode"): it is started and has opened the app once before they begin.
+          xcrun simctl bootstatus "$udid" -b
+          app="$(find build/ui/Build/Products -maxdepth 2 -name '*.app' ! -name '*-Runner.app')"
+          bundle="$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")"
+          xcrun simctl install "$udid" "$app"
+          xcrun simctl launch "$udid" "$bundle" -RellmScreenshotDemo 1 || echo "::warning::The app's first launch failed; the tests try again"
+          sleep 10
+          xcrun simctl terminate "$udid" "$bundle" || true
+          # Not `-quiet`: which test is running, and what it waits for, is all there is to go on when one fails or the job runs out of time.
+          # A test that hangs is stopped, so it can't take the whole job with it.
+          unset 'options[${#options[@]}-1]'
+          xcodebuild test-without-building "${options[@]}" -resultBundlePath build/ui.xcresult -retry-tests-on-failure -test-iterations 2 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 -maximum-test-execution-time-allowance 300
       # Screenshots and logs of what failed: open it in Xcode.
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: ui-tests-result
           path: frontends/ios/build/ui.xcresult

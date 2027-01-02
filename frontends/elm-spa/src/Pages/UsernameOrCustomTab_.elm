@@ -1,4 +1,4 @@
-module Pages.UsernameOrCustomTab_ exposing (Model, Msg, fromShared, page)
+module Pages.UsernameOrCustomTab_ exposing (Model, Msg(..), fromShared, page)
 
 {-| `/:usernameOrCustomTab[@host]` -- a user profile looked up by (impermanent) username, a short
 Post/Event URL, or a custom tab, on `mainFrontendHost` or (with an `@host` suffix, username lookups

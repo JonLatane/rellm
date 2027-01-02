@@ -56,6 +56,8 @@ class AppModel(
     val stars = Stars(appContext)
     val starredModel: org.rellm.app.ui.StarredModel by lazy { org.rellm.app.ui.StarredModel(this) }
 
+    /** What media is uploaded and fetched for sharing with (null: a client of their own; the UI tests bring theirs). */
+    var fileClient: okhttp3.OkHttpClient? = null
     val rpc = RellmRpc(transport)
     val serverClient = RellmServerClient(transport)
     /** The made-up accounts are in use (the Play Store images job's, or the Debug tab's, see [DemoMode]): nothing is sent for them, the panel says so. */

@@ -18,7 +18,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         // The app's guarded client: a media URL from someone's post never reaches the reader's own network (PrivateAddressGuard).
-        val http = OkHttpDataSource.Factory(org.rellm.core.OkHttpTransport.defaultClient)
+        val http = OkHttpDataSource.Factory((application as? org.rellm.app.RellmApplication)?.model?.video?.client ?: org.rellm.core.OkHttpTransport.defaultClient)
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
             .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).setUsage(C.USAGE_MEDIA).build(), true)

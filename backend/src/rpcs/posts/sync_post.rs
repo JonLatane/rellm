@@ -4,10 +4,7 @@ use diesel::*;
 use tonic::{Code, Status};
 
 use crate::db_connection::PgPooledConnection;
-use crate::logic::{
-    build_post_message, post_post, post_record, post_status, post_thread, post_to_instagram,
-    post_tweet, MediaAttachment, PostMessageInput,
-};
+use crate::logic::{build_post_message, MediaAttachment, PostMessageInput, SyncApis};
 use crate::marshaling::*;
 use crate::models;
 use crate::models::POST_COLUMNS;
@@ -16,6 +13,16 @@ use crate::rpcs::{get_server_configuration_proto, validate_permission};
 use crate::schema::{post_sync_destinations, posts};
 
 pub fn sync_post(
+    request: SyncPostRequest,
+    current_user: &models::User,
+    conn: &mut PgPooledConnection,
+) -> Result<Post, Status> {
+    sync_post_at(&SyncApis::default(), request, current_user, conn)
+}
+
+/// Same, against the given networks' APIs.
+pub fn sync_post_at(
+    apis: &SyncApis,
     request: SyncPostRequest,
     current_user: &models::User,
     conn: &mut PgPooledConnection,
@@ -30,6 +37,10 @@ pub fn sync_post(
         .filter(posts::id.eq(post_id))
         .first(conn)
         .map_err(|_| Status::new(Code::NotFound, "post_not_found"))?;
+    // Only what the user may read: the copy goes to an account of theirs.
+    if crate::rpcs::visible_post_ids(&Some(current_user), &[post_id], conn)?.is_empty() {
+        return Err(Status::new(Code::NotFound, "post_not_found"));
+    }
 
     let destination = models::get_sync_destination(destination_id, conn)?;
     if destination.user_id != current_user.id {
@@ -106,30 +117,7 @@ pub fn sync_post(
         media,
     });
 
-    let (destination_instance_id, destination_url) = match &configuration {
-        Some(sync_destination::Configuration::FacebookPage(_)) => post_post(&destination, &message)?,
-        Some(sync_destination::Configuration::InstagramAccount(_)) => {
-            post_to_instagram(&destination, &message)?
-        }
-        Some(sync_destination::Configuration::MastodonAccount(_)) => {
-            post_status(&destination, &message)?
-        }
-        Some(sync_destination::Configuration::BlueskyAccount(_)) => {
-            post_record(&destination, &message)?
-        }
-        Some(sync_destination::Configuration::XTwitterAccount(_)) => {
-            post_tweet(&destination, &message, conn)?
-        }
-        Some(sync_destination::Configuration::ThreadsAccount(_)) => {
-            post_thread(&destination, &message)?
-        }
-        None => {
-            return Err(Status::new(
-                Code::FailedPrecondition,
-                "sync_destination_not_configured",
-            ))
-        }
-    };
+    let (destination_instance_id, destination_url) = apis.post(&destination, &message, conn)?;
 
     let new_row = models::NewPostSyncDestination {
         post_id: post.id,
