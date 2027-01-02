@@ -8,6 +8,8 @@ import Components.Pages.EventsPage as EventsPage
 import Components.Pages.PostOrEventPage as PostOrEventPage
 import Components.Pages.PostPage as PostPage
 import Components.Pages.PostsPage as PostsPage
+import Components.Pages.UserProfilePage as UserProfilePage
+import Components.Users.Resolver as Resolver
 import Components.PinnedPosts as PinnedPosts
 import Expect exposing (Expectation)
 import Gen.Msg
@@ -220,8 +222,20 @@ tabTests =
             , ( "the market", MARKETTAB, Selector.text "Loading products" )
             , ( "the videos", VIDEOTAB, Selector.attribute (Attributes.placeholder "Search videos") )
             , ( "the music", AUDIOTAB, Selector.attribute (Attributes.placeholder "Search audio") )
+            , ( "the pictures", IMAGESTAB, Selector.attribute (Attributes.placeholder "Search images") )
+            , ( "all media", MEDIATAB, Selector.text "My Media" )
             ]
         )
+    , test "one can be somebody's profile, whose name is then its address" <|
+        \_ ->
+            arranged defaultCustomHomePage [ tab "ada" (Target.IsProfile True) ] "/ada"
+                |> custom (CustomTab.EmbeddedProfileMsg (UserProfilePage.ResolverMsg (Resolver.GotUser Nothing (Ok ( Nothing, { users = [ World.ada ], hasNextPage = Nothing } )))))
+                |> App.shows [ "Ada Example" ]
+    , test "one without a name of its own goes by its address" <|
+        \_ ->
+            arranged defaultCustomHomePage [ { defaultCustomNavigationTab | path = "place", target = Just (Target.Tab POSTSTAB) } ] "/place"
+                |> App.title
+                |> Expect.equal (Ok "place | Rellm Test")
     ]
 
 

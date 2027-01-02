@@ -844,6 +844,33 @@ settingsTests =
                 |> send (TabSelected TabUserPreferences)
                 |> App.shared (Shared.UserPreferencesMsg (UserPreferences.SetPostsSort (Just DEFAULTPOSTSSORTPOPULAR)))
                 |> panel.sees [ Selector.tag "option", Selector.selected True, Selector.containing [ Selector.text "Popular" ] ]
+    , test "each network's links can be left as plain links" <|
+        \_ ->
+            let
+                row : String -> Bool -> List Selector
+                row name on =
+                    [ Selector.tag "label", Selector.containing [ Selector.text name ], Selector.containing [ Selector.tag "input", Selector.checked on ] ]
+            in
+            [ ( "Embed Facebook Links", UserPreferences.SetDisableFacebookEmbeds )
+            , ( "Embed Instagram Links", UserPreferences.SetDisableInstagramEmbeds )
+            , ( "Embed LinkedIn Links", UserPreferences.SetDisableLinkedInEmbeds )
+            , ( "Embed Pinterest Links", UserPreferences.SetDisablePinterestEmbeds )
+            , ( "Embed TikTok Links", UserPreferences.SetDisableTikTokEmbeds )
+            , ( "Embed X (Twitter) Links", UserPreferences.SetDisableXEmbeds )
+            , ( "Embed YouTube Links", UserPreferences.SetDisableYouTubeEmbeds )
+            ]
+                |> List.map
+                    (\( name, disable ) ->
+                        \_ ->
+                            opened Ada
+                                |> send (TabSelected TabUserPreferences)
+                                |> Expect.all
+                                    [ panel.sees (row name True)
+                                    , App.shared (Shared.UserPreferencesMsg (disable True)) >> panel.sees (row name False)
+                                    , App.shared (Shared.UserPreferencesMsg (disable True)) >> App.shared (Shared.UserPreferencesMsg (disable False)) >> panel.sees (row name True)
+                                    ]
+                    )
+                |> (\checks -> Expect.all checks ())
     , test "the debug tab is an admin's" <|
         \_ ->
             Expect.all

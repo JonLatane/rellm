@@ -214,6 +214,16 @@ topBarTests =
                             |> List.sortBy (Result.withDefault "")
                             |> Expect.equal [ Ok "Dark", Ok "Light" ]
                     ]
+    , test "the appearance chosen last time is kept" <|
+        \_ ->
+            let
+                guest : App.Setup
+                guest =
+                    App.setup Guest
+            in
+            [ ( "light", "Light" ), ( "dark", "Dark" ), ( "sepia", "Auto" ) ]
+                |> List.map (\( kept, shown ) -> \_ -> App.openWith { guest | stored = [ ( "themePreference", Encode.string kept ) ] } "/about" |> App.sees (appearance shown))
+                |> (\checks -> Expect.all checks ())
     , test "on auto it follows the device" <|
         \_ ->
             App.open Guest "/about"

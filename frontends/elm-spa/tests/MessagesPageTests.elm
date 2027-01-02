@@ -200,6 +200,25 @@ conversationTests =
                     [ App.shows [ "Tonight at eight" ]
                     , App.sees [ Selector.id "message-m2" ]
                     ]
+    , test "a message just sent opens its conversation at it" <|
+        \_ ->
+            opened
+                |> page (MessagesPage.MessageSent withBob "m2")
+                |> page (MessagesPage.GotGroupMessages (Messages.conversationKey withBob) (Just World.ada.id) (thread (List.take 2 messages)))
+                |> Expect.all [ App.shows [ "Tonight at eight", "Reply" ], App.sees [ Selector.id "message-m2", Selector.class "background-color-accent-5" ] ]
+    , test "one that may no longer be read is taken off the screen, one that couldn't be read again stays" <|
+        \_ ->
+            let
+                again : Grpc.Error -> App -> App
+                again error =
+                    page (MessagesPage.GotGroupMessages (Messages.conversationKey withBob) (Just World.ada.id) (Err error))
+            in
+            opened
+                |> read
+                |> Expect.all
+                    [ again Grpc.NetworkError >> App.shows [ "Are you coming?" ]
+                    , again (World.refusedAs Grpc.PermissionDenied "no") >> App.lacks [ Selector.id "message-m3" ]
+                    ]
     , test "a new message shows in the list at once" <|
         \_ -> opened |> changed (World.message "m4" "g3" (World.user "dee1" "dee") [ World.ada ] 0 "New here") |> Expect.all [ App.shows [ "dee" ], App.sees (badge 4) ]
     , test "a conversation named in the address is opened" <|

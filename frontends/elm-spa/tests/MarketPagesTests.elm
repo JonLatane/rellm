@@ -10,7 +10,7 @@ import Expect
 import Gen.Msg
 import Html.Attributes as Attributes
 import Pages.Market
-import Proto.Rellm exposing (MarketProduct, MarketSubscription, ServerConfiguration, defaultAIModel, defaultAIProvider, defaultAppleConfig, defaultAppleProductStatus, defaultCreateAppleProductResponse, defaultMakeMarketPurchaseResponse, defaultMarketPayment, defaultMarketPurchase, defaultMarketRefund, defaultMarketSettings, defaultMediaStorageSubscriptionDetails, defaultPermissionsAccessSubscriptionDetails, defaultSyncApplePriceResponse, wrapMarketPurchase)
+import Proto.Rellm exposing (MarketProduct, MarketSubscription, ServerConfiguration, defaultAIGrantSubscriptionDetails, defaultAIModel, defaultAIProvider, defaultAppleConfig, defaultAppleProductStatus, defaultCreateAppleProductResponse, defaultMakeMarketPurchaseResponse, defaultMarketPayment, defaultMarketPurchase, defaultMarketRefund, defaultMarketSettings, defaultMediaStorageSubscriptionDetails, defaultPermissionsAccessSubscriptionDetails, defaultRellmHostingSubscriptionDetails, defaultSyncApplePriceResponse, wrapMarketPurchase)
 import Proto.Rellm.FulfillmentStatus exposing (FulfillmentStatus(..))
 import Proto.Rellm.MarketProduct.Details as Details
 import Proto.Rellm.PurchasePeriod exposing (PurchasePeriod(..))
@@ -206,6 +206,31 @@ adminTests =
                     , tier.clickText "Save" >> send (GotRowEditResult "store1" (Ok ( Nothing, { storage | amount = 700 } ))) >> Expect.all [ App.shows [ "$7/mo", "Edit" ], App.hides [ "$5/mo" ] ]
                     , tier.clickText "Save" >> send (GotRowEditResult "store1" (Err (World.refused "too cheap"))) >> tier.shows [ "too cheap", "Save" ]
                     ]
+    , test "of every kind open with what they are" <|
+        \_ ->
+            [ ( "AI access"
+              , { storage | type_ = PURCHASETYPEAIGRANTS, availableCount = 4, details = Just (Details.AiGrantSubscriptionDetails { defaultAIGrantSubscriptionDetails | aiProviderId = "ai1", modelNames = [ "small" ], tokens = Int64.fromInts 0 9000 }) }
+              , [ "9000", "4" ]
+              )
+            , ( "hosting"
+              , { storage | type_ = PURCHASETYPERELLMHOSTING, details = Just (Details.RellmHostingSubscriptionDetails { defaultRellmHostingSubscriptionDetails | dbSizeBytes = Int64.fromInts 1 0, objectStorageSizeBytes = Int64.fromInts 2 0, additionalDescription = "With backups" }) }
+              , [ "4", "8", "With backups" ]
+              )
+            , ( "permissions"
+              , { storage | type_ = PURCHASETYPEPERMISSIONSACCESS, details = Just (Details.PermissionsAccessSubscriptionDetails { defaultPermissionsAccessSubscriptionDetails | name = "Plus", description = "More to do" }) }
+              , [ "Plus", "More to do" ]
+              )
+            , ( "storage", storage, [ "4", "500" ] )
+            ]
+                |> List.map
+                    (\( _, product, values ) ->
+                        \_ ->
+                            market Admin [ product ]
+                                |> App.clickText "Edit"
+                                |> send (GotAIProvidersResult (me Admin) (Ok ( Nothing, { providers = [ { defaultAIProvider | id = "ai1" } ], aiModels = [] } )))
+                                |> Expect.all (List.map (\value -> tier.sees [ Selector.attribute (Attributes.value value) ]) values)
+                    )
+                |> (\checks -> Expect.all checks ())
     , test "are taken off sale, and put back" <|
         \_ ->
             market Admin [ storage ]

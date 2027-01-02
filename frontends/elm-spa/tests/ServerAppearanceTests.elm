@@ -128,6 +128,27 @@ aboutTests =
             )
             [ ( "Edit Description", "All about rellm.test" ), ( "Edit Privacy Policy", "We sell nothing." ), ( "Edit Media Policy", "Your own work only." ) ]
         )
+    , test "the other tabs slide in beside it, from the side they are on" <|
+        \_ ->
+            let
+                pane : List Selector.Selector -> App -> Expectation
+                pane classes_ =
+                    App.sees (Selector.class "server-details-pane" :: classes_)
+            in
+            start ()
+                |> App.clickText "Theme"
+                |> Expect.all
+                    [ App.shows [ "Primary Color" ]
+                    , pane [ Selector.class "is-entering", Selector.class "from-right" ]
+                    , pane [ Selector.class "is-leaving" ]
+                    , send (TabTransitionFinished 1) >> App.lacks [ Selector.class "is-leaving" ]
+                    , App.clickText "About" >> send (TabTransitionFinished 1) >> pane [ Selector.class "is-leaving", Selector.class "from-left" ]
+                    ]
+    , test "each has its own sections" <|
+        \_ ->
+            [ ( "Settings", "Search" ), ( "Federation", "Federated Servers" ), ( "Theme", "Server Image" ), ( "About", "Admins" ) ]
+                |> List.map (\( button, heading ) -> \_ -> ServerEditor.admin configured "cdn" |> App.clickText button |> App.sees [ Selector.class "is-entering", Selector.containing [ Selector.tag "h3", Selector.containing [ Selector.text heading ] ] ])
+                |> (\checks -> Expect.all checks ())
     , test "a visitor reads it and edits nothing" <|
         \_ ->
             App.open Guest "/about"
