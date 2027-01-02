@@ -29,7 +29,7 @@ class MediaPagesTest : PageTest() {
     private fun page(content: @androidx.compose.runtime.Composable () -> Unit) {
         app
         model.video.client = web.client
-        model.uploadClient = web.client
+        model.fileClient = web.client
         // The audio service, bound in this process (its player fetches with the video's client).
         val application = org.robolectric.RuntimeEnvironment.getApplication()
         val built = org.robolectric.Robolectric.buildService(org.rellm.app.media.PlaybackService::class.java).create()

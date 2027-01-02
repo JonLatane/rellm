@@ -22,7 +22,7 @@ class ComposerTest : PageTest() {
 
     private fun compose(request: ComposerRequest? = null) {
         app
-        model.uploadClient = uploads.client
+        model.fileClient = uploads.client
         app.runOnUiThread { pageNav.compose(request ?: ComposerRequest.Post()) }
         show { ErrorHost { CreatePanel() } }
     }
