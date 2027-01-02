@@ -62,7 +62,7 @@ import Shared
 import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts exposing (RellmAccount)
 import Shared.InboxStreams as InboxStreams
-import Support.FakeKey as FakeKey
+import Support.Fake as Fake
 import Support.World as World exposing (Viewer(..))
 import Test exposing (Test, test)
 import Test.Html.Event as Event
@@ -140,7 +140,7 @@ openWith { viewer, configure, me, stored } path =
                 _ ->
                     identity
     in
-    Main.init (World.flags viewer stored) (url path) FakeKey.key
+    Main.init (World.flags viewer stored) (url path) Fake.key
         |> Tuple.first
         |> Ok
         |> App
