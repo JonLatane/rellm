@@ -1064,6 +1064,7 @@ mediaToReference media =
     , url = media.url
     , description = media.description
     , visibility = media.visibility
+    , processed = Just media.processed
     }
 
 

@@ -2288,7 +2288,14 @@ struct InlineVideoPlayer: View {
         } label: {
             ZStack {
                 posterImage
-                Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
+                VStack(spacing: 6) {
+                    Image(systemName: "play.circle.fill").font(.system(size: 44)).foregroundStyle(.white).shadow(radius: 4)
+                    if item.isProcessing {
+                        Text(VideoProcessing.note).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(.black.opacity(0.6), in: Capsule())
+                    }
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -2297,6 +2304,7 @@ struct InlineVideoPlayer: View {
         .buttonStyle(.plain)
         .contextMenu { if let actions { actions } else { QueueActions(item: item) } }
         .accessibilityLabel(alt.isEmpty ? "Play video" : "Play video: " + alt)
+        .accessibilityValue(item.isProcessing ? VideoProcessing.note : "")
     }
 
     @ViewBuilder private var posterImage: some View {

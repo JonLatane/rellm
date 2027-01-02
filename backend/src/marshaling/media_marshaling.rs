@@ -118,6 +118,7 @@ impl ToProtoMediaReference for models::MediaReference {
             description: None,
             visibility: self.visibility.to_i32_visibility(),
             sizes: self.sizes().iter().map(|s| s.to_proto()).collect(),
+            processed: Some(self.processed),
         }
     }
 }

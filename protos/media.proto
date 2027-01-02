@@ -40,6 +40,7 @@ import "visibility_moderation.proto";
 // - `LICENSED` media's full-quality bytes are only served to its owner, admins, and users holding an active
 //   [`License`](#rellm-License) for it. Everyone else is served its `UNLICENSED_PREVIEW_MEDIUM` conversion
 //   (audio/video only; see `MediaMetadata.unlicensed_preview_start_ms`), or `403 Forbidden` if none exists yet.
+// - `Range` (one `bytes=` range) is answered with `206` and at most 4 MB of it; ask again from where it ended for the rest.
 message Media {
   // The ID of the media item.
   string id = 1;
@@ -57,6 +58,7 @@ message Media {
   bool generated = 8;
   // Media is generally stored as-is on upload.
   // When background jobs process and compress the media, this flag is set to true.
+  // (It goes back to false while the copies are made again, e.g. after an edit; they are still there meanwhile.)
   bool processed = 9;
   google.protobuf.Timestamp created_at = 15;
   google.protobuf.Timestamp updated_at = 16;
@@ -288,6 +290,9 @@ message MediaReference {
   // See `Media.visibility`. Included so a client holding only a `MediaReference` (e.g. the media
   // viewer) can show/edit it and tell whether it's `LICENSED`.
   Visibility visibility = 14;
+  // See `Media.processed`. A video with this `false` and no size but its original is still waiting for its first converted
+  // copies, which clients say on it. Unset by servers from before the field.
+  optional bool processed = 15;
 }
 
 // Post/authorship-centric version of User. UI can cross-reference user details from its own

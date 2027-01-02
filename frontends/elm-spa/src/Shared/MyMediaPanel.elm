@@ -1292,7 +1292,7 @@ ifNonEmpty s =
 -}
 toMediaReference : Media -> MediaReference
 toMediaReference media =
-    { id = media.id, author = Maybe.map wrapAuthor media.author, name = media.name, generated = media.generated, metadata = media.metadata, sizes = media.sizes, url = media.url, description = media.description, visibility = media.visibility }
+    { id = media.id, author = Maybe.map wrapAuthor media.author, name = media.name, generated = media.generated, metadata = media.metadata, sizes = media.sizes, url = media.url, description = media.description, visibility = media.visibility, processed = Just media.processed }
 
 
 {-| The smallest stored rendition (320/800/1600 px -- see `MediaConversion`) that still looks

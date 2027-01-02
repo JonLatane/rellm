@@ -118,6 +118,7 @@ import org.rellm.app.R
 import org.rellm.app.media.GALLERY_HOST_PREFIX
 import org.rellm.app.media.PLAYER_HOST
 import org.rellm.app.media.VideoCenter
+import org.rellm.core.feed.VideoProcessing
 import org.rellm.core.feed.VideoShape
 import org.rellm.core.feed.VideoExpansion
 import org.rellm.core.feed.VideoPull
@@ -199,7 +200,13 @@ internal fun Poster(
                 },
             )
         }
-        if (play) Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(8.dp))
+        if (play) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(56.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(8.dp))
+            if (item.isProcessing) Text(
+                VideoProcessing.NOTE, Modifier.padding(top = 6.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 8.dp, vertical = 3.dp),
+                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            )
+        }
     }
 }
 

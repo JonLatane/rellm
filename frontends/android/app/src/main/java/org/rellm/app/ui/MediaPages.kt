@@ -107,6 +107,7 @@ import org.rellm.core.feed.isHidden
 import org.rellm.core.feed.mediaPage
 import org.rellm.core.feed.mediaSources
 import org.rellm.core.feed.MediaItem as RellmMedia
+import org.rellm.core.feed.VideoProcessing
 
 /**
  * A list of media from every enabled Rellm server (or, for My Media, one account's own on its server) and, for a page of one kind, from the posts
@@ -807,6 +808,7 @@ private fun MediaRow(item: RellmMedia, showsServer: Boolean, management: Managem
             // (Nobody says how big a file from a post is.)
             val facts = listOfNotNull(
                 if (item.kind == MediaKind.OTHER) "File" else item.kind.label.replaceFirstChar { it.uppercase() },
+                VideoProcessing.NOTE.takeIf { item.isProcessing },
                 if (item.postId == null) ByteFormat.string(item.originalBytes) else item.createdAt?.let(::day),
                 item.source.title.takeIf { showsServer },
             )

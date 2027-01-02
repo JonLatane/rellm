@@ -678,6 +678,7 @@ struct MediaRow: View {
     /// "Audio · 4 MB", or for a file from a post, whose size nobody says, "Audio · Mar 3, 2026"; then where it is from.
     private var facts: String {
         var parts = [item.kind == .other ? "File" : item.kind.rawValue.capitalized]
+        if item.isProcessing { parts.append(VideoProcessing.note) }
         if item.postId == nil { parts.append(ByteFormat.string(item.originalBytes)) }
         else if let date = item.createdAt { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
         if showsSource { parts.append(item.source.title) }
