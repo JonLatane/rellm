@@ -54,7 +54,7 @@ final class CannedUITests: XCTestCase {
 
     @discardableResult
     private func see(_ what: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        if text(what).waitForExistence(timeout: 20) { return true }
+        if text(what).waitForExistence(timeout: 12) { return true }
         missing(what, file, line)
         return false
     }
@@ -62,7 +62,7 @@ final class CannedUITests: XCTestCase {
     /// Scrolls the page until `element` can be tapped (a few screens at most).
     private func reveal(_ element: XCUIElement) {
         var swipes = 0
-        while swipes < 6, !(element.exists && element.isHittable) {
+        while swipes < 3, !(element.exists && element.isHittable) {
             app.swipeUp()
             swipes += 1
         }
@@ -70,7 +70,7 @@ final class CannedUITests: XCTestCase {
 
     @discardableResult
     private func tap(_ element: XCUIElement, _ name: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        if !element.waitForExistence(timeout: 15) { reveal(element) }
+        if !element.waitForExistence(timeout: 8) { reveal(element) }
         guard element.exists else {
             missing(name, file, line)
             return false
@@ -91,7 +91,7 @@ final class CannedUITests: XCTestCase {
 
     /// Taps what may or may not be there: a control whose presence depends on the screen's size or on what has loaded.
     @discardableResult
-    private func tapIfThere(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {
+    private func tapIfThere(_ element: XCUIElement, timeout: TimeInterval = 2) -> Bool {
         guard element.waitForExistence(timeout: timeout), element.isHittable else { return false }
         element.tap()
         return true
