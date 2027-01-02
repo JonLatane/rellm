@@ -59,6 +59,8 @@ class VideoProgress {
  */
 class VideoCenter(private val context: Context, private val prefs: Prefs, private val scope: CoroutineScope) {
     /** The video that is open (null: none). */
+    /** What the video is fetched with (the UI tests bring their own). */
+    var client = org.rellm.core.OkHttpTransport.defaultClient
     var item by mutableStateOf<RellmMedia?>(null)
         private set
     /** The player for [item]; a composable draws it by attaching a surface. */
@@ -215,7 +217,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
     private fun build(): ExoPlayer =
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(
-                DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(org.rellm.core.OkHttpTransport.defaultClient)))
+                DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(client)))
                     .setLoadErrorHandlingPolicy(RefusalsAreFinal()),
             )
             .setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).setUsage(C.USAGE_MEDIA).build(), true)
@@ -303,7 +305,7 @@ class VideoCenter(private val context: Context, private val prefs: Prefs, privat
         scope.launch(Dispatchers.IO) {
             runCatching {
                 val request = Request.Builder().url(url).apply { if (playlist == null) header("Range", "bytes=0-65535") }.build()
-                org.rellm.core.OkHttpTransport.defaultClient.newCall(request).execute().use { it.body?.source()?.request(65_536) }
+                client.newCall(request).execute().use { it.body?.source()?.request(65_536) }
             }
         }
     }
