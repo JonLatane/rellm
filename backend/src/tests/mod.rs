@@ -31,6 +31,7 @@ mod delete_rsvp_tests;
 mod link_preview_attempts_tests;
 mod link_preview_generation_tests;
 mod link_preview_metadata_tests;
+mod database_failure_tests;
 mod delete_event_tests;
 mod email_providers_tests;
 mod delete_follow_tests;
