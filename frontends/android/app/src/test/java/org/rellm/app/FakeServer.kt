@@ -2,7 +2,6 @@ package org.rellm.app
 
 import com.google.protobuf.MessageLite
 import com.google.protobuf.Timestamp
-import kotlinx.coroutines.awaitCancellation
 import org.rellm.core.GrpcWeb
 import org.rellm.core.HttpRequest
 import org.rellm.core.HttpResponse
@@ -73,7 +72,13 @@ class FakeServer : HttpTransport {
         return HttpResponse(200, emptyMap(), frame(0, answer(call)) + frame(0x80, "grpc-status:0\r\n".toByteArray()), request.url)
     }
 
-    /** The only stream is the inbox's: what is in it, and then nothing new. */
+    /** What the inbox stream says after its first snapshot, as a test puts it there ([push]). */
+    private val frames = kotlinx.coroutines.channels.Channel<InboxOuterClass.InboxFrame>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+
+    /** The inbox is now [inbox]: the open stream says so. */
+    fun push(inbox: InboxOuterClass.Inbox) { frames.trySend(InboxOuterClass.InboxFrame.newBuilder().setCursor(at(0)).setSnapshot(inbox).build()) }
+
+    /** The only stream is the inbox's: what is in it, and then what a test [push]es. */
     override suspend fun open(request: HttpRequest, idleTimeoutMs: Long): HttpStream {
         if (URI(request.url).host != HOST) throw NetworkException("no such host in the tests")
         received(request)
@@ -82,7 +87,7 @@ class FakeServer : HttpTransport {
             private var sent = false
             override val status = 200
             override fun header(name: String): String? = null
-            override suspend fun read(): ByteArray? = if (sent) awaitCancellation() else frame(0, snapshot.toByteArray()).also { sent = true }
+            override suspend fun read(): ByteArray? = if (sent) frame(0, frames.receive().toByteArray()) else frame(0, snapshot.toByteArray()).also { sent = true }
             override fun close() {}
         }
     }
