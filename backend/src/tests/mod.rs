@@ -4,6 +4,7 @@ pub mod server;
 mod web_files_tests;
 mod web_media_tests;
 mod web_pages_tests;
+mod web_upload_tests;
 mod web_webhooks_tests;
 
 mod stripe_refund_tests;
