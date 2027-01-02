@@ -55,7 +55,7 @@ class MediaUploader(private val app: AppModel) {
     var state by mutableStateOf<State>(State.Idle)
         private set
 
-    private val client = org.rellm.core.OkHttpTransport.defaultClient.newBuilder().callTimeout(java.time.Duration.ZERO).readTimeout(java.time.Duration.ofMinutes(2)).writeTimeout(java.time.Duration.ofMinutes(2)).build()
+    private val client = app.uploadClient ?: org.rellm.core.OkHttpTransport.defaultClient.newBuilder().callTimeout(java.time.Duration.ZERO).readTimeout(java.time.Duration.ofMinutes(2)).writeTimeout(java.time.Duration.ofMinutes(2)).build()
 
     private class Picked(val uri: Uri, val name: String, val size: Long, val type: String)
 
