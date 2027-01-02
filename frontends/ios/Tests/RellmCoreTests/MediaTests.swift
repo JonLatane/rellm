@@ -190,12 +190,6 @@ final class MediaUploadTests: XCTestCase {
         XCTAssertEqual(MediaUpload.headerSafe(String(repeating: "a", count: 300)).count, 120)
         XCTAssertEqual(MediaUpload.request(endpoint: ServerEndpoint("rellm.org")!, token: "t", filename: "f", contentType: "")?.value(forHTTPHeaderField: "Content-Type"), "application/octet-stream")
     }
-
-    func testFailureMessagesDoNotEchoTheServer() {
-        XCTAssertEqual(MediaUpload.failureMessage(status: 413, body: "secret detail"), "That file is over your storage limit.")
-        XCTAssertEqual(MediaUpload.failureMessage(status: 403, body: ""), "You're not allowed to upload here.")
-        XCTAssertEqual(MediaUpload.failureMessage(status: 500, body: ""), "The upload failed. Try again.")
-    }
 }
 
 final class FormatTests: XCTestCase {

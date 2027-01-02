@@ -14,6 +14,8 @@ port module Ports exposing
     , clearFederatedAuthKeyPair
     , controlAudioPlayer
     , copyToClipboard
+    , fileSliced
+    , sliceFile
     , elementsMeasured
     , facebookLoginPopup
     , facebookLoginResult
@@ -353,6 +355,17 @@ failure alike -- see `Shared.AccountsPanel.Model.browsingHostConfigResolved`.
 Fire-and-forget, same as `setNavBarColor`/`copyToClipboard`.
 -}
 port hideSplash : () -> Cmd msg
+
+
+{-| `{ attempt, file, from, to }`: cuts bytes `from` up to `to` out of `file` (a JS `File`, which Elm can hold but not cut), answered
+by `fileSliced`. See `Shared.Uploads`.
+-}
+port sliceFile : Encode.Value -> Cmd msg
+
+
+{-| `sliceFile`'s answer: `{ attempt, slice }`, the slice a JS `File` too.
+-}
+port fileSliced : (Decode.Value -> msg) -> Sub msg
 
 
 {-| Writes `text` to the system clipboard via `navigator.clipboard.writeText`

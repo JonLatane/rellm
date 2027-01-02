@@ -171,6 +171,7 @@ pub(crate) fn create_website<T: rocket::figment::Provider>(
     routes.append(&mut (*web::APPLE_APP_SITE_ASSOCIATION_PAGES).clone());
     routes.append(&mut (*web::ANDROID_ASSET_LINKS_PAGES).clone());
     routes.append(&mut (*web::MEDIA_ENDPOINTS).clone());
+    routes.append(&mut (*web::MEDIA_UPLOAD_ENDPOINTS).clone());
     routes.append(&mut (*web::MEDIA_HLS_ENDPOINTS).clone());
     routes.append(&mut (*web::STRIPE_WEBHOOK_ENDPOINTS).clone());
     routes.append(&mut (*web::APPLE_WEBHOOK_ENDPOINTS).clone());

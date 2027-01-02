@@ -513,7 +513,7 @@ private fun MediaLibraryDialog(
     AlertDialog(
         onDismissRequest = onCancel ?: onDone, title = { Text(choice?.title ?: "Add media") },
         text = {
-            Column(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ErrorHost { Column(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // (While a batch is going up the grid can't be tapped: a choice closes the dialog, and its uploads with it.)
                 val busy = uploader.state is MediaUploader.State.Uploading
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -553,7 +553,7 @@ private fun MediaLibraryDialog(
                     }
                 }
                 choice?.footer?.let { Text(it, color = LocalAppTheme.current.muted, fontSize = 12.sp) }
-            }
+            } }
         },
         confirmButton = { if (!choosing) TextButton(onDone) { Text("Done") } },
         dismissButton = if (choosing) ({ TextButton(onCancel ?: onDone) { Text("Cancel") } }) else onCancel?.let { cancel -> { TextButton(cancel) { Text("Cancel") } } },

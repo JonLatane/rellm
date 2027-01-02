@@ -2,20 +2,12 @@ package org.rellm.core.feed
 
 import rellm.VisibilityModeration
 
-/** What `POST /media` needs and what to tell the reader when it refuses. */
+/** What an upload's requests need (see [ChunkedUpload]). */
 object MediaUpload {
     /** A header value is ASCII with no line breaks; anything else would make the request fail (or split the header). */
     fun headerSafe(name: String): String {
         val cleaned = name.map { if (it.code in 0x20..0x7E) it else '_' }.joinToString("").trim()
         return (cleaned.ifEmpty { "upload" }).take(120)
-    }
-
-    /** The server turns a refused upload into a short message (`413` with the limit that was hit); this is what to say. */
-    fun failureMessage(status: Int): String = when (status) {
-        413 -> "That file is over your storage limit."
-        401, 403 -> "You're not allowed to upload here."
-        in 400..499 -> "The server refused that file."
-        else -> "The upload failed. Try again."
     }
 }
 

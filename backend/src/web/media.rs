@@ -1,10 +1,9 @@
 use std::str::FromStr;
 
 use crate::db_connection::*;
-use crate::logic::{
-    adjust_server_media_usage_bytes, is_audio_content_type, is_video_content_type,
-    is_version_suffix, object_path_version_base, update_media_storage_used,
-};
+use crate::logic::chunked_uploads::{store_uploaded_media, Stored};
+use crate::logic::log_redaction::safe_error;
+use crate::logic::{is_audio_content_type, is_video_content_type, is_version_suffix, object_path_version_base};
 use crate::marshaling::*;
 use crate::models;
 use crate::models::MediaConversionExt;
@@ -43,6 +42,14 @@ pub async fn create_media_options() -> &'static str {
     ""
 }
 
+/// The most `POST /media` takes in one request. A bigger file is uploaded in chunks (`web::media_uploads`).
+const MAX_SINGLE_UPLOAD_MIB: u64 = 250;
+
+/// Where a new upload goes in object storage.
+pub(super) fn upload_object_path(user: &models::User, host: &Host<'_>, file_name: &str) -> String {
+    format!("user/{}@{}-{}/{}-{}", user.id.to_proto_id(), host.domain(), user.username, Uuid::new_v4(), file_name)
+}
+
 #[rocket::post("/media", data = "<media>")]
 pub async fn create_media(
     media: Data<'_>,
@@ -55,118 +62,45 @@ pub async fn create_media(
 ) -> Result<String, (Status, String)> {
     log::info!("create_media");
     let user = get_media_user(None, auth_header, cookies, state).map_err(no_message)?;
-    let uuid = Uuid::new_v4();
-    let object_storage_path = format!(
-        "user/{}@{}-{}/{}-{}",
-        user.id.to_proto_id(),
-        host.domain().to_string(),
-        user.username,
-        uuid,
-        filename_header.0
-    );
+    let object_storage_path = upload_object_path(&user, host, filename_header.0);
 
+    // One byte over the limit is let in, so that a file that is too big can be told from one that just fits.
+    let max_bytes = MAX_SINGLE_UPLOAD_MIB.mebibytes();
     let put_response = state
         .bucket
-        .put_object_stream(&mut media.open(250.mebibytes()), &object_storage_path)
+        .put_object_stream(&mut media.open(max_bytes + 1), &object_storage_path)
         .await
-        .map_err(|_| (Status::InternalServerError, String::new()))?;
+        .map_err(|_| no_message(Status::InternalServerError))?;
     let uploaded_bytes = put_response.uploaded_bytes() as i64;
 
-    log::info!(
-        "create_media status_code: {:?}, uploaded_bytes: {}",
-        put_response.status_code(),
-        uploaded_bytes
-    );
+    log::info!("create_media status_code: {:?}, uploaded_bytes: {}", put_response.status_code(), uploaded_bytes);
 
-    if let Some(limit) = user.media_storage_limit_bytes {
-        if user.media_storage_bytes_used + uploaded_bytes > limit {
-            state.bucket.delete_object(&object_storage_path).await.ok();
-            return Err((
-                Status::PayloadTooLarge,
-                format!(
-                    "This upload ({} bytes) would exceed your storage limit ({} of {} bytes used).",
-                    uploaded_bytes, user.media_storage_bytes_used, limit
-                ),
-            ));
-        }
-    }
-
-    // Same idea as the per-user check above, but against the server-wide cap
-    // (`MediaSettings.server_media_allocation_bytes`) -- `server_media_usage_bytes` is a running
-    // total (see `logic::server_storage_usage`'s own doc), not necessarily perfectly fresh, but
-    // close enough to gate uploads on without an expensive full recompute on every request.
-    {
-        let server_configuration =
-            get_server_configuration_proto(&mut state.pool.get().unwrap());
-        if let Ok(server_configuration) = server_configuration {
-            if let Some(media_settings) = server_configuration.media_settings {
-                let server_usage = media_settings.server_media_usage_bytes as i64;
-                let server_limit = media_settings.server_media_allocation_bytes as i64;
-                if server_usage + uploaded_bytes > server_limit {
-                    state.bucket.delete_object(&object_storage_path).await.ok();
-                    return Err((
-                        Status::PayloadTooLarge,
-                        format!(
-                            "This upload ({} bytes) would exceed this server's storage limit ({} of {} bytes used).",
-                            uploaded_bytes, server_usage, server_limit
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-
-    let content_type = content_type_header.0.to_string();
-    let metadata = if content_type.starts_with("video/") {
-        models::MediaMetadata {
-            video_preview_time_ms: Some(1000),
-            ..Default::default()
-        }
+    let stored = if uploaded_bytes as u64 > max_bytes.as_u64() {
+        Stored::Refused(format!("This upload is over {MAX_SINGLE_UPLOAD_MIB} MB, the most this server takes in one piece."))
     } else {
-        models::MediaMetadata::default()
-    };
-
-    let sizes = vec![models::MediaSize {
-        conversion: MediaConversion::Original as i32,
-        object_storage_path,
-        content_type,
-        size_bytes: uploaded_bytes,
-        aspect_ratio: None,
-    }];
-
-    let mut conn = state.pool.get().unwrap();
-    let media = insert_into(media::table)
-        .values(&models::NewMedia {
-            user_id: Some(user.id),
-            name: Some(filename_header.0.to_string()),
-            description: None,
-            generated: false,
-            visibility: Visibility::GlobalPublic.to_string_visibility(),
-            metadata: serde_json::to_value(metadata).unwrap(),
-            sizes: serde_json::to_value(sizes).unwrap(),
-        })
-        .get_result::<models::Media>(&mut conn)
-        .map_err(|_| (Status::InternalServerError, String::new()))?;
-
-    if let Err(e) = update_media_storage_used(user.id, &mut conn) {
-        log::error!(
-            "Failed to update media_storage_bytes_used for user {}: {:?}",
+        store_uploaded_media(
             user.id,
-            crate::logic::log_redaction::safe_error(&e)
-        );
+            filename_header.0,
+            content_type_header.0,
+            &object_storage_path,
+            uploaded_bytes,
+            &mut state.pool.get().unwrap(),
+        )
+        .map_err(|e| {
+            log::error!("Failed to record an upload: {:?}", safe_error(&e));
+            no_message(Status::InternalServerError)
+        })?
+    };
+    match stored {
+        Stored::Media(media) => Ok(media.id.to_proto_id()),
+        Stored::Refused(refusal) => {
+            state.bucket.delete_object(&object_storage_path).await.ok();
+            Err((Status::PayloadTooLarge, refusal))
+        }
     }
-    if let Err(e) = adjust_server_media_usage_bytes(&mut conn, uploaded_bytes) {
-        log::error!(
-            "Failed to adjust server_media_usage_bytes for new media {}: {:?}",
-            media.id,
-            crate::logic::log_redaction::safe_error(&e)
-        );
-    }
-
-    Ok(media.id.to_proto_id())
 }
 
-fn no_message(status: Status) -> (Status, String) {
+pub(super) fn no_message(status: Status) -> (Status, String) {
     (status, String::new())
 }
 
@@ -783,7 +717,7 @@ pub async fn open_named_file(local_filename: &str) -> Result<NamedFile, Status> 
 }
 
 /// Gets the user from a manual rellm_access_token, auth header, or cookies (in that priority order).
-fn get_media_user(
+pub(super) fn get_media_user(
     manual_authorization: Option<String>,
     auth_header: Option<AuthHeader<'_>>,
     cookies: &CookieJar<'_>,

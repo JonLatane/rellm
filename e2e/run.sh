@@ -98,6 +98,9 @@ node "$ROOT/e2e/inbox_stream.cjs" || status=$?
 echo "== backend: stars and saves across servers over gRPC-web"
 node "$ROOT/e2e/stars.cjs" || status=$?
 
+echo "== backend: a file uploaded in chunks"
+node "$ROOT/e2e/media_upload.cjs" || status=$?
+
 # Browser half: the real Elm SPA against both servers. Uses the production build in frontends/elm-spa/public/dist
 # (E2E_BUILD_ELM=1 builds it first; in the Claude cloud sandbox set E2E_ELM_BUILD_CMD=".claude/skills/elm-sandbox/check.sh build").
 ELM_DIST="$ROOT/frontends/elm-spa/public/dist/elm.js"
@@ -120,6 +123,8 @@ else
     ELM_URL="http://localhost:$ELM_PORT" node "$ROOT/e2e/browser_inbox_stream.cjs" || status=$?
     echo "== browser: Elm SPA stars and saves of another server's posts and media"
     ELM_URL="http://localhost:$ELM_PORT" node "$ROOT/e2e/browser_stars.cjs" || status=$?
+    echo "== browser: Elm SPA uploading a large file in chunks"
+    ELM_URL="http://localhost:$ELM_PORT" node "$ROOT/e2e/browser_media_upload.cjs" || status=$?
   else
     echo "== browser: skipped, no Elm build at frontends/elm-spa/public/dist (set E2E_BUILD_ELM=1)"
   fi

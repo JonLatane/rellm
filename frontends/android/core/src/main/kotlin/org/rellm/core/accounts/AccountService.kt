@@ -206,6 +206,11 @@ class AccountService(
         return refresh(accountId, approving)
     }
 
+    /** The server turned a token down that this side still thought good: gets a fresh one now, for the next attempt. Best effort. */
+    suspend fun refreshAfterRejection(accountId: String) {
+        try { refresh(accountId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+    }
+
     internal suspend fun refreshedAccessToken(accountId: String, approving: Boolean = false): String = refresh(accountId, approving)
 
     private suspend fun refresh(accountId: String, approving: Boolean = false): String {

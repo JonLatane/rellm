@@ -204,4 +204,10 @@ function grantPermission(databaseUrl, username, permission) {
     `UPDATE users SET permissions = permissions || '["${permission}"]'::jsonb WHERE username = '${username.replace(/'/g, "''")}' AND NOT permissions ? '${permission}'`], { stdio: "inherit" });
 }
 
-module.exports = { str, sendMessage, grantPermission, PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, loginForCode, redeemSignInCode, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshTokens, updateRefreshToken, listSessions, getAccountSessions, setRealName, grantAdmin, ageSession };
+/** Lets `username` store `gigabytes` of media (new accounts get 15 MB), straight in the server's database. */
+function allowMediaStorage(databaseUrl, username, gigabytes) {
+  require("child_process").execFileSync("psql", [databaseUrl, "-v", "ON_ERROR_STOP=1", "-q", "-c",
+    `UPDATE users SET media_storage_limit_bytes = ${Number(gigabytes) * 1024 ** 3} WHERE username = '${username.replace(/'/g, "''")}'`], { stdio: "inherit" });
+}
+
+module.exports = { allowMediaStorage, str, sendMessage, grantPermission, PASSWORD, GRPC_PORT, call, decode, text, version, createAccount, login, createPost, postTitles, brandServer, createAccountTokens, loginTokens, loginForCode, redeemSignInCode, accessTokenRpc, getCurrentUser, resetPassword, deleteRefreshTokens, updateRefreshToken, listSessions, getAccountSessions, setRealName, grantAdmin, ageSession };

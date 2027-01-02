@@ -540,6 +540,11 @@
       });
     }
 
+    // `Shared.Uploads` names its uploads with it. (`crypto.randomUUID` is only there over https.)
+    function randomPageId() {
+      return Array.from(crypto.getRandomValues(new Uint8Array(16)), function (byte) { return byte.toString(16).padStart(2, "0"); }).join("");
+    }
+
     var app = Elm.Main.init({
       flags: {
         state: storedState,
@@ -551,6 +556,7 @@
         starredPosts: storedStarredPosts,
         federatedAuthKeyPair: storedFederatedAuthKeyPair,
         federatedAuthAvailable: subtleCryptoAvailable(),
+        pageId: randomPageId(),
         userPreferences: storedUserPreferences,
         blueskyAccounts: storedBlueskyAccounts,
         mastodonAccountsAndServers: storedMastodonAccountsAndServers
@@ -781,6 +787,13 @@
         var el = document.getElementById("splash");
         if (el) { el.classList.add("hidden"); }
       }, 110);
+    });
+
+    // `Shared.Uploads`: one chunk of a large file. Nothing is read here: a slice only refers to its part of the file on disk.
+    app.ports.sliceFile.subscribe(function (request) {
+      var file = request.file;
+      var slice = new File([file.slice(request.from, request.to)], file.name, { type: file.type });
+      app.ports.fileSliced.send({ attempt: request.attempt, slice: slice });
     });
 
     app.ports.copyToClipboard.subscribe(function (text) {
