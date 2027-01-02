@@ -36,6 +36,8 @@ abstract class AppTest {
 
     val server: FakeServer get() = (RuntimeEnvironment.getApplication() as TestApplication).server
 
+    val model: org.rellm.app.AppModel get() = (RuntimeEnvironment.getApplication() as TestApplication).model
+
     fun waitFor(what: String, condition: () -> Boolean) {
         try {
             app.waitUntil(15_000, condition)
