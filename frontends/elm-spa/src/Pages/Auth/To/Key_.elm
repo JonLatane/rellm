@@ -1,4 +1,4 @@
-module Pages.Auth.To.Key_ exposing (Model, Msg, page)
+module Pages.Auth.To.Key_ exposing (Model, Msg(..), Transfer(..), page)
 
 {-| `/auth/to/:key`, where `:key` is `PUBLIC_KEY_URLSTRING@requestingHost` --
 the sending side of the cross-server SSO hand-off (see

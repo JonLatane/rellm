@@ -1,4 +1,4 @@
-module Pages.Auth.From.EncryptedAccountAuthTokens_ exposing (Model, Msg, page)
+module Pages.Auth.From.EncryptedAccountAuthTokens_ exposing (Model, Msg(..), page)
 
 {-| `/auth/from/:payload` -- the receiving side of the cross-server SSO hand-off (see `Shared.FederatedAuth`), whose sending side is
 `Pages.Auth.To.Key_`. The payload holds a one-time code and the server it is from: if that is the server this browser was sent
