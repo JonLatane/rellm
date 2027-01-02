@@ -6,9 +6,9 @@ Written by CI on every merge to `main` (`.github/workflows/scripts/coverage.py`)
 |---|---:|---:|---:|---|
 | Elm | 17.1% | 12,394 | 72,117 | 2027-01-02, [`6f36f83`](https://github.com/JonLatane/rellm/commit/6f36f8396b6e77aa5d13d7811259ffd79e8c3025) |
 | Rust | 68.5% | 24,938 | 36,398 | 2027-01-02, [`6f36f83`](https://github.com/JonLatane/rellm/commit/6f36f8396b6e77aa5d13d7811259ffd79e8c3025) |
-| iOS/Swift | 54.3% | 14,947 | 27,501 | 2027-01-01, [`a90660f`](https://github.com/JonLatane/rellm/commit/a90660f79336fa0dde36773ad76566e9a38c4d46) |
+| iOS/Swift | 54.1% | 14,908 | 27,516 | 2027-01-02, [`6f36f83`](https://github.com/JonLatane/rellm/commit/6f36f8396b6e77aa5d13d7811259ffd79e8c3025) |
 | Android/Kotlin | 57.6% | 9,072 | 15,738 | 2027-01-02, [`6f36f83`](https://github.com/JonLatane/rellm/commit/6f36f8396b6e77aa5d13d7811259ffd79e8c3025) |
-| **Overall** | 40.4% | 61,351 | 151,754 | |
+| **Overall** | 40.3% | 61,312 | 151,769 | |
 
 ## Elm
 
@@ -42,15 +42,15 @@ Written by CI on every merge to `main` (`.github/workflows/scripts/coverage.py`)
 
 | | Coverage | Lines run | Lines |
 |---|---:|---:|---:|
-| **`frontends/ios/Sources/RellmCore`** | 89.6% | 9,176 | 10,237 |
-| `.` | 91.6% | 2,580 | 2,815 |
+| **`frontends/ios/Sources/RellmCore`** | 89.6% | 9,189 | 10,245 |
+| `.` | 91.8% | 2,586 | 2,815 |
 | `Browser` | 91.8% | 90 | 98 |
 | `Content` | 94.8% | 1,598 | 1,685 |
 | `Federation` | 94.3% | 640 | 678 |
-| `Feed` | 86.0% | 4,268 | 4,961 |
-| **`frontends/ios/Sources/RellmApp`** | 33.4% | 5,771 | 17,264 |
-| `.` | 52.5% | 714 | 1,359 |
-| `Native` | 31.7% | 5,057 | 15,905 |
+| `Feed` | 86.0% | 4,275 | 4,969 |
+| **`frontends/ios/Sources/RellmApp`** | 33.1% | 5,719 | 17,271 |
+| `.` | 52.2% | 710 | 1,359 |
+| `Native` | 31.4% | 5,009 | 15,912 |
 
 ## Android/Kotlin
 

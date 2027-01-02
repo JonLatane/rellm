@@ -1,14 +1,14 @@
 {
   "language": "swift",
-  "covered": 14947,
-  "total": 27501,
+  "covered": 14908,
+  "total": 27516,
   "sources": {
     "frontends/ios/Sources/RellmCore": {
-      "covered": 9176,
-      "total": 10237,
+      "covered": 9189,
+      "total": 10245,
       "directories": {
         ".": {
-          "covered": 2580,
+          "covered": 2586,
           "total": 2815
         },
         "Browser": {
@@ -24,27 +24,27 @@
           "total": 678
         },
         "Feed": {
-          "covered": 4268,
-          "total": 4961
+          "covered": 4275,
+          "total": 4969
         }
       }
     },
     "frontends/ios/Sources/RellmApp": {
-      "covered": 5771,
-      "total": 17264,
+      "covered": 5719,
+      "total": 17271,
       "directories": {
         ".": {
-          "covered": 714,
+          "covered": 710,
           "total": 1359
         },
         "Native": {
-          "covered": 5057,
-          "total": 15905
+          "covered": 5009,
+          "total": 15912
         }
       }
     }
   },
-  "commit": "a90660f79336fa0dde36773ad76566e9a38c4d46",
-  "run_number": 841,
-  "date": "2027-01-01"
+  "commit": "6f36f8396b6e77aa5d13d7811259ffd79e8c3025",
+  "run_number": 864,
+  "date": "2027-01-02"
 }
