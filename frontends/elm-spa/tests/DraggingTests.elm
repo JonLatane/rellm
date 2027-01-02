@@ -5,6 +5,7 @@ events. Where things are on screen is made up: each list's items lie on a diagon
 a column.
 -}
 
+import Browser.Dom as Dom
 import Components.Pages.ServerInformationPage as ServerInformationPage
 import Components.Pages.ServerInformationPage.FederationTab as FederationTab
 import Components.Pages.ServerInformationPage.ThemeTab as ThemeTab
@@ -13,6 +14,7 @@ import Expect exposing (Expectation)
 import Gen.Msg
 import Html.Attributes as Attributes
 import Json.Encode as Encode
+import Main
 import Pages.About
 import Proto.Rellm exposing (defaultCustomNavigationTab, defaultCustomNavigationTabSet, defaultFederatedServer, defaultFederationInfo, defaultMastodonServer)
 import Proto.Rellm.CustomNavigationTab.Icon as Icon
@@ -44,6 +46,9 @@ type alias Dragged =
 
     -- The order after the held one is dragged past the last.
     , after : List String
+
+    -- What its arrow does once the places of it and its neighbor are known.
+    , arrow : String -> String -> Result Dom.Error ( Dom.Element, Dom.Element ) -> App -> App
     }
 
 
@@ -82,7 +87,7 @@ rects owner keys =
 
 
 dragging : Dragged -> Test
-dragging { start, list, owner, keys, handle, measured, order, after } =
+dragging { start, list, owner, keys, handle, measured, order, after, arrow } =
     let
         onHandle : ( String, Encode.Value ) -> App -> App
         onHandle event =
@@ -95,6 +100,40 @@ dragging { start, list, owner, keys, handle, measured, order, after } =
         far : Float
         far =
             100 * toFloat (List.length keys)
+
+        -- The held item and the one after it, and the order with the two swapped.
+        pairs : List ( String, String )
+        pairs =
+            List.map2 Tuple.pair keys after |> List.filter (\( before, now ) -> before /= now) |> List.take 1
+
+        swapped : List String
+        swapped =
+            List.map
+                (\key ->
+                    case pairs of
+                        [ ( held, neighbor ) ] ->
+                            if key == held then
+                                neighbor
+
+                            else if key == neighbor then
+                                held
+
+                            else
+                                key
+
+                        _ ->
+                            key
+                )
+                keys
+
+        arrowed : Result Dom.Error ( Dom.Element, Dom.Element ) -> App
+        arrowed places =
+            List.foldl (\( held, neighbor ) -> arrow held neighbor places) (start () |> App.simulate ( "click", Encode.null ) forward) pairs
+
+        -- Each item has an arrow back and one forward.
+        forward : Query.Single Main.Msg -> Query.Single Main.Msg
+        forward =
+            Query.findAll list >> Query.first >> Query.findAll [ class "reorder-btn" ] >> Query.index (2 * List.length (List.filter identity (List.map2 (==) keys after)) + 1)
 
         picked : App
         picked =
@@ -117,9 +156,21 @@ dragging { start, list, owner, keys, handle, measured, order, after } =
                         ]
         , test "stays where it was when let go at once" <|
             \_ -> picked |> onOverlay (pointer "pointerup" far) |> measured (rects owner keys) |> order keys
+        , test "moves one place by its arrow" <|
+            \_ -> arrowed (Ok ( placed 0, placed 100 )) |> order swapped
+        , test "also when nobody could say where things are" <|
+            \_ -> arrowed (Err (Dom.NotFound "gone")) |> order swapped
         , test "is still just pressed when it hardly moved" <|
             \_ -> start () |> onHandle (pointer "pointerdown" 50) |> onHandle (pointer "pointermove" 53) |> App.lacks [ class "drag-overlay" ]
         ]
+
+
+placed : Float -> Dom.Element
+placed at =
+    { scene = { width = 1000, height = 1000 }
+    , viewport = { x = 0, y = 0, width = 1000, height = 1000 }
+    , element = { x = at, y = at, width = 90, height = 90 }
+    }
 
 
 {-| The accounts of someone on both servers, Bluesky and Mastodon; the main server's own always come first.
@@ -164,6 +215,11 @@ reference id =
 federation : FederationTab.Msg -> App -> App
 federation =
     ServerInformationPage.FederationTabMsg >> Gen.Msg.About >> App.page
+
+
+customTabs : CustomTabs.Msg -> App -> App
+customTabs =
+    ThemeTab.CustomTabsConfigurationMsg >> ServerInformationPage.ThemeTabMsg >> Gen.Msg.About >> App.page
 
 
 federating : () -> App
@@ -218,6 +274,7 @@ suite =
             , keys = [ "account:rellm.test|ada1", "account:oak.test|ada1", "bluesky:ada.sky.test", "mastodon-account:masto.test|ada" ]
             , handle = 2
             , measured = AccountsPanel.AccountDragMsg >> accounts
+            , arrow = \held neighbor -> AccountsPanel.GotPreMoveAccountItemPositions held neighbor >> accounts
             , order = \keys -> App.state >> Result.map (.accounts >> AccountsPanel.combinedAccountItems >> List.map AccountsPanel.combinedAccountItemKey) >> Expect.equal (Ok keys)
             , after = [ "account:rellm.test|ada1", "bluesky:ada.sky.test", "mastodon-account:masto.test|ada", "account:oak.test|ada1" ]
             }
@@ -228,6 +285,7 @@ suite =
             , keys = [ "server:rellm.test", "server:oak.test", "mastodon:toot.test" ]
             , handle = 2
             , measured = AccountsPanel.ServerDragMsg >> accounts
+            , arrow = \held neighbor -> AccountsPanel.GotPreMoveServerFeedItemPositions held neighbor >> accounts
             , order = \keys -> App.state >> Result.map (.accounts >> AccountsPanel.combinedServerFeedItems >> List.map AccountsPanel.combinedServerFeedItemKey >> List.take 3) >> Expect.equal (Ok keys)
             , after = [ "server:rellm.test", "mastodon:toot.test", "server:oak.test" ]
             }
@@ -242,6 +300,7 @@ suite =
             , keys = [ "p1@rellm.test", "p2@rellm.test", "p3@rellm.test" ]
             , handle = 0
             , measured = StarredPanel.DragMsg >> stars
+            , arrow = \held neighbor -> StarredPanel.GotPreMoveStarPositions held neighbor 1 >> stars
             , order = \keys -> App.state >> Result.map (.panels >> .starredPanel >> .starOrder) >> Expect.equal (Ok keys)
             , after = [ "p2@rellm.test", "p3@rellm.test", "p1@rellm.test" ]
             }
@@ -252,6 +311,7 @@ suite =
             , keys = [ "rellm.test/m1", "rellm.test/m2", "rellm.test/m3" ]
             , handle = 0
             , measured = AudioPlayerPanel.DragMsg >> player
+            , arrow = \held neighbor -> AudioPlayerPanel.GotPreMovePositions held neighbor 1 >> player
             , order = \keys -> App.state >> Result.map (.panels >> .audioPlayerPanel >> .queue >> List.map (\item -> item.host ++ "/" ++ item.media.id)) >> Expect.equal (Ok keys)
             , after = [ "rellm.test/m2", "rellm.test/m3", "rellm.test/m1" ]
             }
@@ -262,6 +322,7 @@ suite =
             , keys = [ "m1", "m2", "m3" ]
             , handle = 0
             , measured = MyMediaPanel.SelectedMediaDragMsg >> myMedia
+            , arrow = \held neighbor -> MyMediaPanel.GotPreMoveSelectedMediaPositions held neighbor 1 >> myMedia
             , order = \keys -> App.state >> Result.map (.panels >> .myMediaPanel >> .selectedMedia >> List.map .id) >> Expect.equal (Ok keys)
             , after = [ "m2", "m3", "m1" ]
             }
@@ -272,6 +333,7 @@ suite =
             , keys = [ "elm.test", "pine.test", "fir.test" ]
             , handle = 0
             , measured = FederationTab.FederatedServerDragMsg >> federation
+            , arrow = \held neighbor -> FederationTab.GotPreMoveFederatedServerPositions held neighbor 1 >> federation
             , order = inOrder [ class "federated-server-chip" ] Selector.text
             , after = [ "pine.test", "fir.test", "elm.test" ]
             }
@@ -282,6 +344,7 @@ suite =
             , keys = [ "masto.test", "toot.test", "herd.test" ]
             , handle = 0
             , measured = FederationTab.MastodonServerDragMsg >> federation
+            , arrow = \held neighbor -> FederationTab.GotPreMoveMastodonServerPositions held neighbor 1 >> federation
             , order = inOrder [ class "mastodon-server-chip-edit" ] Selector.text
             , after = [ "toot.test", "herd.test", "masto.test" ]
             }
@@ -291,7 +354,8 @@ suite =
             , owner = "custom-tabs"
             , keys = [ "tab-0", "tab-1", "tab-2" ]
             , handle = 0
-            , measured = CustomTabs.CustomTabDragMsg >> ThemeTab.CustomTabsConfigurationMsg >> ServerInformationPage.ThemeTabMsg >> Gen.Msg.About >> App.page
+            , measured = CustomTabs.CustomTabDragMsg >> customTabs
+            , arrow = \held neighbor -> CustomTabs.GotPreMoveCustomTabPositions held neighbor 1 >> customTabs
             , order =
                 List.filterMap (\key -> List.filter (Tuple.first >> (==) key) [ ( "tab-0", "one" ), ( "tab-1", "two" ), ( "tab-2", "three" ) ] |> List.head |> Maybe.map Tuple.second)
                     >> inOrder [ class "custom-tab-path-input" ] (Attributes.value >> Selector.attribute)
