@@ -8,6 +8,7 @@ import Components.Pages.PostPage as PostPage
 import Expect
 import Gen.Msg
 import Html.Attributes as Attributes
+import Http
 import Json.Encode as Encode
 import Pages.About
 import Pages.Post.PostId_ as PostRoute
@@ -220,6 +221,20 @@ networkTests =
                 |> send (ServerStarFailed host "mastodon:masto.test" True 1 toot "Couldn't favourite on Mastodon: network error." Nothing)
                 |> panelOpened
                 |> App.sees [ Selector.text "Couldn't favourite on Mastodon: network error." ]
+    , describe "why one couldn't be"
+        (List.map
+            (\( name, error, reason ) -> test name <| \_ -> StarredPanel.pushFailureText "like on Bluesky" error |> Expect.equal ("Couldn't like on Bluesky: " ++ reason))
+            [ ( "401", Http.BadStatus 401, "the account needs to be reconnected." )
+            , ( "403", Http.BadStatus 403, "the account needs to be reconnected." )
+            , ( "404", Http.BadStatus 404, "the post wasn't found." )
+            , ( "429", Http.BadStatus 429, "rate limited -- try again in a bit." )
+            , ( "another status", Http.BadStatus 500, "the server returned an error (500)." )
+            , ( "an answer that makes no sense", Http.BadBody "", "the account's server couldn't find or fetch this post." )
+            , ( "no answer", Http.Timeout, "the server took too long to respond." )
+            , ( "no connection", Http.NetworkError, "network error." )
+            , ( "no address", Http.BadUrl "", "bad address." )
+            ]
+        )
     , test "a saved one is listed as saved" <|
         \_ -> connected |> send (ToggleSave host toot) |> panelOpened |> panel.shows [ "Saved" ]
     ]

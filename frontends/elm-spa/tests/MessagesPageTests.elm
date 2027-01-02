@@ -492,4 +492,26 @@ streamTests =
                     List.foldl (\generation -> stream (InboxStreams.HiddenTooLong generation)) (stream (InboxStreams.VisibilityChanged False) all) (List.range 0 4)
             in
             hidden |> Expect.all [ App.shows [ "bob" ], stream (InboxStreams.VisibilityChanged True) >> status >> Expect.equal (Ok [ True ]) ]
+    , test "one that was broken off goes on from where it was, or starts over if it had nothing yet" <|
+        \_ ->
+            let
+                everyGeneration : (Int -> InboxStreams.Msg) -> App -> App
+                everyGeneration msg app =
+                    List.foldl (msg >> stream) app (List.range 0 5)
+
+                -- A new connection, which the server has accepted but not said anything on.
+                accepted : App -> App
+                accepted =
+                    everyGeneration (\generation -> InboxStreams.GotConnection adaId generation (Ok ( Nothing, { url = "https://rellm.test", token = "t" } )))
+                        >> App.streamEvent ada [ ( "type", Encode.string "open" ) ]
+            in
+            Expect.all
+                [ \_ -> all |> App.streamed ada { defaultInboxFrame | cursor = Just (World.timestamp 0) } |> ended (Just 0) |> accepted |> status |> Expect.equal (Ok [ False ])
+                , \_ -> opened |> ended (Just 8) |> retried |> accepted |> status |> Expect.equal (Ok [ True ])
+                ]
+                ()
+    , test "one that can't get a token waits" <|
+        \_ ->
+            List.foldl (\generation -> stream (InboxStreams.GotConnection adaId generation (Err (World.refused "not today")))) (all |> ended (Just 0)) (List.range 0 5)
+                |> Expect.all [ status >> Expect.equal (Ok [ False ]), retried >> status >> Expect.equal (Ok [ True ]) ]
     ]

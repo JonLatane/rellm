@@ -1,4 +1,4 @@
-module Shared.StarredPanel exposing (Mark(..), MarkReply(..), Model, Msg(..), Place(..), StarredTab(..), ViewChange(..), browserStarCount, freshestPost, hasAnyStars, hasPendingFetches, init, knownLike, markedMedia, mergeMarked, noteLikeChange, postsShownMsg, rawKey, refreshHosts, refreshServerStars, serverHostOf, serverStarsLoading, serverTabCount, serverTabHasMore, starredByView, starsView, subscriptions, update, view, withStarCountChange, withStarCountDelta)
+module Shared.StarredPanel exposing (Mark(..), MarkReply(..), Model, Msg(..), Place(..), StarredTab(..), ViewChange(..), browserStarCount, freshestPost, hasAnyStars, hasPendingFetches, init, knownLike, markedMedia, mergeMarked, noteLikeChange, postsShownMsg, pushFailureText, rawKey, refreshHosts, refreshServerStars, serverHostOf, serverStarsLoading, serverTabCount, serverTabHasMore, starredByView, starsView, subscriptions, update, view, withStarCountChange, withStarCountDelta)
 
 {-| The viewer's stars and saves, on every network, and the Starred panel that lists them.
 
