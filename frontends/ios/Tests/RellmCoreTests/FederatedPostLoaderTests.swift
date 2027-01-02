@@ -77,10 +77,30 @@ final class FederatedPostLoaderTests: XCTestCase {
         XCTAssertTrue(transport.requests.isEmpty)
     }
 
-    func testAPostSaysWhenItWasAskedFor() async throws {
-        let (_, loader) = await setup(signedIn: true)
-        let before = Date()
-        let post = try await loader.post(source: mastodon, id: "2")
-        XCTAssertGreaterThanOrEqual(post!.viewerStar!.readAt, before)
+    /// A star made while a read is on its way must count as newer than what the read says.
+    func testAPostSaysWhenItWasAskedForNotWhenTheAnswerArrived() async throws {
+        let answered = Answered()
+        let two = Self.status("2")
+        let transport = FakeTransport { _ in
+            Thread.sleep(forTimeInterval: 0.05)
+            answered.at = Date()
+            return (Data(two.utf8), 200, [:])
+        }
+        let accounts = AccountService(store: InMemorySecretStore(), mastodon: MastodonAPI(transport: transport))
+        await accounts.update { $0.mastodon = [MastodonAccount(instanceHost: "m.example", username: "a", accessToken: "t", clientId: "c")] }
+        let post = try await FederatedPostLoader(accounts: accounts).post(source: mastodon, id: "2")
+        XCTAssertLessThan(post!.viewerStar!.readAt, try XCTUnwrap(answered.at))
     }
+
+    /// A captive portal's page, served with a 200, is a failed read rather than an empty conversation.
+    func testAnHtmlPageIsNotAStatus() async throws {
+        let transport = FakeTransport { _ in (Data("<html>Sign in to the Wi-Fi</html>".utf8), 200, [:]) }
+        let accounts = AccountService(store: InMemorySecretStore(), mastodon: MastodonAPI(transport: transport))
+        do {
+            _ = try await FederatedPostLoader(accounts: accounts).post(source: mastodon, id: "2")
+            XCTFail("expected a failure")
+        } catch {}
+    }
+
+    private final class Answered: @unchecked Sendable { var at: Date? }
 }
