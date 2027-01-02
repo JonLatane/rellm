@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.CdnTab exposing (Model, Msg(..), init, update, view)
+module Components.Pages.ServerInformationPage.CdnTab exposing (Model, Msg(..), applyCdnConfig, init, update, view)
 
 {-| The CDN tab of `Components.Pages.ServerInformationPage` -- `ExternalCDNConfig` (see that
 message's own doc in `server_configuration.proto`), editable by an admin as one unit (a single

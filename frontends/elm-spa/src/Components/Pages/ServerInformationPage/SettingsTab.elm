@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.SettingsTab exposing (FeatureSettingsSet(..), Model, Msg(..), ServerPermissionsSet(..), applySharedMsg, init, update, view)
+module Components.Pages.ServerInformationPage.SettingsTab exposing (FeatureSettingsEdit, FeatureSettingsSet(..), Model, Msg(..), ServerPermissionsSet(..), applyFeatureSettingsFor, applyPermissionsFor, applySharedMsg, init, update, view)
 
 {-| The Settings tab of `Components.Pages.ServerInformationPage` -- the three server-wide grantable
 permission sets (Anonymous/Default/Basic User Permissions, `permissionsSection`, one per

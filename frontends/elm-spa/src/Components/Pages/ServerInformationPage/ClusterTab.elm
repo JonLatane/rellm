@@ -1,4 +1,4 @@
-module Components.Pages.ServerInformationPage.ClusterTab exposing (Model, Msg(..), activated, init, update, view)
+module Components.Pages.ServerInformationPage.ClusterTab exposing (Model, Msg(..), activated, applyClusterConfig, applyLimitsConfig, init, update, view)
 
 {-| The Cluster tab of `Components.Pages.ServerInformationPage` -- `ClusterResources` (see that
 message's own doc in `server_configuration.proto`), editable by an admin holding
