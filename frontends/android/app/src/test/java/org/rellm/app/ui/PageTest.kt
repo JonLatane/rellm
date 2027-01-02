@@ -63,14 +63,14 @@ abstract class PageTest : AppTest() {
 
     /** Replaces what a text field holds (found by its label). */
     fun fill(field: String, text: String) {
-        find(hasText(field) and hasSetTextAction()).performTextReplacement(text)
+        find(hasText(field, substring = true) and hasSetTextAction()).performTextReplacement(text)
         app.waitForIdle()
     }
 
     fun shows(text: String): Boolean = app.onAllNodes(hasText(text, substring = true) or hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty()
 
     /** The calls of [method] after the first [after] of them, once there is one more. */
-    fun nextCall(method: String, after: Int): org.rellm.app.FakeServer.Call {
+    fun nextCall(method: String, after: Int = 0): org.rellm.app.FakeServer.Call {
         waitFor("another $method") { server.count(method) > after }
         return server.last(method)
     }
