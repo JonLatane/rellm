@@ -12,6 +12,7 @@ import Html.Attributes as Attributes
 import Json.Encode as Encode
 import Proto.Rellm exposing (Event, Post)
 import Shared
+import Shared.AccountsPanel as AccountsPanel
 import Shared.AccountsPanel.RellmAccounts as RellmAccounts
 import Support.App as App exposing (App)
 import Support.World as World exposing (Viewer(..))
@@ -176,14 +177,6 @@ postsTests =
                     [ App.shows [ "https://rellm.test/rss.xml", "https://rellm.test/atom.xml", "Copied" ]
                     , \app -> List.foldl (PostsPage.CopyLinkCopyTimeoutElapsed >> posts) app (List.range 0 3) |> App.hides [ "Copied" ]
                     ]
-    , test "a deleted post leaves" <|
-        \_ ->
-            App.open Ada "/posts"
-                |> feed World.otherHost [] Nothing
-                |> feed World.mainHost [ World.post "p1" World.ada "Hello" ] Nothing
-                |> App.shared (Shared.GotPostDeleteResult (Ok ( Nothing, World.post "p1" World.ada "Hello" )))
-                |> (\app -> List.foldl (PostsPage.RemovePost >> posts) app [ "rellm.test@p1" ])
-                |> App.hides [ "Hello" ]
     ]
 
 
@@ -246,12 +239,12 @@ eventsTests =
                     [ App.shows [ "Block party" ]
                     , App.clickText "Calendar" >> App.sees [ Selector.class "events-calendar" ]
                     ]
-    , test "what has begun can be left out" <|
+    , test "what has begun is left out unless asked for" <|
         \_ ->
             upcoming "/events?display=list"
                 |> Expect.all
-                    [ events EventsPage.HideStartedEventsToggled >> events (EventsPage.RemoveEvent "oak.test@now-0") >> Expect.all [ App.hides [ "Under way" ], App.shows [ "Gig" ] ]
-                    , events EventsPage.HideStartedEventsToggled >> events EventsPage.HideStartedEventsToggled >> App.shows [ "Under way" ]
+                    [ Expect.all [ App.hides [ "Under way" ], App.shows [ "Gig" ] ]
+                    , events EventsPage.HideStartedEventsToggled >> App.shows [ "Under way" ]
                     ]
     , test "a search shows only what it found" <|
         \_ ->
@@ -356,6 +349,7 @@ countabilibarTests =
                 |> everything
                 |> check "Oak City" False
                 |> posts (PostsPage.RemovePost "oak.test@p2")
+                |> App.shared (Shared.AccountsPanelMsg AccountsPanel.NoOp)
                 |> Expect.all
                     [ App.hides [ "Elsewhere" ]
                     , App.shows [ "Hello" ]

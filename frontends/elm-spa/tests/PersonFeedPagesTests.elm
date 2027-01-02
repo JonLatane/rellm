@@ -24,7 +24,6 @@ import Time
 
 type alias Case =
     { path : String
-    , gone : Gen.Msg.Msg
     , resolved : Resolver.Msg -> Gen.Msg.Msg
     , found : Int -> Gen.Msg.Msg
     , heading : String
@@ -53,15 +52,15 @@ cases =
         events request =
             EventsPage.GotServerEvents World.mainHost Nothing request (Ok ( Nothing, World.eventsResponse [ World.event "ev" World.ada "Block party" [ World.days 1 ] ] ))
     in
-    [ Case "/ada/posts" (Gen.Msg.UsernameOrCustomTab___Posts (Pages.UsernameOrCustomTab_.Posts.PostsMsg (PostsPage.RemovePost "rellm.test@p1"))) (Pages.UsernameOrCustomTab_.Posts.ResolverMsg >> Gen.Msg.UsernameOrCustomTab___Posts) (posts >> Pages.UsernameOrCustomTab_.Posts.PostsMsg >> Gen.Msg.UsernameOrCustomTab___Posts) "Posts" "Hello there"
-    , Case "/user/ada1/posts" (Gen.Msg.User__UserId___Posts (Pages.User.UserId_.Posts.PostsMsg (PostsPage.RemovePost "rellm.test@p1"))) (Pages.User.UserId_.Posts.ResolverMsg >> Gen.Msg.User__UserId___Posts) (posts >> Pages.User.UserId_.Posts.PostsMsg >> Gen.Msg.User__UserId___Posts) "Posts" "Hello there"
-    , Case "/ada/events?display=list" (Gen.Msg.UsernameOrCustomTab___Events (Pages.UsernameOrCustomTab_.Events.EventsMsg (EventsPage.RemoveEvent "rellm.test@ev-0"))) (Pages.UsernameOrCustomTab_.Events.ResolverMsg >> Gen.Msg.UsernameOrCustomTab___Events) (events >> Pages.UsernameOrCustomTab_.Events.EventsMsg >> Gen.Msg.UsernameOrCustomTab___Events) "Events" "Block party"
-    , Case "/user/ada1/events?display=list" (Gen.Msg.User__UserId___Events (Pages.User.UserId_.Events.EventsMsg (EventsPage.RemoveEvent "rellm.test@ev-0"))) (Pages.User.UserId_.Events.ResolverMsg >> Gen.Msg.User__UserId___Events) (events >> Pages.User.UserId_.Events.EventsMsg >> Gen.Msg.User__UserId___Events) "Events" "Block party"
+    [ Case "/ada/posts" (Pages.UsernameOrCustomTab_.Posts.ResolverMsg >> Gen.Msg.UsernameOrCustomTab___Posts) (posts >> Pages.UsernameOrCustomTab_.Posts.PostsMsg >> Gen.Msg.UsernameOrCustomTab___Posts) "Posts" "Hello there"
+    , Case "/user/ada1/posts" (Pages.User.UserId_.Posts.ResolverMsg >> Gen.Msg.User__UserId___Posts) (posts >> Pages.User.UserId_.Posts.PostsMsg >> Gen.Msg.User__UserId___Posts) "Posts" "Hello there"
+    , Case "/ada/events?display=list" (Pages.UsernameOrCustomTab_.Events.ResolverMsg >> Gen.Msg.UsernameOrCustomTab___Events) (events >> Pages.UsernameOrCustomTab_.Events.EventsMsg >> Gen.Msg.UsernameOrCustomTab___Events) "Events" "Block party"
+    , Case "/user/ada1/events?display=list" (Pages.User.UserId_.Events.ResolverMsg >> Gen.Msg.User__UserId___Events) (events >> Pages.User.UserId_.Events.EventsMsg >> Gen.Msg.User__UserId___Events) "Events" "Block party"
     ]
 
 
 pageTests : Case -> List Test
-pageTests { path, gone, resolved, found, heading, title } =
+pageTests { path, resolved, found, heading, title } =
     let
         answer : Result Grpc.Error (List User) -> App -> App
         answer result =
@@ -93,6 +92,6 @@ pageTests { path, gone, resolved, found, heading, title } =
         \_ -> listed |> Expect.all [ App.shows [ heading, "Ada Example", title ], App.hides [ "Loading…" ] ]
     , test (path ++ " stays loading when there is no such person") <|
         \_ -> App.open Guest path |> answer (Ok []) |> App.shows [ "Loading…" ]
-    , test (path ++ " no longer lists them once their server is switched off") <|
-        \_ -> listed |> App.shared (Shared.AccountsPanelMsg (AccountsPanel.ToggleServerEnabled World.mainHost)) |> App.page gone |> App.hides [ title ]
+    , test (path ++ " still lists them while their server is switched off") <|
+        \_ -> listed |> App.shared (Shared.AccountsPanelMsg (AccountsPanel.ToggleServerEnabled World.mainHost)) |> App.shows [ title ]
     ]

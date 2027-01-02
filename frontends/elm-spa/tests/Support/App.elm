@@ -1,13 +1,16 @@
 module Support.App exposing
     ( App
     , Area
+    , Setup
+    , back
     , clickIn
     , clickNth
     , clickText
     , clickTitled
-    , fill
     , editor
+    , fill
     , flip
+    , goTo
     , hides
     , holds
     , lacks
@@ -15,14 +18,13 @@ module Support.App exposing
     , onMain
     , open
     , openWith
-    , quiet
     , page
-    , settingIsOn
-    , setup
+    , quiet
     , reads
     , readsIn
     , sees
-    , Setup
+    , settingIsOn
+    , setup
     , shared
     , shows
     , simulate
@@ -30,8 +32,8 @@ module Support.App exposing
     , streamed
     , streamEvent
     , title
-    , typeNth
     , type_
+    , typeNth
     , with
     , within
     )
@@ -45,6 +47,7 @@ was wrong.
 -}
 
 import Base64
+import Browser
 import Dict
 import Expect exposing (Expectation)
 import Gen.Msg
@@ -166,6 +169,20 @@ url : String -> Url
 url path =
     Url.fromString ("https://" ++ World.mainHost ++ path)
         |> Maybe.withDefault { protocol = Url.Https, host = World.mainHost, port_ = Nothing, path = path, query = Nothing, fragment = Nothing }
+
+
+{-| Follows a link to `path` of this site.
+-}
+goTo : String -> App -> App
+goTo path =
+    update (Main.ClickedLink (Browser.Internal (url path))) >> update (Main.ChangedUrl (url path))
+
+
+{-| The browser's back button, which leads to `path`.
+-}
+back : String -> App -> App
+back path =
+    update (Main.ChangedUrl (url path))
 
 
 update : Main.Msg -> App -> App

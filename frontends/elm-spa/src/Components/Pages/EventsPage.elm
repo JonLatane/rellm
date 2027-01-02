@@ -1,5 +1,5 @@
 module Components.Pages.EventsPage exposing
-    ( EventsDisplayMode
+    ( EventsDisplayMode(..)
     , EventsTab(..)
     , Model
     , Msg(..)
