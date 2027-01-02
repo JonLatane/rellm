@@ -37,6 +37,10 @@ pub fn sync_post_at(
         .filter(posts::id.eq(post_id))
         .first(conn)
         .map_err(|_| Status::new(Code::NotFound, "post_not_found"))?;
+    // Only what the user may read: the copy goes to an account of theirs.
+    if crate::rpcs::visible_post_ids(&Some(current_user), &[post_id], conn)?.is_empty() {
+        return Err(Status::new(Code::NotFound, "post_not_found"));
+    }
 
     let destination = models::get_sync_destination(destination_id, conn)?;
     if destination.user_id != current_user.id {

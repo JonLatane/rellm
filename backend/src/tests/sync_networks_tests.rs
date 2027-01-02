@@ -377,3 +377,80 @@ fn connecting_fails_with_the_networks_own_error_at_any_step() {
         Ok(())
     });
 }
+
+#[test]
+fn what_someone_may_not_read_is_not_copied_to_their_account() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_town(conn);
+        let author = create_user(conn, "net_keeps_it");
+        let nosy = create_user(conn, "net_nosy");
+        let nosy = grant_permissions(conn, &nosy, vec![Permission::SyncPostsToMastodon, Permission::SyncEventsToMastodon]);
+        let row = connected(conn, &nosy, &networks()[2]);
+        let to = || row.id.to_proto_id();
+        let post = create_post(conn, Some(&author), PostOpts { content: Some("Secret".to_string()), ..Default::default() });
+        let (_, event_post) = create_event(conn, &author, EventOpts::default());
+        let occasion_id: i64 = crate::schema::occasions::table
+            .filter(crate::schema::occasions::event_id.eq(event_post.id))
+            .select(crate::schema::occasions::post_id)
+            .first(conn)
+            .unwrap();
+        update(posts::table.filter(posts::id.eq_any([post.id, event_post.id, occasion_id])))
+            .set(posts::visibility.eq(Visibility::Private.to_string_visibility()))
+            .execute(conn)
+            .unwrap();
+
+        let (url, requests) = serve_capturing(|request, _| ("HTTP/1.1 200 OK", answer(request)));
+        let request = SyncPostRequest { post_id: post.id.to_proto_id(), sync_destination_id: to() };
+        assert_eq!(refusal(sync_post_at(&sync_apis(&url), request, &nosy, conn)), (Code::NotFound, "post_not_found".to_string()));
+        let request = SyncOccasionRequest { occasion_id: occasion_id.to_proto_id(), sync_destination_id: to() };
+        assert_eq!(refusal(sync_occasion_at(&sync_apis(&url), request, &nosy, conn)), (Code::NotFound, "event_not_found".to_string()));
+        assert!(requests.lock().unwrap().is_empty(), "nothing was sent");
+        Ok(())
+    });
+}
+
+/// The networks that are sent a picture's bytes, and what they answer when it can't be had or isn't taken.
+#[test]
+fn a_picture_that_is_not_taken_is_named_in_the_error() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, Status, _>(|conn| {
+        configure_town(conn);
+        let user = create_user(conn, "net_pictures");
+        for network in networks().into_iter().filter(|n| ["mastodon", "bluesky", "x"].contains(&n.name)) {
+            let prefix = network.name.replace("x", "x_twitter");
+            let row = connected(conn, &user, &network);
+            let uploaded = |line: &str| ["/media ", "/media/upload", "uploadBlob"].iter().any(|part| line.contains(part));
+            let reply = |request: &str| {
+                let line = request.lines().next().unwrap();
+                if line.contains("uploadBlob") { json!({"blob": {"$type": "blob"}}) } else if line.contains("/2/media") { json!({"data": {"id": "m-1"}}) } else { answer(request) }
+            };
+            let with_picture = |url: &str| SyncMessage {
+                text: "x".to_string(),
+                link: None,
+                media: vec![MediaAttachment { url: format!("{url}/picture.png"), content_type: "image/png".to_string() }],
+            };
+            let (url, requests) = serve_capturing(move |request, _| ("HTTP/1.1 200 OK", reply(request)));
+            sync_apis(&url).post(&row, &with_picture(&url), conn)?;
+            let sent = requests.lock().unwrap().clone();
+            assert!(sent.iter().any(|r| r.contains("/picture.png")), "{prefix}");
+            assert!(sent.iter().any(|r| uploaded(r.lines().next().unwrap())), "{prefix}: {:?}", sent.iter().map(|r| r.lines().next().unwrap().to_string()).collect::<Vec<_>>());
+
+            for refused in ["picture", "upload"] {
+                for (status, body) in [("HTTP/1.1 500 Internal Server Error", json!({})), ("HTTP/1.1 200 OK", json!({"other": 1}))] {
+                    if refused == "picture" && status.contains("200") {
+                        continue;
+                    }
+                    let (url, _) = serve_capturing(move |request, _| {
+                        let line = request.lines().next().unwrap();
+                        let this = if refused == "picture" { line.contains("/picture.png") } else { uploaded(line) };
+                        if this { (status, body.clone()) } else { ("HTTP/1.1 200 OK", reply(request)) }
+                    });
+                    let (_, error) = refusal(sync_apis(&url).post(&row, &with_picture(&url), conn));
+                    assert_eq!(error, format!("{prefix}_media_upload_failed"), "{refused} {status}");
+                }
+            }
+        }
+        Ok(())
+    });
+}

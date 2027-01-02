@@ -35,6 +35,8 @@ pub fn sync_occasion_at(
         .sync_destination_id
         .to_db_id_or_err("sync_destination_id")?;
 
+    // Only what the user may read: the copy goes to an account of theirs.
+    visible_occasion(occasion_id, current_user, conn)?.ok_or_else(|| Status::new(Code::NotFound, "occasion_not_found"))?;
     let occasion = models::get_occasion(occasion_id, &Some(current_user), conn)?;
     let occasion_post: models::Post = posts::table
         .select(POST_COLUMNS)
@@ -177,24 +179,19 @@ pub fn sync_occasion_at(
             Status::new(Code::Internal, "failed_to_record_occasion_sync")
         })?;
 
-    let occasion_post_id = occasion.post_id.to_proto_id();
-    let events = crate::rpcs::get_events(
-        GetEventsRequest {
-            post_id: Some(occasion_post_id.clone()),
-            ..Default::default()
-        },
-        &Some(current_user),
-        conn,
-    )?
-    .events;
-    events
-        .into_iter()
-        .find_map(|event| {
-            event.occasions.into_iter().find(|i| {
-                i.post.as_ref().map(|p| p.id.as_str()) == Some(occasion_post_id.as_str())
-            })
-        })
+    visible_occasion(occasion.post_id, current_user, conn)?
         .ok_or_else(|| Status::new(Code::Internal, "failed_to_reload_synced_occasion"))
+}
+
+/// The occasion as `GetEvents` shows it to `user`, if it does.
+fn visible_occasion(occasion_id: i64, user: &models::User, conn: &mut PgPooledConnection) -> Result<Option<Occasion>, Status> {
+    let post_id = occasion_id.to_proto_id();
+    let request = GetEventsRequest { post_id: Some(post_id.clone()), ..Default::default() };
+    let events = crate::rpcs::get_events(request, &Some(user), conn)?.events;
+    Ok(events
+        .into_iter()
+        .flat_map(|event| event.occasions)
+        .find(|occasion| occasion.post.as_ref().is_some_and(|post| post.id == post_id)))
 }
 
 /// `"{event_title}: {occasion_title}"` when `occasion_title` is set (non-empty), else just
