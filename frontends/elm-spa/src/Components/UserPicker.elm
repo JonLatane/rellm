@@ -1,6 +1,6 @@
 module Components.UserPicker exposing
     ( Model
-    , Msg
+    , Msg(..)
     , defaultInputId
     , empty
     , focusSearchInput
