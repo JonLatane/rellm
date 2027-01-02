@@ -785,3 +785,53 @@ fn renaming_an_image_never_queues_anything() {
         Ok(())
     });
 }
+
+#[test]
+fn cover_art_is_an_image_of_ones_own_and_a_preview_ends_after_it_starts() {
+    let tb = test_bucket();
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let owner = create_user(conn, "umt_cover");
+        let other = create_user(conn, "umt_cover_other");
+        let track = converted_audio(conn, &owner);
+        let second_track = converted_audio(conn, &owner);
+        let picture = create_media(conn, Some(&owner), &unique_path("cover"));
+        let others_picture = create_media(conn, Some(&other), &unique_path("cover-other"));
+
+        let mut save = |metadata: ProtoMediaMetadata, conn: &mut crate::db_connection::PgPooledConnection| {
+            let request = Media { id: track.id.to_proto_id(), metadata: Some(metadata), ..Default::default() };
+            tb.block_on(update_media(request, &owner, conn, &tb.bucket))
+        };
+        let cover = |id: String| ProtoMediaMetadata { cover_art_media_id: Some(id), ..Default::default() };
+        let preview = |start: u32, end: u32| ProtoMediaMetadata {
+            unlicensed_preview_start_ms: Some(start as _),
+            unlicensed_preview_end_ms: Some(end as _),
+            ..Default::default()
+        };
+
+        for (metadata, code, message) in [
+            (cover(nobody_id()), Code::InvalidArgument, "cover_art_not_found"),
+            (cover(second_track.id.to_proto_id()), Code::InvalidArgument, "cover_art_must_be_image"),
+            (cover(others_picture.id.to_proto_id()), Code::InvalidArgument, "permission_ADMIN_required"),
+            (preview(5_000, 5_000), Code::InvalidArgument, "unlicensed_preview_end_must_be_after_start"),
+        ] {
+            let refused = save(metadata, conn).unwrap_err();
+            assert_eq!((refused.code(), refused.message()), (code, message));
+        }
+        assert_eq!(reload(conn, track.id).metadata().cover_art_media_id, None, "nothing was saved");
+
+        let saved = save(cover(picture.id.to_proto_id()), conn)?;
+        assert_eq!(saved.metadata.unwrap().cover_art_media_id, Some(picture.id.to_proto_id()));
+        // One that is set already is kept, whoever's it is.
+        diesel::update(crate::schema::media::table.find(picture.id))
+            .set(crate::schema::media::user_id.eq(other.id))
+            .execute(conn)
+            .unwrap();
+        save(cover(picture.id.to_proto_id()), conn)?;
+        assert_eq!(reload(conn, track.id).metadata().cover_art_media_id, Some(picture.id));
+        // And a blank one takes it off.
+        save(cover(String::new()), conn)?;
+        assert_eq!(reload(conn, track.id).metadata().cover_art_media_id, None);
+        Ok(())
+    });
+}

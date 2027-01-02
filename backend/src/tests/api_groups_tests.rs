@@ -6,7 +6,7 @@ use tonic::Code;
 use crate::marshaling::*;
 use crate::models;
 use crate::protos::*;
-use crate::tests::factories::{PostOpts, create_post, create_user, grant_permissions, nobody_id};
+use crate::tests::factories::{GroupOpts, PostOpts, create_group, create_membership, create_post, create_user, grant_permissions, nobody_id};
 use crate::tests::server::{TestApi, access_token, refusal, with_token};
 
 /// A user and the token they call with.
@@ -237,4 +237,36 @@ async fn a_post_shared_to_a_moderated_group_shows_once_approved() {
     api.client.delete_group_post(with_token(&token, approved)).await.unwrap();
     let seen = api.client.get_posts(with_token(&owner, listing(Moderation::Approved))).await.unwrap().into_inner();
     assert!(seen.posts.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_post_the_sharer_may_read_goes_into_a_group() {
+    let mut api = TestApi::new();
+    let (author, sharer, token) = {
+        let conn = &mut api.conn();
+        let author = create_user(conn, "ag_secret_author");
+        let sharer = create_user(conn, "ag_secret_sharer");
+        let sharer = grant_permissions(conn, &sharer, vec![Permission::CreatePosts, Permission::CreateGroups, Permission::ViewPosts]);
+        let token = access_token(conn, &sharer);
+        (author, sharer, token)
+    };
+    let (group, secret, direct) = {
+        let conn = &mut api.conn();
+        let group = create_group(conn, "ag_secret_group", GroupOpts::default());
+        create_membership(conn, &sharer, &group, Moderation::Approved, Moderation::Approved, vec![Permission::Admin, Permission::CreatePosts]);
+        let secret = create_post(conn, Some(&author), PostOpts { visibility: Visibility::Limited, ..Default::default() });
+        let direct = create_post(conn, Some(&sharer), PostOpts { visibility: Visibility::Direct, ..Default::default() });
+        (group, secret, direct)
+    };
+    let share = |post: &models::Post| GroupPost { group_id: group.id.to_proto_id(), post_id: post.id.to_proto_id(), ..Default::default() };
+
+    // Else the members, the sharer first of all, could read from the group what the author shows only to followers.
+    let refused = refusal(api.client.create_group_post(with_token(&token, share(&secret))).await);
+    assert_eq!(refused, (Code::NotFound, "post_not_found".to_string()));
+    let read = GetPostsRequest { post_id: Some(secret.id.to_proto_id()), ..Default::default() };
+    let refused = refusal(api.client.get_posts(with_token(&token, read)).await);
+    assert_eq!(refused, (Code::NotFound, "post_not_found".to_string()));
+
+    let refused = refusal(api.client.create_group_post(with_token(&token, share(&direct))).await);
+    assert_eq!(refused, (Code::InvalidArgument, "Direct posts may not be added to groups".to_string()));
 }

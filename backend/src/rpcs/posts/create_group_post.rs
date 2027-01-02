@@ -24,6 +24,10 @@ pub fn create_group_post(
 
     let post_id = request.post_id.to_db_id_or_err("post_id")?;
     let post = models::get_post(post_id, conn)?;
+    // Only what the user may read: the group's members (the user among them) can read it from then on.
+    if crate::rpcs::visible_post_ids(&Some(user), &[post_id], conn)?.is_empty() {
+        return Err(Status::new(Code::NotFound, "post_not_found"));
+    }
     if post.visibility.to_proto_visibility() == Some(Visibility::Direct) {
         return Err(Status::new(
             Code::InvalidArgument,

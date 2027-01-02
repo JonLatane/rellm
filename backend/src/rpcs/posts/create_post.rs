@@ -71,7 +71,10 @@ pub fn create_post(
                         .select(posts::parent_post_id)
                         .find(parent_id)
                         .first::<Option<i64>>(conn)
-                        .unwrap();
+                        .map_err(|e| match e {
+                            diesel::result::Error::NotFound => Status::new(Code::InvalidArgument, "replying_to_nonexistent_post"),
+                            _ => Status::new(Code::Internal, "data_error"),
+                        })?;
                 }
                 Some(db_id)
             }
