@@ -80,7 +80,7 @@ final class AppModel: ObservableObject {
     /// The accounts and what the pages read through (see `NativeSession`).
     let session: NativeSession
     /// The in-app browser's tabs and web views (used only while "In-App Browser" is on).
-    let browser = BrowserModel()
+    let browser: BrowserModel
 
     private let client: RellmServerClient
     private let cache: BrandingCache
@@ -98,29 +98,41 @@ final class AppModel: ObservableObject {
         client: RellmServerClient = RellmServerClient(),
         cache: BrandingCache? = nil
     ) {
-        self.configuration = configuration
-        self.endpoint = configuration.endpoint
-        self.client = client
+        var endpoint = configuration.endpoint
         // (Made-up accounts replace the Keychain for the whole run -- the screenshot job's `-RellmScreenshotDemo`, or the Debug tab's
         // "Demo Accounts" -- `ScreenshotMode`, `DemoAccounts`.)
-        let demo = ScreenshotMode.demoAccounts || UserPreferences.demoAccountsRequested()
-        self.session = NativeSession(
-            endpoint: configuration.endpoint,
-            store: demo ? DemoAccounts.store(mainHost: configuration.endpoint.host) : KeychainSecretStore(),
-            demo: demo)
-        let cache =
+        var demo = ScreenshotMode.demoAccounts || UserPreferences.demoAccountsRequested()
+        var store: any SecretStore = demo ? DemoAccounts.store(mainHost: endpoint.host) : KeychainSecretStore()
+        var defaults = UserDefaults.standard
+        var cache = cache
+        var link: URL?
+        #if DEBUG
+            // The UI tests' made-up world replaces the server, the accounts, the settings and the branding cache.
+            if let world = CannedMode.start() {
+                (endpoint, store, defaults, demo) = (world.endpoint, world.store, world.defaults, false)
+                cache = BrandingCache(directory: world.cacheDirectory)
+                link = world.route
+            }
+        #endif
+        self.configuration = configuration
+        self.endpoint = endpoint
+        self.client = client
+        self.browser = BrowserModel(defaults: defaults)
+        self.session = NativeSession(endpoint: endpoint, store: store, defaults: defaults, demo: demo)
+        let brandingCache =
             cache
             ?? BrandingCache(
                 directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                     .appendingPathComponent("Rellm", isDirectory: true))
-        self.cache = cache
+        self.cache = brandingCache
 
-        let cached = cache.load(for: configuration.endpoint)
+        let cached = brandingCache.load(for: endpoint)
         self.hadCachedBranding = cached != nil
         self.branding = cached ?? .fallback
         session.mainBranding = branding
         applyCachedImages()
         rebuildTabItems()
+        pendingURL = link
     }
 
     // MARK: Derived
