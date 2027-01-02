@@ -15,7 +15,7 @@ use crate::rpcs::get_server_configuration_proto;
 use crate::schema::users;
 
 /// Applies `purchase_type`'s entitlement to `buyer_id`, given the just-created `Purchase`'s own
-/// `details` JSON (the same shape `market_marshaling::purchase_details_to_json` produces/consumes
+/// `details` JSON (the same shape `market_marshaling::purchase_details_to_proto` reads
 /// -- i.e. a `MediaStoragePurchaseDetails`/`AiGrantPurchaseDetails`/`RellmHostingPurchaseDetails`'s
 /// own fields, untagged).
 pub fn fulfill_purchase(

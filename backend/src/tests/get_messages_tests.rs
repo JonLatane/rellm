@@ -659,4 +659,70 @@ mod all_system_messages {
             Ok(())
         });
     }
+
+    #[test]
+    fn text_search_finds_a_message_by_its_words_or_who_is_in_it() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let admin = create_user(conn, "gasm_searcher");
+            let admin = grant_permissions(conn, &admin, vec![Permission::ReadAllSystemMessages]);
+            let sender = create_user(conn, "gasmquillfeather");
+            let other = create_user(conn, "gasm_other");
+            let about = |subject: &str| MessageOpts { subject: Some(subject.to_string()), ..Default::default() };
+            let by_word = create_message(conn, Some(&other), &[&sender], about("Gasmxylophone lessons"));
+            let reply = create_message(conn, Some(&sender), &[&other], about("Hello"));
+            create_message(conn, Some(&other), &[&admin], about("Something else"));
+
+            let mut search = |text: Option<&str>| {
+                let request = GetMessagesRequest {
+                    listing_type: MessageListingType::AllSystemMessagesTextSearch as i32,
+                    search_text: text.map(str::to_string),
+                    ..Default::default()
+                };
+                get_messages(request, &Some(&admin), conn)
+            };
+            assert_eq!(ids(&search(Some("gasmxylo"))?), [by_word.id.to_proto_id()]);
+            assert_eq!(ids(&search(Some("gasmquill"))?), [reply.id.to_proto_id(), by_word.id.to_proto_id()]);
+            assert!(ids(&search(Some("gasmnothing"))?).is_empty());
+            for blank in [None, Some("  ")] {
+                let refused = search(blank).unwrap_err();
+                assert_eq!((refused.code(), refused.message()), (Code::InvalidArgument, "search_text_required"));
+            }
+            Ok(())
+        });
+    }
+}
+
+mod marking_read {
+    use super::*;
+    use crate::rpcs::mark_messages_read;
+
+    #[test]
+    fn is_all_or_nothing_and_only_for_messages_one_has() {
+        let mut conn = test_conn();
+        conn.test_transaction::<_, Status, _>(|conn| {
+            let reader = create_user(conn, "gmr_reader");
+            let sender = create_user(conn, "gmr_sender");
+            let third = create_user(conn, "gmr_third");
+            let mine = create_message(conn, Some(&sender), &[&reader], MessageOpts::default());
+            let others = create_message(conn, Some(&sender), &[&third], MessageOpts::default());
+            let reads = |conn: &mut crate::db_connection::PgPooledConnection| {
+                use crate::schema::message_reads;
+                use diesel::ExpressionMethods;
+                message_reads::table.filter(message_reads::user_id.eq(reader.id)).count().get_result::<i64>(conn).unwrap()
+            };
+            let mark = |ids: Vec<String>, conn: &mut crate::db_connection::PgPooledConnection| {
+                mark_messages_read(MarkMessagesReadRequest { message_ids: ids, ..Default::default() }, &reader, conn)
+                    .map_err(|e| (e.code(), e.message().to_string()))
+            };
+            let not_found = (Code::NotFound, "message_not_found".to_string());
+            assert_eq!(mark(vec![], conn).unwrap_err(), (Code::InvalidArgument, "message_ids_required".to_string()));
+            assert_eq!(mark(vec![mine.id.to_proto_id(), nobody_id()], conn).unwrap_err(), not_found);
+            assert_eq!(mark(vec![mine.id.to_proto_id(), others.id.to_proto_id()], conn).unwrap_err(), not_found, "the same answer");
+            assert_eq!(reads(conn), 0, "nothing was marked along the way");
+            mark(vec![mine.id.to_proto_id()], conn).unwrap();
+            assert_eq!(reads(conn), 1);
+            Ok(())
+        });
+    }
 }

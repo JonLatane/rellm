@@ -481,27 +481,6 @@ pub fn automatic_fulfillment_status(purchase_type: PurchaseType) -> Option<Fulfi
 /// `MediaStoragePurchaseDetails`/`AiGrantPurchaseDetails`/`RellmHostingPurchaseDetails`/
 /// `PermissionsAccessPurchaseDetails` messages (field-for-field identical to the
 /// `*SubscriptionDetails` ones, just named differently).
-pub fn purchase_details_to_json(details: &Option<market_purchase::Details>) -> serde_json::Value {
-    match details {
-        Some(market_purchase::Details::MediaStoragePurchaseDetails(d)) => {
-            serde_json::to_value(d).unwrap_or_default()
-        }
-        Some(market_purchase::Details::AiGrantPurchaseDetails(d)) => {
-            serde_json::to_value(d).unwrap_or_default()
-        }
-        Some(market_purchase::Details::RellmHostingPurchaseDetails(d)) => {
-            serde_json::to_value(d).unwrap_or_default()
-        }
-        Some(market_purchase::Details::PermissionsAccessPurchaseDetails(d)) => {
-            serde_json::to_value(d).unwrap_or_default()
-        }
-        Some(market_purchase::Details::SubdomainPurchaseDetails(d)) => {
-            serde_json::to_value(d).unwrap_or_default()
-        }
-        None => serde_json::json!({}),
-    }
-}
-
 pub fn purchase_details_to_proto(
     purchase_type: PurchaseType,
     details: &serde_json::Value,

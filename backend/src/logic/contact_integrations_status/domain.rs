@@ -828,4 +828,34 @@ mod tests {
         let status = build_domain_status(&sending("example.com", &[]), &[], &r);
         assert_eq!(level_of(&status, "SPF"), StatusLevel::Warning as i32);
     }
+
+    #[test]
+    fn records_that_contradict_or_stop_short_say_how_to_mend_them() {
+        let check = |spf: &[&str], dmarc: &[&str], name: &str| {
+            let mut r = FakeResolver::new();
+            let owned = |records: &[&str]| records.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+            r.txt.insert("example.com".into(), owned(spf));
+            r.txt.insert("_dmarc.example.com".into(), owned(dmarc));
+            let status = build_domain_status(&sending("example.com", &["postmark"]), &[], &r);
+            let check = status.checks.into_iter().find(|c| c.name == name).unwrap();
+            (check.level, check.detail, check.fix_hint.unwrap_or_default())
+        };
+        let (fine, warning, error) = (StatusLevel::Ok as i32, StatusLevel::Warning as i32, StatusLevel::Error as i32);
+
+        let (level, detail, fix) = check(&["v=spf1 mx ~all", "v=spf1 a ~all"], &[], "SPF");
+        assert_eq!(level, error);
+        assert!(detail.contains("More than one SPF record") && fix.contains("Combine them"));
+        let (level, _, fix) = check(&["v=spf1 mx ?all"], &[], "SPF");
+        assert_eq!(level, warning);
+        assert_eq!(copy::record_lines(&fix), vec![("TXT", "example.com", "v=spf1 mx ~all")]);
+        let (level, detail, _) = check(&["v=spf1 redirect=_spf.example.net"], &[], "SPF");
+        assert_eq!((level, detail.as_str()), (fine, "SPF is set up through _spf.example.net."));
+
+        let (level, _, fix) = check(&[], &["v=DMARC1; p=none", "v=DMARC1; p=reject"], "DMARC");
+        assert_eq!(level, error);
+        assert!(fix.contains("Keep exactly one DMARC record"), "{fix}");
+        let (level, _, fix) = check(&[], &["v=DMARC1; rua=mailto:d@example.com"], "DMARC");
+        assert_eq!(level, warning);
+        assert!(fix.starts_with("Add a policy.") && fix.contains("p=none"), "{fix}");
+    }
 }

@@ -431,3 +431,33 @@ fn skips_a_subscription_that_is_already_service_terminated() {
         Ok(())
     });
 }
+
+#[test]
+fn the_job_goes_through_every_kind_of_subscription() {
+    let mut conn = test_conn();
+    conn.test_transaction::<_, tonic::Status, _>(|conn| {
+        let admin = create_user(conn, "mkt_job_admin");
+        let admin = grant_permissions(conn, &admin, vec![Permission::Admin]);
+        let buyer = create_user(conn, "mkt_job_buyer");
+        let (storage, grants) = (media_storage_product(&admin, conn), ai_grants_product(&admin, conn));
+        let lapsed = Some(an_hour_ago());
+        let mut subscribe = |product: &MarketProduct, kind, details, renews_at| {
+            create_subscription_with_state(conn, &buyer, product, kind, details, lapsed, renews_at, None).id
+        };
+        let storage_details = || serde_json::to_value(MediaStorageSubscriptionDetails::default()).unwrap();
+        let grant_details = serde_json::to_value(AiGrantSubscriptionDetails::default()).unwrap();
+        let over = [
+            subscribe(&storage, PurchaseType::MediaStorage, storage_details(), lapsed),
+            subscribe(&grants, PurchaseType::AiGrants, grant_details, lapsed),
+        ];
+        let still_paid_for = subscribe(&storage, PurchaseType::MediaStorage, storage_details(), Some(an_hour_from_now()));
+
+        crate::jobs::renew_market_subscriptions::run(conn);
+
+        for id in over {
+            assert!(models::get_market_subscription(id, conn)?.service_terminated_at.is_some());
+        }
+        assert!(models::get_market_subscription(still_paid_for, conn)?.service_terminated_at.is_none());
+        Ok(())
+    });
+}

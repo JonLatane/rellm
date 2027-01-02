@@ -478,3 +478,28 @@ fn stalwart_is_checked_by_its_port_and_management_api() {
     drop(open);
     says(&ask(healthy(), &check), "SMTP submission", Error, "Couldn't connect to 127.0.0.1", "closed port");
 }
+
+#[test]
+fn dns_is_asked_over_https_and_every_kind_of_answer_is_understood() {
+    use crate::logic::contact_integrations_status::dns::{DnsAnswer, DnsLookup, DnsResolver, DohResolver, RecordType, TYPE_MX};
+
+    let (url, asked) = serve_capturing(|request, _| {
+        let line = request.lines().next().unwrap();
+        match line {
+            _ if line.contains("mail.test") => ("HTTP/1.1 200 OK", json!({"Status": 0, "Answer": [{"type": 15, "data": "10 mx.mail.test."}]})),
+            _ if line.contains("nowhere.test") => ("HTTP/1.1 200 OK", json!({"Status": 3})),
+            _ if line.contains("broken.test") => ("HTTP/1.1 200 OK", json!({"Status": 2})),
+            _ => (status_line(503), json!({})),
+        }
+    });
+    let dns = DohResolver::at(&url);
+    let found = DnsLookup::Found(vec![DnsAnswer { rtype: TYPE_MX, data: "10 mx.mail.test.".to_string() }]);
+    assert_eq!(dns.lookup("mail.test", RecordType::Mx), found);
+    assert!(asked.lock().unwrap()[0].contains("name=mail.test&type=MX"));
+    assert_eq!(dns.lookup("nowhere.test", RecordType::Txt), DnsLookup::NotFound);
+    assert!(asked.lock().unwrap()[1].contains("type=TXT"));
+    assert_eq!(dns.lookup("broken.test", RecordType::Txt).failed(), Some("DNS lookup failed (rcode 2)"));
+    assert_eq!(dns.lookup("busy.test", RecordType::Txt).failed(), Some("DNS resolver returned HTTP 503"));
+    let away = DohResolver::at("http://127.0.0.1:1").lookup("mail.test", RecordType::Mx);
+    assert!(away.failed().unwrap().starts_with("DNS resolver unreachable"), "{away:?}");
+}
