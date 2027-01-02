@@ -665,16 +665,19 @@ fn get_tzid_property(event: &icalendar::Event, key: &str) -> Option<String> {
     }
 }
 
-/// `EXDATE` may list multiple comma-separated date-times in one property (RFC 5545 §3.8.5.1).
-/// Repeated `EXDATE:` lines aren't handled -- an accepted simplification given how rare they are
-/// in practice compared to the single-line-with-commas form real calendar exporters use.
+/// The dates taken out of a series. There may be several `EXDATE` lines, each listing several dates (RFC 5545 §3.8.5.1), in the
+/// time zone the line names.
 fn parse_exdates(event: &icalendar::Event) -> Vec<DateTime<Utc>> {
-    let Some(raw) = event.property_value("EXDATE") else {
-        return vec![];
-    };
-    raw.split(',')
-        .filter_map(|token| token.trim().parse::<CalendarDateTime>().ok())
-        .filter_map(|cdt| date_perhaps_time_to_utc(&DatePerhapsTime::DateTime(cdt)))
+    let lines = event.multi_properties().get("EXDATE").into_iter().flatten().chain(event.properties().get("EXDATE"));
+    lines
+        .flat_map(|line| line.value().split(',').map(move |date| (line, date.trim())))
+        .filter_map(|(line, date)| {
+            let mut one = icalendar::Property::new("EXDATE", date);
+            for parameter in line.params().values() {
+                one.append_parameter(parameter.clone());
+            }
+            date_perhaps_time_to_utc(&DatePerhapsTime::from_property(&one)?)
+        })
         .collect()
 }
 
@@ -720,12 +723,14 @@ fn group_vevents(
         let mut seen_starts: HashSet<DateTime<Utc>> = HashSet::new();
         for occ_start in occurrence_starts {
             seen_starts.insert(occ_start);
-            let occ_end = occ_start + duration;
-            if occ_end < window_start {
+            let override_event = overrides.get(&occ_start).copied();
+            // The override says when this one is, if it was moved.
+            let starts_at = override_event.and_then(|e| get_date_property(e, "DTSTART")).unwrap_or(occ_start);
+            let ends_at = override_event.and_then(|e| get_date_property(e, "DTEND")).unwrap_or(starts_at + duration);
+            if ends_at < window_start {
                 continue;
             }
-            let override_event = overrides.get(&occ_start).copied();
-            occurrences.push(build_occurrence(occ_start, occ_end, master, override_event));
+            occurrences.push(build_occurrence(occ_start, ends_at, master, override_event).with_start(starts_at));
         }
 
         // Override VEVENTs whose RECURRENCE-ID falls outside the plain RRULE expansion (e.g. an
